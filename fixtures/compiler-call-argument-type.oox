@@ -1,0 +1,8 @@
+fn repeat(label: String, count: Number) -> String {
+    return label;
+}
+
+fn main() -> String {
+    let wrong = 7;
+    return repeat(wrong, 2);
+}

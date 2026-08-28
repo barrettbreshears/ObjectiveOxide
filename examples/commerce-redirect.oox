@@ -1,0 +1,15 @@
+fn checkoutStarted(request: Request) -> Response {
+    let response = Response.redirect("/checkout");
+    return [response withCookie: "session" value: "signed-session-id"];
+}
+
+fn checkout(request: Request) -> Response {
+    return Response.html("<h1>Hosted checkout starts here</h1>");
+}
+
+fn main() {
+    let app = Api.new();
+    [app post: "/cart/checkout" use: checkoutStarted];
+    [app get: "/checkout" use: checkout];
+    [app listen: 3002];
+}

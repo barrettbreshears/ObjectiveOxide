@@ -1,0 +1,7 @@
+name "compiler-bootstrap-function-argument-type"
+set compiler.input "fixtures/compiler-bootstrap-function-argument-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function greet argument expects String but got Number"

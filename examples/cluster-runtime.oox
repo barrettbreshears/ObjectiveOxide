@@ -1,0 +1,42 @@
+protocol DistributedJobDelegate {
+    msg peerAccepted address: String job job: String;
+    msg peerCompleted address: String job job: String result result: String;
+    msg peerFailed address: String job job: String error error: String;
+}
+
+class DistributedLogger: DistributedJobDelegate {
+    var name: String;
+
+    init name: String {
+        self.name = name;
+    }
+
+    msg peerAccepted address: String job job: String {
+        println("peer accepted");
+        println(address);
+        println(job);
+    }
+
+    msg peerCompleted address: String job job: String result result: String {
+        println("peer completed");
+        println(address);
+        println(job);
+    }
+
+    msg peerFailed address: String job job: String error error: String {
+        println("peer failed");
+        println(address);
+        println(job);
+    }
+}
+
+fn main() {
+    let peer = Service.advertise("vision", "127.0.0.1:1");
+    println([peer name]);
+    println([peer address]);
+    println(Service.peers());
+    let same = Service.discover("vision");
+    println([same address]);
+    let logger = DistributedLogger name: "jobs";
+    [same routeJob: "image-generation" body: "{}" retries: 0 delegate: logger];
+}

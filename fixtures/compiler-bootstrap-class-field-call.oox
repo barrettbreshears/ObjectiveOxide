@@ -1,0 +1,13 @@
+class Banner {
+    var title: String = "Objective Oxide";
+
+    msg announce {
+        let emitted = String.concat(self.title, "");
+        println(emitted);
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner announce];
+}

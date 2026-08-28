@@ -1,0 +1,17 @@
+fn notify(job: Job<String>) {
+    println([job status]);
+}
+
+fn main() {
+    let job = Job.start("thumbnail");
+    let id = [job id];
+    println(Job.status(id));
+    [job onComplete: notify];
+    [job finish: "media/generated/thumb.png"];
+    println(Job.status(id));
+    println(Job.result(id));
+    let cleanup = Job.start("cleanup");
+    let cleanupId = [cleanup id];
+    println(Job.cancel(cleanupId));
+    println(Job.status(cleanupId));
+}

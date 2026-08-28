@@ -1,0 +1,5 @@
+import "not-present.oox";
+
+fn main() {
+    println("not emitted");
+}

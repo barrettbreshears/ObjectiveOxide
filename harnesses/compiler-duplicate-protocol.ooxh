@@ -1,0 +1,17 @@
+# Compiler-owned duplicate protocol conformance contract.
+
+name "compiler-duplicate-protocol"
+set compiler.input "fixtures/compiler-duplicate-protocol.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-duplicate-protocol.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Renderable\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Banner\",\"protocols\":[\"Renderable\",\"Renderable\"]}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Renderable\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Banner\",\"protocols\":[\"Renderable\",\"Renderable\"]}],\"diagnostic\":\"duplicate protocol Banner Renderable\""
+expect-output "compiler-error"
+expect-output "duplicate protocol Banner Renderable"

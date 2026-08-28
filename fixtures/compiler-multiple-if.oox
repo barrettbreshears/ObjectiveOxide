@@ -1,0 +1,9 @@
+fn main() -> String {
+    if true {
+        println("first");
+    }
+    if false {
+        println("second");
+    }
+    return "done";
+}

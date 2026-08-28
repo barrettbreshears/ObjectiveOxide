@@ -1,0 +1,15 @@
+name "compiler-if-condition-type"
+set compiler.input "fixtures/compiler-if-condition-type.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-if-condition-type.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"function\",\"name\":\"enabled\",\"returnType\":\"Bool\"},{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"String\"}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"function\",\"name\":\"enabled\",\"returnType\":\"Bool\"},{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"String\"}],\"diagnostic\":\"function enabled argument expects Bool but got Number\""
+expect-output "compiler-error"
+expect-output "function enabled argument expects Bool but got Number"

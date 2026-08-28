@@ -1,0 +1,69 @@
+protocol ModelRegistry {
+    msg require dependency: String;
+    msg active;
+    msg available;
+    msg use name: String;
+    msg dependency name: String;
+}
+
+protocol TextModel {
+    msg complete prompt: String;
+    msg completeJob prompt: String;
+    msg stream prompt: String;
+}
+
+protocol VisionModel {
+    msg complete prompt: String;
+    msg complete prompt: String image image: String;
+    msg completeJob prompt: String image image: String;
+    msg stream prompt: String image image: String;
+}
+
+protocol ImageGenerator {
+    msg generate prompt: String;
+    msg enqueue prompt: String;
+    msg generateJob prompt: String delegate delegate: Object;
+    msg status name: String;
+}
+
+protocol ImageGenerationDelegate {
+    msg imageJobStarted id: Number;
+    msg imageJobProgress id: Number stage stage: String;
+    msg imageJobFinished id: Number status status: String;
+}
+
+protocol EmbeddingGenerator {
+    msg embed text: String;
+    msg embedJob text: String;
+    msg status name: String;
+}
+
+protocol ToolRegistry {
+    msg register name: String handler handler: Function;
+    msg registerRemote name: String address address: String path path: String;
+    msg available;
+    msg named name: String;
+}
+
+protocol ToolInvocation {
+    msg name;
+    msg invoke input: String;
+}
+
+protocol HarnessProfile {
+    msg activate path: String;
+    msg active;
+}
+
+protocol AsyncJob {
+    msg id;
+    msg name;
+    msg status;
+    msg result;
+    msg onComplete handler: Function;
+    msg finish result: String;
+}
+
+fn main() {
+    println("Objective Oxide ai library");
+}

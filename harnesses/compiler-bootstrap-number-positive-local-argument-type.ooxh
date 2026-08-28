@@ -1,0 +1,7 @@
+name "compiler-bootstrap-number-positive-local-argument-type"
+set compiler.input "fixtures/compiler-bootstrap-number-positive-local-argument-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function Number.isPositive argument expects Number but got String"

@@ -1,0 +1,17 @@
+# Protocol parameter-type conformance diagnostic contract.
+
+name "compiler-protocol-parameter-type"
+set compiler.input "fixtures/compiler-protocol-parameter-type.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-protocol-parameter-type.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"format\",\"parameterTypes\":\"String\"}],\"name\":\"Formatter\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"format\",\"parameterTypes\":\"Number\"}],\"name\":\"Badge\",\"protocols\":[\"Formatter\"]}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"format\",\"parameterTypes\":\"String\"}],\"name\":\"Formatter\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"format\",\"parameterTypes\":\"Number\"}],\"name\":\"Badge\",\"protocols\":[\"Formatter\"]}],\"diagnostic\":\"class Badge implements protocol Formatter message format with incompatible parameter types\""
+expect-output "compiler-error"
+expect-output "class Badge implements protocol Formatter message format with incompatible parameter types"

@@ -1,0 +1,5 @@
+name "compiler-bootstrap-vm-results"
+
+check bootstrap-vm ../examples/results.oox
+expect-output "catalog-title"
+expect-output "missing"

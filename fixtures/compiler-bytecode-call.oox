@@ -1,0 +1,9 @@
+fn greeting(first: String, second: String) -> String {
+    return first;
+}
+
+fn main() -> String {
+    let message = greeting("Ada", "Lovelace");
+    println(message);
+    return greeting("Ada", "Lovelace");
+}

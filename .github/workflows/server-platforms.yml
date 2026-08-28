@@ -1,0 +1,31 @@
+name: Server platforms
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build native release bootstrap
+        working-directory: bootstrap/engine
+        run: cargo build --locked --release
+      - name: Test bootstrap runtime
+        working-directory: bootstrap/engine
+        run: cargo test --locked
+      - name: Verify package and release artifact
+        run: |
+          ./bin/oox fmt --check
+          ./bin/oox doctor
+          ./bin/oox typecheck
+          ./bin/oox test
+          ./bin/oox build
+          ./bin/oox release

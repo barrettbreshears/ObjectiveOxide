@@ -1,0 +1,7 @@
+fn main() -> String {
+    let label = "not a number";
+    if Number.isPositive(label) {
+        return "positive";
+    }
+    return "not positive";
+}

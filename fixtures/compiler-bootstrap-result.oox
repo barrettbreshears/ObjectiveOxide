@@ -1,0 +1,10 @@
+fn load() -> Result {
+    return Result.ok("oxide");
+}
+
+fn main() {
+    let loaded = load();
+    if [loaded isOk] {
+        println([loaded valueOr: "missing"]);
+    }
+}

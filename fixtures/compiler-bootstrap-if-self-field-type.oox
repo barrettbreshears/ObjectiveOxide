@@ -1,0 +1,14 @@
+class Worker {
+    var title: String = "not a boolean";
+
+    msg render {
+        if self.title {
+            println("unreachable");
+        }
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker render];
+}

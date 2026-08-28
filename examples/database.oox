@@ -1,0 +1,8 @@
+fn main() {
+    let db = Database.open("sqlite://build/objective-oxide-example.db");
+    [db execute: "CREATE TABLE IF NOT EXISTS notes (id INTEGER, name TEXT)" parameters: "[]"];
+    [db execute: "DELETE FROM notes" parameters: "[]"];
+    [db execute: "INSERT INTO notes (id, name) VALUES (?1, ?2)" parameters: "[1,\"Ada\"]"];
+    println([db query: "SELECT id, name FROM notes WHERE id = ?1" parameters: "[1]"]);
+    [db close];
+}

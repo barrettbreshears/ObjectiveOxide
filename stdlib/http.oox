@@ -1,0 +1,51 @@
+protocol RequestReadable {
+    msg method;
+    msg path;
+    msg body;
+    msg form key: String;
+    msg query key: String;
+    msg cookie name: String;
+    msg header name: String;
+}
+
+protocol ResponseFactory {
+    msg text body: String;
+    msg html body: String;
+    msg json body: String;
+    msg status code: Number body: String;
+    msg file path: String;
+    msg redirect target: String;
+    msg withCookie name: String value: String;
+}
+
+protocol OutboundHttp {
+    msg post address: String path path: String body body: String;
+}
+
+protocol Router {
+    msg get path: String;
+    msg post path: String;
+    msg listen port: Number;
+}
+
+protocol MediaStore {
+    msg saveBase64 data: String;
+    msg saveBase64WithDelegate data: String path path: String delegate delegate: Object;
+    msg mime path: String;
+}
+
+protocol UploadProgressDelegate {
+    msg uploadStarted path: String;
+    msg uploadProgress written: Number total total: Number;
+    msg uploadFinished path: String;
+}
+
+protocol ServerPeerDelegate {
+    msg peerDiscovered address: String;
+    msg peerRequestStarted path: String;
+    msg peerRequestFinished path: String status status: Number;
+}
+
+fn main() {
+    println("Objective Oxide http library");
+}

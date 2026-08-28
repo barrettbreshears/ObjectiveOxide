@@ -1,0 +1,68 @@
+protocol UploadProgressDelegate {
+    msg uploadStarted path: String;
+    msg uploadProgress written: Number total total: Number;
+    msg uploadFinished path: String;
+}
+
+protocol ServerPeerDelegate {
+    msg peerDiscovered address: String;
+    msg peerRequestStarted path: String;
+    msg peerRequestFinished path: String status status: Number;
+}
+
+class UploadLogger: UploadProgressDelegate {
+    var name: String;
+
+    init name: String {
+        self.name = name;
+    }
+
+    msg uploadStarted path: String {
+        println("upload started");
+        println(path);
+    }
+
+    msg uploadProgress written: Number total total: Number {
+        println("upload progress");
+        println(written);
+        println(total);
+    }
+
+    msg uploadFinished path: String {
+        println("upload finished");
+        println(path);
+    }
+}
+
+class PeerLogger: ServerPeerDelegate {
+    var name: String;
+
+    init name: String {
+        self.name = name;
+    }
+
+    msg peerDiscovered address: String {
+        println("peer discovered");
+        println(address);
+    }
+
+    msg peerRequestStarted path: String {
+        println("peer request started");
+        println(path);
+    }
+
+    msg peerRequestFinished path: String status status: Number {
+        println("peer request finished");
+        println(path);
+        println(status);
+    }
+}
+
+fn main() {
+    let uploads = UploadLogger name: "uploads";
+    Media.saveBase64WithDelegate("aGVsbG8=", "media/uploads/delegate.txt", uploads);
+    let peers = PeerLogger name: "cluster";
+    [peers peerDiscovered: "127.0.0.1:3001"];
+    [peers peerRequestStarted: "/sync"];
+    [peers peerRequestFinished: "/sync" status: 200];
+}

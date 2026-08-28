@@ -1,0 +1,9 @@
+fn main() -> String {
+    let enabled = false;
+    if enabled {
+        println("enabled");
+    } else {
+        println("disabled");
+    }
+    return "done";
+}

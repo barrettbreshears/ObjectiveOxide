@@ -1,0 +1,5 @@
+fn main() -> String {
+    let label = String.concat("objective", " oxide");
+    println(label);
+    return label;
+}

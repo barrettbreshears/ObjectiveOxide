@@ -1,0 +1,3 @@
+name "compiler-bootstrap-generic-result"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-generic-unsupported.oox

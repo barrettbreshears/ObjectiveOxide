@@ -1,0 +1,6 @@
+import "compiler-bootstrap-import-library.oox";
+
+fn main() {
+    let banner = ImportedBanner title: "Imported";
+    println([banner name]);
+}

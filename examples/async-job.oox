@@ -1,0 +1,23 @@
+protocol AsyncJob {
+    msg id;
+    msg name;
+    msg status;
+    msg result;
+    msg onComplete handler: Function;
+    msg finish result: String;
+}
+
+fn notify(job: Job<String>) {
+    println([job name]);
+    println([job status]);
+    println([job result]);
+}
+
+fn main() {
+    let job = Job.start("image-generation");
+
+    [job onComplete: notify];
+    println([job status]);
+    [job finish: "done"];
+    println([job status]);
+}

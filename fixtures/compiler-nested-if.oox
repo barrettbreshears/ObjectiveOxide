@@ -1,0 +1,8 @@
+fn main() -> String {
+    if true {
+        if false {
+            println("inner");
+        }
+    }
+    return "done";
+}

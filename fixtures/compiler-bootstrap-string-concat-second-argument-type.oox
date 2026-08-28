@@ -1,0 +1,4 @@
+fn main() -> String {
+    let suffix = 7;
+    return String.concat("oxide", suffix);
+}

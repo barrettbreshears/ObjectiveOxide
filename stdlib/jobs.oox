@@ -1,0 +1,40 @@
+protocol JobQueue {
+    msg list;
+    msg summary;
+    msg listStatus status: String;
+    msg submit name: String;
+    msg cancel id: Number;
+    msg status id: Number;
+    msg progress id: Number;
+    msg stage id: Number;
+    msg result id: Number;
+    msg json id: Number;
+    msg await id: Number;
+}
+
+protocol JobProgressDelegate {
+    msg jobStarted id: Number;
+    msg jobProgress id: Number current current: Number total total: Number;
+    msg jobFinished id: Number result result: String;
+    msg jobFailed id: Number error error: String;
+}
+
+protocol ScheduledJob {
+    msg schedule name: String at at: String;
+    msg every name: String interval interval: Number;
+}
+
+protocol DurableJob {
+    msg id;
+    msg name;
+    msg status;
+    msg progress;
+    msg stage;
+    msg result;
+    msg onComplete handler: Function;
+    msg finish result: String;
+}
+
+fn main() {
+    println("Objective Oxide jobs library");
+}

@@ -1,0 +1,20 @@
+class Response {
+    var body: String;
+
+    init body: String {
+        self.body = body;
+    }
+
+    msg send {
+        println(self.body);
+    }
+}
+
+fn health() -> Response {
+    return Response body: "{\"ok\":true}";
+}
+
+fn main() {
+    let response = health();
+    [response send];
+}

@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+set -eu
+
+script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
+release_engine="$root/bootstrap/engine/target/release/objective-oxide"
+debug_engine="$root/bootstrap/engine/target/debug/objective-oxide"
+
+cd "$root"
+
+if [ -x "$release_engine" ]; then
+    exec "$release_engine" "$@"
+fi
+
+if [ -x "$debug_engine" ]; then
+    exec "$debug_engine" "$@"
+fi
+
+printf '%s\n' "Objective Oxide bootstrap executable is missing. Build it with: cd bootstrap/engine && cargo build --locked --release" >&2
+exit 1

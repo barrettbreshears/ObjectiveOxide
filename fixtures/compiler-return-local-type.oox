@@ -1,0 +1,4 @@
+fn main() -> String {
+    let value = 7;
+    return value;
+}

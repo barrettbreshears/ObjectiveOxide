@@ -1,0 +1,10 @@
+class Banner {
+    msg render {
+        println("bootstrap-class");
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner render];
+}

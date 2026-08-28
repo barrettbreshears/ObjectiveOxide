@@ -1,0 +1,7 @@
+name "compiler-bootstrap-import-cycle"
+set compiler.input "fixtures/compiler-bootstrap-import-cycle-main.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "cyclic bootstrap bytecode import fixtures/compiler-bootstrap-import-cycle-main.oox"

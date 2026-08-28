@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-message-value-field-argument"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-message-value-field-argument.oox
+expect-output "Complete"

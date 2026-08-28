@@ -1,0 +1,18 @@
+protocol Formatter {
+    msg format source: String;
+}
+
+protocol DiagnosticsReporter {
+    msg error path: String line line: Number message message: String;
+    msg warning path: String line line: Number message message: String;
+}
+
+protocol LanguageServer {
+    msg hover path: String line line: Number column column: Number;
+    msg complete path: String line line: Number column column: Number;
+    msg definition path: String line line: Number column column: Number;
+}
+
+fn main() {
+    println("Objective Oxide devtools library");
+}

@@ -1,0 +1,24 @@
+class Banner {
+    var title: String = "Value";
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn copiedTitle(banner: Banner) -> String {
+    let current = [banner title];
+    return current;
+}
+
+fn directTitle(banner: Banner) -> String {
+    return [banner title];
+}
+
+fn main() {
+    let banner = Banner;
+    let copied = copiedTitle(banner);
+    let direct = directTitle(banner);
+    println(copied);
+    println(direct);
+}

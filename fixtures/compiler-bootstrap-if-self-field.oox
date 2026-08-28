@@ -1,0 +1,16 @@
+class Worker {
+    var enabled: Bool = false;
+
+    msg render {
+        if self.enabled {
+            println("enabled");
+        } else {
+            println("disabled");
+        }
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker render];
+}

@@ -1,0 +1,19 @@
+class Banner {
+    var title: String = "Initial";
+
+    msg setTitle title: String withSuffix suffix: String {
+        self.title = title;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    let updated = "Multi-part";
+    let suffix = "ignored";
+    [banner setTitle: updated withSuffix: suffix];
+    println([banner title]);
+}

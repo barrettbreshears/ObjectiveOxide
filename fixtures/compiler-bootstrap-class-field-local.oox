@@ -1,0 +1,13 @@
+class Banner {
+    var title: String = "Objective Oxide";
+
+    msg title -> String {
+        let value = self.title;
+        return value;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    println([banner title]);
+}

@@ -1,0 +1,7 @@
+name "compiler-bootstrap-parenthesized-function-argument-type"
+set compiler.input "fixtures/compiler-bootstrap-parenthesized-function-argument-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function join argument expects String but got Number"

@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-write"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-write.oox
+expect-output "Reset"

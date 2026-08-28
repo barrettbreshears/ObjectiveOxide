@@ -1,0 +1,15 @@
+class Worker {
+    var running: Bool = true;
+
+    msg run {
+        while self.running {
+            println("once");
+            self.running = false;
+        }
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker run];
+}

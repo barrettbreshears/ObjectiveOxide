@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-multipart"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-multipart.oox
+expect-output "Multi-part"

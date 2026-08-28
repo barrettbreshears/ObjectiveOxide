@@ -1,0 +1,5 @@
+import "compiler-bootstrap-import-cycle-library.oox";
+
+fn main() {
+    println("not emitted");
+}

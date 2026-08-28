@@ -1,0 +1,15 @@
+name "compiler-static-return-argument-type"
+set compiler.input "fixtures/compiler-static-return-argument-type.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-static-return-argument-type.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"String\"}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"String\"}],\"diagnostic\":\"function String.concat argument expects String but got Number\""
+expect-output "compiler-error"
+expect-output "function String.concat argument expects String but got Number"

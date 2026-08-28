@@ -1,0 +1,94 @@
+protocol Describable {
+    msg description;
+}
+
+protocol StringFactory {
+    msg concat left: String right right: String;
+    msg firstLine source: String;
+    msg afterFirstLine source: String;
+    msg startsWith source: String prefix prefix: String;
+    msg equals left: String right right: String;
+    msg isEmpty source: &String;
+    msg firstChar source: String;
+    msg afterFirstChar source: String;
+    msg isWhitespace source: String;
+    msg isIdentifierStart source: String;
+    msg isIdentifierContinue source: String;
+    msg isDigit source: String;
+}
+
+protocol TokenBuffer {
+    msg append token: String;
+    msg next;
+    msg reset;
+    msg count;
+    msg isEmpty;
+    msg join;
+    msg text;
+}
+
+protocol TokenBufferFactory {
+    msg new;
+}
+
+protocol SourceCursor {
+    msg peek;
+    msg next;
+    msg isEmpty;
+}
+
+protocol SourceCursorFactory {
+    msg new source: String;
+}
+
+protocol TokenCursor {
+    msg peek;
+    msg next;
+    msg isEmpty;
+    msg remaining;
+    msg callTokens;
+    msg tokenAt offset: Number;
+    msg callTokensAfter offset: Number;
+}
+
+protocol TokenCursorFactory {
+    msg new tokens: String;
+}
+
+protocol ClockSource {
+    msg now;
+}
+
+protocol IdentifierFactory {
+    msg new;
+}
+
+protocol NumberValidator {
+    msg isPositive: Number;
+    msg parseOr source: String fallback: Number;
+}
+
+protocol Runnable {
+    msg run;
+}
+
+protocol ConfigStore {
+    msg get key: String;
+    msg set key: String;
+}
+
+protocol Dependency {
+    msg name;
+    msg locator;
+    msg status;
+}
+
+protocol Package {
+    msg name;
+    msg version;
+    msg dependencies;
+}
+
+fn main() {
+    println("Objective Oxide core library");
+}

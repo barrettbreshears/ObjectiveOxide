@@ -1,0 +1,26 @@
+class Banner {
+    var title: String = "Waiting";
+
+    msg setTitle title: String {
+        self.title = title;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+class Worker {
+    var title: String = "Complete";
+
+    msg send {
+        let banner = Banner;
+        [banner setTitle: self.title];
+        println([banner title]);
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker send];
+}

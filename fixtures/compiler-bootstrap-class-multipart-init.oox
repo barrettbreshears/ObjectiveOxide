@@ -1,0 +1,18 @@
+class Banner {
+    var title: String;
+    var subtitle: String;
+
+    init title: String subtitle subtitle: String {
+        self.title = title;
+        self.subtitle = subtitle;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn main() {
+    let banner = Banner title: "Primary" subtitle: "Secondary";
+    println([banner title]);
+}

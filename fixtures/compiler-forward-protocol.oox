@@ -1,0 +1,7 @@
+class Banner: Renderable Renderable {
+    msg render {}
+}
+
+protocol Renderable {
+    msg render;
+}

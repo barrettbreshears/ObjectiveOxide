@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-constructor-field-argument"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-constructor-field-argument.oox
+expect-output "Complete"

@@ -1,0 +1,5 @@
+fn main() -> Number {
+    let answer = 42;
+    println(answer);
+    return answer;
+}

@@ -1,0 +1,12 @@
+class Banner {
+    var title: String;
+
+    init title: String {
+        self.title = title;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    println("not emitted");
+}

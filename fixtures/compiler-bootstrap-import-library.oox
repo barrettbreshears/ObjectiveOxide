@@ -1,0 +1,15 @@
+protocol Named {
+    msg name -> String;
+}
+
+class ImportedBanner: Named {
+    var title: String;
+
+    init title: String {
+        self.title = title;
+    }
+
+    msg name -> String {
+        return self.title;
+    }
+}

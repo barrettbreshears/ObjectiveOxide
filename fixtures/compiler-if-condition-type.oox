@@ -1,0 +1,10 @@
+fn enabled(active: Bool) -> Bool {
+    return active;
+}
+
+fn main() -> String {
+    if enabled(7) {
+        println("unreachable");
+    }
+    return "done";
+}

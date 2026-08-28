@@ -1,0 +1,7 @@
+name "compiler-bootstrap-import-unsafe"
+set compiler.input "fixtures/compiler-bootstrap-import-unsafe.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "unsafe bootstrap bytecode import path"

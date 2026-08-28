@@ -1,0 +1,7 @@
+name "compiler-bootstrap-vm-json"
+
+check bootstrap-vm ../examples/vm-json.oox
+expect-output "oxide"
+expect-output "2"
+expect-output "[\"fast\"]"
+expect-output "{\"count\":2,\"name\":\"oxide\",\"tags\":[\"fast\"]}"

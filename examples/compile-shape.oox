@@ -1,0 +1,20 @@
+protocol Clickable {
+    msg click;
+}
+
+class Button: Clickable {
+    var title: String;
+
+    init title: String {
+        self.title = title;
+    }
+
+    msg click {
+        println("clicked");
+    }
+}
+
+fn main() {
+    let button = Button title: "Save";
+    [button click];
+}

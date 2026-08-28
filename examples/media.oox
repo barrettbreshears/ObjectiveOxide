@@ -1,0 +1,21 @@
+fn upload(request: Request) -> Response {
+    let image = [request form: "image"];
+    let path = Media.saveBase64(image, "media/uploads/latest.png");
+    return Response.text(path);
+}
+
+fn latest(request: Request) -> Response {
+    return Response.file("media/uploads/latest.png", Media.mime("media/uploads/latest.png"));
+}
+
+fn page(request: Request) -> Response {
+    return Response.html("<!doctype html><html><body><h1>Objective Oxide Media</h1><input id=\"file\" type=\"file\" accept=\"image/*,audio/*,video/*\"><button id=\"upload\">Upload</button><pre id=\"out\"></pre><img id=\"preview\" style=\"max-width:420px\"><script>const f=document.getElementById('file'),b=document.getElementById('upload'),o=document.getElementById('out'),p=document.getElementById('preview');let data='';f.onchange=async()=>{const file=f.files[0];if(!file)return;data=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(String(fr.result));fr.readAsDataURL(file);});};b.onclick=async()=>{const body='image='+encodeURIComponent(data);const path=await fetch('/upload',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body}).then(r=>r.text());o.textContent=path;p.src='/media/latest.png?cache='+Date.now();};</script></body></html>");
+}
+
+fn main() {
+    let app = Api.new();
+    [app get: "/media" use: page];
+    [app get: "/media/latest.png" use: latest];
+    [app post: "/upload" use: upload];
+    [app listen: 3001];
+}

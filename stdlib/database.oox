@@ -1,0 +1,29 @@
+protocol DatabaseConnection {
+    msg locator;
+    msg execute sql: String parameters: String;
+    msg query sql: String parameters: String;
+    msg migrate id: String sql sql: String;
+    msg transaction statements: String;
+    msg backup name: String;
+    msg restore name: String;
+    msg transitionOrder id: String from from: String to to: String;
+    msg checkoutDetails order: String customer customer: String;
+    msg addCartItem cart: String customer customer: String product product: String quantity quantity: Number;
+    msg prepareCheckout cart: String customer customer: String order order: String provider provider: String;
+    msg reserveInventory order: String product product: String quantity quantity: Number expiresAt expiresAt: Number;
+    msg releaseReservations order: String;
+    msg releaseExpiredReservations now: Number;
+    msg consumeReservations order: String;
+    msg recordPaymentEvent event: String provider provider: String order order: String eventType eventType: String payload payload: String;
+    msg finalizePayment id: String provider provider: String order order: String event event: String payload payload: String;
+    msg finalizeRefund id: String provider provider: String order order: String event event: String payload payload: String;
+    msg close;
+}
+
+protocol DatabaseFactory {
+    msg open locator: String;
+}
+
+fn main() {
+    println("Objective Oxide database library");
+}

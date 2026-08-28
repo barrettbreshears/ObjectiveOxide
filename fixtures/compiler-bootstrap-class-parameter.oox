@@ -1,0 +1,18 @@
+class Banner {
+    var title: String = "Initial";
+
+    msg setTitle title: String {
+        self.title = title;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    let updated = "Parameterized";
+    [banner setTitle: updated];
+    println([banner title]);
+}

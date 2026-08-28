@@ -1,0 +1,8 @@
+fn main() {
+    println(Model.available());
+    println(Model.active());
+    println(Model.use("fast"));
+    println(Model.active());
+    println(Config.get("vision_model"));
+    println(ImageModel.available());
+}

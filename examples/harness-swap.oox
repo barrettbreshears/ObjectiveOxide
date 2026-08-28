@@ -1,0 +1,8 @@
+fn main() {
+    println(Harness.name());
+    Config.set("vision_model", "ollama://custom-fast");
+    println(Config.get("vision_model"));
+    Harness.activate("harnesses/local-vision.ooxh");
+    println(Harness.name());
+    println(Config.get("vision_model"));
+}

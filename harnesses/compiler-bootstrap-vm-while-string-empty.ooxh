@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-while-string-empty"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-while-string-empty.oox
+expect-output "once"

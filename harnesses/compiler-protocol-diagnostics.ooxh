@@ -1,0 +1,17 @@
+# Unknown protocol diagnostic contract.
+
+name "compiler-protocol-diagnostics"
+set compiler.input "fixtures/compiler-unknown-protocol.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-unknown-protocol.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Banner\",\"protocols\":[\"MissingProtocol\"]}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Banner\",\"protocols\":[\"MissingProtocol\"]}],\"diagnostic\":\"unknown protocol MissingProtocol for class Banner\""
+expect-output "compiler-error"
+expect-output "unknown protocol MissingProtocol for class Banner"

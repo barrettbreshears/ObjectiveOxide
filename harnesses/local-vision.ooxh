@@ -1,0 +1,11 @@
+# Local multimodal profile for the SPA example.
+
+name "local-vision"
+set active_model "vision"
+set vision_model "ollama://llava:13b"
+set model.vision "ollama://llava:13b"
+set model.fast "ollama://llama3.2:latest"
+set model.image "diffusion://onnx/models/sdxl"
+set image_model "diffusion://onnx/models/sdxl"
+
+check parse ../examples/local-llm.oox

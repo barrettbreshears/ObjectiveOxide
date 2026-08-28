@@ -1,0 +1,7 @@
+name "compiler-bootstrap-static-is-empty-argument-type"
+set compiler.input "fixtures/compiler-static-is-empty-argument-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function String.isEmpty argument expects String but got Number"

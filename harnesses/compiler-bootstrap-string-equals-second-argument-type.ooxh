@@ -1,0 +1,7 @@
+name "compiler-bootstrap-string-equals-second-argument-type"
+set compiler.input "fixtures/compiler-bootstrap-string-equals-second-argument-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function String.equals argument expects String but got Number"

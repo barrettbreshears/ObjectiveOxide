@@ -1,0 +1,28 @@
+protocol JsonFactory {
+    msg object;
+    msg array;
+    msg parse body: String;
+}
+
+protocol JsonReadable {
+    msg string key: String;
+    msg number key: String;
+    msg bool key: String;
+    msg object key: String;
+    msg array key: String;
+}
+
+protocol JsonWritable {
+    msg setString key: String value: String;
+    msg setNumber key: String value: Number;
+    msg setBool key: String value: Bool;
+    msg setJson key: String value: Json;
+    msg appendString: String;
+    msg appendNumber: Number;
+    msg appendJson: Json;
+    msg encode;
+}
+
+fn main() {
+    println("Objective Oxide json library");
+}

@@ -1,0 +1,17 @@
+# Protocol required-message diagnostic contract.
+
+name "compiler-protocol-conformance"
+set compiler.input "fixtures/compiler-missing-protocol-message.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-missing-protocol-message.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Renderable\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"title\"}],\"name\":\"Banner\",\"protocols\":[\"Renderable\"]}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"render\"}],\"name\":\"Renderable\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"title\"}],\"name\":\"Banner\",\"protocols\":[\"Renderable\"]}],\"diagnostic\":\"class Banner does not implement protocol Renderable message render\""
+expect-output "compiler-error"
+expect-output "class Banner does not implement protocol Renderable message render"

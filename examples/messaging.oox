@@ -1,0 +1,25 @@
+class Button {
+    var title: String;
+
+    var enabled: Bool = true;
+
+    init title: String {
+        self.title = title;
+    }
+
+    msg setEnabled enabled: Bool {
+        self.enabled = enabled;
+    }
+
+    msg click {
+        if self.enabled {
+            println("clicked");
+        }
+    }
+}
+
+fn main() {
+    let button = Button title: "Save";
+    [button setEnabled: true];
+    [button click];
+}

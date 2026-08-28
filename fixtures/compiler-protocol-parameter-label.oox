@@ -1,0 +1,7 @@
+protocol Sender {
+    msg send text: String to destination: String;
+}
+
+class Mailer: Sender {
+    msg send text: String from sender: String {}
+}

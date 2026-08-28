@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-delegate-field-argument"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-delegate-field-argument.oox
+expect-output "Complete"

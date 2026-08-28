@@ -1,0 +1,15 @@
+class Worker {
+    var status: String = "";
+
+    msg run {
+        while String.isEmpty(self.status) {
+            println("once");
+            self.status = "done";
+        }
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker run];
+}

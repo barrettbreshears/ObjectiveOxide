@@ -1,0 +1,8 @@
+fn greeting(name: String) -> String {
+    return name;
+}
+
+fn main() {
+    println(greeting("Direct"));
+    println(String.concat("Static", " call"));
+}

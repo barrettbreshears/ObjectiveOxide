@@ -1,0 +1,14 @@
+fn echo value: String -> String {
+    return value;
+}
+
+class Marker {
+    msg ready -> String {
+        return "ready";
+    }
+}
+
+fn main() {
+    let value = echo("Objective Oxide");
+    println(value);
+}

@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-result"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-result.oox
+expect-output "oxide"

@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-delegate-forwarding"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-delegate-forwarding.oox
+expect-output "Complete"

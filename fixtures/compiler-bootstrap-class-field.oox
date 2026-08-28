@@ -1,0 +1,12 @@
+class Banner {
+    var title: String = Json.object();
+
+    msg render {
+        println("not emitted");
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner render];
+}

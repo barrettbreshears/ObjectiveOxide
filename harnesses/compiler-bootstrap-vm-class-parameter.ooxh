@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-parameter"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-parameter.oox
+expect-output "Parameterized"

@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-protocol"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-protocol.oox
+expect-output "Delegate"

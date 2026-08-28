@@ -1,0 +1,18 @@
+class Banner {
+    var title: String = "Initial";
+    var backup: String = "Restored";
+
+    msg restore {
+        self.title = self.backup;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner restore];
+    println([banner title]);
+}

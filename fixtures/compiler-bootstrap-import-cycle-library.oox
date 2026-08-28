@@ -1,0 +1,4 @@
+import "compiler-bootstrap-import-cycle-main.oox";
+
+class ImportedBanner {
+}

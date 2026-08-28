@@ -1,0 +1,10 @@
+fn main() {
+    let model = ImageModel.native();
+    let job = [model enqueue: "a happy puppy"];
+    let id = [job id];
+    println([job name]);
+    println(Job.await(id));
+    println(Job.progress(id));
+    println(Job.stage(id));
+    println(Job.status(id));
+}

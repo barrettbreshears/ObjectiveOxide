@@ -1,0 +1,7 @@
+protocol Formatter {
+    msg format value: String;
+}
+
+class Badge: Formatter {
+    msg format value: Number {}
+}

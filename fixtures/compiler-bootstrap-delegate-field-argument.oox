@@ -1,0 +1,35 @@
+protocol ProgressDelegate {
+    msg didFinish title: String;
+}
+
+class Recorder: ProgressDelegate {
+    var title: String = "Waiting";
+
+    msg didFinish title: String {
+        self.title = title;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+class Worker {
+    var delegate: ProgressDelegate;
+    var title: String = "Complete";
+
+    init delegate: ProgressDelegate {
+        self.delegate = delegate;
+    }
+
+    msg finish {
+        [self.delegate didFinish: self.title];
+    }
+}
+
+fn main() {
+    let recorder = Recorder;
+    let worker = Worker delegate: recorder;
+    [worker finish];
+    println([recorder title]);
+}

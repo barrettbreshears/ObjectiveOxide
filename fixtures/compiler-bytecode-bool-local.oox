@@ -1,0 +1,5 @@
+fn main() -> Bool {
+    let enabled = true;
+    println(enabled);
+    return enabled;
+}

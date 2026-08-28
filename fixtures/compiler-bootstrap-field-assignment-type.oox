@@ -1,0 +1,12 @@
+class Worker {
+    var enabled: Bool = false;
+
+    msg enable {
+        self.enabled = "yes";
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker enable];
+}

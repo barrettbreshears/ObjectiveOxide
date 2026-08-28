@@ -1,0 +1,6 @@
+fn main() -> String {
+    if String.equals(7, "oxide") {
+        return "matched";
+    }
+    return "not matched";
+}

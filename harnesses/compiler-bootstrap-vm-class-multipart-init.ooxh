@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-multipart-init"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-multipart-init.oox
+expect-output "Primary"

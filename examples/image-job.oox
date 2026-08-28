@@ -1,0 +1,35 @@
+protocol ImageGenerationDelegate {
+    msg imageJobStarted id: Number;
+    msg imageJobProgress id: Number stage stage: String;
+    msg imageJobFinished id: Number status status: String;
+}
+
+class ImageJobLogger: ImageGenerationDelegate {
+    var name: String;
+
+    init name: String {
+        self.name = name;
+    }
+
+    msg imageJobStarted id: Number {
+        println("image job started");
+    }
+
+    msg imageJobProgress id: Number stage stage: String {
+        println("image job progress");
+        println(stage);
+    }
+
+    msg imageJobFinished id: Number status status: String {
+        println("image job finished");
+        println(status);
+    }
+}
+
+fn main() {
+    let model = ImageModel.native();
+    let logger = ImageJobLogger name: "images";
+    let job = [model generateJob: "a happy puppy" delegate: logger];
+    println([job name]);
+    println([job status]);
+}

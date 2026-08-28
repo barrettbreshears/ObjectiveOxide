@@ -1,0 +1,7 @@
+fn count() -> Number {
+    return 7;
+}
+
+fn main() -> String {
+    return count();
+}

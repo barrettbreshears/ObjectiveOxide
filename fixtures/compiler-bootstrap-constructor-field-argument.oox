@@ -1,0 +1,25 @@
+class Banner {
+    var title: String;
+
+    init title: String {
+        self.title = title;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+class Worker {
+    var title: String = "Complete";
+
+    msg build {
+        let banner = Banner title: self.title;
+        println([banner title]);
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    [worker build];
+}

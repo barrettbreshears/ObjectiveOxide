@@ -1,0 +1,12 @@
+# Isolated browser-preview profile for the local model SPA.
+
+name "local-preview"
+set server.port "3001"
+set active_model "vision"
+set vision_model "ollama://llava:13b"
+set model.vision "ollama://llava:13b"
+set model.fast "ollama://llama3.2:latest"
+set model.image "diffusion://onnx/models/sdxl"
+set image_model "diffusion://onnx/models/sdxl"
+
+check parse ../examples/local-llm.oox

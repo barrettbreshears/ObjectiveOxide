@@ -1,0 +1,5 @@
+import "../oox.pkg";
+
+fn main() {
+    println("not emitted");
+}

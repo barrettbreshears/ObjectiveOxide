@@ -1,0 +1,8 @@
+fn greet name: String {
+    println(name);
+}
+
+fn main() {
+    let count = 7;
+    greet(count);
+}

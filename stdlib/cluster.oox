@@ -1,0 +1,26 @@
+protocol ServiceDiscovery {
+    msg advertise name: String address address: String;
+    msg discover name: String;
+    msg peers;
+    msg registry;
+    msg check name: String;
+    msg route policy: String;
+}
+
+protocol ServerPeer {
+    msg name;
+    msg address;
+    msg health;
+    msg send path: String body body: String retries retries: Number;
+    msg routeJob job: String body body: String retries retries: Number delegate delegate: Object;
+}
+
+protocol DistributedJobDelegate {
+    msg peerAccepted address: String job job: String;
+    msg peerCompleted address: String job job: String result result: String;
+    msg peerFailed address: String job job: String error error: String;
+}
+
+fn main() {
+    println("Objective Oxide cluster library");
+}

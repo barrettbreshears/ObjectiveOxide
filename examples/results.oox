@@ -1,0 +1,31 @@
+fn loadTitle(path: String) -> Result<String, String> {
+    if true {
+        return Result.ok(path);
+    }
+    return Result.err("missing");
+}
+
+fn missingTitle() -> Result<String, String> {
+    return Result.err("missing");
+}
+
+fn renderTitle() -> Result<String, String> {
+    let title = try loadTitle("catalog-title");
+    return Result.ok(title);
+}
+
+fn renderMissingTitle() -> Result<String, String> {
+    let title = try missingTitle();
+    return Result.ok(title);
+}
+
+fn main() {
+    let loaded = renderTitle();
+    if [loaded isOk] {
+        println([loaded valueOr: "untitled"]);
+    } else {
+        println([loaded errorOr: "unknown error"]);
+    }
+    let missing = renderMissingTitle();
+    println([missing errorOr: "unknown error"]);
+}

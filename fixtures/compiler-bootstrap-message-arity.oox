@@ -1,0 +1,10 @@
+class Banner {
+    msg setTitle title: String {
+        println(title);
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner setTitle];
+}

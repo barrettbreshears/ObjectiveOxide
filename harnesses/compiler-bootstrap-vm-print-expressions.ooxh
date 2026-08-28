@@ -1,0 +1,5 @@
+name "compiler-bootstrap-vm-print-expressions"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-print-expressions.oox
+expect-output "Direct"
+expect-output "Static call"

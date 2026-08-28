@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-function-before-class"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-function-before-class.oox
+expect-output "Objective Oxide"

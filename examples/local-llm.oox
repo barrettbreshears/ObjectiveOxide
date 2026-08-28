@@ -1,0 +1,69 @@
+fn ask(request: Request) -> Response {
+    let prompt = [request form: "prompt"];
+    let image = [request form: "image"];
+    let selected = [request form: "model"];
+    Model.use(selected);
+    let model = Model.require(Model.active());
+    return [model stream: prompt image: image];
+}
+
+fn models(request: Request) -> Response {
+    return Response.text(Model.available());
+}
+
+fn imageStatus(request: Request) -> Response {
+    return Response.json(ImageModel.status("image"));
+}
+
+fn embeddingStatus(request: Request) -> Response {
+    return Response.json(EmbeddingModel.status("embed"));
+}
+
+fn embed(request: Request) -> Response {
+    let text = [request form: "text"];
+    let model = EmbeddingModel.require("embed");
+    return Response.json([model embed: text]);
+}
+
+fn image(request: Request) -> Response {
+    let prompt = [request form: "prompt"];
+    let model = ImageModel.require("image");
+    return [model generate: prompt];
+}
+
+fn imageJob(request: Request) -> Response {
+    let prompt = [request form: "prompt"];
+    let model = ImageModel.require("image");
+    let job = [model enqueue: prompt];
+    return Response.json(Job.json([job id]));
+}
+
+fn saveUpload(request: Request) -> Response {
+    let image = [request form: "image"];
+    let path = Media.saveBase64(image, "media/uploads/latest.png");
+    return Response.text(path);
+}
+
+fn latestUpload(request: Request) -> Response {
+    return Response.file("media/uploads/latest.png", Media.mime("media/uploads/latest.png"));
+}
+
+fn askPage() -> Response {
+    return Response.html("<!doctype html><html><head><title>Objective Oxide Local Models</title><style>*{box-sizing:border-box}body{margin:0;background:#101214;color:#edf1f3;font-family:ui-sans-serif,system-ui,sans-serif}.shell{max-width:980px;margin:0 auto;padding:40px 24px 64px}header{display:flex;align-items:baseline;justify-content:space-between;gap:20px;border-bottom:1px solid #30383e;padding-bottom:22px;margin-bottom:28px}h1{font-size:28px;margin:0;letter-spacing:0}.status{color:#9eabb3;font-size:14px}.controls{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:16px;margin-bottom:16px}textarea,select,input{width:100%;font:inherit;color:#edf1f3;background:#181d21;border:1px solid #3a444b;border-radius:6px}textarea{height:176px;padding:14px;resize:vertical;line-height:1.5}select,input{padding:10px}.field label{display:block;font-size:13px;color:#b2bec5;margin-bottom:7px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}button{padding:10px 14px;border:0;border-radius:6px;background:#47d485;color:#07150d;font-weight:700;cursor:pointer}button.secondary{background:#2a363c;color:#edf1f3}button:disabled{opacity:.45;cursor:not-allowed}.result{min-height:128px;margin:0;border:1px solid #3a444b;border-radius:6px;background:#181d21;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}.media{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}.media img{width:100%;min-height:1px;max-height:440px;object-fit:contain;background:#181d21;border:1px solid #3a444b;border-radius:6px}.media img:not([src]){display:none}@media(max-width:680px){.shell{padding:24px 16px}.controls{grid-template-columns:1fr}header{display:block}header .status{display:block;margin-top:8px}.media{grid-template-columns:1fr}}</style></head><body><main class=\"shell\"><header><h1>Objective Oxide Local Models</h1><span id=\"status\" class=\"status\">Loading runtime</span></header><section class=\"controls\"><textarea id=\"prompt\" aria-label=\"Prompt\">Describe this image in one concise paragraph.</textarea><div><div class=\"field\"><label for=\"model\">Model</label><select id=\"model\"></select></div><div class=\"field\"><label for=\"file\">Reference image</label><input id=\"file\" type=\"file\" accept=\"image/*\"></div></div></section><section class=\"actions\"><button id=\"vision\">Analyze image</button><button id=\"save\" class=\"secondary\">Save upload</button><button id=\"gen\">Generate image</button></section><pre id=\"out\" class=\"result\" aria-live=\"polite\"></pre><section class=\"media\"><img id=\"preview\" alt=\"Selected image preview\"><img id=\"served\" alt=\"Saved upload\"><img id=\"generated\" alt=\"Generated image\"></section></main><script>const p=document.getElementById('prompt'),f=document.getElementById('file'),preview=document.getElementById('preview'),served=document.getElementById('served'),generated=document.getElementById('generated'),o=document.getElementById('out'),status=document.getElementById('status'),vision=document.getElementById('vision'),save=document.getElementById('save'),gen=document.getElementById('gen'),model=document.getElementById('model');let image='',imageReady=false,imageMessage='';function setBusy(value){vision.disabled=value;save.disabled=value;gen.disabled=value||!imageReady;}async function textResponse(r){const value=await r.text();if(!r.ok)throw new Error(value||('Request failed ('+r.status+')'));return value;}async function jsonResponse(r){const value=await textResponse(r);try{return JSON.parse(value);}catch(e){throw new Error('Invalid JSON response');}}async function loadModels(){const t=await textResponse(await fetch('/models'));model.innerHTML='';t.split(',').filter(Boolean).forEach(n=>{const opt=document.createElement('option');opt.value=n;opt.textContent=n;model.appendChild(opt);});if(!model.options.length)throw new Error('No text or vision models are available');}async function loadImageStatus(){const j=await jsonResponse(await fetch('/image-status'));imageReady=Boolean(j.ready);imageMessage=j.error?('Image generation unavailable: '+j.error+(j.missing?' ('+j.missing+')':'')):'';gen.disabled=!imageReady;if(!imageReady)o.textContent=imageMessage;}f.onchange=async()=>{const file=f.files[0];if(!file){image='';preview.removeAttribute('src');return;}image=await new Promise((resolve,reject)=>{const fr=new FileReader();fr.onload=()=>resolve(String(fr.result));fr.onerror=()=>reject(new Error('Could not read the selected image'));fr.readAsDataURL(file);});preview.src=image;};function imageResult(value){if(typeof value!=='string'||!value)return '';if(value.indexOf('data:image/')===0)return value;try{const j=JSON.parse(value);return typeof j.url==='string'?j.url:(typeof j.dataUrl==='string'?j.dataUrl:'');}catch(e){return '';}}function renderJob(j){const name=typeof j.name==='string'?j.name:'image-generation';const state=typeof j.status==='string'?j.status:'running';const stage=typeof j.stage==='string'&&j.stage?j.stage:state;const raw=Number(j.progress);const progress=Number.isFinite(raw)?Math.max(0,Math.min(100,raw))+'% ':' ';o.textContent=name+' '+state+' '+progress+stage;return state==='finished'||state==='complete'||state==='failed'||state==='canceled';}async function readTextStream(r){if(!r.ok)throw new Error(await r.text());if(!r.body){o.textContent=await r.text();return;}const reader=r.body.getReader(),d=new TextDecoder();while(true){const x=await reader.read();if(x.done)break;o.textContent+=d.decode(x.value,{stream:true});}o.textContent+=d.decode();}async function readJobStream(id){const r=await fetch('/jobs/'+encodeURIComponent(id)+'/events');if(!r.ok)throw new Error(await r.text());if(!r.body)throw new Error('Job event stream is unavailable');const reader=r.body.getReader(),d=new TextDecoder();let buf='',terminal=false;while(true){const x=await reader.read();if(x.done)break;buf+=d.decode(x.value,{stream:true});const lines=buf.split('\\n');buf=lines.pop();for(const line of lines){if(!line.trim())continue;let j;try{j=JSON.parse(line);}catch(e){continue;}terminal=renderJob(j)||terminal;const src=imageResult(j.result);if(src){generated.src=src.indexOf('data:image/')===0?src:src+'?cache='+Date.now();}}}if(!terminal)o.textContent='image-generation event stream closed before the job reached a terminal state';}vision.onclick=async()=>{o.textContent='';generated.removeAttribute('src');setBusy(true);try{const body='model='+encodeURIComponent(model.value)+'&prompt='+encodeURIComponent(p.value)+'&image='+encodeURIComponent(image);await readTextStream(await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body}));}catch(e){o.textContent=e.message||'Vision request failed';}finally{setBusy(false);}};save.onclick=async()=>{if(!image){o.textContent='Choose an image first.';return;}setBusy(true);try{const body='image='+encodeURIComponent(image);const path=await textResponse(await fetch('/upload-media',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body}));o.textContent='Saved '+path;served.src='/media/latest.png?cache='+Date.now();}catch(e){o.textContent=e.message||'Upload failed';}finally{setBusy(false);}};gen.onclick=async()=>{if(!imageReady){o.textContent=imageMessage||'Image generation is unavailable';return;}o.textContent='Queueing image job';generated.removeAttribute('src');setBusy(true);try{const j=await jsonResponse(await fetch('/image-job',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'prompt='+encodeURIComponent(p.value)}));if(!j.id)throw new Error('Image job did not return an id');await readJobStream(j.id);}catch(e){o.textContent=e.message||'Image generation failed';}finally{setBusy(false);}};(async()=>{try{await Promise.all([loadModels(),loadImageStatus()]);status.textContent='Runtime ready';}catch(e){status.textContent='Runtime unavailable';o.textContent=e.message||'Could not initialize local models';}})();</script></body></html>");
+}
+
+fn main() {
+    let app = Api.new();
+    [app get: "/ask" use: askPage];
+    [app get: "/models" use: models];
+    [app get: "/image-status" use: imageStatus];
+    [app get: "/embedding-status" use: embeddingStatus];
+    [app get: "/media/latest.png" use: latestUpload];
+    [app post: "/ask" use: ask];
+    [app post: "/embed" use: embed];
+    [app post: "/image" use: image];
+    [app post: "/image-job" use: imageJob];
+    [app post: "/upload-media" use: saveUpload];
+    let port = Number.parseOr(Config.get("server.port"), 3000);
+    [app listen: port];
+}

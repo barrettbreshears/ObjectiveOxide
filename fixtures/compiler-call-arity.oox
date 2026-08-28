@@ -1,0 +1,7 @@
+fn greeting(first: String, second: String) -> String {
+    return first;
+}
+
+fn main() -> String {
+    return greeting("Ada");
+}

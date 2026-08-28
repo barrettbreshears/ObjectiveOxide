@@ -1,0 +1,17 @@
+class Banner {
+    var title: String = "Initial";
+
+    msg reset {
+        self.title = "Reset";
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner reset];
+    println([banner title]);
+}

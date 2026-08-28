@@ -1,0 +1,7 @@
+fn main() -> String {
+    let count = 7;
+    if String.isEmpty(count) {
+        return "empty";
+    }
+    return "not empty";
+}

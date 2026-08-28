@@ -1,0 +1,7 @@
+fn main() {
+    println(Model.available());
+    println(ImageModel.available());
+    println(EmbeddingModel.available());
+    println(Config.get("vision_model"));
+    println(Config.get("model.image"));
+}

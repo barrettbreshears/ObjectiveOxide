@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-field-copy"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-field-copy.oox
+expect-output "Restored"

@@ -1,0 +1,15 @@
+name "compiler-unknown-function"
+set compiler.input "fixtures/compiler-unknown-function.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-unknown-function.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"String\"}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"String\"}],\"diagnostic\":\"unknown function missing\""
+expect-output "compiler-error"
+expect-output "unknown function missing"

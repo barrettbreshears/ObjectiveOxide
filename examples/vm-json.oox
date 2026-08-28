@@ -1,0 +1,12 @@
+fn main() {
+    let payload = Json.object();
+    [payload setString: "name" value: "oxide"];
+    [payload setNumber: "count" value: 2];
+    let tags = Json.array();
+    [tags appendString: "fast"];
+    [payload setJson: "tags" value: tags];
+    println([payload string: "name"]);
+    println([payload number: "count"]);
+    println([payload array: "tags"]);
+    println([payload encode]);
+}

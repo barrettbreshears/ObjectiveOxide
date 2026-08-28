@@ -1,0 +1,4 @@
+fn main() -> String {
+    let label = String.concat(7, " oxide");
+    return label;
+}

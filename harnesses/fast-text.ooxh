@@ -1,0 +1,11 @@
+# Faster local profile for text-first development.
+
+name "fast-text"
+set active_model "fast"
+set vision_model "ollama://llama3.2:latest"
+set model.fast "ollama://llama3.2:latest"
+set model.vision "ollama://llava:13b"
+set model.image "diffusion://onnx/models/sdxl"
+set image_model "diffusion://onnx/models/sdxl"
+
+check parse ../examples/local-llm.oox

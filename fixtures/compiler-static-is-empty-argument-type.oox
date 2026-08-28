@@ -1,0 +1,6 @@
+fn main() -> String {
+    if String.isEmpty(7) {
+        return "empty";
+    }
+    return "not empty";
+}

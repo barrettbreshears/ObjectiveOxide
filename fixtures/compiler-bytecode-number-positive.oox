@@ -1,0 +1,7 @@
+fn main() -> String {
+    let quantity = 3;
+    if Number.isPositive(quantity) {
+        println("in stock");
+    }
+    return "done";
+}

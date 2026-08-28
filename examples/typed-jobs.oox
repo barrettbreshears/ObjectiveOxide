@@ -1,0 +1,10 @@
+fn notify(job: Job<String>) {
+    let result = [job result];
+    println(result);
+}
+
+fn main() {
+    let job = Job.start("image-generation");
+    [job onComplete: notify];
+    [job finish: "done"];
+}

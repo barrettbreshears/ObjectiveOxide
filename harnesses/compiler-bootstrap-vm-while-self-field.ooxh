@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-while-self-field"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-while-self-field.oox
+expect-output "once"

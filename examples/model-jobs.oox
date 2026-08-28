@@ -1,0 +1,10 @@
+fn main() {
+    let textModel = Model.require("fast");
+    let textJob = [textModel completeJob: "Write one sentence about Objective Oxide."];
+    println([textJob name]);
+    println([textJob status]);
+    let embedModel = EmbeddingModel.require("embed");
+    let embedJob = [embedModel embedJob: "Objective Oxide"];
+    println([embedJob name]);
+    println([embedJob status]);
+}

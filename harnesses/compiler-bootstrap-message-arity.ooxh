@@ -1,0 +1,7 @@
+name "compiler-bootstrap-message-arity"
+set compiler.input "fixtures/compiler-bootstrap-message-arity.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "message setTitle expects 1 arguments, got 0"

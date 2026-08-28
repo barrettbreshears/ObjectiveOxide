@@ -1,0 +1,6 @@
+import "cross-file-shared.oox";
+
+fn main() {
+    let button = SharedButton title: makeTitle();
+    [button render];
+}

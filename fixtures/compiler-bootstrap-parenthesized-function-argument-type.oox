@@ -1,0 +1,8 @@
+fn join(first: String, second: String) -> String {
+    return first;
+}
+
+fn main() {
+    let name = "oxide";
+    join(name, 7);
+}

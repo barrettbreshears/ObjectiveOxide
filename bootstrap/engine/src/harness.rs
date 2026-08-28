@@ -1,0 +1,492 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::{
+    Parser, Runtime, RuntimeOptions, Value, compiler_bytecode_for_host,
+    compiler_typecheck_sources_for_host, execute_bytecode_for_host,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessReport {
+    pub passed: usize,
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HarnessContext {
+    pub name: Option<String>,
+    pub settings: std::collections::HashMap<String, String>,
+}
+
+impl HarnessContext {
+    pub fn into_runtime_options(self) -> RuntimeOptions {
+        let mut options = RuntimeOptions::default();
+        options.harness_name = self.name;
+        options.settings.extend(self.settings);
+        options
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessError {
+    pub message: String,
+}
+
+impl HarnessError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for HarnessError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for HarnessError {}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Check {
+    Parse {
+        path: PathBuf,
+    },
+    Run {
+        path: PathBuf,
+        expect_output: Vec<OutputExpectation>,
+    },
+    Vm {
+        path: PathBuf,
+        expect_output: Vec<OutputExpectation>,
+    },
+    BootstrapVm {
+        path: PathBuf,
+        expect_output: Vec<OutputExpectation>,
+    },
+    Typecheck {
+        paths: Vec<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum OutputExpectation {
+    Exact(String),
+    Prefix(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct HarnessDefinition {
+    context: HarnessContext,
+    checks: Vec<Check>,
+}
+
+pub fn run_harness(path: impl AsRef<Path>) -> Result<HarnessReport, HarnessError> {
+    let path = path.as_ref();
+    let source = fs::read_to_string(path)
+        .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let definition = parse_harness(&source, base_dir)?;
+
+    let mut passed = 0;
+    let mut failed = 0;
+
+    for check in definition.checks {
+        match run_check(&check, &definition.context) {
+            Ok(()) => {
+                passed += 1;
+                println!("PASS {}", check_name(&check));
+            }
+            Err(error) => {
+                failed += 1;
+                eprintln!("FAIL {}: {error}", check_name(&check));
+            }
+        }
+    }
+
+    Ok(HarnessReport { passed, failed })
+}
+
+pub fn load_harness_context(path: impl AsRef<Path>) -> Result<HarnessContext, HarnessError> {
+    let path = path.as_ref();
+    let source = fs::read_to_string(path)
+        .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    Ok(parse_harness(&source, base_dir)?.context)
+}
+
+fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, HarnessError> {
+    let mut context = HarnessContext::default();
+    let mut checks = Vec::new();
+    let mut current: Option<Check> = None;
+
+    for (line_number, raw_line) in source.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        let Some((keyword, rest)) = line.split_once(' ') else {
+            return Err(HarnessError::new(format!(
+                "line {}: expected harness directive",
+                line_number + 1
+            )));
+        };
+
+        match keyword {
+            "name" => {
+                context.name = Some(unquote(rest).ok_or_else(|| {
+                    HarnessError::new(format!(
+                        "line {}: expected quoted harness name",
+                        line_number + 1
+                    ))
+                })?);
+            }
+            "set" => {
+                let Some((key, value)) = rest.split_once(' ') else {
+                    return Err(HarnessError::new(format!(
+                        "line {}: expected `set <key> <quoted value>`",
+                        line_number + 1
+                    )));
+                };
+                context.settings.insert(
+                    key.trim().to_string(),
+                    unquote(value).ok_or_else(|| {
+                        HarnessError::new(format!(
+                            "line {}: expected quoted setting value",
+                            line_number + 1
+                        ))
+                    })?,
+                );
+            }
+            "check" => {
+                if let Some(check) = current.take() {
+                    checks.push(check);
+                }
+                current = Some(parse_check(rest, base_dir, line_number + 1)?);
+            }
+            "expect-output" | "expect-output-prefix" => {
+                let Some(check) = &mut current else {
+                    return Err(HarnessError::new(format!(
+                        "line {}: `expect-output` must follow an executable check",
+                        line_number + 1
+                    )));
+                };
+                let expect_output = match check {
+                    Check::Run { expect_output, .. }
+                    | Check::Vm { expect_output, .. }
+                    | Check::BootstrapVm { expect_output, .. } => expect_output,
+                    Check::Parse { .. } | Check::Typecheck { .. } => {
+                        return Err(HarnessError::new(format!(
+                            "line {}: `expect-output` cannot follow this check",
+                            line_number + 1
+                        )));
+                    }
+                };
+                let value = unquote(rest).ok_or_else(|| {
+                    HarnessError::new(format!(
+                        "line {}: expected quoted output string",
+                        line_number + 1
+                    ))
+                })?;
+                expect_output.push(if keyword == "expect-output" {
+                    OutputExpectation::Exact(value)
+                } else {
+                    OutputExpectation::Prefix(value)
+                });
+            }
+            _ => {
+                return Err(HarnessError::new(format!(
+                    "line {}: unknown directive `{keyword}`",
+                    line_number + 1
+                )));
+            }
+        }
+    }
+
+    if let Some(check) = current {
+        checks.push(check);
+    }
+
+    Ok(HarnessDefinition { context, checks })
+}
+
+fn parse_check(rest: &str, base_dir: &Path, line_number: usize) -> Result<Check, HarnessError> {
+    let Some((kind, path_text)) = rest.split_once(' ') else {
+        return Err(HarnessError::new(format!(
+            "line {line_number}: expected `check <kind> <path>`"
+        )));
+    };
+    let paths = path_text
+        .split_whitespace()
+        .map(|path| base_dir.join(path.trim()))
+        .collect::<Vec<_>>();
+    let Some(path) = paths.first().cloned() else {
+        return Err(HarnessError::new(format!(
+            "line {line_number}: expected at least one path"
+        )));
+    };
+
+    match kind {
+        "parse" => Ok(Check::Parse { path }),
+        "run" => Ok(Check::Run {
+            path,
+            expect_output: Vec::new(),
+        }),
+        "vm" => Ok(Check::Vm {
+            path,
+            expect_output: Vec::new(),
+        }),
+        "bootstrap-vm" => Ok(Check::BootstrapVm {
+            path,
+            expect_output: Vec::new(),
+        }),
+        "typecheck" => Ok(Check::Typecheck { paths }),
+        _ => Err(HarnessError::new(format!(
+            "line {line_number}: unknown check kind `{kind}`"
+        ))),
+    }
+}
+
+fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError> {
+    match check {
+        Check::Parse { path } => {
+            parse_program(path)?;
+            Ok(())
+        }
+        Check::Run {
+            path,
+            expect_output,
+        } => {
+            let program = parse_program(path)?;
+            let mut runtime =
+                Runtime::with_options(&program, context.clone().into_runtime_options());
+            runtime
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("runtime error: {error}")))?;
+            let output = flatten_output(runtime.take_output());
+            if !output_matches(expect_output, &output) {
+                return Err(HarnessError::new(format!(
+                    "expected output {}, got {:?}",
+                    render_expectations(expect_output),
+                    output
+                )));
+            }
+            Ok(())
+        }
+        Check::Vm {
+            path,
+            expect_output,
+        } => {
+            let source = fs::read_to_string(path)
+                .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+            let bytecode = compiler_bytecode_for_host(&source)
+                .map_err(|error| HarnessError::new(format!("bytecode error: {error}")))?;
+            if !bytecode.lines().any(|line| line == "entry main") {
+                return Err(HarnessError::new("bytecode has no main entry"));
+            }
+            let program = parse_program(path)?;
+            let mut runtime =
+                Runtime::with_options(&program, context.clone().into_runtime_options());
+            runtime
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("vm error: {error}")))?;
+            let output = flatten_output(runtime.take_output());
+            if !output_matches(expect_output, &output) {
+                return Err(HarnessError::new(format!(
+                    "expected output {}, got {:?}",
+                    render_expectations(expect_output),
+                    output
+                )));
+            }
+            Ok(())
+        }
+        Check::BootstrapVm {
+            path,
+            expect_output,
+        } => {
+            let program = parse_program(Path::new("compiler/ooxc.oox"))?;
+            let mut options = context.clone().into_runtime_options();
+            options.settings.insert(
+                "compiler.input".to_string(),
+                path.to_string_lossy().to_string(),
+            );
+            options
+                .settings
+                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+            let mut compiler = Runtime::with_options(&program, options);
+            let bytecode = match compiler
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
+            {
+                Value::String(bytecode) => bytecode,
+                _ => {
+                    return Err(HarnessError::new(
+                        "bootstrap compiler returned a non-string result",
+                    ));
+                }
+            };
+            if bytecode.starts_with("compiler-error\n") {
+                return Err(HarnessError::new(bytecode));
+            }
+            let output = execute_bytecode_for_host(&bytecode)
+                .map_err(|error| HarnessError::new(format!("bootstrap vm error: {error}")))?;
+            if !output_matches(expect_output, &output) {
+                return Err(HarnessError::new(format!(
+                    "expected output {}, got {:?}",
+                    render_expectations(expect_output),
+                    output
+                )));
+            }
+            Ok(())
+        }
+        Check::Typecheck { paths } => {
+            let mut owned_sources = Vec::new();
+            for path in paths {
+                let source = fs::read_to_string(path)
+                    .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+                owned_sources.push((path.display().to_string(), source));
+            }
+            let borrowed_sources = owned_sources
+                .iter()
+                .map(|(path, source)| (path.as_str(), source.as_str()))
+                .collect::<Vec<_>>();
+            compiler_typecheck_sources_for_host(&borrowed_sources)
+                .map_err(|error| HarnessError::new(format!("typecheck error: {error}")))?;
+            Ok(())
+        }
+    }
+}
+
+fn flatten_output(output: Vec<String>) -> Vec<String> {
+    output
+        .into_iter()
+        .flat_map(|line| {
+            line.lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+                .into_iter()
+        })
+        .collect()
+}
+
+fn output_matches(expectations: &[OutputExpectation], output: &[String]) -> bool {
+    expectations.len() == output.len()
+        && expectations
+            .iter()
+            .zip(output)
+            .all(|(expectation, actual)| match expectation {
+                OutputExpectation::Exact(expected) => actual == expected,
+                OutputExpectation::Prefix(prefix) => actual.starts_with(prefix),
+            })
+}
+
+fn render_expectations(expectations: &[OutputExpectation]) -> String {
+    format!("{expectations:?}")
+}
+
+fn parse_program(path: &Path) -> Result<crate::ast::Program, HarnessError> {
+    let source = fs::read_to_string(path)
+        .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+    let mut parser = Parser::new(&source).map_err(|error| {
+        HarnessError::new(format!(
+            "{}:{}:{}: {}",
+            path.display(),
+            error.line,
+            error.column,
+            error.message
+        ))
+    })?;
+    parser.parse_program().map_err(|error| {
+        HarnessError::new(format!(
+            "{}:{}:{}: {}",
+            path.display(),
+            error.line,
+            error.column,
+            error.message
+        ))
+    })
+}
+
+fn check_name(check: &Check) -> String {
+    match check {
+        Check::Parse { path } => format!("parse {}", path.display()),
+        Check::Run { path, .. } => format!("run {}", path.display()),
+        Check::Vm { path, .. } => format!("vm {}", path.display()),
+        Check::BootstrapVm { path, .. } => format!("bootstrap-vm {}", path.display()),
+        Check::Typecheck { paths } => format!(
+            "typecheck {}",
+            paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    }
+}
+
+fn unquote(value: &str) -> Option<String> {
+    let value = value.trim();
+    value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .map(|value| value.replace("\\n", "\n").replace("\\\"", "\""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_harness_checks() {
+        let source = r#"
+            check parse ../examples/hello.oox
+            check run ../examples/hello.oox
+            expect-output "Hello from Objective Oxide"
+        "#;
+
+        let definition = parse_harness(source, Path::new("harnesses")).unwrap();
+        assert_eq!(definition.checks.len(), 2);
+    }
+
+    #[test]
+    fn parses_and_matches_prefix_output_expectations() {
+        let source = r#"
+            check run ../examples/hello.oox
+            expect-output-prefix "symbols count="
+        "#;
+        let definition = parse_harness(source, Path::new("harnesses")).unwrap();
+        let Check::Run { expect_output, .. } = &definition.checks[0] else {
+            panic!("expected run check");
+        };
+        assert!(output_matches(
+            expect_output,
+            &["symbols count=132".to_string()]
+        ));
+        assert!(!output_matches(
+            expect_output,
+            &["different output".to_string()]
+        ));
+        assert!(!output_matches(
+            expect_output,
+            &["symbols count=132".to_string(), "extra".to_string()]
+        ));
+    }
+
+    #[test]
+    fn parses_harness_context() {
+        let source = r#"
+            name "local-vision"
+            set vision_model "ollama://llava:13b"
+            check parse ../examples/local-llm.oox
+        "#;
+
+        let definition = parse_harness(source, Path::new("harnesses")).unwrap();
+        assert_eq!(definition.context.name, Some("local-vision".to_string()));
+        assert_eq!(
+            definition.context.settings.get("vision_model"),
+            Some(&"ollama://llava:13b".to_string())
+        );
+    }
+}

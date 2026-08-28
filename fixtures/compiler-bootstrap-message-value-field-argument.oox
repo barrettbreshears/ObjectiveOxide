@@ -1,0 +1,19 @@
+class Formatter {
+    msg format title: String -> String {
+        return title;
+    }
+}
+
+class Worker {
+    var title: String = "Complete";
+
+    msg formatted -> String {
+        let formatter = Formatter;
+        return [formatter format: self.title];
+    }
+}
+
+fn main() {
+    let worker = Worker;
+    println([worker formatted]);
+}

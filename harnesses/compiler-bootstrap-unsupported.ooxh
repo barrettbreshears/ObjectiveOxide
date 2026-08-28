@@ -1,0 +1,7 @@
+name "compiler-bootstrap-unsupported"
+set compiler.input "fixtures/compiler-bootstrap-unsupported.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "unsupported bootstrap bytecode static call"

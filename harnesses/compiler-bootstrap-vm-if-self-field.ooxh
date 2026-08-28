@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-if-self-field"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-if-self-field.oox
+expect-output "disabled"

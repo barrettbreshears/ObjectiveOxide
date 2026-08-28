@@ -1,0 +1,7 @@
+name "compiler-bootstrap-import-missing"
+set compiler.input "fixtures/compiler-bootstrap-import-missing.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "missing bootstrap bytecode import fixtures/not-present.oox"

@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-field-call"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-field-call.oox
+expect-output "Objective Oxide"

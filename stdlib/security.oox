@@ -1,0 +1,41 @@
+protocol SecretStore {
+    msg get name: String;
+    msg require name: String;
+}
+
+protocol UploadPolicy {
+    msg maxBytes;
+    msg allowMime mime: String;
+    msg rejectMime mime: String;
+}
+
+protocol SandboxPolicy {
+    msg allowRead path: String;
+    msg allowWrite path: String;
+    msg allowNetwork host: String;
+}
+
+protocol SessionFactory {
+    msg issue subject: String;
+    msg issueRole subject: String role role: String;
+    msg subject token: String;
+    msg role token: String;
+    msg hasRole token: String role role: String;
+    msg csrf session: String;
+    msg validateCsrf session: String token token: String;
+}
+
+protocol AuditTrail {
+    msg record actor: String action action: String target target: String;
+}
+
+protocol PaymentWebhookVerifier {
+    msg verifyWebhook payload: String signature signature: String;
+    msg verifyWebhookAt payload: String signature signature: String timestamp timestamp: Number;
+    msg checkoutRedirect url: String;
+    msg createCheckout order: String amount amount: Number successPath successPath: String cancelPath cancelPath: String;
+}
+
+fn main() {
+    println("Objective Oxide security library");
+}

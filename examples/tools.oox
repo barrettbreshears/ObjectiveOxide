@@ -1,0 +1,12 @@
+fn uppercase(input: String) -> String {
+    return "OBJECTIVE OXIDE";
+}
+
+fn main() {
+    let tool = Tool.register("uppercase", uppercase);
+    println([tool name]);
+    println([tool invoke: "objective oxide"]);
+    println(Tool.available());
+    let same = Tool.named("uppercase");
+    println([same invoke: "again"]);
+}

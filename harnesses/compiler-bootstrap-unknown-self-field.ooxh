@@ -1,0 +1,7 @@
+name "compiler-bootstrap-unknown-self-field"
+set compiler.input "fixtures/compiler-bootstrap-unknown-self-field.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "class Banner has no field title"

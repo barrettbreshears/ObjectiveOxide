@@ -1,0 +1,228 @@
+# Core language smoke checks.
+
+check parse ../stdlib/core.oox
+
+check parse ../stdlib/http.oox
+
+check parse ../stdlib/ai.oox
+
+check parse ../stdlib/json.oox
+
+check parse ../stdlib/streams.oox
+
+check parse ../stdlib/jobs.oox
+
+check parse ../stdlib/cluster.oox
+
+check parse ../stdlib/security.oox
+
+check parse ../stdlib/devtools.oox
+
+check parse ../stdlib/database.oox
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "examples/hello.oox"
+expect-output "ast"
+expect-output "[{\"kind\":\"function\",\"name\":\"main\"}]"
+expect-output "declarations"
+expect-output "function"
+expect-output "lexical-core"
+expect-output "fn"
+expect-output "ident main"
+expect-output "lparen"
+expect-output "rparen"
+expect-output "lbrace"
+expect-output "ident println"
+expect-output "lparen"
+expect-output "string Hello from Objective Oxide"
+expect-output "rparen"
+expect-output "semicolon"
+expect-output "rbrace"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"function\",\"name\":\"main\"}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"function\",\"name\":\"main\"}],\"format\":\"oox-bootstrap-ir-v1\""
+expect-output "ir-core"
+expect-output "[\"declare function main\"]"
+expect-output "tokens"
+expect-output "fn ident ( ) { ident ( string ) ; }"
+expect-output "typecheck"
+expect-output "semantic-ok declared types and protocol contracts"
+expect-output "[\"declare function main\"]"
+expect-output "bytecode"
+expect-output "entry main"
+expect-output "fn main"
+expect-output "push_string \"Hello from Objective Oxide\""
+expect-output "call println 1"
+expect-output "pop"
+expect-output "end"
+check run ../examples/hello.oox
+expect-output "Hello from Objective Oxide"
+
+check parse ../examples/compile-shape.oox
+
+check typecheck ../fixtures/compiler-protocol-selector-match.oox
+
+check vm ../examples/compiler-scan.oox
+expect-output "function"
+expect-output "class"
+expect-output "protocol"
+expect-output "import"
+expect-output "fn"
+expect-output "ident x"
+expect-output "arrow"
+expect-output "number 42"
+expect-output "string ok"
+expect-output "semicolon"
+expect-output "function x"
+expect-output "[{\"kind\":\"function\",\"name\":\"x\"}]"
+expect-output "[{\"kind\":\"class\",\"name\":\"Item\",\"protocols\":[\"Named\"]},{\"kind\":\"field\",\"name\":\"title\",\"valueType\":\"String\"},{\"kind\":\"message\",\"name\":\"title\",\"returnType\":\"String\"},{\"kind\":\"protocol\",\"name\":\"Named\"},{\"kind\":\"message\",\"name\":\"name\",\"returnType\":\"String\"},{\"kind\":\"import\",\"name\":\"core\"}]"
+expect-output "[\"declare class Item\",\"declare field title\",\"declare message title\",\"declare protocol Named\",\"declare message name\",\"import core\"]"
+expect-output "true"
+expect-output "false"
+expect-output "expected function name"
+
+check parse ../examples/hello.oox
+
+check vm ../examples/hello.oox
+expect-output "Hello from Objective Oxide"
+
+check vm ../examples/results.oox
+expect-output "catalog-title"
+expect-output "missing"
+
+check vm ../examples/vm-json.oox
+expect-output "oxide"
+expect-output "2"
+expect-output "[\"fast\"]"
+expect-output "{\"count\":2,\"name\":\"oxide\",\"tags\":[\"fast\"]}"
+
+check parse ../examples/messaging.oox
+
+check vm ../examples/messaging.oox
+expect-output "clicked"
+
+check run ../examples/messaging.oox
+expect-output "clicked"
+
+check parse ../examples/api.oox
+
+check run ../examples/api.oox
+expect-output "{\"ok\":true}"
+
+check parse ../examples/server.oox
+
+check parse ../examples/local-llm.oox
+
+check run ../examples/ai-first.oox
+expect-output "fast,vision"
+expect-output "image"
+expect-output "embed"
+expect-output "ollama://llava:13b"
+expect-output "diffusion://onnx/models/sdxl"
+
+check run ../examples/embeddings.oox
+expect-output "embed"
+expect-output "embedding://ollama/nomic-embed-text"
+
+check run ../examples/image-job.oox
+expect-output "image job started"
+expect-output "image job progress"
+expect-output "validating"
+expect-output "image job progress"
+expect-output "generating"
+expect-output "image job finished"
+expect-output "failed"
+expect-output "image-generation"
+expect-output "failed"
+
+check run ../examples/image-worker-job.oox
+expect-output "image-generation"
+expect-output "failed"
+expect-output "100"
+expect-output "finished"
+expect-output "failed"
+
+check typecheck ../examples/model-jobs.oox
+
+check typecheck ../examples/commerce-webhook.oox
+
+check run ../examples/tools.oox
+expect-output "uppercase"
+expect-output "OBJECTIVE OXIDE"
+expect-output "uppercase"
+expect-output "OBJECTIVE OXIDE"
+
+check run ../examples/cluster-runtime.oox
+expect-output "vision"
+expect-output "127.0.0.1:1"
+expect-output "vision"
+expect-output "127.0.0.1:1"
+expect-output "peer accepted"
+expect-output "127.0.0.1:1"
+expect-output "image-generation"
+expect-output "peer failed"
+expect-output "127.0.0.1:1"
+expect-output "image-generation"
+
+check run ../examples/harness-swap.oox
+expect-output "default"
+expect-output "ollama://custom-fast"
+expect-output "local-vision"
+expect-output "ollama://llava:13b"
+
+check run ../examples/model-registry.oox
+expect-output "fast,vision"
+expect-output "vision"
+expect-output "fast"
+expect-output "fast"
+expect-output "ollama://llama3.2:latest"
+expect-output "image"
+
+check parse ../examples/async-job.oox
+
+check run ../examples/async-job.oox
+expect-output "pending"
+expect-output "image-generation"
+expect-output "complete"
+expect-output "done"
+expect-output "complete"
+
+check parse ../examples/media.oox
+
+check run ../examples/database.oox
+expect-output "[{\"id\":1,\"name\":\"Ada\"}]"
+
+check typecheck ../examples/results.oox
+
+check typecheck ../examples/typed-jobs.oox
+
+check run ../examples/durable-jobs.oox
+expect-output "pending"
+expect-output "complete"
+expect-output "complete"
+expect-output "media/generated/thumb.png"
+expect-output "canceled"
+expect-output "canceled"
+
+check run ../examples/delegates.oox
+expect-output "upload started"
+expect-output "media/uploads/delegate.txt"
+expect-output "upload progress"
+expect-output "5"
+expect-output "5"
+expect-output "upload finished"
+expect-output "media/uploads/delegate.txt"
+expect-output "peer discovered"
+expect-output "127.0.0.1:3001"
+expect-output "peer request started"
+expect-output "/sync"
+expect-output "peer request finished"
+expect-output "/sync"
+expect-output "200"
+
+check typecheck ../examples/cross-file-shared.oox ../examples/cross-file-main.oox

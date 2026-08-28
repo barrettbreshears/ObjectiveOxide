@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-init"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-init.oox
+expect-output "Constructed"

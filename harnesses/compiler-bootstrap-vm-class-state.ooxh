@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-state"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-state.oox
+expect-output "Objective Oxide"

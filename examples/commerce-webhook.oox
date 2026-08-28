@@ -1,0 +1,153 @@
+fn catalog() -> Response {
+    let db = Database.open(Config.get("database.primary"));
+    let products = [db query: "SELECT p.id, p.sku, p.name, p.description, p.price_cents, p.currency, i.available_quantity - i.reserved_quantity AS available_quantity FROM products p JOIN inventory i ON i.product_id = p.id WHERE p.active = 1 ORDER BY p.name" parameters: "[]"];
+    return Response.json(products);
+}
+
+fn activeCartId(customerId: &String) -> String {
+    return String.concat("cart-", customerId);
+}
+
+fn cartItems(cartId: &String, customerId: &String) -> String {
+    let parameters = Json.array();
+    [parameters appendString: cartId];
+    [parameters appendString: customerId];
+    let db = Database.open(Config.get("database.primary"));
+    return [db query: "SELECT ci.product_id, p.sku, p.name, ci.quantity, ci.unit_price_cents, c.currency FROM carts c JOIN cart_items ci ON ci.cart_id = c.id JOIN products p ON p.id = ci.product_id WHERE c.id = ?1 AND c.customer_id = ?2 AND c.status = 'active' ORDER BY p.name" parameters: [parameters encode]];
+}
+
+fn cart(request: Request) -> Response {
+    let session = [request cookie: "session"];
+    let customerId = Session.subject(session);
+    let cartId = activeCartId(customerId);
+    return Response.json(cartItems(cartId, customerId));
+}
+
+fn addCartItem(request: Request) -> Response {
+    let session = [request cookie: "session"];
+    let csrf = [request form: "csrf"];
+    let csrfValid = Session.validateCsrf(session, csrf);
+    let quantity = Number.parseOr([request form: "quantity"], 0);
+    let quantityValid = Number.isPositive(quantity);
+    if csrfValid {
+        if quantityValid {
+            let customerId = Session.subject(session);
+            let cartId = activeCartId(customerId);
+            let productId = [request form: "productId"];
+            let db = Database.open(Config.get("database.primary"));
+            let added = [db addCartItem: cartId customer: customerId product: productId quantity: quantity];
+            if added {
+                Audit.record(customerId, "cart.item_added", productId);
+                return Response.json(cartItems(cartId, customerId));
+            } else {
+                return Response.status(404, "{\"error\":\"product is unavailable\"}");
+            }
+        } else {
+            return Response.status(400, "{\"error\":\"quantity must be greater than zero\"}");
+        }
+    } else {
+        return Response.status(403, "{\"error\":\"invalid request token\"}");
+    }
+}
+
+fn order(request: Request) -> Response {
+    let session = [request cookie: "session"];
+    let customerId = Session.subject(session);
+    let orderId = [request query: "id"];
+    let parameters = Json.array();
+    [parameters appendString: orderId];
+    [parameters appendString: customerId];
+    let db = Database.open(Config.get("database.primary"));
+    let result = [db query: "SELECT id, status, currency, subtotal_cents, total_cents, created_at, updated_at FROM orders WHERE id = ?1 AND customer_id = ?2" parameters: [parameters encode]];
+    return Response.json(result);
+}
+
+fn checkout(request: Request) -> Response {
+    let session = [request cookie: "session"];
+    let csrf = [request form: "csrf"];
+    let csrfValid = Session.validateCsrf(session, csrf);
+    if csrfValid {
+        let customerId = Session.subject(session);
+        let cartId = activeCartId(customerId);
+        let orderCandidate = Id.new();
+        let provider = Config.get("payment.provider_name");
+        let db = Database.open(Config.get("database.primary"));
+        let checkout = [db prepareCheckout: cartId customer: customerId order: orderCandidate provider: provider];
+        let details = Json.parse(checkout);
+        let ready = [details bool: "ready"];
+        if ready {
+            let orderId = [details string: "orderId"];
+            let amount = [details number: "amount"];
+            return Payment.createCheckout(orderId, amount, "/checkout/complete", "/cart");
+        } else {
+            return Response.status(409, "{\"error\":\"cart is unavailable for checkout\"}");
+        }
+    } else {
+        return Response.status(403, "{\"error\":\"invalid request token\"}");
+    }
+}
+
+fn paymentWebhook(request: Request) -> Response {
+    let rawBody = [request body];
+    let signature = [request header: "x-provider-signature"];
+    let timestamp = Number.parseOr([request header: "x-provider-timestamp"], 0);
+    let verified = Payment.verifyWebhookAt(rawBody, signature, timestamp);
+    if verified {
+        let event = Json.parse(rawBody);
+        let eventId = [event string: "eventId"];
+        let orderId = [event string: "orderId"];
+        let provider = [event string: "provider"];
+        let auditOrderId = String.concat(orderId, "");
+        let auditEventId = String.concat(eventId, "");
+        let db = Database.open(Config.get("database.primary"));
+        let applied = [db finalizePayment: eventId provider: provider order: orderId event: "payment.paid" payload: rawBody];
+        if applied {
+            Audit.record(auditOrderId, "payment.completed", auditEventId);
+            return Response.json("{\"ok\":true}");
+        } else {
+            return Response.json("{\"ok\":true,\"replayed\":true}");
+        }
+    } else {
+        return Response.status(401, "{\"error\":\"invalid payment signature\"}");
+    }
+}
+
+fn refundWebhook(request: Request) -> Response {
+    let rawBody = [request body];
+    let signature = [request header: "x-provider-signature"];
+    let timestamp = Number.parseOr([request header: "x-provider-timestamp"], 0);
+    let verified = Payment.verifyWebhookAt(rawBody, signature, timestamp);
+    if verified {
+        let event = Json.parse(rawBody);
+        let eventId = [event string: "eventId"];
+        let orderId = [event string: "orderId"];
+        let provider = [event string: "provider"];
+        let auditOrderId = String.concat(orderId, "");
+        let auditEventId = String.concat(eventId, "");
+        let db = Database.open(Config.get("database.primary"));
+        let applied = [db finalizeRefund: eventId provider: provider order: orderId event: "payment.refunded" payload: rawBody];
+        if applied {
+            Audit.record(auditOrderId, "payment.refunded", auditEventId);
+            return Response.json("{\"ok\":true}");
+        } else {
+            return Response.json("{\"ok\":true,\"replayed\":true}");
+        }
+    } else {
+        return Response.status(401, "{\"error\":\"invalid payment signature\"}");
+    }
+}
+
+fn main() {
+    let db = Database.open(Config.get("database.primary"));
+    let schema = File.read("migrations/001-commerce.sql");
+    [db migrate: "001-commerce" sql: schema];
+    let app = Api.new();
+    [app get: "/catalog" use: catalog];
+    [app get: "/cart" use: cart];
+    [app post: "/cart/items" use: addCartItem];
+    [app get: "/orders" use: order];
+    [app post: "/checkout" use: checkout];
+    [app post: "/webhooks/payment" use: paymentWebhook];
+    [app post: "/webhooks/refund" use: refundWebhook];
+    [app listen: 3000];
+}

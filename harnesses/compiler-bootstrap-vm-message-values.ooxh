@@ -1,0 +1,5 @@
+name "compiler-bootstrap-vm-message-values"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-message-values.oox
+expect-output "Value"
+expect-output "Value"

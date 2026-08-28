@@ -1,0 +1,7 @@
+protocol Renderable {
+    msg render -> String;
+}
+
+class Banner: Renderable {
+    msg render -> Number {}
+}

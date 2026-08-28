@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-class-field-local"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-class-field-local.oox
+expect-output "Objective Oxide"

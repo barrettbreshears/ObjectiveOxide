@@ -1,0 +1,19 @@
+protocol Renderable {
+    msg render;
+}
+
+class SharedButton: Renderable {
+    var title: String;
+
+    init title: String {
+        self.title = title;
+    }
+
+    msg render {
+        println(self.title);
+    }
+}
+
+fn makeTitle() -> String {
+    return "Shared";
+}

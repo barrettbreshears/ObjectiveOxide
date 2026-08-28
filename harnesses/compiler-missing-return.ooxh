@@ -1,0 +1,17 @@
+# Compiler-owned missing return contract.
+
+name "compiler-missing-return"
+set compiler.input "fixtures/compiler-missing-return.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-missing-return.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"Number\"}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"function\",\"name\":\"main\",\"returnType\":\"Number\"}],\"diagnostic\":\"function main declares Number but has no return\""
+expect-output "compiler-error"
+expect-output "function main declares Number but has no return"

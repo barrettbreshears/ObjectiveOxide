@@ -1,0 +1,20 @@
+protocol StreamReader {
+    msg read;
+    msg close;
+}
+
+protocol StreamWriter {
+    msg write chunk: String;
+    msg flush;
+    msg close;
+}
+
+protocol StreamDelegate {
+    msg streamOpened name: String;
+    msg streamChunk name: String bytes bytes: Number;
+    msg streamClosed name: String;
+}
+
+fn main() {
+    println("Objective Oxide streams library");
+}

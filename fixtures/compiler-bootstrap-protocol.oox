@@ -1,0 +1,21 @@
+protocol TitleDelegate {
+    msg update title: String;
+}
+
+class Banner: TitleDelegate {
+    var title: String = "Initial";
+
+    msg update title: String {
+        self.title = title;
+    }
+
+    msg title -> String {
+        return self.title;
+    }
+}
+
+fn main() {
+    let banner = Banner;
+    [banner update: "Delegate"];
+    println([banner title]);
+}

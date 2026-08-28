@@ -1,0 +1,4 @@
+fn main() {
+    let payload = Json.parse("{\"ready\":true}");
+    println(payload);
+}

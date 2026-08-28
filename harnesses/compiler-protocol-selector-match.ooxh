@@ -1,0 +1,6 @@
+# Valid multi-part protocol selector contract.
+
+name "compiler-protocol-selector-match"
+set compiler.input "fixtures/compiler-protocol-selector-match.oox"
+
+check run ../compiler/ooxc.oox

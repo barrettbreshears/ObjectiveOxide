@@ -1,0 +1,9 @@
+fn health(request: Request) -> Response {
+    return Response.json("{\"ok\":true}");
+}
+
+fn main() {
+    let app = Api.new();
+    [app get: "/health" use: health];
+    [app listen: 3000];
+}

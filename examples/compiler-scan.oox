@@ -1,0 +1,571 @@
+class DeclarationScanner {
+    var name: String;
+
+    init name: String {
+        self.name = name;
+    }
+
+    msg scan source: &String -> String {
+        if String.isEmpty(source) {
+            return "";
+        }
+        let line = String.firstLine(source);
+        let rest = String.afterFirstLine(source);
+        let remaining = [self scan: rest];
+        if String.startsWith(line, "fn ") {
+            return String.concat("function\n", remaining);
+        }
+        if String.startsWith(line, "class ") {
+            return String.concat("class\n", remaining);
+        }
+        if String.startsWith(line, "protocol ") {
+            return String.concat("protocol\n", remaining);
+        }
+        if String.startsWith(line, "import ") {
+            return String.concat("import\n", remaining);
+        }
+        return remaining;
+    }
+}
+
+class LexicalKernel {
+    var name: String;
+
+    init name: String {
+        self.name = name;
+    }
+
+    msg lex source: &String -> String {
+        if String.isEmpty(source) {
+            return "";
+        }
+        let character = String.firstChar(source);
+        let rest = String.afterFirstChar(source);
+        if String.isWhitespace(character) {
+            return [self lex: rest];
+        }
+        if String.isIdentifierStart(character) {
+            let pair = [self takeIdentifier: source];
+            let word = String.firstLine(pair);
+            let tail = String.afterFirstLine(pair);
+            let remaining = [self lex: tail];
+            return String.concat([self tokenForWord: word], String.concat("\n", remaining));
+        }
+        if String.isDigit(character) {
+            let pair = [self takeNumber: source];
+            let value = String.firstLine(pair);
+            let tail = String.afterFirstLine(pair);
+            return String.concat(String.concat("number ", value), String.concat("\n", [self lex: tail]));
+        }
+        if String.startsWith(character, "\"") {
+            let pair = [self takeString: rest];
+            let value = String.firstLine(pair);
+            let tail = String.afterFirstLine(pair);
+            return String.concat(String.concat("string ", value), String.concat("\n", [self lex: tail]));
+        }
+        if String.startsWith(character, "/") {
+            if String.startsWith(String.firstChar(rest), "/") {
+                return [self lex: [self skipComment: String.afterFirstChar(rest)]];
+            }
+        }
+        if String.startsWith(character, "-") {
+            if String.startsWith(String.firstChar(rest), ">") {
+                return String.concat("arrow\n", [self lex: String.afterFirstChar(rest)]);
+            }
+        }
+        return String.concat([self tokenForSymbol: character], String.concat("\n", [self lex: rest]));
+    }
+
+    msg takeIdentifier source: &String -> String {
+        if String.isEmpty(source) {
+            return "\n";
+        }
+        let character = String.firstChar(source);
+        if String.isIdentifierContinue(character) {
+            return String.concat(character, [self takeIdentifier: String.afterFirstChar(source)]);
+        }
+        return String.concat("\n", String.concat("", source));
+    }
+
+    msg takeNumber source: &String -> String {
+        if String.isEmpty(source) {
+            return "\n";
+        }
+        let character = String.firstChar(source);
+        if String.isDigit(character) {
+            return String.concat(character, [self takeNumber: String.afterFirstChar(source)]);
+        }
+        return String.concat("\n", String.concat("", source));
+    }
+
+    msg takeString source: &String -> String {
+        if String.isEmpty(source) {
+            return "\n";
+        }
+        let character = String.firstChar(source);
+        let rest = String.afterFirstChar(source);
+        if String.startsWith(character, "\\") {
+            return String.concat(character, String.concat(String.firstChar(rest), [self takeString: String.afterFirstChar(rest)]));
+        }
+        if String.startsWith(character, "\"") {
+            return String.concat("\n", String.concat("", rest));
+        }
+        return String.concat(character, [self takeString: rest]);
+    }
+
+    msg skipComment source: &String -> String {
+        if String.isEmpty(source) {
+            return "";
+        }
+        let character = String.firstChar(source);
+        let rest = String.afterFirstChar(source);
+        if String.startsWith(character, "\n") {
+            return String.concat("", rest);
+        }
+        return [self skipComment: rest];
+    }
+
+    msg tokenForWord word: &String -> String {
+        if String.equals(word, "import") {
+            return "import";
+        }
+        if String.equals(word, "fn") {
+            return "fn";
+        }
+        if String.equals(word, "class") {
+            return "class";
+        }
+        if String.equals(word, "protocol") {
+            return "protocol";
+        }
+        if String.equals(word, "msg") {
+            return "msg";
+        }
+        if String.equals(word, "var") {
+            return "var";
+        }
+        if String.equals(word, "return") {
+            return "return";
+        }
+        return String.concat("ident ", word);
+    }
+
+    msg tokenForSymbol character: &String -> String {
+        if String.equals(character, "{") {
+            return "lbrace";
+        }
+        if String.equals(character, ":") {
+            return "colon";
+        }
+        if String.equals(character, ";") {
+            return "semicolon";
+        }
+        return String.concat("symbol ", character);
+    }
+
+    msg parseTopLevel tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "fn") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                return String.concat("function ", String.concat([self identifierName: name], String.concat("\n", [self parseTopLevel: String.afterFirstLine(rest)])));
+            }
+            return [self parseTopLevel: String.afterFirstLine(rest)];
+        }
+        if String.equals(token, "class") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                return String.concat("class ", String.concat([self identifierName: name], String.concat("\n", [self parseTopLevel: String.afterFirstLine(rest)])));
+            }
+            return [self parseTopLevel: String.afterFirstLine(rest)];
+        }
+        if String.equals(token, "protocol") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                return String.concat("protocol ", String.concat([self identifierName: name], String.concat("\n", [self parseTopLevel: String.afterFirstLine(rest)])));
+            }
+            return [self parseTopLevel: String.afterFirstLine(rest)];
+        }
+        if String.equals(token, "import") {
+            let path = String.firstLine(rest);
+            if String.startsWith(path, "string ") {
+                return String.concat("import ", String.concat([self stringValue: path], String.concat("\n", [self parseTopLevel: String.afterFirstLine(rest)])));
+            }
+            return [self parseTopLevel: String.afterFirstLine(rest)];
+        }
+        if String.equals(token, "msg") {
+            let selector = String.firstLine(rest);
+            if String.startsWith(selector, "ident ") {
+                return String.concat("message ", String.concat([self identifierName: selector], String.concat("\n", [self parseTopLevel: String.afterFirstLine(rest)])));
+            }
+            return [self parseTopLevel: String.afterFirstLine(rest)];
+        }
+        return [self parseTopLevel: rest];
+    }
+
+    msg parseTopLevelJson tokens: &String -> Json {
+        let nodes = Json.array();
+        [self parseInto: tokens nodes: nodes];
+        return nodes;
+    }
+
+    msg lower tokens: &String -> Json {
+        let operations = Json.array();
+        [self lowerInto: tokens operations: operations];
+        return operations;
+    }
+
+    msg lowerInto tokens: &String operations operations: &mut Json {
+        if String.isEmpty(tokens) {
+            return;
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "fn") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [operations appendString: String.concat("declare function ", normalized)];
+            }
+            [self lowerInto: String.afterFirstLine(rest) operations: operations];
+            return;
+        }
+        if String.equals(token, "class") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [operations appendString: String.concat("declare class ", normalized)];
+            }
+            [self lowerInto: String.afterFirstLine(rest) operations: operations];
+            return;
+        }
+        if String.equals(token, "protocol") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [operations appendString: String.concat("declare protocol ", normalized)];
+            }
+            [self lowerInto: String.afterFirstLine(rest) operations: operations];
+            return;
+        }
+        if String.equals(token, "msg") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [operations appendString: String.concat("declare message ", normalized)];
+            }
+            [self lowerInto: String.afterFirstLine(rest) operations: operations];
+            return;
+        }
+        if String.equals(token, "var") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [operations appendString: String.concat("declare field ", normalized)];
+            }
+            [self lowerInto: String.afterFirstLine(rest) operations: operations];
+            return;
+        }
+        if String.equals(token, "import") {
+            let path = String.firstLine(rest);
+            if String.startsWith(path, "string ") {
+                let normalized = [self stringValue: path];
+                [operations appendString: String.concat("import ", normalized)];
+            }
+            [self lowerInto: String.afterFirstLine(rest) operations: operations];
+            return;
+        }
+        [self lowerInto: rest operations: operations];
+    }
+
+    msg parseInto tokens: &String nodes nodes: &mut Json {
+        if String.isEmpty(tokens) {
+            return;
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "fn") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                let result = [self returnTypeFrom: rest];
+                [self appendNode: nodes kind: "function" name: normalized returnType: result valueType: ""];
+            }
+            [self parseInto: String.afterFirstLine(rest) nodes: nodes];
+            return;
+        }
+        if String.equals(token, "class") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [self appendClassNode: nodes name: normalized conformanceTokens: String.afterFirstLine(rest)];
+            }
+            [self parseInto: String.afterFirstLine(rest) nodes: nodes];
+            return;
+        }
+        if String.equals(token, "protocol") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                [self appendNode: nodes kind: "protocol" name: normalized returnType: "" valueType: ""];
+            }
+            [self parseInto: String.afterFirstLine(rest) nodes: nodes];
+            return;
+        }
+        if String.equals(token, "import") {
+            let path = String.firstLine(rest);
+            if String.startsWith(path, "string ") {
+                let normalized = [self stringValue: path];
+                [self appendNode: nodes kind: "import" name: normalized returnType: "" valueType: ""];
+            }
+            [self parseInto: String.afterFirstLine(rest) nodes: nodes];
+            return;
+        }
+        if String.equals(token, "msg") {
+            let selector = String.firstLine(rest);
+            if String.startsWith(selector, "ident ") {
+                let normalized = [self identifierName: selector];
+                let result = [self returnTypeFrom: rest];
+                [self appendNode: nodes kind: "message" name: normalized returnType: result valueType: ""];
+            }
+            [self parseInto: String.afterFirstLine(rest) nodes: nodes];
+            return;
+        }
+        if String.equals(token, "var") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let normalized = [self identifierName: name];
+                let typeName = [self fieldTypeFrom: String.afterFirstLine(rest)];
+                [self appendNode: nodes kind: "field" name: normalized returnType: "" valueType: typeName];
+            }
+            [self parseInto: String.afterFirstLine(rest) nodes: nodes];
+            return;
+        }
+        [self parseInto: rest nodes: nodes];
+    }
+
+    msg appendNode nodes: &mut Json kind nodeKind: String name nodeName: String returnType result: String valueType typeName: String {
+        let node = Json.object();
+        [node setString: "kind" value: nodeKind];
+        [node setString: "name" value: nodeName];
+        if String.isEmpty(result) {
+
+        } else {
+            [node setString: "returnType" value: result];
+        }
+        if String.isEmpty(typeName) {
+
+        } else {
+            [node setString: "valueType" value: typeName];
+        }
+        [nodes appendJson: node];
+    }
+
+    msg appendClassNode nodes: &mut Json name nodeName: String conformanceTokens tokens: &String {
+        let node = Json.object();
+        let protocols = [self conformancesFrom: tokens];
+        [node setString: "kind" value: "class"];
+        [node setString: "name" value: nodeName];
+        [node setJson: "protocols" value: protocols];
+        [nodes appendJson: node];
+    }
+
+    msg conformancesFrom tokens: &String -> Json {
+        let protocols = Json.array();
+        [self appendConformances: tokens protocols: protocols];
+        return protocols;
+    }
+
+    msg appendConformances tokens: &String protocols protocols: &mut Json {
+        if String.isEmpty(tokens) {
+            return;
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "lbrace") {
+            return;
+        }
+        if String.startsWith(token, "ident ") {
+            [protocols appendString: [self identifierName: token]];
+        }
+        [self appendConformances: rest protocols: protocols];
+    }
+
+    msg returnTypeFrom tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "arrow") {
+            let typeToken = String.firstLine(rest);
+            if String.startsWith(typeToken, "ident ") {
+                return [self identifierName: typeToken];
+            }
+            return "";
+        }
+        if String.equals(token, "lbrace") {
+            return "";
+        }
+        if String.equals(token, "semicolon") {
+            return "";
+        }
+        return [self returnTypeFrom: rest];
+    }
+
+    msg fieldTypeFrom tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "colon") {
+            let typeToken = String.firstLine(rest);
+            if String.startsWith(typeToken, "ident ") {
+                return [self identifierName: typeToken];
+            }
+            return "";
+        }
+        if String.equals(token, "semicolon") {
+            return "";
+        }
+        if String.equals(token, "lbrace") {
+            return "";
+        }
+        return [self fieldTypeFrom: rest];
+    }
+
+    msg validTopLevel tokens: &String -> Bool {
+        if String.isEmpty(tokens) {
+            return true;
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "fn") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                return [self validTopLevel: String.afterFirstLine(rest)];
+            }
+            return false;
+        }
+        if String.equals(token, "class") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                return [self validTopLevel: String.afterFirstLine(rest)];
+            }
+            return false;
+        }
+        if String.equals(token, "protocol") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                return [self validTopLevel: String.afterFirstLine(rest)];
+            }
+            return false;
+        }
+        if String.equals(token, "msg") {
+            let selector = String.firstLine(rest);
+            if String.startsWith(selector, "ident ") {
+                return [self validTopLevel: String.afterFirstLine(rest)];
+            }
+            return false;
+        }
+        if String.equals(token, "var") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let typeName = [self fieldTypeFrom: String.afterFirstLine(rest)];
+                if String.isEmpty(typeName) {
+                    return false;
+                }
+                return [self validTopLevel: String.afterFirstLine(rest)];
+            }
+            return false;
+        }
+        if String.equals(token, "import") {
+            let path = String.firstLine(rest);
+            if String.startsWith(path, "string ") {
+                return [self validTopLevel: String.afterFirstLine(rest)];
+            }
+            return false;
+        }
+        return [self validTopLevel: rest];
+    }
+
+    msg syntaxDiagnostic tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "fn") {
+            if String.startsWith(String.firstLine(rest), "ident ") {
+                return [self syntaxDiagnostic: String.afterFirstLine(rest)];
+            }
+            return "expected function name";
+        }
+        if String.equals(token, "class") {
+            if String.startsWith(String.firstLine(rest), "ident ") {
+                return [self syntaxDiagnostic: String.afterFirstLine(rest)];
+            }
+            return "expected class name";
+        }
+        if String.equals(token, "protocol") {
+            if String.startsWith(String.firstLine(rest), "ident ") {
+                return [self syntaxDiagnostic: String.afterFirstLine(rest)];
+            }
+            return "expected protocol name";
+        }
+        if String.equals(token, "msg") {
+            if String.startsWith(String.firstLine(rest), "ident ") {
+                return [self syntaxDiagnostic: String.afterFirstLine(rest)];
+            }
+            return "expected message selector";
+        }
+        if String.equals(token, "import") {
+            if String.startsWith(String.firstLine(rest), "string ") {
+                return [self syntaxDiagnostic: String.afterFirstLine(rest)];
+            }
+            return "expected import path";
+        }
+        if String.equals(token, "var") {
+            let name = String.firstLine(rest);
+            if String.startsWith(name, "ident ") {
+                let typeName = [self fieldTypeFrom: String.afterFirstLine(rest)];
+                if String.isEmpty(typeName) {
+                    return "expected field type";
+                }
+                return [self syntaxDiagnostic: String.afterFirstLine(rest)];
+            }
+            return "expected field name";
+        }
+        return [self syntaxDiagnostic: rest];
+    }
+
+    msg identifierName token: &String -> String {
+        return String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(token))))));
+    }
+
+    msg stringValue token: &String -> String {
+        return String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(token)))))));
+    }
+}
+
+fn main() {
+    let scanner = DeclarationScanner name: "compiler";
+    let source = "fn start() {}\nclass Catalog {}\nprotocol Named {}\nimport \"core.oox\";";
+    println([scanner scan: source]);
+    let lexer = LexicalKernel name: "compiler";
+    let tokens = [lexer lex: "fn x -> 42 \"ok\"; // comment\n"];
+    println(tokens);
+    println([lexer parseTopLevel: tokens]);
+    println([[lexer parseTopLevelJson: tokens] encode]);
+    let declarations = [lexer lex: "class Item: Named { var title: String; msg title -> String { return \"Item\"; } } protocol Named { msg name -> String; } import \"core\";"];
+    println([[lexer parseTopLevelJson: declarations] encode]);
+    println([[lexer lower: declarations] encode]);
+    println([lexer validTopLevel: declarations]);
+    println([lexer validTopLevel: "fn\nnumber 1"]);
+    println([lexer syntaxDiagnostic: "fn\nnumber 1"]);
+}

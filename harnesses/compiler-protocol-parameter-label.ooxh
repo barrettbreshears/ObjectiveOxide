@@ -1,0 +1,17 @@
+# Protocol parameter-label conformance diagnostic contract.
+
+name "compiler-protocol-parameter-label"
+set compiler.input "fixtures/compiler-protocol-parameter-label.oox"
+
+check run ../compiler/ooxc.oox
+expect-output "Objective Oxide compiler"
+expect-output "declaration-scan"
+expect-output "oox-ir"
+expect-output "compile"
+expect-output "fixtures/compiler-protocol-parameter-label.oox"
+expect-output "ast-core"
+expect-output "[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"send\",\"parameterLabels\":\"to\",\"parameterTypes\":\"String,String\"}],\"name\":\"Sender\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"send\",\"parameterLabels\":\"from\",\"parameterTypes\":\"String,String\"}],\"name\":\"Mailer\",\"protocols\":[\"Sender\"]}]"
+expect-output "artifact-core"
+expect-output-prefix "{\"declarations\":[{\"kind\":\"protocol\",\"members\":[{\"kind\":\"message\",\"name\":\"send\",\"parameterLabels\":\"to\",\"parameterTypes\":\"String,String\"}],\"name\":\"Sender\"},{\"kind\":\"class\",\"members\":[{\"kind\":\"message\",\"name\":\"send\",\"parameterLabels\":\"from\",\"parameterTypes\":\"String,String\"}],\"name\":\"Mailer\",\"protocols\":[\"Sender\"]}],\"diagnostic\":\"class Mailer implements protocol Sender message send with incompatible parameter labels\""
+expect-output "compiler-error"
+expect-output "class Mailer implements protocol Sender message send with incompatible parameter labels"

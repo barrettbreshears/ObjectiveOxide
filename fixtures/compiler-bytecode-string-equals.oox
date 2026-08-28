@@ -1,0 +1,7 @@
+fn main() -> String {
+    let name = "oxide";
+    if String.equals(name, "oxide") {
+        println("matched");
+    }
+    return "done";
+}
