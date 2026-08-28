@@ -181,6 +181,10 @@ and [ONNX Image Backend](docs/onnx-image-backend.md) for setup details.
 
 ## Documentation
 
+- [Language Guide](docs/language/index.md)
+- [Syntax](docs/language/syntax.md)
+- [Types And Ownership](docs/language/types-and-ownership.md)
+- [Examples Guide](docs/language/examples.md)
 - [Language Design](docs/language-design.md)
 - [Architecture](docs/architecture.md)
 - [Async Jobs](docs/async-jobs.md)

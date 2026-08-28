@@ -2,6 +2,10 @@
 
 Created by Barrett Breshears.
 
+For user-facing language documentation, start with the
+[Language Guide](language/index.md). This page records the design direction and
+current semantic intent.
+
 Objective Oxide should feel like Objective-C when objects collaborate and like a
 strict ownership language when data moves, borrows, or crosses concurrency
 boundaries.
