@@ -3640,8 +3640,7 @@ class OxCompiler: CompilerBootstrap {
         let token = String.firstLine(tokens);
         let tail = String.afterFirstLine(tokens);
         if String.equals(token, "lbrace") {
-            let copiedTokens = String.concat(tokens, "");
-            let branchTokens = String.afterFirstLine(copiedTokens);
+            let branchTokens = String.afterFirstLine(tokens);
             let thenBody = [self bytecodeBody: branchTokens];
             let afterThen = [self afterBlock: tokens];
             return [self bytecodeIfAfterThen: afterThen condition: conditionBytecode thenBody: thenBody label: branchLabel];
@@ -3668,8 +3667,7 @@ class OxCompiler: CompilerBootstrap {
         let token = String.firstLine(tokens);
         let tail = String.afterFirstLine(tokens);
         if String.equals(token, "lbrace") {
-            let copiedTokens = String.concat(tokens, "");
-            let branchTokens = String.afterFirstLine(copiedTokens);
+            let branchTokens = String.afterFirstLine(tokens);
             let elseBody = [self bytecodeBody: branchTokens];
             let afterElse = [self afterBlock: tokens];
             let elseLabel = [self ifElseLabel: branchLabel];

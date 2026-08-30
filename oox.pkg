@@ -91,6 +91,7 @@ serve_harness "harnesses/local-vision.ooxh"
 active_profile "local"
 
 profile "local"
+set server.port "3000"
 set server.max_request_bytes "16777216"
 set server.read_timeout_ms "15000"
 set server.write_timeout_ms "60000"
