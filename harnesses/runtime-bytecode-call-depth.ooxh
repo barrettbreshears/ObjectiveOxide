@@ -1,0 +1,5 @@
+name "runtime-bytecode-call-depth"
+set runtime.max_call_depth "3"
+
+check bootstrap-vm-error ../fixtures/runtime-bytecode-call-depth.oox
+expect-error-prefix "bytecode call depth exceeded (max 3)"

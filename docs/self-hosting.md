@@ -104,6 +104,38 @@ value and the bootstrap VM executes that value. The existing `vm` command
 still uses the legacy host compiler until its wider language coverage is
 reimplemented in `.oox`.
 
+The self-bootstrap regression command is:
+
+```sh
+./bin/oox vm-bootstrap compiler/ooxc.oox
+```
+
+It proves that the complete compiler source can emit an executable bytecode
+artifact and that the bootstrap VM can execute it. This is not yet a zero-Rust
+runtime: the launcher and bytecode VM are still Rust bootstrap components.
+Package builds write `build/bytecode/ooxc.oox.ooxbc` through that same
+Objective Oxide compiler path rather than the legacy host compiler. The release
+runtime-boundary record fingerprints this artifact and identifies its producer
+as `oox-bootstrap`; release audit rejects a missing or altered artifact.
+Package bytecode and IR filenames preserve their source path so equally named
+files from different directories cannot overwrite each other.
+`./bin/oox vm-artifact <source.oox> [--harness <profile.ooxh>]` loads that persisted artifact, has it
+compile the requested source, and executes the returned bytecode. Release runs
+this path against `examples/hello.oox` and the typed clock/identifier fixture
+after building the compiler artifact.
+
+`./bin/oox verify-compiler-artifact` asks the persisted artifact to compile
+`compiler/ooxc.oox` and requires the returned bytecode to exactly match the
+persisted artifact. It also asks the artifact for the package source plan,
+recompiles every declared package source, and requires each result to exactly
+match its persisted bytecode artifact. Release runs this reproducibility check
+before writing its manifest.
+
+The bootstrap runtime regression suite also executes that artifact as a
+compiler for `examples/hello.oox`, then runs the returned program bytecode.
+That second-stage check proves the artifact can compile a separate program,
+not merely start with its own source as input.
+
 The compiler's `typecheck` report now reflects its owned semantic stage:
 declaration uniqueness, declared type names, protocol claims, and protocol
 selector contracts. The package-wide bootstrap type checker still enforces the
@@ -140,7 +172,11 @@ is lowered as a Bool branch comparison with two String arguments.
 `Number.isPositive(value)` is also lowered as a Bool branch check with one
 Number argument. Other comparison expressions remain later lowering work.
 Known non-Bool branch conditions receive a compiler diagnostic before bytecode
-emission.
+emission. This check uses the static intrinsic return ABI, so a String-valued
+call such as `String.firstChar(value)` cannot become a VM-time branch error.
+`String.startsWith(value, prefix)` and `String.equals(left, right)` follow the
+same ABI and execute as Bool branch conditions in the bootstrap VM, including
+the false branch of an `if`/`else` with local String arguments.
 The expression subset also lowers `String.concat(left, right)` into a value
 that can initialize a local, be printed, or be returned. Its two arguments
 are validated as String values before bytecode emission, including in return
@@ -214,6 +250,11 @@ and return statements, so message results can compose through helper functions
 and a surrounding method's `self` fields.
 The bytecode subset also lowers declared function calls and supported static
 calls directly inside `println` expressions.
+Local tools are executable bytecode values: `Tool.register` requires a String
+name and a declared function handler, `Tool.named` requires one String name,
+and `Tool.available` takes no arguments. The `.oox` compiler rejects invalid
+tool-call arity or a non-function registration handler before emitting
+bytecode, rather than deferring those errors to the VM.
 The bootstrap compiler resolves relative `import` paths recursively before its
 semantic and bytecode passes, with completed paths suppressed during that
 compilation run. Import cycles, absolute paths, and parent-path traversal are
@@ -221,29 +262,157 @@ rejected before the compiler reads an unsafe dependency, and missing imports
 are returned as compiler diagnostics.
 The bootstrap bytecode mode fails closed for constructs that its `.oox`
 lowering does not support yet, including nonliteral field defaults and unknown
-static calls. It never emits partial bytecode for those inputs.
+static calls. Static calls are admitted only from the bytecode VM's explicit
+intrinsic ABI, rather than merely by receiver name, so an unsupported call such
+as `String.trim(...)` is rejected before emission. The compiler also checks
+the declared arity for every admitted intrinsic, so calls such as
+`String.firstChar(value, extra)` cannot become VM-time arity errors. It never
+emits partial bytecode for those inputs. Known literal and local argument types
+are also validated against the intrinsic signature, so
+`String.firstChar(7)` fails in the compiler rather than in the VM.
+
+The admitted runtime ABI includes `Config.get`, `Config.set`, `Harness.name`,
+and `Harness.activate`. The `compiler-bootstrap-vm-harness-swap` harness proves
+that a compiled program can mutate a runtime setting, activate a declared
+harness, and observe the replacement setting through the bytecode VM.
+
+`Clock.now` and `Id.new` are also bytecode intrinsics. The
+`compiler-bootstrap-vm-clock-id` harness exercises both through nested typed
+calls, proving that generated Number and String values can compose with the
+existing intrinsic ABI.
+
+`File.read(path)` and `File.exists(path)` are compiler-admitted bytecode
+intrinsics with String and Bool result types respectively. SQLite
+`Database.open`, `execute`, `query`, `migrate`, `transaction`, `backup`,
+`restore`, `locator`, and `close` are also admitted through the compiler and
+run in the bytecode VM. The
+`compiler-bootstrap-vm-file-exists` harness verifies a Boolean local, printed
+result, and typed return through the persisted compiler artifact. The
+`compiler-bootstrap-vm-database` harness verifies a parameterized SQLite
+create, insert, query, and close cycle through that same artifact. Database
+selector arity is enforced during bootstrap compilation. The
+`compiler-bootstrap-vm-database-migration` harness proves migration and
+transaction execution through compiler-produced bytecode. The
+`compiler-bootstrap-vm-database-backup` harness proves snapshot restoration.
+`compiler-bootstrap-vm-database-transition` proves a guarded order transition
+through compiler-produced bytecode.
+`compiler-bootstrap-vm-database-checkout` covers compiled cart mutation,
+checkout preparation, inventory reservation lifecycle, and customer-bound checkout lookup.
+`compiler-bootstrap-vm-database-reservations` exercises explicit reservation and
+release through compiler-produced bytecode.
+The paired expiry and consumption harnesses verify automatic stock release and
+payment-gated inventory consumption.
+The payment event harness verifies idempotent provider event recording. The
+final payment and refund harnesses prove that compiler-produced bytecode can
+apply the provider-bound payment transitions, including reservation consumption
+for a paid order.
+The commerce webhook application is also compiled and executed through the
+bootstrap VM with a declared local database capability. That path covers nested
+declared-function calls used as static-call arguments, session validation,
+audit recording, and payment-provider host-call signatures in the compiler ABI.
+
+The local-model application is likewise compiled and executed through the
+persisted compiler artifact with a declared local-vision harness. Its admitted
+AI ABI covers model selection and lookup, embedding and image model status and
+lookup, queued-job JSON serialization, and media MIME and base64 persistence.
+
+Package builds use the native compiler only to seed `compiler/ooxc.oox` once.
+The persisted compiler artifact then emits every package bytecode file,
+including its own replacement. This prevents the emitted package artifacts
+from silently taking a separate Rust lowering path.
+
+Every artifact produced by that compiler begins with the versioned
+oox-bytecode 1 module envelope. The header requires one module source identity
+and records the resolved import paths in deterministic compiler order before
+the executable declarations. The bytecode VM rejects unsupported envelope
+versions, missing module identities, and duplicate or malformed import
+metadata. It accepts the legacy headerless seed artifact only during bootstrap;
+normal package output is always envelope-versioned. Compiler-produced headers
+also record static host-call capabilities in canonical order. The VM validates
+those declarations and can enforce a deployment allowlist through
+`runtime.allowed_capabilities`. Compiler-lowered String, Number, and Bool
+literals are stored in an ordered constant table and executed through
+`load_const`; the VM validates both table entries and indices, including
+class-field defaults. Compiler-produced headers also record each top-level
+function's resolved source path and declaration line, including imported modules. Set
+`runtime.debug_locations=true` to append that location to bytecode failures.
+Instruction-level locations remain Phase 1 format work rather than an implied
+claim of a complete module format.
+
+`Api.new`, `Response.json`, `Response.text`, `Response.html`, `Response.redirect`, and `Response.status` are part of the executable bootstrap ABI. The
+artifact can compile the server example, retain its `GET /health` function and
+requested listener port after `main` returns, and dispatch that route through
+the compiled handler to materialize its JSON response. `post:use:`, `put:use:`,
+`patch:use:`, and `delete:use:` are also compiled, allowing CRUD endpoints in
+the bytecode server subset. Compiled handlers
+receive request values with `method`, `path`, `body`, and `header:` accessors.
+`Response.status(code, body)` accepts codes from 100 through 599 and produces a
+JSON response with that explicit status.
+`Response.text(body)` and `Response.html(body)` preserve their source-runtime
+content types in compiled routes, enabling plain responses and HTML pages in
+the supported server subset.
+`Response.file(path, contentType)` is also available to compiled handlers. It
+keeps the source-runtime confinement to `media/` and reads the file only while
+materializing the HTTP response.
+`Response.redirect(path)` accepts only a safe local path and produces the
+source-runtime `303` response with a `Location` header.
+Compiled responses also support `[response withCookie: name value: value]`.
+The VM applies the same `Path=/`, `HttpOnly`, `Secure`, and `SameSite=Lax`
+cookie policy as the source runtime before the server writes the response.
+Compiled request handlers can read a named cookie with `[request cookie: name]`;
+the selector uses the same parser and name validation as source handlers.
+They also support `[request form: field]` for form-encoded bodies and
+`[request query: key]` for URL query fields. Route matching ignores the query
+suffix while the handler receives the full request path for `query:` lookup,
+with URL decoding shared by source and compiled handlers.
+Routes may use colon-prefixed segment parameters such as `/articles/:slug`;
+handlers read them with `[request param: "slug"]`. Matching requires the same
+number of path segments, parameters must have identifier names and non-empty
+values, and literal routes take precedence over parameterized routes.
+Socket binding and network request parsing remain Rust host-runtime work, so
+this is compiler and VM parity for server declaration and handler execution
+rather than a zero-Rust server claim.
+Intrinsic return types are likewise propagated through a nested argument, so
+`Number.add(String.firstChar("oxide"), 1)` fails in the compiler rather than
+deferring its String-versus-Number mismatch to the VM.
+That inferred result is also used for typed function arguments and return
+values, so `greet(Number.add(1, 2))` is rejected when `greet` requires a
+String, and a Number-returning function cannot return `String.firstChar(...)`.
+The artifact-producing compiler path and executable bytecode path apply the
+same nested-expression rule, including locals initialized from an intrinsic
+expression such as `let count = Number.add(1, 2);`. Declared function calls
+also propagate their return type when used directly as a typed argument.
 This is executable bytecode, not a summary, but it is intentionally a small
 subset while bodies, calls, values, control flow, and objects are migrated into
 `.oox`.
 
 ## Self-Compilation Gate
 
-The compiler is not self-hosted until this command produces complete bytecode
-for `compiler/ooxc.oox` within the configured compiler time budget:
+The compiler self-bootstrap gate is exercised by:
 
 ```sh
-./bin/oox bytecode compiler/ooxc.oox
+./bin/oox vm-bootstrap compiler/ooxc.oox
 ```
 
-The current compiler source is substantially larger than the executable subset
-and does not complete this gate within a two-minute bounded local check. This
-is an open compiler scalability and language-coverage requirement, not a
-passing self-hosting result.
+This emits complete bytecode for `compiler/ooxc.oox` and executes that artifact
+through the bootstrap VM. The compiler worker has an explicitly larger stack
+and bounded 8192-frame bytecode call allowance for this compilation workload;
+ordinary bytecode execution retains the lower 16-frame recursion guard, sized
+to reject recursion before the bootstrap VM exhausts a normal host thread
+stack.
 
-The first required foundation is the Objective Oxide `TokenBuffer` protocol.
-Its contract is documented in `token-buffer.md`; a native language runtime
-implementation is still required before the lexer can migrate away from token
-text concatenation.
+The runtime regression suite also runs the compiler artifact against
+absolute-path imported function and class programs, including a cross-file
+initializer whose argument is an imported function call, then executes the
+returned bytecode. It also covers an imported generic-result program. This
+proves that self-hosted import resolution and imported class-message dispatch
+do not depend on repository-relative paths. The artifact regression also
+executes the API example, including a class construction returned from a
+function.
+
+The Objective Oxide `TokenBuffer` protocol is the lexer and parser boundary.
+Its contract is documented in `token-buffer.md`; the bootstrap runtime still
+provides its current implementation while the zero-Rust runtime is built.
 The bytecode entry point is explicitly `main`, even when helper functions occur
 earlier in the source file.
 

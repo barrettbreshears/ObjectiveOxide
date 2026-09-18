@@ -1,0 +1,5 @@
+name "runtime-bytecode-instruction-budget"
+set runtime.max_instruction_steps "3"
+
+check bootstrap-vm-error ../fixtures/runtime-bytecode-instruction-budget.oox
+expect-error-prefix "bytecode instruction budget exceeded (max 3)"

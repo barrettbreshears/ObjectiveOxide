@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-if-string-starts-with"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-vm-if-string-starts-with.oox
+expect-output "matched"

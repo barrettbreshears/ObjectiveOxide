@@ -16,11 +16,14 @@ The compiler remains under active development.
 - `compiler/ooxc.oox` owns the language-level compiler entrypoint, lexical
   kernel, declaration scanning, initial lowering, diagnostics, and executable
   bytecode emission for the supported subset.
-- `vm-bootstrap` validates supported bytecode programs through the Objective
-  Oxide compiler and the bootstrap VM.
+- `vm-bootstrap` executes the Objective Oxide source compiler to emit bytecode
+  for a supported program, then executes that bytecode in the bootstrap VM.
+  The VM carries compiler configuration and file access required by that path.
+- The compiler can emit and execute its own complete bytecode artifact through
+  `./bin/oox vm-bootstrap compiler/ooxc.oox`.
 - The Rust bootstrap runtime is still required to execute the complete package.
-- Full self-hosting, where `compiler/ooxc.oox` emits and executes its own
-  complete compiler artifact, is not complete.
+- Full zero-Rust self-hosting is not complete: the launcher and bytecode VM
+  remain Rust bootstrap components.
 
 ## What Is Ready For Beta Use
 

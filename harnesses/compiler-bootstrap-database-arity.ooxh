@@ -1,0 +1,13 @@
+name "compiler-bootstrap-database-arity"
+set compiler.input "fixtures/compiler-bootstrap-database-arity.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "oox-bytecode 1"
+expect-output "module fixtures/compiler-bootstrap-database-arity.oox"
+expect-output "capability database"
+expect-output "constant string \"sqlite://build/compiler-bootstrap-database-arity.sqlite\""
+expect-output "constant string \"CREATE TABLE notes (id INTEGER)\""
+expect-output "debug main fixtures/compiler-bootstrap-database-arity.oox 1"
+expect-output "compiler-error"
+expect-output "message execute: expects 2 arguments, got 1"

@@ -1,0 +1,10 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database.sqlite");
+    [db execute: "CREATE TABLE IF NOT EXISTS bootstrap_notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)" parameters: "[]"];
+    [db execute: "DELETE FROM bootstrap_notes" parameters: "[]"];
+    [db execute: "INSERT INTO bootstrap_notes (id, body) VALUES (?1, ?2)" parameters: "[1,\"compiled\"]"];
+    let rows = [db query: "SELECT body FROM bootstrap_notes WHERE id = ?1" parameters: "[1]"];
+    [db close];
+    println(rows);
+    return rows;
+}

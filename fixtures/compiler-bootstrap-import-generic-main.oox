@@ -1,0 +1,6 @@
+import "compiler-bootstrap-import-generic-library.oox";
+
+fn main() -> Result<String, String> {
+    println(importedGenericGreeting());
+    return Result.ok("ok");
+}

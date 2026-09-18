@@ -1,0 +1,11 @@
+fn greeting() -> String {
+    return String.concat("Objective", " Oxide");
+}
+
+fn main() {
+    let label = greeting();
+    println(label);
+    if String.equals(label, "Objective Oxide") {
+        println("match");
+    }
+}

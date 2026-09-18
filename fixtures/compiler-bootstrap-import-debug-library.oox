@@ -1,0 +1,3 @@
+fn importedFailure() {
+    Tool.named("missing");
+}

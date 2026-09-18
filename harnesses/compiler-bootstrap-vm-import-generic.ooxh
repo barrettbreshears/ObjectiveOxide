@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-import-generic"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-import-generic-main.oox
+expect-output "Imported Generic"

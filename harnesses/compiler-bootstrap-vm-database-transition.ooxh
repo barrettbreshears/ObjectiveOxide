@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-transition"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-transition.oox
+expect-output "[{\"status\":\"awaiting_payment\"}]"

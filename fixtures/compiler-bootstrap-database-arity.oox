@@ -1,0 +1,4 @@
+fn main() {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-arity.sqlite");
+    [db execute: "CREATE TABLE notes (id INTEGER)"];
+}

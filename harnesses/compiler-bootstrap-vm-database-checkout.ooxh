@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-checkout"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-checkout.oox
+expect-output "{\"orderId\":\"order-1\",\"amount\":5198}"

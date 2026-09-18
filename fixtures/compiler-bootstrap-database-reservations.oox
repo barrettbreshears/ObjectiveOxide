@@ -1,0 +1,18 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-reservations.sqlite");
+    [db migrate: "bootstrap_database_reservations" sql: "CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS inventory (product_id TEXT PRIMARY KEY, available_quantity INTEGER NOT NULL, reserved_quantity INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, status TEXT NOT NULL); CREATE TABLE IF NOT EXISTS inventory_reservations (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)"];
+    [db execute: "DELETE FROM inventory_reservations" parameters: "[]"];
+    [db execute: "DELETE FROM inventory" parameters: "[]"];
+    [db execute: "DELETE FROM orders" parameters: "[]"];
+    [db execute: "DELETE FROM products" parameters: "[]"];
+    [db execute: "INSERT INTO products (id) VALUES (?1)" parameters: "[\"product-1\"]"];
+    [db execute: "INSERT INTO inventory (product_id, available_quantity, reserved_quantity, updated_at) VALUES (?1, ?2, ?3, ?4)" parameters: "[\"product-1\",4,0,1]"];
+    [db execute: "INSERT INTO orders (id, status) VALUES (?1, ?2)" parameters: "[\"order-1\",\"awaiting_payment\"]"];
+    let expiresAt = Number.add(Clock.now(), 60000);
+    [db reserveInventory: "order-1" product: "product-1" quantity: 1 expiresAt: expiresAt];
+    [db releaseReservations: "order-1"];
+    let rows = [db query: "SELECT available_quantity, reserved_quantity FROM inventory WHERE product_id = ?1" parameters: "[\"product-1\"]"];
+    [db close];
+    println(rows);
+    return rows;
+}

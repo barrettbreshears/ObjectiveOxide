@@ -3,6 +3,6 @@ fn repeat(label: String, count: Number) -> String {
 }
 
 fn main() -> String {
-    let wrong = 7;
+    let wrong = Number.add(1, 2);
     return repeat(wrong, 2);
 }

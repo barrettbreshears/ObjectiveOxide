@@ -69,9 +69,53 @@ access controls outside the application process. Do not process raw card data
 or describe a customer-facing deployment as approved until every item in
 External Production Evidence has passed in isolated staging.
 
+`./bin/oox install` now creates a runnable package payload under the install
+root containing the declared `.oox` sources, harnesses, manifest, and the
+self-built compiler bytecode artifact. The installed launcher enters that
+payload before starting the command. `./bin/oox verify-install` executes the
+installed launcher from an isolated directory and requires the bundled compiler
+artifact to run `examples/hello.oox` and reproduce its own bytecode; `release`
+includes that check. Declared local model assets are not copied: the current
+ONNX model directory is multi-gigabyte operator-provisioned state.
+
 The current server relies on the Rust bootstrap runtime. The self-hosted
 Objective Oxide compiler artifact is still required before a zero-Rust
 deployment claim is valid.
+
+Runtime replacement work has begun with paired source/bytecode conformance
+harnesses that compare captured output for initialized classes, dispatch,
+scalar arithmetic, functions, strings, and conditionals. They do not remove or
+replace the Rust VM; broader behavioral and resource-limit conformance remains
+required before that transition. One paired failure harness also asserts the
+same unavailable-tool diagnostic from source and bytecode execution.
+
+Compiled bytecode execution applies default instruction and call-depth budgets.
+A package or harness may set smaller positive `runtime.max_instruction_steps`
+and `runtime.max_call_depth` values to bound a specific execution context; zero
+and invalid values retain the safe defaults. The package suite verifies both
+settings through compiler-artifact bytecode execution with deterministic loop
+and recursion failures. Source and bytecode output capture is also bounded by
+the required `runtime.max_output_bytes` profile setting, which release security
+audit validates before retaining program output in memory.
+
+For a PHP-style application workflow, `./bin/oox serve path/to/app.oox` runs
+the supplied `.oox` web entrypoint directly. It applies the active package
+profile when an `oox.pkg` is present and otherwise uses runtime defaults, so a
+standalone script can be served from its own directory. `./bin/oox serve`
+continues to require a package manifest and serve its `main` entrypoint, which
+remains the release deployment mode.
+
+For the compiler-supported API subset, add `--compiled`:
+
+```sh
+./bin/oox serve path/to/app.oox --compiled --skip-model-hydration
+```
+
+That mode compiles the entrypoint with the persisted `compiler/ooxc.oox`
+artifact and uses the bytecode VM for API route registration and handler
+dispatch. The host retains bounded HTTP framing, rate limiting, security
+headers, and socket I/O. It is a beta migration path, not a zero-Rust or
+production-readiness claim.
 
 ## Next Focus
 
@@ -147,7 +191,8 @@ The audit requires these files:
 Each file is UTF-8 key-value text with its matching `gate` name, non-empty
 `target` and `evidence`, a UTC `captured_at` timestamp in
 `YYYY-MM-DDTHH:MM:SSZ` form, and `status=passed`. Record the package fingerprint
-from `./bin/oox source-digest` in `package_sha256` for every file. The command
+from `./bin/oox source-digest` in `package_sha256` for every declared package
+file and the versioned host-ABI manifest. The command
 rejects evidence from another source tree, a different production gate, or an
 invalid capture record. It fingerprints every input with SHA-256 and writes a
 versioned report under `build/staging/`. This is an audit trail for real
@@ -163,6 +208,12 @@ The fingerprint includes every declared package source and every linked
 Release metadata, the installed command manifest, the runtime boundary, and
 editor metadata carry the same fingerprint. The release audit verifies these
 artifacts against the source files and manifest that are being released.
+The runtime boundary also fingerprints the versioned native host-ABI inventory
+at `runtime/host-abi-v1.manifest`; release audit rejects a missing, altered, or
+structurally incomplete inventory. Each native capability records its arguments,
+results, failure modes, resource limits, supported platforms, accountable owner,
+and removal phase. This records the Rust bootstrap surface and its planned
+removal phases, but does not make that surface language-owned yet.
 The install manifest also records SHA-256 fingerprints for its launcher and
 compiler command. A modified installed binary or launcher fails release audit.
 
@@ -173,9 +224,12 @@ acceptance check passes and the docs describe the supported behavior.
 
 - Compiler and VM: in progress. Current bytecode, VM, diagnostics, and package
   build outputs, including package symbol indexes and core symbol validation,
-  pass the project gate. The compiler does not yet emit complete bytecode for
-  `compiler/ooxc.oox` within a two-minute bounded local check, so the
-  self-compilation gate remains open.
+  pass the project gate. The source compiler can emit bytecode for supported
+  programs and `vm-bootstrap` executes that bytecode in the VM. The compiler
+  can also compile itself to bytecode and execute that complete artifact through
+  the bootstrap VM (`./bin/oox vm-bootstrap compiler/ooxc.oox`). A runtime
+  regression then uses that artifact to compile and run `examples/hello.oox`.
+  Replacing the Rust launcher and VM remains an open zero-Rust gate.
 - Type safety: in progress. Current ownership, borrow, protocol, generic
   result, and async job checks pass the project gate.
 - Package system: in progress. Current package profiles, model dependencies,
@@ -219,8 +273,12 @@ acceptance check passes and the docs describe the supported behavior.
   extraction, `try` propagation, branches, returns, class construction, field
   access and mutation, defaults, message dispatch, `String.concat`, and
   numeric parse and validation intrinsics, plus local JSON construction,
-  mutation, parsing, typed reads, and encoding. Host-runtime and asynchronous
-  instructions remain to be implemented. Direct bytecode execution also has a
+  mutation, parsing, typed reads, and encoding. The bootstrap contract also
+  exposes `Config.get`, `Config.set`, `File.read`, and `File.exists` to
+  generated bytecode. Host-runtime and asynchronous instructions remain to be
+  implemented beyond the current configuration, filesystem, SQLite, generic
+  job lifecycle, and declared text/embedding model-job slices. Direct bytecode
+  execution also has a
   bounded call depth to reject unbounded recursion before process stack
   exhaustion and a process-wide instruction budget to reject CPU-bound loops.
 - Bytecode execution parity checks: started with `hello` and typed result
@@ -236,8 +294,11 @@ acceptance check passes and the docs describe the supported behavior.
 Acceptance check:
 
 ```sh
-./bin/oox bytecode examples/hello.oox
-./bin/oox vm examples/hello.oox
+./bin/oox vm compiler/ooxc.oox
+./bin/oox vm-bootstrap examples/hello.oox
+./bin/oox vm-bootstrap examples/vm-json.oox
+./bin/oox vm-bootstrap examples/results.oox
+./bin/oox vm-bootstrap examples/compile-shape.oox
 ./bin/oox build
 ./bin/oox test
 ```

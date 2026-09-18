@@ -1,0 +1,11 @@
+name "compiler-bootstrap-package-plan"
+set compiler.mode "package-plan"
+set compiler.package "fixtures/compiler-package-plan.ooxpkg"
+
+check run ../compiler/ooxc.oox
+expect-output ""
+expect-output "stdlib/core.oox"
+expect-output "compiler/ooxc.oox"
+expect-output "examples/hello.oox"
+expect-output "examples/server.oox"
+expect-output ""

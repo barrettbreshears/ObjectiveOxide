@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-file-exists"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-file-exists.oox
+expect-output "true"

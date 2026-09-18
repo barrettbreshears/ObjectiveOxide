@@ -19,11 +19,13 @@ representation.
 The future self-hosted lexer will append structured token records to this
 buffer, and the parser will consume them through `next()` and `reset()`.
 Implementations must preserve insertion order, use bounded cursor state, and
-avoid repeated full-stream string concatenation.
+avoid repeated full-stream string concatenation. Both source and bytecode
+runtimes enforce an 8 MiB aggregate token budget, including newline separators
+used by `join()`, so compiler token streams cannot grow without bound.
 
 The bootstrap engine implements `TokenBuffer.new()` and these messages in both
-source execution and bytecode execution. The self-hosted compiler has not yet
-migrated to it.
+source execution and bytecode execution. The self-hosted compiler uses it for
+its primary lexer, declaration parsing, and bytecode statement traversal.
 
 `SourceCursor.new(source)` is the paired linear traversal primitive. It exposes
 `peek`, `next`, and `isEmpty` without allocating a new source suffix for every

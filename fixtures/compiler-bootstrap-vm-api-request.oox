@@ -1,0 +1,9 @@
+fn echo(request: Request) -> Response {
+    return Response.json([request path]);
+}
+
+fn main() {
+    let app = Api.new();
+    [app get: "/echo" use: echo];
+    [app listen: 3000];
+}

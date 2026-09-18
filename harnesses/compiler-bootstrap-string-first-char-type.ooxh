@@ -1,0 +1,7 @@
+name "compiler-bootstrap-string-first-char-type"
+set compiler.input "fixtures/compiler-bootstrap-string-first-char-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function String.firstChar argument expects String but got Number"

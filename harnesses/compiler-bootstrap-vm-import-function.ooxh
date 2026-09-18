@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-import-function"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-import-function-main.oox
+expect-output "Imported Function"

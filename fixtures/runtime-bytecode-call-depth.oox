@@ -1,0 +1,7 @@
+fn loop() {
+    loop();
+}
+
+fn main() {
+    loop();
+}

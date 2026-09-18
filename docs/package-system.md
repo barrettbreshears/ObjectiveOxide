@@ -114,6 +114,16 @@ Within one package or profile scope, setting and secret keys must be unique and
 cannot overlap. A selected profile may still intentionally override a package
 setting or secret of the same name.
 
+Use `asset` to declare a deployable static file used by `Response.file`:
+
+```text
+asset "media/site.css"
+```
+
+Assets must be unique relative files under `media/` without parent-directory
+segments. They are included in the package digest and installed bundle; install
+and release audit verify that every declared asset is present.
+
 Run the package security audit:
 
 ```sh

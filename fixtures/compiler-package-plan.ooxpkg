@@ -1,0 +1,6 @@
+name "plan-fixture"
+library "stdlib/core.oox"
+compiler "compiler/ooxc.oox"
+example "examples/hello.oox"
+application "examples/server.oox"
+harness "harnesses/core.ooxh"

@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-finalize-payment"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-finalize-payment.oox
+expect-output "[{\"available_quantity\":3,\"reservation_status\":\"consumed\",\"reserved_quantity\":0,\"status\":\"paid\"}]"

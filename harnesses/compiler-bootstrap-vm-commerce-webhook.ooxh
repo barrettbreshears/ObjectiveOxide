@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-commerce-webhook"
+set database.primary "sqlite://build/compiler-bootstrap-commerce-webhook.sqlite"
+check bootstrap-vm ../examples/commerce-webhook.oox

@@ -1,0 +1,5 @@
+name "compiler-bootstrap-vm-clock-id"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-clock-id.oox
+expect-output "true"
+expect-output "false"

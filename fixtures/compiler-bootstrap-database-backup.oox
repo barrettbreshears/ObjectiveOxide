@@ -1,0 +1,14 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-backup.sqlite");
+    [db migrate: "bootstrap_database_backup" sql: "CREATE TABLE IF NOT EXISTS bootstrap_backup_notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"];
+    [db execute: "DELETE FROM bootstrap_backup_notes" parameters: "[]"];
+    [db execute: "INSERT INTO bootstrap_backup_notes (id, body) VALUES (?1, ?2)" parameters: "[1,\"before\"]"];
+    let backupName = Id.new();
+    [db backup: backupName];
+    [db execute: "INSERT INTO bootstrap_backup_notes (id, body) VALUES (?1, ?2)" parameters: "[2,\"after\"]"];
+    [db restore: backupName];
+    let rows = [db query: "SELECT body FROM bootstrap_backup_notes ORDER BY id" parameters: "[]"];
+    [db close];
+    println(rows);
+    return rows;
+}

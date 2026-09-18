@@ -1,0 +1,20 @@
+class Counter {
+    var value: Number;
+
+    init value: Number {
+        self.value = value;
+    }
+
+    msg current -> Number {
+        return self.value;
+    }
+}
+
+fn main() {
+    let counter = Counter value: 7;
+    println([counter current]);
+    println(Number.add(4, 5));
+    if true {
+        println("enabled");
+    }
+}

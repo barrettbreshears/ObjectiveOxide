@@ -1,0 +1,3 @@
+fn main() {
+    println(Number.isPositive(Number.add(Clock.now(), 1)));
+}

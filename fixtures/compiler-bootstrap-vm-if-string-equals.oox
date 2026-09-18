@@ -1,0 +1,8 @@
+fn main() {
+    let value = "oxide";
+    if String.equals(value, "rust") {
+        println("wrong");
+    } else {
+        println("different");
+    }
+}

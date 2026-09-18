@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-finalize-refund"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-finalize-refund.oox
+expect-output "[{\"status\":\"refunded\"}]"

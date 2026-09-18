@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-cross-file"
+
+check bootstrap-vm ../examples/cross-file-main.oox
+expect-output "Shared"

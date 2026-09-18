@@ -11,8 +11,8 @@ executable for the operating system and CPU architecture where it will run.
 
 | Operating system | Architectures | Server use |
 | --- | --- | --- |
-| Linux | x86_64, arm64 | Primary production target |
-| macOS | arm64, x86_64 | Development, staging, and server target |
+| Linux | x86_64, arm64 | Beta server target |
+| macOS | arm64, x86_64 | Beta server target |
 
 Do not copy a macOS executable to Linux or a Linux executable to macOS. The
 application source and package profile are portable; the executable is native
@@ -31,9 +31,9 @@ cargo build --locked --release
 
 Then set the launcher to the target-built release executable. The repository
 matrix builds and tests the bootstrap runtime, then runs formatter validation,
-doctor, package typecheck, harnesses, build, and package release on each
-supported target. A green macOS run does not prove Linux compatibility, and
-vice versa. `release-audit` remains a staging certification step because it
+doctor, package typecheck, harnesses, build, package release, a local server
+load test, and `release-audit` on each supported target. A green macOS run
+does not prove Linux compatibility, and vice versa. Deployment staging still
 requires a fresh load-test report from the deployment origin.
 
 `./bin/oox` automatically selects the target-native release executable when it

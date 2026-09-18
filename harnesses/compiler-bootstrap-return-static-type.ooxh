@@ -1,0 +1,7 @@
+name "compiler-bootstrap-return-static-type"
+set compiler.input "fixtures/compiler-bootstrap-return-static-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function main returns String but declares Number"

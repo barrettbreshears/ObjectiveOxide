@@ -2,8 +2,13 @@ fn health(request: Request) -> Response {
     return Response.json("{\"ok\":true}");
 }
 
+fn asset(request: Request) -> Response {
+    return Response.file("media/compiler-bootstrap-response.txt", "text/plain; charset=utf-8");
+}
+
 fn main() {
     let app = Api.new();
     [app get: "/health" use: health];
+    [app get: "/asset" use: asset];
     [app listen: 3000];
 }

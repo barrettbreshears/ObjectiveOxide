@@ -1,0 +1,11 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-payment-event.sqlite");
+    [db migrate: "bootstrap_payment_event" sql: "CREATE TABLE IF NOT EXISTS payment_events (provider TEXT NOT NULL, event_id TEXT NOT NULL, order_id TEXT, event_type TEXT NOT NULL, received_at INTEGER NOT NULL, payload_json TEXT NOT NULL, PRIMARY KEY (provider, event_id))"];
+    [db execute: "DELETE FROM payment_events" parameters: "[]"];
+    [db recordPaymentEvent: "event-1" provider: "provider-1" order: "order-1" eventType: "payment.paid" payload: "{\"ok\":true}"];
+    [db recordPaymentEvent: "event-1" provider: "provider-1" order: "order-1" eventType: "payment.paid" payload: "{\"ok\":true}"];
+    let rows = [db query: "SELECT COUNT(*) AS count FROM payment_events" parameters: "[]"];
+    [db close];
+    println(rows);
+    return rows;
+}

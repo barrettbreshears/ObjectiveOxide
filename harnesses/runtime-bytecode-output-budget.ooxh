@@ -1,0 +1,5 @@
+name "runtime-bytecode-output-budget"
+set runtime.max_output_bytes "1"
+
+check bootstrap-vm-error ../fixtures/runtime-bytecode-output-budget.oox
+expect-error-prefix "runtime output budget exceeded (max 1 bytes)"

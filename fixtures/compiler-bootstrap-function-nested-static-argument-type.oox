@@ -1,0 +1,11 @@
+fn greet name: String {
+    println(name);
+}
+
+fn count() -> Number {
+    return 2;
+}
+
+fn main() {
+    greet(count());
+}

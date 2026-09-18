@@ -3,5 +3,9 @@ set compiler.input "fixtures/compiler-bootstrap-field-assignment-type.oox"
 set compiler.mode "bytecode"
 
 check run ../compiler/ooxc.oox
+expect-output "oox-bytecode 1"
+expect-output "module fixtures/compiler-bootstrap-field-assignment-type.oox"
+expect-output "constant bool false"
+expect-output "debug main fixtures/compiler-bootstrap-field-assignment-type.oox 9"
 expect-output "compiler-error"
 expect-output "class Worker field enabled expects Bool but got String"

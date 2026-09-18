@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{
     Parser, Runtime, RuntimeOptions, Value, compiler_bytecode_for_host,
-    compiler_typecheck_sources_for_host, execute_bytecode_for_host,
+    compiler_typecheck_sources_for_host, execute_bytecode_for_host_with_settings,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +64,17 @@ enum Check {
     BootstrapVm {
         path: PathBuf,
         expect_output: Vec<OutputExpectation>,
+    },
+    BootstrapVmError {
+        path: PathBuf,
+        expect_error_prefix: Option<String>,
+    },
+    Conformance {
+        path: PathBuf,
+    },
+    ConformanceError {
+        path: PathBuf,
+        expect_error: Option<String>,
     },
     Typecheck {
         paths: Vec<PathBuf>,
@@ -177,7 +188,11 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
                     Check::Run { expect_output, .. }
                     | Check::Vm { expect_output, .. }
                     | Check::BootstrapVm { expect_output, .. } => expect_output,
-                    Check::Parse { .. } | Check::Typecheck { .. } => {
+                    Check::Parse { .. }
+                    | Check::BootstrapVmError { .. }
+                    | Check::Conformance { .. }
+                    | Check::ConformanceError { .. }
+                    | Check::Typecheck { .. } => {
                         return Err(HarnessError::new(format!(
                             "line {}: `expect-output` cannot follow this check",
                             line_number + 1
@@ -195,6 +210,58 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
                 } else {
                     OutputExpectation::Prefix(value)
                 });
+            }
+            "expect-error-prefix" => {
+                let Some(check) = &mut current else {
+                    return Err(HarnessError::new(format!(
+                        "line {}: `expect-error-prefix` must follow an error check",
+                        line_number + 1
+                    )));
+                };
+                let expect_error_prefix = match check {
+                    Check::BootstrapVmError {
+                        expect_error_prefix,
+                        ..
+                    } => expect_error_prefix,
+                    _ => {
+                        return Err(HarnessError::new(format!(
+                            "line {}: `expect-error-prefix` must follow a `bootstrap-vm-error` check",
+                            line_number + 1
+                        )));
+                    }
+                };
+                if expect_error_prefix.is_some() {
+                    return Err(HarnessError::new(format!(
+                        "line {}: an error check accepts one `expect-error-prefix` directive",
+                        line_number + 1
+                    )));
+                }
+                *expect_error_prefix = Some(unquote(rest).ok_or_else(|| {
+                    HarnessError::new(format!(
+                        "line {}: expected quoted error string",
+                        line_number + 1
+                    ))
+                })?);
+            }
+            "expect-error" => {
+                let Some(Check::ConformanceError { expect_error, .. }) = &mut current else {
+                    return Err(HarnessError::new(format!(
+                        "line {}: `expect-error` must follow a `conformance-error` check",
+                        line_number + 1
+                    )));
+                };
+                if expect_error.is_some() {
+                    return Err(HarnessError::new(format!(
+                        "line {}: `conformance-error` accepts one `expect-error` directive",
+                        line_number + 1
+                    )));
+                }
+                *expect_error = Some(unquote(rest).ok_or_else(|| {
+                    HarnessError::new(format!(
+                        "line {}: expected quoted error string",
+                        line_number + 1
+                    ))
+                })?);
             }
             _ => {
                 return Err(HarnessError::new(format!(
@@ -241,6 +308,15 @@ fn parse_check(rest: &str, base_dir: &Path, line_number: usize) -> Result<Check,
         "bootstrap-vm" => Ok(Check::BootstrapVm {
             path,
             expect_output: Vec::new(),
+        }),
+        "bootstrap-vm-error" => Ok(Check::BootstrapVmError {
+            path,
+            expect_error_prefix: None,
+        }),
+        "conformance" => Ok(Check::Conformance { path }),
+        "conformance-error" => Ok(Check::ConformanceError {
+            path,
+            expect_error: None,
         }),
         "typecheck" => Ok(Check::Typecheck { paths }),
         _ => Err(HarnessError::new(format!(
@@ -330,13 +406,153 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             if bytecode.starts_with("compiler-error\n") {
                 return Err(HarnessError::new(bytecode));
             }
-            let output = execute_bytecode_for_host(&bytecode)
-                .map_err(|error| HarnessError::new(format!("bootstrap vm error: {error}")))?;
+            let output =
+                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
+                    .map_err(|error| HarnessError::new(format!("bootstrap vm error: {error}")))?;
             if !output_matches(expect_output, &output) {
                 return Err(HarnessError::new(format!(
                     "expected output {}, got {:?}",
                     render_expectations(expect_output),
                     output
+                )));
+            }
+            Ok(())
+        }
+        Check::BootstrapVmError {
+            path,
+            expect_error_prefix,
+        } => {
+            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
+            let mut options = context.clone().into_runtime_options();
+            options.settings.insert(
+                "compiler.input".to_string(),
+                path.to_string_lossy().to_string(),
+            );
+            options
+                .settings
+                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+            let mut compiler = Runtime::with_options(&compiler_program, options);
+            let bytecode = match compiler
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
+            {
+                Value::String(bytecode) => bytecode,
+                _ => {
+                    return Err(HarnessError::new(
+                        "bootstrap compiler returned a non-string result",
+                    ));
+                }
+            };
+            if bytecode.starts_with("compiler-error\n") {
+                return Err(HarnessError::new(bytecode));
+            }
+            let error =
+                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
+                    .err()
+                    .ok_or_else(|| HarnessError::new("bootstrap vm unexpectedly succeeded"))?;
+            let prefix = expect_error_prefix.as_ref().ok_or_else(|| {
+                HarnessError::new("bootstrap-vm-error requires an `expect-error-prefix` directive")
+            })?;
+            if !error.starts_with(prefix) {
+                return Err(HarnessError::new(format!(
+                    "expected error prefix {prefix:?}, got {error:?}"
+                )));
+            }
+            Ok(())
+        }
+        Check::Conformance { path } => {
+            let program = parse_program(path)?;
+            let mut runtime =
+                Runtime::with_options(&program, context.clone().into_runtime_options());
+            runtime
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("source runtime error: {error}")))?;
+            let source_output = flatten_output(runtime.take_output());
+
+            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
+            let mut options = context.clone().into_runtime_options();
+            options.settings.insert(
+                "compiler.input".to_string(),
+                path.to_string_lossy().to_string(),
+            );
+            options
+                .settings
+                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+            let mut compiler = Runtime::with_options(&compiler_program, options);
+            let bytecode = match compiler
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
+            {
+                Value::String(bytecode) => bytecode,
+                _ => {
+                    return Err(HarnessError::new(
+                        "bootstrap compiler returned a non-string result",
+                    ));
+                }
+            };
+            if bytecode.starts_with("compiler-error\n") {
+                return Err(HarnessError::new(bytecode));
+            }
+            let bytecode_output =
+                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
+                    .map_err(|error| HarnessError::new(format!("bootstrap vm error: {error}")))?;
+            if source_output != bytecode_output {
+                return Err(HarnessError::new(format!(
+                    "source output {:?} differs from bytecode output {:?}",
+                    source_output, bytecode_output
+                )));
+            }
+            Ok(())
+        }
+        Check::ConformanceError { path, expect_error } => {
+            let program = parse_program(path)?;
+            let mut runtime =
+                Runtime::with_options(&program, context.clone().into_runtime_options());
+            let source_error = runtime
+                .run_main()
+                .err()
+                .ok_or_else(|| HarnessError::new("source runtime unexpectedly succeeded"))?
+                .message;
+
+            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
+            let mut options = context.clone().into_runtime_options();
+            options.settings.insert(
+                "compiler.input".to_string(),
+                path.to_string_lossy().to_string(),
+            );
+            options
+                .settings
+                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+            let mut compiler = Runtime::with_options(&compiler_program, options);
+            let bytecode = match compiler
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
+            {
+                Value::String(bytecode) => bytecode,
+                _ => {
+                    return Err(HarnessError::new(
+                        "bootstrap compiler returned a non-string result",
+                    ));
+                }
+            };
+            if bytecode.starts_with("compiler-error\n") {
+                return Err(HarnessError::new(bytecode));
+            }
+            let bytecode_error =
+                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
+                    .err()
+                    .ok_or_else(|| HarnessError::new("bootstrap vm unexpectedly succeeded"))?;
+            if source_error != bytecode_error {
+                return Err(HarnessError::new(format!(
+                    "source error {source_error:?} differs from bytecode error {bytecode_error:?}"
+                )));
+            }
+            let expected = expect_error.as_ref().ok_or_else(|| {
+                HarnessError::new("conformance-error requires an `expect-error` directive")
+            })?;
+            if &source_error != expected {
+                return Err(HarnessError::new(format!(
+                    "expected error {expected:?}, got {source_error:?}"
                 )));
             }
             Ok(())
@@ -415,6 +631,11 @@ fn check_name(check: &Check) -> String {
         Check::Run { path, .. } => format!("run {}", path.display()),
         Check::Vm { path, .. } => format!("vm {}", path.display()),
         Check::BootstrapVm { path, .. } => format!("bootstrap-vm {}", path.display()),
+        Check::BootstrapVmError { path, .. } => format!("bootstrap-vm-error {}", path.display()),
+        Check::Conformance { path } => format!("conformance {}", path.display()),
+        Check::ConformanceError { path, .. } => {
+            format!("conformance-error {}", path.display())
+        }
         Check::Typecheck { paths } => format!(
             "typecheck {}",
             paths
@@ -488,5 +709,47 @@ mod tests {
             definition.context.settings.get("vision_model"),
             Some(&"ollama://llava:13b".to_string())
         );
+    }
+
+    #[test]
+    fn parses_conformance_checks() {
+        let definition = parse_harness(
+            "check conformance ../fixtures/runtime-conformance-core.oox",
+            Path::new("harnesses"),
+        )
+        .unwrap();
+        assert!(matches!(definition.checks[0], Check::Conformance { .. }));
+    }
+
+    #[test]
+    fn parses_conformance_error_checks() {
+        let definition = parse_harness(
+            "check conformance-error ../fixtures/runtime-conformance-missing-tool.oox\nexpect-error \"unknown tool `missing`\"",
+            Path::new("harnesses"),
+        )
+        .unwrap();
+        assert!(matches!(
+            definition.checks[0],
+            Check::ConformanceError {
+                expect_error: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_bootstrap_vm_error_checks() {
+        let definition = parse_harness(
+            "check bootstrap-vm-error ../fixtures/runtime-bytecode-instruction-budget.oox\nexpect-error-prefix \"bytecode instruction budget exceeded (max 3)\"",
+            Path::new("harnesses"),
+        )
+        .unwrap();
+        assert!(matches!(
+            definition.checks[0],
+            Check::BootstrapVmError {
+                expect_error_prefix: Some(_),
+                ..
+            }
+        ));
     }
 }

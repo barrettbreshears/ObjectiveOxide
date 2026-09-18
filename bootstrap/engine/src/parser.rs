@@ -624,7 +624,7 @@ mod tests {
         let source = include_str!("../../../examples/server.oox");
         let mut parser = Parser::new(source).unwrap();
         let program = parser.parse_program().unwrap();
-        assert_eq!(program.items.len(), 2);
+        assert_eq!(program.items.len(), 3);
     }
 
     #[test]

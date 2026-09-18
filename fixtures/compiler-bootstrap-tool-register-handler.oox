@@ -1,0 +1,3 @@
+fn main() {
+    Tool.register("broken", 7);
+}

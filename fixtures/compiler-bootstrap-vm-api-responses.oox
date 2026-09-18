@@ -1,0 +1,70 @@
+fn plain(request: Request) -> Response {
+    return Response.text("Objective Oxide");
+}
+
+fn page(request: Request) -> Response {
+    return Response.html("<h1>Objective Oxide</h1>");
+}
+
+fn moved(request: Request) -> Response {
+    return Response.redirect("/page");
+}
+
+fn session(request: Request) -> Response {
+    let response = Response.text("signed in");
+    return [response withCookie: "session" value: "signed-session-id"];
+}
+
+fn currentSession(request: Request) -> Response {
+    return Response.text([request cookie: "session"]);
+}
+
+fn search(request: Request) -> Response {
+    return Response.text([request query: "q"]);
+}
+
+fn submittedName(request: Request) -> Response {
+    return Response.text([request form: "name"]);
+}
+
+fn replaced(request: Request) -> Response {
+    return Response.status(200, [request body]);
+}
+
+fn patched(request: Request) -> Response {
+    return Response.status(200, [request body]);
+}
+
+fn removed(request: Request) -> Response {
+    return Response.status(204, "");
+}
+
+fn article(request: Request) -> Response {
+    return Response.text([request param: "slug"]);
+}
+
+fn articleIndex(request: Request) -> Response {
+    return Response.text("index");
+}
+
+fn asset(request: Request) -> Response {
+    return Response.file("media/compiler-bootstrap-response.txt", "text/plain; charset=utf-8");
+}
+
+fn main() {
+    let app = Api.new();
+    [app get: "/plain" use: plain];
+    [app get: "/page" use: page];
+    [app get: "/moved" use: moved];
+    [app get: "/session" use: session];
+    [app get: "/current-session" use: currentSession];
+    [app get: "/search" use: search];
+    [app post: "/submit" use: submittedName];
+    [app put: "/record" use: replaced];
+    [app patch: "/record" use: patched];
+    [app delete: "/record" use: removed];
+    [app get: "/articles/:slug" use: article];
+    [app get: "/articles/index" use: articleIndex];
+    [app get: "/asset" use: asset];
+    [app listen: 3000];
+}

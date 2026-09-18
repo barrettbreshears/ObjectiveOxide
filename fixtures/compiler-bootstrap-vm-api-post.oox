@@ -1,0 +1,9 @@
+fn echoBody(request: Request) -> Response {
+    return Response.status(201, [request body]);
+}
+
+fn main() {
+    let app = Api.new();
+    [app post: "/echo" use: echoBody];
+    [app listen: 3000];
+}

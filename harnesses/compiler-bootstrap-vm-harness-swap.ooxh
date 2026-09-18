@@ -1,0 +1,7 @@
+name "compiler-bootstrap-vm-harness-swap"
+
+check bootstrap-vm ../examples/harness-swap.oox
+expect-output "default"
+expect-output "ollama://custom-fast"
+expect-output "local-vision"
+expect-output "ollama://llava:13b"

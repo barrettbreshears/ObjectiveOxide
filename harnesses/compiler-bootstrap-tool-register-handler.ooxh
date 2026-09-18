@@ -1,0 +1,7 @@
+name "compiler-bootstrap-tool-register-handler"
+set compiler.input "fixtures/compiler-bootstrap-tool-register-handler.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function Tool.register handler expects declared function"

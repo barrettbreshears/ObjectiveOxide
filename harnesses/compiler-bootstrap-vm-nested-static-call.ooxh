@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-nested-static-call"
+check bootstrap-vm ../fixtures/compiler-bootstrap-nested-static-call.oox
+expect-output "true"

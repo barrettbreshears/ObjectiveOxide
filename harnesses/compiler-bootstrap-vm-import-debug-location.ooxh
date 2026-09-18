@@ -1,0 +1,5 @@
+name "compiler-bootstrap-vm-import-debug-location"
+set runtime.debug_locations "true"
+
+check bootstrap-vm-error ../fixtures/compiler-bootstrap-import-debug-main.oox
+expect-error-prefix "unknown tool `missing` at harnesses/../fixtures/compiler-bootstrap-import-debug-library.oox:1"

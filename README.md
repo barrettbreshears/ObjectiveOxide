@@ -82,11 +82,65 @@ Emit bytecode:
 ./bin/oox bytecode examples/hello.oox
 ```
 
+After `./bin/oox build` creates the initial seed artifact, this command runs
+the persisted self-hosted `compiler/ooxc.oox` bytecode artifact rather than the
+Rust source interpreter.
+
+`./bin/oox compile <source>` uses the same artifact for its compiler report.
+
 Run through the bytecode VM path:
 
 ```sh
 ./bin/oox vm examples/hello.oox
 ```
+
+Serve a compiler-supported API through the persisted compiler artifact and
+bytecode VM:
+
+```sh
+./bin/oox serve examples/server.oox --compiled --skip-model-hydration
+```
+
+This is the direct-script workflow for compiler-supported applications. The
+bootstrap host still provides HTTP framing and sockets while bytecode owns API
+declaration and handler dispatch.
+
+Run a supported program through the source-level compiler bootstrap and the
+bytecode VM:
+
+```sh
+./bin/oox vm-bootstrap examples/hello.oox
+```
+
+Verify the compiler's executable self-bootstrap contract:
+
+```sh
+./bin/oox vm-bootstrap compiler/ooxc.oox
+```
+
+After `build`, run a supported program through the persisted compiler artifact:
+
+```sh
+./bin/oox vm-artifact examples/hello.oox
+```
+
+Verify that the persisted compiler artifact reproduces its own bytecode:
+
+```sh
+./bin/oox verify-compiler-artifact
+```
+
+Verify that the installed launcher runs the bundled compiler artifact without
+using the repository working directory:
+
+```sh
+./bin/oox install
+./bin/oox verify-install
+```
+
+Package `test` runs the source self-bootstrap check after the declared harness
+suite. `release` also runs compiler-artifact reproducibility and the
+installed-launcher verification.
 
 Run the compiler entrypoint:
 
@@ -114,7 +168,10 @@ Additional package and release checks:
 ```
 
 The GitHub workflow builds and tests the Rust bootstrap engine on Linux and
-macOS, then runs the package verification commands.
+macOS, then runs package verification, starts the local server, runs the load
+test, and audits the generated release evidence. The compiler is still in
+active beta development; successful bootstrap execution does not make this a
+zero-Rust or production-ready release.
 
 ## Common Commands
 
@@ -197,6 +254,7 @@ and [ONNX Image Backend](docs/onnx-image-backend.md) for setup details.
 - [ONNX Image Backend](docs/onnx-image-backend.md)
 - [Developer Tools](docs/developer-tools.md)
 - [Self Hosting](docs/self-hosting.md)
+- [Zero-Rust Migration Plan](docs/zero-rust-plan.md)
 - [Token Buffer](docs/token-buffer.md)
 - [Production Readiness](docs/production-readiness.md)
 - [Server Platforms](docs/server-platforms.md)

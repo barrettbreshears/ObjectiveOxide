@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-api"
+
+check bootstrap-vm ../examples/api.oox
+expect-output "{\"ok\":true}"

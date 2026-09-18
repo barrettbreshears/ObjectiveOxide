@@ -1,0 +1,5 @@
+import "compiler-bootstrap-import-function-library.oox";
+
+fn main() {
+    println(importedGreeting());
+}

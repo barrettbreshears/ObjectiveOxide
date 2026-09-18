@@ -1,0 +1,15 @@
+fn main() -> String {
+    println(File.exists("fixtures/runtime-conformance-host-capabilities.oox"));
+    println(Config.get("fixture.label"));
+    println(Number.isPositive(Clock.now()));
+    println(String.isEmpty(Id.new()));
+
+    let db = Database.open("sqlite://build/runtime-conformance-host-capabilities.sqlite");
+    [db execute: "CREATE TABLE IF NOT EXISTS capability_notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)" parameters: "[]"];
+    [db execute: "DELETE FROM capability_notes" parameters: "[]"];
+    [db execute: "INSERT INTO capability_notes (id, body) VALUES (?1, ?2)" parameters: "[1,\"conformant\"]"];
+    let rows = [db query: "SELECT body FROM capability_notes WHERE id = ?1" parameters: "[1]"];
+    [db close];
+    println(rows);
+    return rows;
+}

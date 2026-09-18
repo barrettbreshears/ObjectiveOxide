@@ -1,0 +1,19 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-checkout.sqlite");
+    [db migrate: "bootstrap_database_checkout" sql: "CREATE TABLE IF NOT EXISTS products (id TEXT PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, price_cents INTEGER NOT NULL, currency TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS inventory (product_id TEXT PRIMARY KEY, available_quantity INTEGER NOT NULL, reserved_quantity INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS carts (id TEXT PRIMARY KEY, customer_id TEXT, status TEXT NOT NULL, currency TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS cart_items (cart_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, unit_price_cents INTEGER NOT NULL, PRIMARY KEY (cart_id, product_id)); CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, customer_id TEXT, cart_id TEXT UNIQUE, status TEXT NOT NULL, currency TEXT NOT NULL, subtotal_cents INTEGER NOT NULL, total_cents INTEGER NOT NULL, payment_provider TEXT, provider_checkout_id TEXT UNIQUE, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS order_items (order_id TEXT NOT NULL, product_id TEXT NOT NULL, sku TEXT NOT NULL, name TEXT NOT NULL, quantity INTEGER NOT NULL, unit_price_cents INTEGER NOT NULL, PRIMARY KEY (order_id, product_id)); CREATE TABLE IF NOT EXISTS inventory_reservations (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE (order_id, product_id))"];
+    [db execute: "DELETE FROM inventory_reservations" parameters: "[]"];
+    [db execute: "DELETE FROM order_items" parameters: "[]"];
+    [db execute: "DELETE FROM orders" parameters: "[]"];
+    [db execute: "DELETE FROM cart_items" parameters: "[]"];
+    [db execute: "DELETE FROM carts" parameters: "[]"];
+    [db execute: "DELETE FROM inventory" parameters: "[]"];
+    [db execute: "DELETE FROM products" parameters: "[]"];
+    [db execute: "INSERT INTO products (id, sku, name, price_cents, currency, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)" parameters: "[\"product-1\",\"SKU-1\",\"Compiled Item\",2599,\"USD\",1,1]"];
+    [db execute: "INSERT INTO inventory (product_id, available_quantity, updated_at) VALUES (?1, ?2, ?3)" parameters: "[\"product-1\",2,1]"];
+    [db addCartItem: "cart-1" customer: "buyer-1" product: "product-1" quantity: 2];
+    [db prepareCheckout: "cart-1" customer: "buyer-1" order: "order-1" provider: "provider-1"];
+    let details = [db checkoutDetails: "order-1" customer: "buyer-1"];
+    [db close];
+    println(details);
+    return details;
+}

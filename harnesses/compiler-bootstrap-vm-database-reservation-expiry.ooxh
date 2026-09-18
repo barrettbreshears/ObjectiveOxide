@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-reservation-expiry"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-reservation-expiry.oox
+expect-output "[{\"reserved_quantity\":0}]"

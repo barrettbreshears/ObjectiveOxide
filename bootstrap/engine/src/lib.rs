@@ -12,5 +12,8 @@ pub use runtime::{
     compiler_lower_for_host, compiler_typecheck_file_for_host, compiler_typecheck_for_host,
     compiler_typecheck_import_graph_for_host, compiler_typecheck_library_sources_for_host,
     compiler_typecheck_sources_for_host, execute_bytecode_for_host,
-    onnx_image_backend_ready_for_host,
+    execute_bytecode_for_host_with_settings,
+    execute_bytecode_for_host_with_settings_and_call_depth,
+    execute_bytecode_main_string_for_host_with_settings_and_call_depth,
+    onnx_image_backend_ready_for_host, serve_bytecode_for_host,
 };

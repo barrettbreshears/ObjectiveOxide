@@ -29,3 +29,13 @@ jobs:
           ./bin/oox test
           ./bin/oox build
           ./bin/oox release
+      - name: Verify release evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./bin/oox serve --skip-model-hydration > objective-oxide-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+          sleep 2
+          ./bin/oox load-test
+          ./bin/oox release-audit

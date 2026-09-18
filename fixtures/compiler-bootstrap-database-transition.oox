@@ -1,0 +1,11 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-transition.sqlite");
+    [db migrate: "bootstrap_database_transition" sql: "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, status TEXT NOT NULL, updated_at INTEGER NOT NULL)"];
+    [db execute: "DELETE FROM orders" parameters: "[]"];
+    [db execute: "INSERT INTO orders (id, status, updated_at) VALUES (?1, ?2, ?3)" parameters: "[\"order-1\",\"draft\",0]"];
+    [db transitionOrder: "order-1" from: "draft" to: "awaiting_payment"];
+    let rows = [db query: "SELECT status FROM orders WHERE id = ?1" parameters: "[\"order-1\"]"];
+    [db close];
+    println(rows);
+    return rows;
+}

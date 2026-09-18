@@ -1,0 +1,7 @@
+name "compiler-bootstrap-tool-named-arity"
+set compiler.input "fixtures/compiler-bootstrap-tool-named-arity.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function Tool.named expects 1 arguments, got 2"

@@ -1,0 +1,3 @@
+name "runtime-conformance-core"
+
+check conformance ../fixtures/runtime-conformance-core.oox

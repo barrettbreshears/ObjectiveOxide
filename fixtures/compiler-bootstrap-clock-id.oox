@@ -1,0 +1,4 @@
+fn main() {
+    println(Number.isPositive(Clock.now()));
+    println(String.isEmpty(Id.new()));
+}

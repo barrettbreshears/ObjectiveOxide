@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-backup"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-backup.oox
+expect-output "[{\"body\":\"before\"}]"

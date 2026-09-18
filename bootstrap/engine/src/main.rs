@@ -3,20 +3,26 @@ use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
-use std::path::{Path, PathBuf};
-use std::process;
+use std::path::{Component, Path, PathBuf};
+use std::process::{self, Command};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use objective_oxide::ast::*;
 use objective_oxide::lexer::{TokenKind, lex};
 use objective_oxide::{
-    Parser, Runtime, RuntimeOptions, Value, execute_bytecode_for_host, load_harness_context,
+    Parser, Runtime, RuntimeOptions, Value, execute_bytecode_for_host_with_settings,
+    execute_bytecode_for_host_with_settings_and_call_depth,
+    execute_bytecode_main_string_for_host_with_settings_and_call_depth, load_harness_context,
     run_harness,
 };
 use sha2::{Digest, Sha256};
 
 const COMMAND_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RUNTIME_BOUNDARY_VERSION: &str = "1";
+const HOST_ABI_MANIFEST_VERSION: &str = "1";
+const HOST_ABI_MANIFEST_RELATIVE_PATH: &str = "runtime/host-abi-v1.manifest";
+const COMPILER_ARTIFACT_MAX_CALL_DEPTH: usize = 8192;
+const COMPILER_ARTIFACT_STACK_BYTES: usize = 64 * 1024 * 1024;
 
 fn main() {
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -52,6 +58,15 @@ fn main() {
         if failed > 0 {
             process::exit(1);
         }
+        return;
+    }
+
+    if command == "host-abi" {
+        if args.len() != 1 {
+            eprintln!("host-abi: does not accept arguments");
+            process::exit(2);
+        }
+        print_host_abi_or_exit();
         return;
     }
 
@@ -102,6 +117,7 @@ fn main() {
         let package = load_package_or_exit();
         write_symbol_index(&package);
         run_harnesses_or_exit(&package.harnesses);
+        run_bootstrap_bytecode_source("compiler/ooxc.oox", RuntimeOptions::default());
         return;
     }
 
@@ -165,10 +181,18 @@ fn main() {
         security_audit_package(&package);
         build_package(&package);
         run_harnesses_or_exit(&package.harnesses);
+        run_bootstrap_bytecode_source("compiler/ooxc.oox", RuntimeOptions::default());
+        run_built_compiler_bytecode_source("examples/hello.oox", RuntimeOptions::default());
+        run_built_compiler_bytecode_source(
+            "fixtures/compiler-bootstrap-clock-id.oox",
+            RuntimeOptions::default(),
+        );
+        verify_compiler_artifact_or_exit();
         bench_package(&package);
         write_lsp_info(&package);
         write_runtime_boundary(&package);
         install_package(&package);
+        verify_install_or_exit(&package);
         write_release_manifest(&package);
         return;
     }
@@ -176,6 +200,12 @@ fn main() {
     if command == "install" {
         let package = load_package_or_exit();
         install_package(&package);
+        return;
+    }
+
+    if command == "verify-install" {
+        let package = load_package_or_exit();
+        verify_install_or_exit(&package);
         return;
     }
 
@@ -214,24 +244,30 @@ fn main() {
     }
 
     if command == "serve" {
-        if args.len() > 2
-            || args
-                .get(1)
-                .is_some_and(|arg| arg != "--skip-model-hydration")
-        {
+        let serve_args = parse_serve_args(&args[1..]).unwrap_or_else(|message| {
+            eprintln!("{message}");
             print_usage();
             process::exit(2);
-        }
-        let package = load_package_or_exit();
-        let Some(main) = package.main.as_deref() else {
-            eprintln!("oox.pkg: missing main");
-            process::exit(1);
-        };
-        let mut options = package_runtime_options(&package).unwrap_or_else(|message| {
-            eprintln!("{message}");
-            process::exit(1);
         });
-        if let Some(harness) = package.serve_harness.as_deref() {
+        let package = load_package("oox.pkg");
+        if serve_args.script.is_none() && package.is_err() {
+            eprintln!("oox.pkg: package serving requires a manifest");
+            process::exit(1);
+        }
+        let package = package.ok();
+        let mut options = package
+            .as_ref()
+            .map(package_runtime_options)
+            .transpose()
+            .unwrap_or_else(|message| {
+                eprintln!("{message}");
+                process::exit(1);
+            })
+            .unwrap_or_default();
+        if let Some(harness) = package
+            .as_ref()
+            .and_then(|package| package.serve_harness.as_deref())
+        {
             let harness_options = load_harness_context(harness)
                 .map_err(|error| format!("{harness}: {error}"))
                 .unwrap_or_else(|message| {
@@ -245,14 +281,29 @@ fn main() {
         if let Some(name) = &options.harness_name {
             eprintln!("active harness: {name}");
         }
-        if args
-            .get(1)
-            .is_some_and(|arg| arg == "--skip-model-hydration")
-        {
+        if serve_args.skip_model_hydration {
             options.settings.remove("model.fetch_on_startup");
             eprintln!("startup model hydration: skipped");
         }
-        run_package_source(main, "run", options, &package.sources);
+        if let Some(script) = serve_args.script.as_deref() {
+            eprintln!("script server entry: {script}");
+            if serve_args.compiled {
+                serve_compiled_source(script, options);
+            } else {
+                run_source(script, "run", options);
+            }
+        } else {
+            let package = package.as_ref().unwrap();
+            let Some(package_main) = package.main.as_deref() else {
+                eprintln!("oox.pkg: missing main");
+                process::exit(1);
+            };
+            if serve_args.compiled {
+                serve_compiled_source(package_main, options);
+            } else {
+                run_package_source(package_main, "run", options, &package.sources);
+            }
+        }
         return;
     }
 
@@ -262,18 +313,24 @@ fn main() {
             process::exit(2);
         }
 
-        let mut options = RuntimeOptions::default();
-        options
-            .settings
-            .insert("compiler.input".to_string(), args[1].clone());
+        let mut settings = HashMap::new();
+        settings.insert("compiler.input".to_string(), args[1].clone());
+        settings.insert("compiler.mode".to_string(), "compile".to_string());
         if let Ok(package) = load_package("oox.pkg") {
             write_symbol_index(&package);
-            options.settings.insert(
+            settings.insert(
                 "compiler.symbols".to_string(),
                 symbol_index_path(&package).to_string_lossy().to_string(),
             );
         }
-        run_compiler_source_on_stack("compiler/ooxc.oox", options);
+        let output =
+            run_compiler_artifact_with_settings(&args[1], settings).unwrap_or_else(|error| {
+                eprintln!("{}: compiler artifact error: {error}", args[1]);
+                process::exit(1);
+            });
+        for line in output {
+            println!("{line}");
+        }
         return;
     }
 
@@ -282,14 +339,15 @@ fn main() {
             print_usage();
             process::exit(2);
         }
-        let mut options = RuntimeOptions::default();
-        options
-            .settings
-            .insert("compiler.input".to_string(), args[1].clone());
-        options
-            .settings
-            .insert("compiler.mode".to_string(), "bytecode".to_string());
-        run_compiler_source_on_stack("compiler/ooxc.oox", options);
+        let bytecode = compile_with_built_compiler_artifact(&args[1]).unwrap_or_else(|error| {
+            eprintln!("{}: compiler artifact error: {error}", args[1]);
+            process::exit(1);
+        });
+        if bytecode.starts_with("compiler-error\n") {
+            eprintln!("{}: {bytecode}", args[1]);
+            process::exit(1);
+        }
+        print!("{bytecode}");
         return;
     }
 
@@ -303,11 +361,31 @@ fn main() {
     }
 
     if command == "vm-bootstrap" {
-        if args.len() != 2 {
+        let (path, options) = parse_run_args(&args[1..]).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            print_usage();
+            process::exit(2);
+        });
+        run_bootstrap_bytecode_source(path, options);
+        return;
+    }
+
+    if command == "vm-artifact" {
+        let (path, options) = parse_run_args(&args[1..]).unwrap_or_else(|message| {
+            eprintln!("{message}");
+            print_usage();
+            process::exit(2);
+        });
+        run_built_compiler_bytecode_source(path, options);
+        return;
+    }
+
+    if command == "verify-compiler-artifact" {
+        if args.len() != 1 {
             print_usage();
             process::exit(2);
         }
-        run_bootstrap_bytecode_source(&args[1]);
+        verify_compiler_artifact_or_exit();
         return;
     }
 
@@ -344,35 +422,61 @@ fn run_source(path: &str, command: &str, options: RuntimeOptions) {
     run_source_in_boundary(path, command, options, None);
 }
 
-fn run_compiler_source_on_stack(path: &str, options: RuntimeOptions) {
-    let program = import_graph_program_in_boundary(path, None).unwrap_or_else(|message| {
-        eprintln!("{path}: {message}");
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ServeArgs {
+    script: Option<String>,
+    skip_model_hydration: bool,
+    compiled: bool,
+}
+
+fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
+    let mut parsed = ServeArgs::default();
+    for arg in args {
+        if arg == "--skip-model-hydration" {
+            if parsed.skip_model_hydration {
+                return Err("serve: duplicate --skip-model-hydration".to_string());
+            }
+            parsed.skip_model_hydration = true;
+        } else if arg == "--compiled" {
+            if parsed.compiled {
+                return Err("serve: duplicate --compiled".to_string());
+            }
+            parsed.compiled = true;
+        } else if arg.starts_with('-') {
+            return Err(format!("serve: unknown option `{arg}`"));
+        } else if parsed.script.replace(arg.clone()).is_some() {
+            return Err("serve: expected at most one .oox script path".to_string());
+        }
+    }
+    if let Some(script) = &parsed.script {
+        if Path::new(script)
+            .extension()
+            .and_then(|value| value.to_str())
+            != Some("oox")
+        {
+            return Err(format!(
+                "serve: script `{script}` must use the .oox extension"
+            ));
+        }
+    }
+    Ok(parsed)
+}
+
+fn serve_compiled_source(path: &str, options: RuntimeOptions) {
+    let program_bytecode = compile_with_built_compiler_artifact(path).unwrap_or_else(|error| {
+        eprintln!("{path}: compiler artifact error: {error}");
         process::exit(1);
     });
-    let output = std::thread::Builder::new()
-        .name("objective-oxide-bootstrap-compiler".to_string())
-        .stack_size(512 * 1024 * 1024)
-        .spawn(move || {
-            let mut runtime = Runtime::with_options(&program, options);
-            runtime.run_main().map_err(|error| error.to_string())?;
-            Ok::<Vec<String>, String>(runtime.take_output())
-        })
-        .unwrap_or_else(|error| {
-            eprintln!("{path}: failed to start bootstrap compiler worker: {error}");
-            process::exit(1);
-        })
-        .join()
-        .unwrap_or_else(|_| {
-            eprintln!("{path}: bootstrap compiler worker panicked");
-            process::exit(1);
-        })
-        .unwrap_or_else(|error| {
-            eprintln!("{path}: bootstrap compiler error: {error}");
-            process::exit(1);
-        });
-    for line in output {
-        println!("{line}");
+    if program_bytecode.starts_with("compiler-error\n") {
+        eprintln!("{path}: {program_bytecode}");
+        process::exit(1);
     }
+    objective_oxide::serve_bytecode_for_host(&program_bytecode, options.settings).unwrap_or_else(
+        |error| {
+            eprintln!("{path}: compiled server error: {error}");
+            process::exit(1);
+        },
+    );
 }
 
 fn run_package_source(
@@ -445,7 +549,7 @@ fn run_source_in_boundary(
     }
 }
 
-fn run_bytecode_source(path: &str, _options: RuntimeOptions) {
+fn run_bytecode_source(path: &str, options: RuntimeOptions) {
     let sources = collect_runtime_import_graph(path).unwrap_or_else(|message| {
         eprintln!("{message}");
         process::exit(1);
@@ -472,7 +576,7 @@ fn run_bytecode_source(path: &str, _options: RuntimeOptions) {
         process::exit(1);
     }
 
-    match execute_bytecode_for_host(&bytecode) {
+    match execute_bytecode_for_host_with_settings(&bytecode, options.settings) {
         Ok(output) => {
             for line in output {
                 println!("{line}");
@@ -485,7 +589,223 @@ fn run_bytecode_source(path: &str, _options: RuntimeOptions) {
     }
 }
 
-fn run_bootstrap_bytecode_source(path: &str) {
+fn run_bootstrap_bytecode_source(path: &str, mut options: RuntimeOptions) {
+    let bytecode = bootstrap_bytecode_or_exit(path);
+    options
+        .settings
+        .insert("compiler.input".to_string(), path.to_string());
+    options
+        .settings
+        .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+    match execute_bytecode_for_host_with_settings_and_call_depth(&bytecode, options.settings, 256) {
+        Ok(output) => {
+            for line in output {
+                println!("{line}");
+            }
+        }
+        Err(error) => {
+            eprintln!("{path}: bootstrap vm error: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+fn run_built_compiler_bytecode_source(path: &str, mut options: RuntimeOptions) {
+    options
+        .settings
+        .insert("compiler.input".to_string(), path.to_string());
+    options
+        .settings
+        .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+    let program_bytecode = compile_with_built_compiler_artifact(path).unwrap_or_else(|error| {
+        eprintln!("{path}: compiler artifact error: {error}");
+        process::exit(1);
+    });
+    if program_bytecode.starts_with("compiler-error\n") {
+        eprintln!("{path}: {program_bytecode}");
+        process::exit(1);
+    }
+    if !program_bytecode.lines().any(|line| line == "entry main") {
+        eprintln!("{path}: compiler artifact bytecode has no main entry");
+        process::exit(1);
+    }
+    match execute_bytecode_for_host_with_settings_and_call_depth(
+        &program_bytecode,
+        options.settings,
+        256,
+    ) {
+        Ok(output) => {
+            for line in output {
+                println!("{line}");
+            }
+        }
+        Err(error) => {
+            eprintln!("{path}: artifact vm error: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+fn compile_with_built_compiler_artifact(path: &str) -> Result<String, String> {
+    let artifact = compiler_bytecode_artifact_path();
+    let compiler_bytecode = fs::read_to_string(&artifact).map_err(|error| {
+        format!(
+            "{}: missing built compiler artifact; run `objective-oxide build` first ({error})",
+            artifact.display()
+        )
+    })?;
+    let mut settings = HashMap::new();
+    settings.insert("compiler.input".to_string(), path.to_string());
+    settings.insert("compiler.mode".to_string(), "bytecode-value".to_string());
+    let worker = std::thread::Builder::new()
+        .name("objective-oxide-artifact-compiler".to_string())
+        .stack_size(COMPILER_ARTIFACT_STACK_BYTES)
+        .spawn(move || {
+            execute_bytecode_main_string_for_host_with_settings_and_call_depth(
+                &compiler_bytecode,
+                settings,
+                COMPILER_ARTIFACT_MAX_CALL_DEPTH,
+            )
+        })
+        .map_err(|error| format!("failed to start compiler artifact worker: {error}"))?;
+    worker
+        .join()
+        .map_err(|_| "compiler artifact worker panicked".to_string())?
+}
+
+fn run_compiler_artifact_with_settings(
+    path: &str,
+    mut settings: HashMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let artifact = compiler_bytecode_artifact_path();
+    let compiler_bytecode = fs::read_to_string(&artifact).map_err(|error| {
+        format!(
+            "{}: missing built compiler artifact; run `objective-oxide build` first ({error})",
+            artifact.display()
+        )
+    })?;
+    settings.insert("compiler.input".to_string(), path.to_string());
+    let worker = std::thread::Builder::new()
+        .name("objective-oxide-artifact-compiler-report".to_string())
+        .stack_size(COMPILER_ARTIFACT_STACK_BYTES)
+        .spawn(move || {
+            execute_bytecode_for_host_with_settings_and_call_depth(
+                &compiler_bytecode,
+                settings,
+                COMPILER_ARTIFACT_MAX_CALL_DEPTH,
+            )
+        })
+        .map_err(|error| format!("failed to start compiler artifact worker: {error}"))?;
+    worker
+        .join()
+        .map_err(|_| "compiler artifact worker panicked".to_string())?
+}
+
+fn package_plan_with_built_compiler_artifact(path: &str) -> Result<Vec<String>, String> {
+    let artifact = compiler_bytecode_artifact_path();
+    let compiler_bytecode = fs::read_to_string(&artifact).map_err(|error| {
+        format!(
+            "{}: missing built compiler artifact; run objective-oxide build first ({error})",
+            artifact.display()
+        )
+    })?;
+    let mut settings = HashMap::new();
+    settings.insert("compiler.mode".to_string(), "package-plan".to_string());
+    settings.insert("compiler.package".to_string(), path.to_string());
+    let worker = std::thread::Builder::new()
+        .name("objective-oxide-artifact-package-plan".to_string())
+        .stack_size(COMPILER_ARTIFACT_STACK_BYTES)
+        .spawn(move || {
+            execute_bytecode_main_string_for_host_with_settings_and_call_depth(
+                &compiler_bytecode,
+                settings,
+                COMPILER_ARTIFACT_MAX_CALL_DEPTH,
+            )
+        })
+        .map_err(|error| format!("failed to start package-plan worker: {error}"))?;
+    let plan = worker
+        .join()
+        .map_err(|_| "package-plan worker panicked".to_string())??;
+    let sources = plan
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if sources.is_empty() {
+        return Err(format!(
+            "{path}: compiler artifact produced an empty package source plan"
+        ));
+    }
+    Ok(sources)
+}
+
+fn verify_compiler_artifact_or_exit() {
+    let artifact = compiler_bytecode_artifact_path();
+    let persisted = fs::read_to_string(&artifact).unwrap_or_else(|error| {
+        eprintln!(
+            "{}: missing built compiler artifact; run `objective-oxide build` first ({error})",
+            artifact.display()
+        );
+        process::exit(1);
+    });
+    let rebuilt =
+        compile_with_built_compiler_artifact("compiler/ooxc.oox").unwrap_or_else(|error| {
+            eprintln!("compiler artifact self-check failed: {error}");
+            process::exit(1);
+        });
+    if rebuilt.starts_with("compiler-error\n") {
+        eprintln!("compiler artifact self-check failed: {rebuilt}");
+        process::exit(1);
+    }
+    if !rebuilt.lines().any(|line| line == "entry main") {
+        eprintln!("compiler artifact self-check failed: rebuilt bytecode has no main entry");
+        process::exit(1);
+    }
+    if rebuilt != persisted {
+        eprintln!(
+            "compiler artifact self-check failed: {} does not reproduce itself",
+            artifact.display()
+        );
+        process::exit(1);
+    }
+
+    let package_sources =
+        package_plan_with_built_compiler_artifact("oox.pkg").unwrap_or_else(|error| {
+            eprintln!("compiler artifact package check failed: {error}");
+            process::exit(1);
+        });
+    for source in package_sources {
+        let expected_path = Path::new("build/bytecode").join(bytecode_output_name(&source));
+        let expected = fs::read_to_string(&expected_path).unwrap_or_else(|error| {
+            eprintln!(
+                "compiler artifact package check failed: {} is missing ({error})",
+                expected_path.display()
+            );
+            process::exit(1);
+        });
+        let rebuilt = compile_with_built_compiler_artifact(&source).unwrap_or_else(|error| {
+            eprintln!("compiler artifact package check failed for {source}: {error}");
+            process::exit(1);
+        });
+        if rebuilt.starts_with("compiler-error\n") {
+            eprintln!("compiler artifact package check failed for {source}: {rebuilt}");
+            process::exit(1);
+        }
+        if rebuilt != expected {
+            eprintln!(
+                "compiler artifact package check failed: {source} does not reproduce {}",
+                expected_path.display()
+            );
+            process::exit(1);
+        }
+    }
+    println!(
+        "compiler artifact verify complete: {} and package bytecode artifacts reproduced exactly",
+        artifact.display(),
+    );
+}
+
+fn bootstrap_bytecode_or_exit(path: &str) -> String {
     let mut options = RuntimeOptions::default();
     options
         .settings
@@ -533,17 +853,7 @@ fn run_bootstrap_bytecode_source(path: &str) {
         eprintln!("{path}: bootstrap compiler bytecode has no main entry");
         process::exit(1);
     }
-    match execute_bytecode_for_host(&bytecode) {
-        Ok(output) => {
-            for line in output {
-                println!("{line}");
-            }
-        }
-        Err(error) => {
-            eprintln!("{path}: bootstrap vm error: {error}");
-            process::exit(1);
-        }
-    }
+    bytecode
 }
 
 fn import_graph_program_in_boundary(
@@ -683,6 +993,7 @@ struct PackageManifest {
     secrets: Vec<(String, String)>,
     profiles: Vec<ProfileManifest>,
     harnesses: Vec<String>,
+    assets: Vec<String>,
     sources: Vec<String>,
     duplicate_sources: Vec<String>,
     source_roles: HashMap<String, SourceRole>,
@@ -799,7 +1110,7 @@ fn write_new_project_file(path: &Path, body: &str) {
 
 fn new_project_manifest(name: &str) -> String {
     format!(
-        "name {name}\nversion \"0.1.0\"\n\nmain \"src/main.oox\"\nharness \"harnesses/core.ooxh\"\nactive_profile \"local\"\n\nprofile \"local\"\nset server.max_request_bytes \"1048576\"\nset server.read_timeout_ms \"15000\"\nset server.write_timeout_ms \"60000\"\nset server.rate_limit_requests \"120\"\nset server.rate_limit_window_ms \"60000\"\nset server.rate_limit_buckets \"10000\"\nset server.peer_health_ttl_ms \"30000\"\nset media.max_bytes \"1048576\"\nset jobs.max_active \"2\"\nset jobs.recover_on_startup \"true\"\nset jobs.stream_timeout_ms \"30000\"\nset jobs.stream_heartbeat_ms \"5000\"\nset jobs.image_timeout_ms \"300000\"\nset jobs.retention_ms \"86400000\"\nset jobs.progress_retention_ms \"3600000\"\nset network.allowed_hosts \"\"\n\nsource \"src/main.oox\"\n",
+        "name {name}\nversion \"0.1.0\"\n\nmain \"src/main.oox\"\nharness \"harnesses/core.ooxh\"\nactive_profile \"local\"\n\nprofile \"local\"\nset server.max_request_bytes \"1048576\"\nset server.read_timeout_ms \"15000\"\nset server.write_timeout_ms \"60000\"\nset server.rate_limit_requests \"120\"\nset server.rate_limit_window_ms \"60000\"\nset server.rate_limit_buckets \"10000\"\nset server.peer_health_ttl_ms \"30000\"\nset runtime.max_output_bytes \"8388608\"\nset media.max_bytes \"1048576\"\nset jobs.max_active \"2\"\nset jobs.recover_on_startup \"true\"\nset jobs.stream_timeout_ms \"30000\"\nset jobs.stream_heartbeat_ms \"5000\"\nset jobs.image_timeout_ms \"300000\"\nset jobs.retention_ms \"86400000\"\nset jobs.progress_retention_ms \"3600000\"\nset network.allowed_hosts \"\"\n\nsource \"src/main.oox\"\n",
         name = format_string_literal(name)
     )
 }
@@ -864,6 +1175,7 @@ fn load_package(path: &str) -> Result<PackageManifest, String> {
             "main" if parts.len() == 2 => package.main = Some(parts[1].clone()),
             "active_profile" if parts.len() == 2 => package.active_profile = Some(parts[1].clone()),
             "harness" if parts.len() == 2 => package.harnesses.push(parts[1].clone()),
+            "asset" if parts.len() == 2 => package.assets.push(parts[1].clone()),
             "serve_harness" if parts.len() == 2 => package.serve_harness = Some(parts[1].clone()),
             "source" if parts.len() == 2 => package.add_source(parts[1].clone(), None),
             "library" if parts.len() == 2 => {
@@ -929,6 +1241,14 @@ fn load_package(path: &str) -> Result<PackageManifest, String> {
     if let Some(harness) = first_duplicate(&package.harnesses) {
         return Err(format!("{path}: duplicate harness declaration `{harness}`"));
     }
+    if let Some(asset) = first_duplicate(&package.assets) {
+        return Err(format!("{path}: duplicate asset declaration `{asset}`"));
+    }
+    if let Some(asset) = package.assets.iter().find(|asset| !valid_asset_path(asset)) {
+        return Err(format!(
+            "{path}: asset `{asset}` must be a relative file under media/ without parent segments"
+        ));
+    }
     if let Some(harness) = package
         .harnesses
         .iter()
@@ -984,6 +1304,14 @@ fn first_duplicate(values: &[String]) -> Option<&str> {
         .iter()
         .find(|value| !seen.insert(value.as_str()))
         .map(String::as_str)
+}
+
+fn valid_asset_path(path: &str) -> bool {
+    let path = Path::new(path);
+    path.starts_with("media")
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
 }
 
 fn validate_configuration_scope(
@@ -1124,8 +1452,6 @@ fn build_package(package: &PackageManifest) {
         process::exit(1);
     }
 
-    typecheck_package(package);
-
     let ir_dir = Path::new("build/oox-ir");
     if let Err(error) = fs::create_dir_all(ir_dir) {
         eprintln!("failed to create {}: {error}", ir_dir.display());
@@ -1138,7 +1464,45 @@ fn build_package(package: &PackageManifest) {
         process::exit(1);
     }
 
-    for source in &package.sources {
+    // The native compiler creates only the initial compiler artifact. Every
+    // package bytecode artifact, including the compiler's replacement, is
+    // emitted by that persisted Objective Oxide compiler artifact.
+    let compiler_source = "compiler/ooxc.oox";
+    if !package
+        .sources
+        .iter()
+        .any(|source| source == compiler_source)
+    {
+        eprintln!("oox.pkg: missing required compiler source {compiler_source}");
+        process::exit(1);
+    }
+    let compiler_seed = bytecode_summary_or_exit(compiler_source);
+    let compiler_seed_output = bytecode_dir.join(bytecode_output_name(compiler_source));
+    if let Err(error) = fs::write(&compiler_seed_output, compiler_seed) {
+        eprintln!(
+            "failed to write {}: {error}",
+            compiler_seed_output.display()
+        );
+        process::exit(1);
+    }
+
+    let artifact_sources =
+        package_plan_with_built_compiler_artifact("oox.pkg").unwrap_or_else(|error| {
+            eprintln!("oox.pkg: compiler artifact package-plan error: {error}");
+            process::exit(1);
+        });
+    if artifact_sources != package.sources {
+        eprintln!(
+            "oox.pkg: compiler artifact package plan disagrees with native manifest validation"
+        );
+        eprintln!("artifact sources: {}", artifact_sources.join(", "));
+        eprintln!("native sources: {}", package.sources.join(", "));
+        process::exit(1);
+    }
+
+    typecheck_package(package);
+
+    for source in &artifact_sources {
         let ir = compile_summary_or_exit(source);
         let ir_output = ir_dir.join(ir_output_name(source));
         if let Err(error) = fs::write(&ir_output, ir) {
@@ -1146,7 +1510,18 @@ fn build_package(package: &PackageManifest) {
             process::exit(1);
         }
 
-        let bytecode = bytecode_summary_or_exit(source);
+        let bytecode = compile_with_built_compiler_artifact(source).unwrap_or_else(|error| {
+            eprintln!("{source}: compiler artifact error: {error}");
+            process::exit(1);
+        });
+        if bytecode.starts_with("compiler-error\n") {
+            eprintln!("{source}: {bytecode}");
+            process::exit(1);
+        }
+        if !bytecode.lines().any(|line| line == "entry main") {
+            eprintln!("{source}: compiler artifact bytecode has no main entry");
+            process::exit(1);
+        }
         let bytecode_output = bytecode_dir.join(bytecode_output_name(source));
         if let Err(error) = fs::write(&bytecode_output, bytecode) {
             eprintln!("failed to write {}: {error}", bytecode_output.display());
@@ -1514,6 +1889,11 @@ fn security_checks(package: &PackageManifest) -> Vec<SecurityCheck> {
         &options,
         "server.peer_health_ttl_ms",
         5 * 60 * 1000,
+    ));
+    checks.push(security_positive_limit(
+        &options,
+        "runtime.max_output_bytes",
+        64 * 1024 * 1024,
     ));
     checks.push(security_positive_limit(
         &options,
@@ -2084,6 +2464,12 @@ fn release_audit_checks(package: &PackageManifest) -> Vec<ReleaseAuditCheck> {
         "models",
         package.models.len(),
     ));
+    checks.push(release_count_check(
+        "release_assets",
+        &release_fields,
+        "assets",
+        package.assets.len(),
+    ));
 
     let bench_report = Path::new("build/bench").join(format!("{name}-{version}.bench.csv"));
     let load_report = Path::new("build/load").join(format!("{name}-{version}.load.csv"));
@@ -2340,9 +2726,27 @@ fn json_artifact_matches_package_digest(body: &str, package: &PackageManifest) -
 fn release_runtime_boundary_check(package: &PackageManifest, path: &Path) -> ReleaseAuditCheck {
     let fields = read_key_value_file(path).unwrap_or_default();
     let version = package.version.as_deref().unwrap_or("0.0.0");
+    let compiler_artifact = compiler_bytecode_artifact_path();
+    let compiler_artifact_path = compiler_artifact.to_string_lossy();
+    let compiler_artifact_digest = artifact_file_digest(&compiler_artifact);
+    let host_abi_manifest = host_abi_manifest_path();
+    let host_abi_manifest_path = host_abi_manifest.to_string_lossy();
+    let host_abi_manifest_digest = artifact_file_digest(&host_abi_manifest);
     let ok = fields.get("format_version").map(String::as_str) == Some(RUNTIME_BOUNDARY_VERSION)
         && fields.get("command_version").map(String::as_str) == Some(COMMAND_VERSION)
         && fields.get("package_version").map(String::as_str) == Some(version)
+        && fields.get("compiler_artifact_producer").map(String::as_str) == Some("oox-bootstrap")
+        && fields.get("compiler_artifact").map(String::as_str)
+            == Some(compiler_artifact_path.as_ref())
+        && compiler_artifact_digest != "unavailable"
+        && fields.get("compiler_artifact_sha256").map(String::as_str)
+            == Some(compiler_artifact_digest.as_str())
+        && host_abi_manifest_is_valid(&host_abi_manifest)
+        && fields.get("host_abi_manifest").map(String::as_str)
+            == Some(host_abi_manifest_path.as_ref())
+        && host_abi_manifest_digest != "unavailable"
+        && fields.get("host_abi_manifest_sha256").map(String::as_str)
+            == Some(host_abi_manifest_digest.as_str())
         && fields_match_package_digest(&fields, package);
     release_check(
         "runtime_boundary",
@@ -2366,6 +2770,28 @@ fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> Rel
     let command_digest_matches = fields.get("command").is_some_and(|command| {
         fields.get("command_sha256") == Some(&artifact_file_digest(Path::new(command)))
     });
+    let bundle_manifest_exists = fields
+        .get("bundle_manifest")
+        .is_some_and(|value| Path::new(value).exists());
+    let compiler_artifact_exists = fields
+        .get("compiler_artifact")
+        .is_some_and(|value| Path::new(value).exists());
+    let compiler_artifact_digest_matches =
+        fields.get("compiler_artifact").is_some_and(|artifact| {
+            fields.get("compiler_artifact_sha256")
+                == Some(&artifact_file_digest(Path::new(artifact)))
+        });
+    let bundled_host_abi_valid = fields.get("host_abi_manifest").is_some_and(|manifest| {
+        let path = Path::new(manifest);
+        host_abi_manifest_is_valid(path)
+            && fields.get("host_abi_manifest_sha256") == Some(&artifact_file_digest(path))
+    });
+    let bundled_assets_present = fields.get("bundle_root").is_some_and(|bundle_root| {
+        package
+            .assets
+            .iter()
+            .all(|asset| Path::new(bundle_root).join(asset).is_file())
+    });
     let ok = fields.get("status").map(String::as_str) == Some("installed")
         && fields.get("command_version").map(String::as_str) == Some(COMMAND_VERSION)
         && fields.get("version").map(String::as_str) == Some(version)
@@ -2373,12 +2799,20 @@ fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> Rel
         && launcher_exists
         && command_exists
         && launcher_digest_matches
-        && command_digest_matches;
+        && command_digest_matches
+        && bundle_manifest_exists
+        && compiler_artifact_exists
+        && compiler_artifact_digest_matches
+        && bundled_host_abi_valid
+        && fields
+            .get("assets")
+            .is_some_and(|value| value == &package.assets.len().to_string())
+        && bundled_assets_present;
     release_check(
         "install_manifest",
         ok,
         format!(
-            "launcher_exists={launcher_exists}, command_exists={command_exists}, launcher_digest={launcher_digest_matches}, command_digest={command_digest_matches}"
+            "launcher_exists={launcher_exists}, command_exists={command_exists}, launcher_digest={launcher_digest_matches}, command_digest={command_digest_matches}, bundle_manifest={bundle_manifest_exists}, compiler_artifact={compiler_artifact_exists}, compiler_artifact_digest={compiler_artifact_digest_matches}, host_abi_manifest={bundled_host_abi_valid}, bundled_assets={bundled_assets_present}"
         ),
     )
 }
@@ -2561,6 +2995,10 @@ fn valid_evidence_timestamp(value: &str) -> bool {
 }
 
 fn package_source_digest(package: &PackageManifest) -> Result<String, String> {
+    package_source_digest_in_root(package, Path::new("."))
+}
+
+fn package_source_digest_in_root(package: &PackageManifest, root: &Path) -> Result<String, String> {
     let mut sources = package.sources.clone();
     for source in package.typecheck_sets.iter().flatten() {
         if !sources.contains(source) {
@@ -2572,6 +3010,11 @@ fn package_source_digest(package: &PackageManifest) -> Result<String, String> {
             sources.push(harness.clone());
         }
     }
+    for asset in &package.assets {
+        if !sources.contains(asset) {
+            sources.push(asset.clone());
+        }
+    }
     if let Some(harness) = &package.serve_harness {
         if !sources.contains(harness) {
             sources.push(harness.clone());
@@ -2581,15 +3024,24 @@ fn package_source_digest(package: &PackageManifest) -> Result<String, String> {
     let mut hasher = Sha256::new();
     hasher.update(b"objective-oxide-package-source-digest-v1\n");
     for source in sources {
-        let bytes = fs::read(&source).map_err(|error| format!("{source}: {error}"))?;
+        let path = root.join(&source);
+        let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         hasher.update(source.as_bytes());
         hasher.update([0]);
         hasher.update(bytes);
         hasher.update([0]);
     }
-    let manifest = fs::read("oox.pkg").map_err(|error| format!("oox.pkg: {error}"))?;
+    let manifest_path = root.join("oox.pkg");
+    let manifest = fs::read(&manifest_path)
+        .map_err(|error| format!("{}: {error}", manifest_path.display()))?;
     hasher.update(b"oox.pkg\0");
     hasher.update(manifest);
+    let host_abi_path = root.join(HOST_ABI_MANIFEST_RELATIVE_PATH);
+    let host_abi = fs::read(&host_abi_path)
+        .map_err(|error| format!("{}: {error}", host_abi_path.display()))?;
+    hasher.update(HOST_ABI_MANIFEST_RELATIVE_PATH.as_bytes());
+    hasher.update([0]);
+    hasher.update(host_abi);
     Ok(hex_digest(&hasher.finalize()))
 }
 
@@ -2721,6 +3173,9 @@ fn compile_summary_or_exit(path: &str) -> String {
 }
 
 fn bytecode_summary_or_exit(path: &str) -> String {
+    if path == "compiler/ooxc.oox" {
+        return bootstrap_bytecode_or_exit(path);
+    }
     let source = fs::read_to_string(path).unwrap_or_else(|error| {
         eprintln!("{path}: {error}");
         process::exit(1);
@@ -2732,19 +3187,29 @@ fn bytecode_summary_or_exit(path: &str) -> String {
 }
 
 fn ir_output_name(source: &str) -> PathBuf {
-    let file_name = Path::new(source)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("source.oox");
-    PathBuf::from(format!("{file_name}.ir"))
+    PathBuf::from(format!("{}.ir", artifact_source_name(source)))
 }
 
 fn bytecode_output_name(source: &str) -> PathBuf {
-    let file_name = Path::new(source)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("source.oox");
-    PathBuf::from(format!("{file_name}.ooxbc"))
+    PathBuf::from(format!("{}.ooxbc", artifact_source_name(source)))
+}
+
+fn artifact_source_name(source: &str) -> String {
+    // Keep the compiler artifact's published path stable while giving every
+    // other source a collision-free artifact name.
+    if source == "compiler/ooxc.oox" {
+        return "ooxc.oox".to_string();
+    }
+    let normalized = source.replace(['/', '\\'], "__");
+    if normalized.is_empty() {
+        "source.oox".to_string()
+    } else {
+        normalized
+    }
+}
+
+fn compiler_bytecode_artifact_path() -> PathBuf {
+    Path::new("build/bytecode").join(bytecode_output_name("compiler/ooxc.oox"))
 }
 
 fn run_harnesses_or_exit(harnesses: &[String]) {
@@ -3019,6 +3484,9 @@ fn doctor_package(package: &PackageManifest) {
     for harness in &package.harnesses {
         failures += doctor_file(harness, "harness");
     }
+    for asset in &package.assets {
+        failures += doctor_file(asset, "asset");
+    }
     for sources in &package.typecheck_sets {
         for source in sources {
             failures += doctor_file(source, "typecheck_set source");
@@ -3046,9 +3514,10 @@ fn doctor_package(package: &PackageManifest) {
     }
 
     println!(
-        "doctor complete: ok, {} sources, {} harnesses, {} models",
+        "doctor complete: ok, {} sources, {} harnesses, {} assets, {} models",
         package.sources.len(),
         package.harnesses.len(),
+        package.assets.len(),
         package.models.len()
     );
 }
@@ -4371,9 +4840,10 @@ fn write_release_manifest(package: &PackageManifest) {
         process::exit(1);
     });
     let body = format!(
-        "name={name}\nversion={version}\npackage_sha256={package_digest}\nsources={}\nharnesses={}\nlinked_typecheck_sets={}\nmodels={}\nprofiles={}\nir_artifacts={}\nbytecode_artifacts={}\nbench_report={bench_report}\nload_report={load_report}\nsecurity_report={security_report}\ninstall_manifest={install_manifest}\nruntime_boundary={runtime_boundary}\nlsp_info={lsp_info}\nsymbol_index={symbol_index}\nstatus=ready\n",
+        "name={name}\nversion={version}\npackage_sha256={package_digest}\nsources={}\nharnesses={}\nassets={}\nlinked_typecheck_sets={}\nmodels={}\nprofiles={}\nir_artifacts={}\nbytecode_artifacts={}\nbench_report={bench_report}\nload_report={load_report}\nsecurity_report={security_report}\ninstall_manifest={install_manifest}\nruntime_boundary={runtime_boundary}\nlsp_info={lsp_info}\nsymbol_index={symbol_index}\nstatus=ready\n",
         package.sources.len(),
         package.harnesses.len(),
+        package.assets.len(),
         package.typecheck_sets.len(),
         package.models.len(),
         package.profiles.len(),
@@ -4389,9 +4859,14 @@ fn write_release_manifest(package: &PackageManifest) {
 }
 
 fn install_package(package: &PackageManifest) {
+    if !compiler_bytecode_artifact_path().exists() {
+        build_package(package);
+    }
+
     let install_root = package_install_root(package);
     let install_bin = install_root.join("bin");
     let install_lib = install_root.join("lib");
+    let bundle_root = install_root.join("package");
     if let Err(error) = fs::create_dir_all(&install_bin) {
         eprintln!("failed to create {}: {error}", install_bin.display());
         process::exit(1);
@@ -4400,6 +4875,8 @@ fn install_package(package: &PackageManifest) {
         eprintln!("failed to create {}: {error}", install_lib.display());
         process::exit(1);
     }
+
+    install_package_bundle(package, &bundle_root);
 
     write_runtime_boundary(package);
 
@@ -4439,6 +4916,132 @@ fn install_package(package: &PackageManifest) {
     println!("install manifest: {}", install_manifest.display());
 }
 
+fn verify_install_or_exit(package: &PackageManifest) {
+    let launcher = package_install_root(package).join("bin/oox");
+    let launcher = fs::canonicalize(&launcher).unwrap_or_else(|error| {
+        eprintln!(
+            "{}: installed launcher is unavailable; run `objective-oxide install` first ({error})",
+            launcher.display()
+        );
+        process::exit(1);
+    });
+    let isolated_directory = env::temp_dir();
+    let output = run_installed_launcher_or_exit(
+        &launcher,
+        &isolated_directory,
+        ["vm-artifact", "examples/hello.oox"],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if stdout != "Hello from Objective Oxide\n" {
+        eprintln!(
+            "{}: installed launcher returned unexpected artifact output: {stdout:?}",
+            launcher.display()
+        );
+        process::exit(1);
+    }
+    let output = run_installed_launcher_or_exit(
+        &launcher,
+        &isolated_directory,
+        ["verify-compiler-artifact"],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !stdout.contains("compiler artifact verify complete:")
+        || !stdout.contains("reproduced exactly")
+    {
+        eprintln!(
+            "{}: installed launcher did not verify the bundled compiler artifact: {stdout:?}",
+            launcher.display()
+        );
+        process::exit(1);
+    }
+    let output = run_installed_launcher_or_exit(&launcher, &isolated_directory, ["host-abi"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !stdout.contains("host ABI: runtime/host-abi-v1.manifest")
+        || !stdout.contains("runtime: phase 2:")
+    {
+        eprintln!(
+            "{}: installed launcher did not report its bundled host ABI: {stdout:?}",
+            launcher.display()
+        );
+        process::exit(1);
+    }
+    println!(
+        "install verify complete: launcher artifact execution, self-reproduction, and host ABI report passed from {}",
+        isolated_directory.display()
+    );
+}
+
+fn run_installed_launcher_or_exit<const N: usize>(
+    launcher: &Path,
+    isolated_directory: &Path,
+    args: [&str; N],
+) -> std::process::Output {
+    let output = Command::new(launcher)
+        .args(args)
+        .current_dir(isolated_directory)
+        .output()
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "{}: failed to run installed launcher: {error}",
+                launcher.display()
+            );
+            process::exit(1);
+        });
+    if !output.status.success() {
+        eprintln!("{}: installed launcher check failed", launcher.display());
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        process::exit(1);
+    }
+    output
+}
+
+fn install_package_bundle(package: &PackageManifest, bundle_root: &Path) {
+    let mut paths = vec!["oox.pkg".to_string()];
+    paths.extend(package.sources.iter().cloned());
+    paths.extend(package.harnesses.iter().cloned());
+    paths.extend(package.assets.iter().cloned());
+    paths.extend(package.typecheck_sets.iter().flatten().cloned());
+    paths.push(host_abi_manifest_path().to_string_lossy().to_string());
+    if let Some(harness) = &package.serve_harness {
+        paths.push(harness.clone());
+    }
+    paths.sort();
+    paths.dedup();
+
+    for path in paths {
+        let source = Path::new(&path);
+        let destination = bundle_root.join(source);
+        let Some(parent) = destination.parent() else {
+            eprintln!("invalid install bundle path {path}");
+            process::exit(1);
+        };
+        if let Err(error) = fs::create_dir_all(parent) {
+            eprintln!("failed to create {}: {error}", parent.display());
+            process::exit(1);
+        }
+        if let Err(error) = fs::copy(source, &destination) {
+            eprintln!("failed to bundle {}: {error}", source.display());
+            process::exit(1);
+        }
+    }
+
+    let artifact = compiler_bytecode_artifact_path();
+    let destination = bundle_root.join(&artifact);
+    if let Some(parent) = destination.parent() {
+        if let Err(error) = fs::create_dir_all(parent) {
+            eprintln!("failed to create {}: {error}", parent.display());
+            process::exit(1);
+        }
+    }
+    if let Err(error) = fs::copy(&artifact, &destination) {
+        eprintln!(
+            "failed to bundle compiler artifact {}: {error}",
+            artifact.display()
+        );
+        process::exit(1);
+    }
+}
+
 fn package_install_root(package: &PackageManifest) -> PathBuf {
     let name = package.name.as_deref().unwrap_or("objective-oxide");
     let version = package.version.as_deref().unwrap_or("0.0.0");
@@ -4461,13 +5064,23 @@ fn install_manifest_body(package: &PackageManifest) -> String {
     let package_digest = artifact_package_digest(package);
     let launcher = install_root.join("bin/oox");
     let command = install_root.join("lib/oox-command");
+    let bundle_root = install_root.join("package");
+    let bundle_manifest = bundle_root.join("oox.pkg");
+    let compiler_artifact = bundle_root.join(compiler_bytecode_artifact_path());
+    let host_abi_manifest = bundle_root.join(host_abi_manifest_path());
     let launcher_digest = artifact_file_digest(&launcher);
     let command_digest = artifact_file_digest(&command);
     format!(
-        "name={name}\nversion={version}\npackage_sha256={package_digest}\ncommand_version={COMMAND_VERSION}\ninstall_root={}\nlauncher={}\nlauncher_sha256={launcher_digest}\ncommand={}\ncommand_sha256={command_digest}\nruntime_boundary={}\nrelease_manifest={}\nsecurity_report={}\nbench_report={}\nload_report={}\nsources={}\nharnesses={}\nmodels={}\nstatus=installed\n",
+        "name={name}\nversion={version}\npackage_sha256={package_digest}\ncommand_version={COMMAND_VERSION}\ninstall_root={}\nlauncher={}\nlauncher_sha256={launcher_digest}\ncommand={}\ncommand_sha256={command_digest}\nbundle_root={}\nbundle_manifest={}\ncompiler_artifact={}\ncompiler_artifact_sha256={}\nhost_abi_manifest={}\nhost_abi_manifest_sha256={}\nruntime_boundary={}\nrelease_manifest={}\nsecurity_report={}\nbench_report={}\nload_report={}\nsources={}\nharnesses={}\nassets={}\nmodels={}\nstatus=installed\n",
         install_root.display(),
         launcher.display(),
         command.display(),
+        bundle_root.display(),
+        bundle_manifest.display(),
+        compiler_artifact.display(),
+        artifact_file_digest(&compiler_artifact),
+        host_abi_manifest.display(),
+        artifact_file_digest(&host_abi_manifest),
         runtime_boundary.display(),
         release_manifest.display(),
         security_report.display(),
@@ -4475,6 +5088,7 @@ fn install_manifest_body(package: &PackageManifest) -> String {
         load_report.display(),
         package.sources.len(),
         package.harnesses.len(),
+        package.assets.len(),
         package.models.len()
     )
 }
@@ -4501,15 +5115,155 @@ fn runtime_boundary_path(name: &str, version: &str) -> PathBuf {
     Path::new("build/runtime-boundary").join(format!("{name}-{version}.boundary"))
 }
 
+fn host_abi_manifest_path() -> PathBuf {
+    PathBuf::from(HOST_ABI_MANIFEST_RELATIVE_PATH)
+}
+
+fn host_abi_manifest_is_valid(path: &Path) -> bool {
+    let Ok(fields) = read_key_value_file(path) else {
+        return false;
+    };
+    let required = [
+        "compiler",
+        "runtime",
+        "server",
+        "filesystem",
+        "configuration",
+        "time_random",
+        "database",
+        "models",
+        "jobs",
+        "media",
+        "cluster",
+        "packaging",
+    ];
+    fields.get("format_version").map(String::as_str) == Some(HOST_ABI_MANIFEST_VERSION)
+        && fields.get("implementation").map(String::as_str) == Some("rust-bootstrap")
+        && fields.get("status").map(String::as_str) == Some("migration-in-progress")
+        && required.iter().all(|name| {
+            let capability = format!("capability.{name}");
+            let removal_phase = format!("removal_phase.{name}");
+            let arguments = format!("arguments.{name}");
+            let results = format!("results.{name}");
+            let failures = format!("failures.{name}");
+            let limits = format!("limits.{name}");
+            let platforms = format!("platforms.{name}");
+            let owner = format!("owner.{name}");
+            let contract_harness = format!("contract_harness.{name}");
+            fields
+                .get(&capability)
+                .is_some_and(|value| !value.is_empty())
+                && fields
+                    .get(&removal_phase)
+                    .is_some_and(|value| !value.is_empty())
+                && fields
+                    .get(&arguments)
+                    .is_some_and(|value| !value.is_empty())
+                && fields.get(&results).is_some_and(|value| !value.is_empty())
+                && fields.get(&failures).is_some_and(|value| !value.is_empty())
+                && fields.get(&limits).is_some_and(|value| !value.is_empty())
+                && fields
+                    .get(&platforms)
+                    .is_some_and(|value| !value.is_empty())
+                && fields.get(&owner).is_some_and(|value| !value.is_empty())
+                && fields
+                    .get(&contract_harness)
+                    .is_some_and(|value| host_abi_contract_harness_is_valid(path, value))
+        })
+}
+
+fn host_abi_contract_harness_is_valid(manifest_path: &Path, harness: &str) -> bool {
+    let harness_path = Path::new(harness);
+    if harness_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        != Some("ooxh")
+        || harness_path.is_absolute()
+        || harness_path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return false;
+    }
+    manifest_path
+        .parent()
+        .and_then(Path::parent)
+        .is_some_and(|package_root| package_root.join(harness_path).is_file())
+}
+
+fn host_abi_report(path: &Path) -> Result<String, String> {
+    if !host_abi_manifest_is_valid(path) {
+        return Err(format!("{}: invalid host ABI manifest", path.display()));
+    }
+    let fields = read_key_value_file(path)?;
+    let mut capabilities = fields
+        .iter()
+        .filter_map(|(key, value)| {
+            key.strip_prefix("capability.")
+                .map(|name| (name, value.as_str()))
+        })
+        .collect::<Vec<_>>();
+    capabilities.sort_by_key(|(name, _)| *name);
+    let mut lines = vec![format!(
+        "host ABI: {} format={} implementation={}",
+        path.display(),
+        fields.get("format_version").unwrap(),
+        fields.get("implementation").unwrap()
+    )];
+    for (name, detail) in capabilities {
+        let phase = fields
+            .get(&format!("removal_phase.{name}"))
+            .expect("validated host ABI manifest must have removal phase");
+        let platforms = fields
+            .get(&format!("platforms.{name}"))
+            .expect("validated host ABI manifest must have platforms");
+        let owner = fields
+            .get(&format!("owner.{name}"))
+            .expect("validated host ABI manifest must have owner");
+        lines.push(format!(
+            "{name}: phase {phase}, owner {owner}, platforms {platforms}: {detail}"
+        ));
+        for field in ["arguments", "results", "failures", "limits"] {
+            let value = fields
+                .get(&format!("{field}.{name}"))
+                .expect("validated host ABI manifest must have contract detail");
+            lines.push(format!("  {field}: {value}"));
+        }
+        let contract_harness = fields
+            .get(&format!("contract_harness.{name}"))
+            .expect("validated host ABI manifest must have contract harness");
+        lines.push(format!("  contract_harness: {contract_harness}"));
+    }
+    Ok(format!("{}\n", lines.join("\n")))
+}
+
+fn print_host_abi_or_exit() {
+    let path = host_abi_manifest_path();
+    match host_abi_report(&path) {
+        Ok(report) => print!("{report}"),
+        Err(error) => {
+            eprintln!("{error}");
+            process::exit(1);
+        }
+    }
+}
+
 fn runtime_boundary_body(package: &PackageManifest) -> String {
     let name = package.name.as_deref().unwrap_or("objective-oxide");
     let version = package.version.as_deref().unwrap_or("0.0.0");
     let profile = package.active_profile.as_deref().unwrap_or("default");
     let package_digest = artifact_package_digest(package);
+    let compiler_artifact = compiler_bytecode_artifact_path();
+    let compiler_artifact_digest = artifact_file_digest(&compiler_artifact);
+    let host_abi_manifest = host_abi_manifest_path();
+    let host_abi_manifest_digest = artifact_file_digest(&host_abi_manifest);
     format!(
-        "format_version={RUNTIME_BOUNDARY_VERSION}\ncommand_version={COMMAND_VERSION}\npackage_name={name}\npackage_version={version}\npackage_sha256={package_digest}\nactive_profile={profile}\nsources={}\nharnesses={}\nmodels={}\n",
+        "format_version={RUNTIME_BOUNDARY_VERSION}\ncommand_version={COMMAND_VERSION}\npackage_name={name}\npackage_version={version}\npackage_sha256={package_digest}\nactive_profile={profile}\ncompiler_artifact={}\ncompiler_artifact_sha256={compiler_artifact_digest}\ncompiler_artifact_producer=oox-bootstrap\nhost_abi_manifest={}\nhost_abi_manifest_sha256={host_abi_manifest_digest}\nsources={}\nharnesses={}\nassets={}\nmodels={}\n",
+        compiler_artifact.display(),
+        host_abi_manifest.display(),
         package.sources.len(),
         package.harnesses.len(),
+        package.assets.len(),
         package.models.len()
     )
 }
@@ -4526,7 +5280,7 @@ fn artifact_file_digest(path: &Path) -> String {
 
 fn install_launcher_body(command_path: &str) -> String {
     format!(
-        "#!/usr/bin/env sh\nset -eu\nDIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nexec \"$DIR\"/{} \"$@\"\n",
+        "#!/usr/bin/env sh\nset -eu\nDIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nSCRIPT_SERVER=0\nSCRIPT_PATH=\nif [ \"${{1-}}\" = \"serve\" ]; then\n  for argument in \"$@\"; do\n    case \"$argument\" in\n      *.oox) SCRIPT_SERVER=1; SCRIPT_PATH=$argument ;;\n    esac\n  done\nfi\nif [ -f \"$DIR\"/../package/oox.pkg ]; then\n  if [ \"$SCRIPT_SERVER\" -eq 0 ] || [ ! -f \"$SCRIPT_PATH\" ]; then\n    cd \"$DIR\"/../package\n  fi\nfi\nexec \"$DIR\"/{} \"$@\"\n",
         shell_quote(command_path)
     )
 }
@@ -4568,13 +5322,17 @@ fn print_usage() {
     eprintln!("  objective-oxide bench");
     eprintln!("  objective-oxide load-test");
     eprintln!("  objective-oxide staging-audit <evidence-dir>");
-    eprintln!("  objective-oxide serve [--skip-model-hydration]");
+    eprintln!("  objective-oxide serve [<app.oox>] [--compiled] [--skip-model-hydration]");
+    eprintln!("  objective-oxide host-abi");
     eprintln!("  objective-oxide parse <source.oox>");
     eprintln!("  objective-oxide run <source.oox> [--harness <profile.ooxh>]");
     eprintln!("  objective-oxide compile <source.oox>");
     eprintln!("  objective-oxide bytecode <source.oox>");
     eprintln!("  objective-oxide vm <source.oox>");
-    eprintln!("  objective-oxide vm-bootstrap <source.oox>");
+    eprintln!("  objective-oxide vm-bootstrap <source.oox> [--harness <profile.ooxh>]");
+    eprintln!("  objective-oxide vm-artifact <source.oox> [--harness <profile.ooxh>]");
+    eprintln!("  objective-oxide verify-compiler-artifact");
+    eprintln!("  objective-oxide verify-install");
     eprintln!("  objective-oxide harness <suite.ooxh> [suite.ooxh ...]");
 }
 
@@ -4858,6 +5616,27 @@ fn main() {
 
         let _ = fs::remove_file(duplicate);
         let _ = fs::remove_file(extension);
+    }
+
+    #[test]
+    fn package_manifest_accepts_safe_assets_and_rejects_unsafe_paths() {
+        let valid = temp_manifest_path("asset-valid");
+        fs::write(&valid, "asset \"media/site.css\"\n").unwrap();
+        let package = load_package(valid.to_str().unwrap()).unwrap();
+        assert_eq!(package.assets, vec!["media/site.css"]);
+
+        let invalid = temp_manifest_path("asset-invalid");
+        fs::write(&invalid, "asset \"media/../secret.txt\"\n").unwrap();
+        assert_eq!(
+            load_package(invalid.to_str().unwrap()).unwrap_err(),
+            format!(
+                "{}: asset `media/../secret.txt` must be a relative file under media/ without parent segments",
+                invalid.display()
+            )
+        );
+
+        let _ = fs::remove_file(valid);
+        let _ = fs::remove_file(invalid);
     }
 
     #[test]
@@ -5230,6 +6009,41 @@ fn main() {
     }
 
     #[test]
+    fn parses_direct_script_server_arguments() {
+        let args = vec![
+            "examples/server.oox".to_string(),
+            "--skip-model-hydration".to_string(),
+        ];
+
+        assert_eq!(
+            parse_serve_args(&args).unwrap(),
+            ServeArgs {
+                script: Some("examples/server.oox".to_string()),
+                skip_model_hydration: true,
+                compiled: false,
+            }
+        );
+        assert!(parse_serve_args(&["examples/server.txt".to_string()]).is_err());
+        assert!(
+            parse_serve_args(&[
+                "examples/server.oox".to_string(),
+                "examples/hello.oox".to_string(),
+            ])
+            .is_err()
+        );
+        assert_eq!(
+            parse_serve_args(&["--compiled".to_string(), "examples/server.oox".to_string(),])
+                .unwrap(),
+            ServeArgs {
+                script: Some("examples/server.oox".to_string()),
+                skip_model_hydration: false,
+                compiled: true,
+            }
+        );
+        assert!(parse_serve_args(&["--compiled".to_string(), "--compiled".to_string()]).is_err());
+    }
+
+    #[test]
     fn runtime_boundary_records_package_and_command_versions() {
         let package = PackageManifest {
             name: Some("demo".to_string()),
@@ -5237,6 +6051,7 @@ fn main() {
             active_profile: Some("production".to_string()),
             sources: vec!["main.oox".to_string(), "api.oox".to_string()],
             harnesses: vec!["core.ooxh".to_string()],
+            assets: vec!["media/site.css".to_string()],
             models: vec![("fast".to_string(), "ollama://fast".to_string())],
             ..PackageManifest::default()
         };
@@ -5248,9 +6063,84 @@ fn main() {
         assert!(body.contains("package_name=demo\n"));
         assert!(body.contains("package_version=2.1.0\n"));
         assert!(body.contains("active_profile=production\n"));
+        assert!(body.contains("compiler_artifact=build/bytecode/ooxc.oox.ooxbc\n"));
+        assert!(body.contains("compiler_artifact_producer=oox-bootstrap\n"));
+        assert!(body.contains("host_abi_manifest=runtime/host-abi-v1.manifest\n"));
         assert!(body.contains("sources=2\n"));
         assert!(body.contains("harnesses=1\n"));
+        assert!(body.contains("assets=1\n"));
         assert!(body.contains("models=1\n"));
+    }
+
+    #[test]
+    fn host_abi_manifest_has_all_bootstrap_capabilities_and_removal_phases() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/host-abi-v1.manifest");
+
+        assert!(host_abi_manifest_is_valid(&path));
+    }
+
+    #[test]
+    fn host_abi_contract_harnesses_stay_within_the_package_root() {
+        let root = std::env::temp_dir().join(format!(
+            "objective-oxide-host-abi-harness-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let manifest = root.join("runtime/host-abi-v1.manifest");
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        fs::create_dir_all(root.join("harnesses")).unwrap();
+        fs::write(root.join("harnesses/contract.ooxh"), "name \"contract\"\n").unwrap();
+        fs::write(&manifest, "format_version=1\n").unwrap();
+
+        assert!(host_abi_contract_harness_is_valid(
+            &manifest,
+            "harnesses/contract.ooxh"
+        ));
+        assert!(!host_abi_contract_harness_is_valid(
+            &manifest,
+            "../harnesses/contract.ooxh"
+        ));
+        assert!(!host_abi_contract_harness_is_valid(
+            &manifest,
+            "harnesses/missing.ooxh"
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn host_abi_report_lists_capabilities_in_removal_order_metadata() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/host-abi-v1.manifest");
+        let report = host_abi_report(&path).unwrap();
+
+        assert!(report.starts_with("host ABI: "));
+        assert!(
+            report.contains("compiler: phase 1, owner compiler-runtime, platforms linux,macos:")
+        );
+        assert!(
+            report.contains("runtime: phase 2, owner compiler-runtime, platforms linux,macos:")
+        );
+        assert!(report.contains("server: phase 3, owner server-runtime, platforms linux,macos:"));
+        assert!(
+            report
+                .contains("packaging: phase 5, owner release-engineering, platforms linux,macos:")
+        );
+        assert!(report.contains(
+            "  arguments: source paths, package manifest, compiler settings, bytecode artifacts"
+        ));
+        assert!(report.contains(
+            "  results: deterministic bytecode modules, compiler reports, package source plans"
+        ));
+        assert!(report.contains(
+            "  failures: syntax, type, import-boundary, artifact, and execution diagnostics"
+        ));
+        assert!(
+            report.contains("  limits: instruction, call-depth, output, and token-buffer budgets")
+        );
+        assert!(
+            report.contains("  contract_harness: harnesses/compiler-bootstrap-package-plan.ooxh")
+        );
     }
 
     #[test]
@@ -5260,6 +6150,7 @@ fn main() {
             version: Some("2.1.0".to_string()),
             sources: vec!["main.oox".to_string(), "api.oox".to_string()],
             harnesses: vec!["core.ooxh".to_string()],
+            assets: vec!["media/site.css".to_string()],
             models: vec![("fast".to_string(), "ollama://fast".to_string())],
             ..PackageManifest::default()
         };
@@ -5274,9 +6165,20 @@ fn main() {
         assert!(body.contains("launcher_sha256=unavailable\n"));
         assert!(body.contains("command=build/install/demo-2.1.0/lib/oox-command\n"));
         assert!(body.contains("command_sha256=unavailable\n"));
+        assert!(body.contains("bundle_root=build/install/demo-2.1.0/package\n"));
+        assert!(body.contains("bundle_manifest=build/install/demo-2.1.0/package/oox.pkg\n"));
+        assert!(body.contains(
+            "compiler_artifact=build/install/demo-2.1.0/package/build/bytecode/ooxc.oox.ooxbc\n"
+        ));
+        assert!(body.contains("compiler_artifact_sha256=unavailable\n"));
+        assert!(body.contains(
+            "host_abi_manifest=build/install/demo-2.1.0/package/runtime/host-abi-v1.manifest\n"
+        ));
+        assert!(body.contains("host_abi_manifest_sha256=unavailable\n"));
         assert!(body.contains("runtime_boundary=build/runtime-boundary/demo-2.1.0.boundary\n"));
         assert!(body.contains("sources=2\n"));
         assert!(body.contains("harnesses=1\n"));
+        assert!(body.contains("assets=1\n"));
         assert!(body.contains("models=1\n"));
         assert!(body.contains("status=installed\n"));
     }
@@ -5293,6 +6195,22 @@ fn main() {
         assert_ne!(first, second);
 
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn bytecode_artifact_names_preserve_source_directory_identity() {
+        assert_eq!(
+            bytecode_output_name("stdlib/database.oox"),
+            PathBuf::from("stdlib__database.oox.ooxbc")
+        );
+        assert_eq!(
+            bytecode_output_name("examples/database.oox"),
+            PathBuf::from("examples__database.oox.ooxbc")
+        );
+        assert_eq!(
+            compiler_bytecode_artifact_path(),
+            PathBuf::from("build/bytecode/ooxc.oox.ooxbc")
+        );
     }
 
     #[test]
@@ -5345,6 +6263,37 @@ fn main() {
             &digest
         ));
         assert!(!report_matches_digest("TOTAL,1,0,0,1\n", &digest));
+    }
+
+    #[test]
+    fn package_digest_changes_when_the_host_abi_manifest_changes() {
+        let root = std::env::temp_dir().join(format!(
+            "objective-oxide-package-digest-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        fs::write(
+            root.join("main.oox"),
+            "function main() { println(\"ok\"); }\n",
+        )
+        .unwrap();
+        fs::write(root.join("oox.pkg"), "source \"main.oox\"\n").unwrap();
+        let host_abi = root.join(HOST_ABI_MANIFEST_RELATIVE_PATH);
+        fs::write(&host_abi, "format_version=1\ncapability.runtime=first\n").unwrap();
+
+        let package = PackageManifest {
+            sources: vec!["main.oox".to_string()],
+            ..PackageManifest::default()
+        };
+        let before = package_source_digest_in_root(&package, &root).unwrap();
+        fs::write(&host_abi, "format_version=1\ncapability.runtime=second\n").unwrap();
+        let after = package_source_digest_in_root(&package, &root).unwrap();
+
+        assert_ne!(before, after);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -5459,6 +6408,10 @@ fn main() {
                 ),
                 ("server.rate_limit_buckets".to_string(), "10000".to_string()),
                 ("server.peer_health_ttl_ms".to_string(), "30000".to_string()),
+                (
+                    "runtime.max_output_bytes".to_string(),
+                    "8388608".to_string(),
+                ),
                 ("media.max_bytes".to_string(), "12582912".to_string()),
                 ("network.allowed_hosts".to_string(), "".to_string()),
                 ("jobs.max_active".to_string(), "2".to_string()),
@@ -5625,7 +6578,7 @@ fn main() {
     fn install_launcher_execs_selected_command_path() {
         assert_eq!(
             install_launcher_body("../lib/oox command"),
-            "#!/usr/bin/env sh\nset -eu\nDIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nexec \"$DIR\"/'../lib/oox command' \"$@\"\n"
+            "#!/usr/bin/env sh\nset -eu\nDIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\nSCRIPT_SERVER=0\nSCRIPT_PATH=\nif [ \"${1-}\" = \"serve\" ]; then\n  for argument in \"$@\"; do\n    case \"$argument\" in\n      *.oox) SCRIPT_SERVER=1; SCRIPT_PATH=$argument ;;\n    esac\n  done\nfi\nif [ -f \"$DIR\"/../package/oox.pkg ]; then\n  if [ \"$SCRIPT_SERVER\" -eq 0 ] || [ ! -f \"$SCRIPT_PATH\" ]; then\n    cd \"$DIR\"/../package\n  fi\nfi\nexec \"$DIR\"/'../lib/oox command' \"$@\"\n"
         );
     }
 

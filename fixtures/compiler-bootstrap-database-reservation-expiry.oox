@@ -1,0 +1,13 @@
+fn main() -> String {
+    let db = Database.open("sqlite://build/compiler-bootstrap-database-reservation-expiry.sqlite");
+    [db migrate: "bootstrap_reservation_expiry" sql: "CREATE TABLE IF NOT EXISTS inventory (product_id TEXT PRIMARY KEY, available_quantity INTEGER NOT NULL, reserved_quantity INTEGER NOT NULL, updated_at INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS inventory_reservations (id TEXT PRIMARY KEY, order_id TEXT NOT NULL, product_id TEXT NOT NULL, quantity INTEGER NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL)"];
+    [db execute: "DELETE FROM inventory_reservations" parameters: "[]"];
+    [db execute: "DELETE FROM inventory" parameters: "[]"];
+    [db execute: "INSERT INTO inventory (product_id, available_quantity, reserved_quantity, updated_at) VALUES (?1, ?2, ?3, ?4)" parameters: "[\"product-1\",4,1,1]"];
+    [db execute: "INSERT INTO inventory_reservations (id, order_id, product_id, quantity, status, expires_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)" parameters: "[\"order-1:product-1\",\"order-1\",\"product-1\",1,\"active\",1,1]"];
+    [db releaseExpiredReservations: 2];
+    let rows = [db query: "SELECT reserved_quantity FROM inventory WHERE product_id = ?1" parameters: "[\"product-1\"]"];
+    [db close];
+    println(rows);
+    return rows;
+}

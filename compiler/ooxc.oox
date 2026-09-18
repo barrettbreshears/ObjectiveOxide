@@ -102,6 +102,18 @@ class OxCompiler: CompilerBootstrap {
 
     var bytecodeImportParent: String;
 
+    var bytecodeImportRemaining: String;
+
+    var bytecodeImportScanning: Bool;
+
+    var bytecodeImportPathRemaining: String;
+
+    var bytecodeImportPathPrevious: String;
+
+    var bytecodeImportPathAllowed: Bool;
+
+    var bytecodeImportPathScanning: Bool;
+
     var bytecodeImportError: String;
 
     var bytecodeInitializerClasses: String;
@@ -131,6 +143,44 @@ class OxCompiler: CompilerBootstrap {
     var bytecodePreviousToken: String;
 
     var bytecodeArity: String;
+
+    var bytecodeClassOpenTokens: String;
+
+    var bytecodeClassOpenFound: Bool;
+
+    var bytecodeClassOpenSeeking: Bool;
+
+    var bytecodeStaticCallTail: String;
+
+    var bytecodeStaticCallDepth: Number;
+
+    var bytecodeBlockDepth: Number;
+
+    var bytecodeBlockEntered: Bool;
+
+    var bytecodeStatementBlockDepth: Number;
+
+    var bytecodeStatementBlockEntered: Bool;
+
+    var bytecodeSkipCallDepth: Number;
+
+    var bytecodeCapabilities: String;
+
+    var bytecodeConstants: String;
+
+    var bytecodeConstantCount: Number;
+
+    var bytecodeUseConstants: Bool;
+
+    var bytecodeDebugRemaining: String;
+
+    var bytecodeDebugPath: String;
+
+    var bytecodeDebugLine: Number;
+
+    var bytecodeDebugOutput: String;
+
+    var bytecodeDebugScanning: Bool;
 
     init target: String {
         self.target = target;
@@ -180,6 +230,12 @@ class OxCompiler: CompilerBootstrap {
         self.bytecodeImportedPaths = "";
         self.bytecodeImportPrefix = "";
         self.bytecodeImportParent = "";
+        self.bytecodeImportRemaining = "";
+        self.bytecodeImportScanning = false;
+        self.bytecodeImportPathRemaining = "";
+        self.bytecodeImportPathPrevious = "";
+        self.bytecodeImportPathAllowed = true;
+        self.bytecodeImportPathScanning = false;
         self.bytecodeImportError = "";
         self.bytecodeInitializerClasses = "";
         self.bytecodeInitializerArities = "";
@@ -195,6 +251,25 @@ class OxCompiler: CompilerBootstrap {
         self.bytecodeFunctionNames = "";
         self.bytecodePreviousToken = "";
         self.bytecodeArity = "0";
+        self.bytecodeClassOpenTokens = "";
+        self.bytecodeClassOpenFound = false;
+        self.bytecodeClassOpenSeeking = false;
+        self.bytecodeStaticCallTail = "";
+        self.bytecodeStaticCallDepth = 0;
+        self.bytecodeBlockDepth = 0;
+        self.bytecodeBlockEntered = false;
+        self.bytecodeStatementBlockDepth = 0;
+        self.bytecodeStatementBlockEntered = false;
+        self.bytecodeSkipCallDepth = 0;
+        self.bytecodeCapabilities = "";
+        self.bytecodeConstants = "";
+        self.bytecodeConstantCount = 0;
+        self.bytecodeUseConstants = true;
+        self.bytecodeDebugRemaining = "";
+        self.bytecodeDebugPath = "";
+        self.bytecodeDebugLine = 0;
+        self.bytecodeDebugOutput = "";
+        self.bytecodeDebugScanning = false;
     }
 
     msg describe {
@@ -207,7 +282,7 @@ class OxCompiler: CompilerBootstrap {
         println("compile");
         println(String.concat(path, ""));
         let sourcePath = String.concat(path, "");
-        let source = File.read(String.concat(sourcePath, ""));
+        let source = File.read(sourcePath);
         let declarations = [self scan: source];
         let lexicalInput = String.concat(source, "");
         let lexical = [self lex: lexicalInput];
@@ -308,7 +383,9 @@ class OxCompiler: CompilerBootstrap {
         let tokens = [self compatibilityTokens: String.concat(lexical, "")];
         let ir = [self lower: String.concat(lexical, "")];
         let types = [self semanticSummary];
+        self.bytecodeUseConstants = false;
         let bytecode = [self bytecode: String.concat(lexical, "")];
+        self.bytecodeUseConstants = true;
         println("ast");
         println([parsed encode]);
         println("declarations");
@@ -320,7 +397,8 @@ class OxCompiler: CompilerBootstrap {
         println("artifact-core");
         println([artifact encode]);
         println("ir-core");
-        println([[self lower: String.concat(lexical, "")] encode]);
+        let ir = [self lower: String.concat(lexical, "")];
+        println([ir encode]);
         println("tokens");
         println(tokens);
         println("typecheck");
@@ -411,11 +489,15 @@ class OxCompiler: CompilerBootstrap {
 
     msg bytecodeText path: String -> String {
         let sourcePath = String.concat(path, "");
-        let source = File.read(String.concat(sourcePath, ""));
+        let source = File.read(sourcePath);
         let sourceUnsupported = [self bytecodeUnsupportedSource: source];
         if String.isEmpty(sourceUnsupported) {
             self.bytecodeImportedPaths = "";
             self.bytecodeImportError = "";
+            self.bytecodeCapabilities = "";
+            self.bytecodeConstants = "";
+            self.bytecodeConstantCount = 0;
+            self.bytecodeUseConstants = true;
             let lexical = [self bytecodeLexWithImports: String.concat(sourcePath, "")];
             if String.isEmpty(self.bytecodeImportError) {
 
@@ -429,23 +511,254 @@ class OxCompiler: CompilerBootstrap {
                 let syntaxDiagnostic = [self syntaxDiagnostic: diagnosticTokens];
                 [self bytecodeValidateStaticCalls: lexical source: lexical];
                 [self bytecodeValidateFunctionCalls: lexical source: lexical previous: ""];
+                [self validateReturnedCallTypes: lexical source: lexical];
+                [self validateIfConditions: lexical source: lexical];
                 let diagnostic = [self bytecodeDiagnostic: syntaxDiagnostic];
                 if String.isEmpty(diagnostic) {
-                    return [self bytecode: lexical];
+                    let bytecode = [self bytecode: lexical];
+                    let debugLocations = [self bytecodeDebugMetadata: self.bytecodeImportedPaths];
+                    return [self bytecodeModule: sourcePath imports: self.bytecodeImportedPaths capabilities: self.bytecodeCapabilities constants: self.bytecodeConstants debug: debugLocations body: bytecode];
                 }
                 return String.concat("compiler-error\n", diagnostic);
             }
             return String.concat("compiler-error\n", unsupported);
         }
         if String.equals(sourceUnsupported, "unsupported bootstrap bytecode generic type") {
-            return [self bytecodeGenericText: source];
+            self.bytecodeImportedPaths = "";
+            self.bytecodeImportError = "";
+            self.bytecodeCapabilities = "";
+            self.bytecodeConstants = "";
+            self.bytecodeConstantCount = 0;
+            self.bytecodeUseConstants = true;
+            let lexical = [self bytecodeLexWithImports: String.concat(sourcePath, "")];
+            if String.isEmpty(self.bytecodeImportError) {
+                let bytecode = [self bytecodeGenericText: lexical];
+                let debugLocations = [self bytecodeDebugMetadata: self.bytecodeImportedPaths];
+                return [self bytecodeModule: sourcePath imports: self.bytecodeImportedPaths capabilities: self.bytecodeCapabilities constants: self.bytecodeConstants debug: debugLocations body: bytecode];
+            }
+            return String.concat("compiler-error\n", self.bytecodeImportError);
         }
         return String.concat("compiler-error\n", sourceUnsupported);
     }
 
-    msg bytecodeGenericText source: &String -> String {
-        let lexicalInput = String.concat(source, "");
-        let lexical = [self lex: lexicalInput];
+    msg bytecodeModule path: &String imports importedPaths: &String capabilities capabilityNames: &String constants constantMetadata: &String debug debugLocations: &String body bytecodeBody: &String -> String {
+        let dependencies = [self bytecodeImportMetadata: String.afterFirstLine(importedPaths)];
+        let metadata = [self bytecodeCapabilityMetadata: capabilityNames];
+        return String.concat("oox-bytecode 1\nmodule ", String.concat(path, String.concat("\n", String.concat(dependencies, String.concat(metadata, String.concat(constantMetadata, String.concat(debugLocations, bytecodeBody)))))));
+    }
+
+    msg bytecodeDebugMetadata paths: &String -> String {
+        if String.isEmpty(paths) {
+            return "";
+        }
+        let path = String.firstLine(paths);
+        let source = File.read(path);
+        return String.concat([self bytecodeDebugSourceLines: source path: path line: 1], [self bytecodeDebugMetadata: String.afterFirstLine(paths)]);
+    }
+
+    msg bytecodeDebugSourceLines source: &String path sourcePath: &String line lineNumber: Number -> String {
+        self.bytecodeDebugRemaining = String.concat(source, "");
+        self.bytecodeDebugPath = String.concat(sourcePath, "");
+        self.bytecodeDebugLine = lineNumber;
+        self.bytecodeDebugOutput = "";
+        self.bytecodeDebugScanning = true;
+        while self.bytecodeDebugScanning {
+            if String.isEmpty(self.bytecodeDebugRemaining) {
+                self.bytecodeDebugScanning = false;
+            } else {
+                let sourceLine = String.firstLine(self.bytecodeDebugRemaining);
+                self.bytecodeDebugRemaining = String.afterFirstLine(self.bytecodeDebugRemaining);
+                if String.startsWith(sourceLine, "fn ") {
+                    let name = [self bytecodeDebugFunctionName: [self bytecodeDebugAfterFn: sourceLine]];
+                    let record = [self bytecodeDebugLineRecord: name];
+                    self.bytecodeDebugOutput = String.concat(self.bytecodeDebugOutput, record);
+                }
+                self.bytecodeDebugLine = Number.add(self.bytecodeDebugLine, 1);
+            }
+        }
+        return String.concat(self.bytecodeDebugOutput, "");
+    }
+
+    msg bytecodeDebugLineRecord name: &String -> String {
+        let path = String.concat(self.bytecodeDebugPath, "");
+        let line = Number.toString(self.bytecodeDebugLine);
+        let suffix = String.concat(" ", String.concat(line, "\n"));
+        return String.concat("debug ", String.concat(name, String.concat(" ", String.concat(path, suffix))));
+    }
+
+    msg bytecodeDebugAfterFn line: &String -> String {
+        return String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(line)));
+    }
+
+    msg bytecodeDebugFunctionName text: &String -> String {
+        if String.isEmpty(text) {
+            return "";
+        }
+        let character = String.firstChar(text);
+        if String.equals(character, "(") {
+            return "";
+        }
+        if String.isWhitespace(character) {
+            return "";
+        }
+        return String.concat(character, [self bytecodeDebugFunctionName: String.afterFirstChar(text)]);
+    }
+
+    msg bytecodeImportMetadata paths: &String -> String {
+        if String.isEmpty(paths) {
+            return "";
+        }
+        let path = String.firstLine(paths);
+        let rest = String.afterFirstLine(paths);
+        return String.concat("import ", String.concat(path, String.concat("\n", [self bytecodeImportMetadata: rest])));
+    }
+
+    msg bytecodeCapabilityMetadata capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "cluster" names: capabilityNames], [self bytecodeCapabilityMetadataAfterCluster: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterCluster capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "configuration" names: capabilityNames], [self bytecodeCapabilityMetadataAfterConfiguration: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterConfiguration capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "database" names: capabilityNames], [self bytecodeCapabilityMetadataAfterDatabase: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterDatabase capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "filesystem" names: capabilityNames], [self bytecodeCapabilityMetadataAfterFilesystem: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterFilesystem capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "jobs" names: capabilityNames], [self bytecodeCapabilityMetadataAfterJobs: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterJobs capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "media" names: capabilityNames], [self bytecodeCapabilityMetadataAfterMedia: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterMedia capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "models" names: capabilityNames], [self bytecodeCapabilityMetadataAfterModels: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterModels capabilityNames: &String -> String {
+        return String.concat([self bytecodeCapabilityLine: "server" names: capabilityNames], [self bytecodeCapabilityMetadataAfterServer: capabilityNames]);
+    }
+
+    msg bytecodeCapabilityMetadataAfterServer capabilityNames: &String -> String {
+        return [self bytecodeCapabilityLine: "time_random" names: capabilityNames];
+    }
+
+    msg bytecodeCapabilityLine capability: &String names capabilityNames: &String -> String {
+        if [self hasDeclaredName: capability records: capabilityNames] {
+            return String.concat("capability ", String.concat(capability, "\n"));
+        }
+        return "";
+    }
+
+    msg bytecodeRecordCapability target: &String -> String {
+        if String.startsWith(target, "Api.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "server\n");
+        }
+        if String.startsWith(target, "Config.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "configuration\n");
+        }
+        if String.startsWith(target, "File.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "filesystem\n");
+        }
+        if String.startsWith(target, "Database.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "database\n");
+        }
+        if String.startsWith(target, "Media.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "media\n");
+        }
+        if String.startsWith(target, "Model.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "models\n");
+        }
+        if String.startsWith(target, "EmbeddingModel.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "models\n");
+        }
+        if String.startsWith(target, "ImageModel.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "models\n");
+        }
+        if String.startsWith(target, "Tool.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "models\n");
+        }
+        if String.startsWith(target, "Job.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "jobs\n");
+        }
+        if String.startsWith(target, "Service.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "cluster\n");
+        }
+        if String.startsWith(target, "Clock.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "time_random\n");
+        }
+        if String.startsWith(target, "Id.") {
+            self.bytecodeCapabilities = String.concat(self.bytecodeCapabilities, "time_random\n");
+        }
+        return "";
+    }
+
+    msg packagePlan path: String -> String {
+        return [self packagePlanLines: File.read(path)];
+    }
+
+    msg packagePlanLines packageText: &String -> String {
+        if String.isEmpty(packageText) {
+            return "";
+        }
+        let line = String.firstLine(packageText);
+        let rest = String.afterFirstLine(packageText);
+        return String.concat([self packagePlanSource: line], String.concat("\n", [self packagePlanLines: rest]));
+    }
+
+    msg packagePlanSource line: &String -> String {
+        if String.startsWith(line, "library ") {
+            return [self packagePlanQuotedValue: [self packagePlanAfterRole: line]];
+        }
+        if String.startsWith(line, "compiler ") {
+            return [self packagePlanQuotedValue: [self packagePlanAfterRole: line]];
+        }
+        if String.startsWith(line, "example ") {
+            return [self packagePlanQuotedValue: [self packagePlanAfterRole: line]];
+        }
+        if String.startsWith(line, "application ") {
+            return [self packagePlanQuotedValue: [self packagePlanAfterRole: line]];
+        }
+        return "";
+    }
+
+    msg packagePlanAfterRole line: &String -> String {
+        if String.isEmpty(line) {
+            return "";
+        }
+        let character = String.firstChar(line);
+        let rest = String.afterFirstChar(line);
+        if String.isWhitespace(character) {
+            return [self packagePlanSkipWhitespace: rest];
+        }
+        return [self packagePlanAfterRole: rest];
+    }
+
+    msg packagePlanSkipWhitespace text: &String -> String {
+        if String.isEmpty(text) {
+            return "";
+        }
+        let character = String.firstChar(text);
+        if String.isWhitespace(character) {
+            return [self packagePlanSkipWhitespace: String.afterFirstChar(text)];
+        }
+        return String.concat(text, "");
+    }
+
+    msg packagePlanQuotedValue text: &String -> String {
+        if String.startsWith(text, "\"") {
+            return String.firstLine([self takeString: String.afterFirstChar(text)]);
+        }
+        return "";
+    }
+
+    msg bytecodeGenericText lexical: String -> String {
         self.bytecodeClassNames = [self bytecodeClassNamesFor: lexical];
         self.bytecodeClassMessageNames = [self bytecodeClassMessageNamesFor: lexical];
         let unsupported = [self bytecodeUnsupportedTokens: lexical];
@@ -474,68 +787,88 @@ class OxCompiler: CompilerBootstrap {
             return "";
         }
         self.bytecodeImportedPaths = String.concat(self.bytecodeImportedPaths, String.concat(path, "\n"));
-        let source = File.read(String.concat(path, ""));
+        let source = File.read(path);
         let lexicalInput = String.concat(source, "");
         let lexical = [self lex: lexicalInput];
         let base = [self bytecodeParentPath: path];
         let nextAncestors = String.concat(ancestorPaths, String.concat(path, "\n"));
         let imports = [self bytecodeImportedTokens: lexical base: base ancestors: nextAncestors];
-        return String.concat(imports, lexical);
+        return String.concat(imports, String.concat("\n", lexical));
     }
 
     msg bytecodeImportedTokens tokens: &String base basePath: &String ancestors ancestorPaths: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "import") {
-            let path = String.firstLine(rest);
-            if String.startsWith(path, "string ") {
-                let importPath = [self stringValue: path];
-                if [self bytecodeAllowedImportPath: importPath previous: ""] {
-                    let resolved = String.concat(basePath, importPath);
-                    return String.concat([self bytecodeLexWithImportsAt: resolved ancestors: ancestorPaths], [self bytecodeImportedTokens: String.afterFirstLine(rest) base: basePath ancestors: ancestorPaths]);
+        let cursor = TokenCursor.new(tokens);
+        let imports = TokenBuffer.new();
+        while [self hasNextStatementToken: cursor] {
+            let token = [cursor next];
+            if String.equals(token, "import") {
+                let path = [cursor next];
+                if String.startsWith(path, "string ") {
+                    let importPath = [self stringValue: path];
+                    if [self bytecodeAllowedImportPath: importPath previous: ""] {
+                        let resolved = String.concat(basePath, importPath);
+                        let imported = [self bytecodeLexWithImportsAt: resolved ancestors: ancestorPaths];
+                        if String.isEmpty(imported) {
+
+                        } else {
+                            [imports append: imported];
+                        }
+                    } else {
+                        self.bytecodeImportError = "unsafe bootstrap bytecode import path";
+                        return [imports join];
+                    }
                 }
-                self.bytecodeImportError = "unsafe bootstrap bytecode import path";
-                return "";
             }
         }
-        return [self bytecodeImportedTokens: rest base: basePath ancestors: ancestorPaths];
+        return [imports join];
     }
 
     msg bytecodeParentPath path: &String -> String {
         self.bytecodeImportPrefix = "";
         self.bytecodeImportParent = "";
-        return [self bytecodeParentPathCharacters: path];
-    }
-
-    msg bytecodeParentPathCharacters path: &String -> String {
-        if String.isEmpty(path) {
-            return String.concat(self.bytecodeImportParent, "");
+        self.bytecodeImportRemaining = String.concat(path, "");
+        self.bytecodeImportScanning = true;
+        while self.bytecodeImportScanning {
+            if String.isEmpty(self.bytecodeImportRemaining) {
+                self.bytecodeImportScanning = false;
+            } else {
+                let character = String.firstChar(self.bytecodeImportRemaining);
+                self.bytecodeImportRemaining = String.afterFirstChar(self.bytecodeImportRemaining);
+                self.bytecodeImportPrefix = String.concat(self.bytecodeImportPrefix, character);
+                if String.equals(character, "/") {
+                    self.bytecodeImportParent = String.concat(self.bytecodeImportPrefix, "");
+                }
+            }
         }
-        let character = String.firstChar(path);
-        self.bytecodeImportPrefix = String.concat(self.bytecodeImportPrefix, character);
-        if String.equals(character, "/") {
-            self.bytecodeImportParent = String.concat(self.bytecodeImportPrefix, "");
-        }
-        return [self bytecodeParentPathCharacters: String.afterFirstChar(path)];
+        return String.concat(self.bytecodeImportParent, "");
     }
 
     msg bytecodeAllowedImportPath path: &String previous previousCharacter: &String -> Bool {
-        if String.isEmpty(path) {
-            return true;
-        }
-        let character = String.firstChar(path);
-        if String.equals(character, "/") {
-            return false;
-        }
-        if String.equals(previousCharacter, ".") {
-            if String.equals(character, ".") {
-                return false;
+        self.bytecodeImportPathRemaining = String.concat(path, "");
+        self.bytecodeImportPathPrevious = String.concat(previousCharacter, "");
+        self.bytecodeImportPathAllowed = true;
+        self.bytecodeImportPathScanning = true;
+        while self.bytecodeImportPathScanning {
+            if String.isEmpty(self.bytecodeImportPathRemaining) {
+                self.bytecodeImportPathScanning = false;
+            } else {
+                let character = String.firstChar(self.bytecodeImportPathRemaining);
+                self.bytecodeImportPathRemaining = String.afterFirstChar(self.bytecodeImportPathRemaining);
+                if String.equals(character, "/") {
+                    self.bytecodeImportPathAllowed = false;
+                    self.bytecodeImportPathScanning = false;
+                } else {
+                    if String.equals(self.bytecodeImportPathPrevious, ".") {
+                        if String.equals(character, ".") {
+                            self.bytecodeImportPathAllowed = false;
+                            self.bytecodeImportPathScanning = false;
+                        }
+                    }
+                }
+                self.bytecodeImportPathPrevious = String.concat(character, "");
             }
         }
-        return [self bytecodeAllowedImportPath: String.afterFirstChar(path) previous: character];
+        return self.bytecodeImportPathAllowed;
     }
 
     msg emitBytecode path: String {
@@ -574,6 +907,36 @@ class OxCompiler: CompilerBootstrap {
         self.tokenCursor = TokenCursor.new(tokens);
         while [self hasNextToken] {
             let token = [self.tokenCursor next];
+            if String.startsWith(token, "ident ") {
+                let dot = [self.tokenCursor tokenAt: 0];
+                let member = [self.tokenCursor tokenAt: 1];
+                let open = [self.tokenCursor tokenAt: 2];
+                if String.equals(dot, "dot") {
+                    if String.startsWith(member, "ident ") {
+                        if String.equals(open, "lparen") {
+                            let receiver = [self identifierName: token];
+                            let name = [self identifierName: member];
+                            let expected = [self bytecodeStaticArity: receiver member: name];
+                            if String.isEmpty(expected) {
+
+                            } else {
+                                let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                                let actual = [self bytecodeCallArity: arguments count: "0"];
+                                if String.equals(expected, actual) {
+                                    let parameterTypes = [self bytecodeStaticParameterTypes: receiver member: name];
+                                    let callee = String.concat(receiver, String.concat(".", name));
+                                    [self bytecodeValidateStaticArguments: arguments expected: parameterTypes callee: callee source: sourceTokens];
+                                } else {
+                                    if String.isEmpty(self.unknownType) {
+                                        let callee = String.concat(receiver, String.concat(".", name));
+                                        self.unknownType = String.concat("function ", String.concat(callee, String.concat(" expects ", String.concat(expected, String.concat(" arguments, got ", actual)))));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if String.equals(token, "ident String") {
                 let dot = [self.tokenCursor tokenAt: 0];
                 let member = [self.tokenCursor tokenAt: 1];
@@ -638,6 +1001,53 @@ class OxCompiler: CompilerBootstrap {
                             } else {
                                 if String.isEmpty(self.unknownType) {
                                     self.unknownType = String.concat("function Number.isPositive expects 1 arguments, got ", actual);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if String.equals(token, "ident Tool") {
+                let dot = [self.tokenCursor tokenAt: 0];
+                let member = [self.tokenCursor tokenAt: 1];
+                let open = [self.tokenCursor tokenAt: 2];
+                if String.equals(dot, "dot") {
+                    if String.equals(member, "ident register") {
+                        if String.equals(open, "lparen") {
+                            let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                            let actual = [self bytecodeCallArity: arguments count: "0"];
+                            if String.equals(actual, "2") {
+                                [self bytecodeValidateStringArgument: String.firstLine(arguments) callee: "Tool.register" source: sourceTokens];
+                                [self bytecodeValidateToolHandlerArgument: String.firstLine([self bytecodeAfterFirstArgument: arguments])];
+                            } else {
+                                if String.isEmpty(self.unknownType) {
+                                    self.unknownType = String.concat("function Tool.register expects 2 arguments, got ", actual);
+                                }
+                            }
+                        }
+                    }
+                    if String.equals(member, "ident named") {
+                        if String.equals(open, "lparen") {
+                            let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                            let actual = [self bytecodeCallArity: arguments count: "0"];
+                            if String.equals(actual, "1") {
+                                [self bytecodeValidateStringArgument: String.firstLine(arguments) callee: "Tool.named" source: sourceTokens];
+                            } else {
+                                if String.isEmpty(self.unknownType) {
+                                    self.unknownType = String.concat("function Tool.named expects 1 arguments, got ", actual);
+                                }
+                            }
+                        }
+                    }
+                    if String.equals(member, "ident available") {
+                        if String.equals(open, "lparen") {
+                            let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                            let actual = [self bytecodeCallArity: arguments count: "0"];
+                            if String.equals(actual, "0") {
+
+                            } else {
+                                if String.isEmpty(self.unknownType) {
+                                    self.unknownType = String.concat("function Tool.available expects 0 arguments, got ", actual);
                                 }
                             }
                         }
@@ -755,7 +1165,7 @@ class OxCompiler: CompilerBootstrap {
         }
         let token = String.firstLine(tokens);
         let expectedType = String.firstLine(expectedTypes);
-        let actualType = [self argumentType: token source: sourceTokens];
+        let actualType = [self argumentExpressionType: tokens source: sourceTokens];
         if String.isEmpty(actualType) {
 
         } else {
@@ -831,6 +1241,18 @@ class OxCompiler: CompilerBootstrap {
         }
     }
 
+    msg bytecodeValidateToolHandlerArgument token: &String {
+        if String.startsWith(token, "ident ") {
+            let name = [self identifierName: token];
+            if [self hasDeclaredName: name records: self.bytecodeFunctionNames] {
+                return;
+            }
+        }
+        if String.isEmpty(self.unknownType) {
+            self.unknownType = "function Tool.register handler expects declared function";
+        }
+    }
+
     msg bytecodeUnsupportedTokens tokens: &String -> String {
         self.tokenCursor = TokenCursor.new(tokens);
         while [self hasNextToken] {
@@ -861,16 +1283,37 @@ class OxCompiler: CompilerBootstrap {
 
     msg bytecodeAllowedStaticCall receiver: &String member name: &String -> Bool {
         if String.equals(receiver, "String") {
-            return true;
+            return [self bytecodeAllowedStringStaticCall: name];
         }
         if String.equals(receiver, "Number") {
-            return true;
+            return [self bytecodeAllowedNumberStaticCall: name];
         }
         if String.equals(receiver, "Json") {
-            return true;
+            return [self bytecodeAllowedJsonStaticCall: name];
         }
         if String.equals(receiver, "Result") {
-            return true;
+            return [self bytecodeAllowedResultStaticCall: name];
+        }
+        if String.equals(receiver, "Api") {
+            return String.equals(name, "new");
+        }
+        if String.equals(receiver, "Response") {
+            if String.equals(name, "json") {
+                return true;
+            }
+            if String.equals(name, "text") {
+                return true;
+            }
+            if String.equals(name, "html") {
+                return true;
+            }
+            if String.equals(name, "file") {
+                return true;
+            }
+            if String.equals(name, "redirect") {
+                return true;
+            }
+            return String.equals(name, "status");
         }
         if String.equals(receiver, "TokenBuffer") {
             return String.equals(name, "new");
@@ -887,10 +1330,821 @@ class OxCompiler: CompilerBootstrap {
             }
             return String.equals(name, "exists");
         }
+        if String.equals(receiver, "Database") {
+            return String.equals(name, "open");
+        }
         if String.equals(receiver, "Config") {
-            return String.equals(name, "get");
+            if String.equals(name, "get") {
+                return true;
+            }
+            return String.equals(name, "set");
+        }
+        if String.equals(receiver, "Harness") {
+            if String.equals(name, "name") {
+                return true;
+            }
+            return String.equals(name, "activate");
+        }
+        if String.equals(receiver, "Clock") {
+            return String.equals(name, "now");
+        }
+        if String.equals(receiver, "Id") {
+            return String.equals(name, "new");
+        }
+        if String.equals(receiver, "Tool") {
+            if String.equals(name, "register") {
+                return true;
+            }
+            if String.equals(name, "available") {
+                return true;
+            }
+            return String.equals(name, "named");
+        }
+        if String.equals(receiver, "Session") {
+            if String.equals(name, "issue") {
+                return true;
+            }
+            if String.equals(name, "subject") {
+                return true;
+            }
+            if String.equals(name, "csrf") {
+                return true;
+            }
+            if String.equals(name, "role") {
+                return true;
+            }
+            if String.equals(name, "issueRole") {
+                return true;
+            }
+            if String.equals(name, "validateCsrf") {
+                return true;
+            }
+            return String.equals(name, "hasRole");
+        }
+        if String.equals(receiver, "Audit") {
+            return String.equals(name, "record");
+        }
+        if String.equals(receiver, "Payment") {
+            if String.equals(name, "verifyWebhook") {
+                return true;
+            }
+            if String.equals(name, "verifyWebhookAt") {
+                return true;
+            }
+            if String.equals(name, "checkoutRedirect") {
+                return true;
+            }
+            return String.equals(name, "createCheckout");
+        }
+        if String.equals(receiver, "Media") {
+            if String.equals(name, "mime") {
+                return true;
+            }
+            if String.equals(name, "saveBase64") {
+                return true;
+            }
+            return String.equals(name, "saveBase64WithDelegate");
+        }
+        if String.equals(receiver, "Model") {
+            if String.equals(name, "available") {
+                return true;
+            }
+            if String.equals(name, "active") {
+                return true;
+            }
+            if String.equals(name, "use") {
+                return true;
+            }
+            return String.equals(name, "require");
+        }
+        if String.equals(receiver, "EmbeddingModel") {
+            if String.equals(name, "available") {
+                return true;
+            }
+            if String.equals(name, "status") {
+                return true;
+            }
+            return String.equals(name, "require");
+        }
+        if String.equals(receiver, "ImageModel") {
+            if String.equals(name, "native") {
+                return true;
+            }
+            if String.equals(name, "available") {
+                return true;
+            }
+            if String.equals(name, "status") {
+                return true;
+            }
+            return String.equals(name, "require");
+        }
+        if String.equals(receiver, "Job") {
+            if String.equals(name, "start") {
+                return true;
+            }
+            if String.equals(name, "status") {
+                return true;
+            }
+            if String.equals(name, "result") {
+                return true;
+            }
+            if String.equals(name, "cancel") {
+                return true;
+            }
+            if String.equals(name, "await") {
+                return true;
+            }
+            if String.equals(name, "stage") {
+                return true;
+            }
+            if String.equals(name, "progress") {
+                return true;
+            }
+            return String.equals(name, "json");
+        }
+        if String.equals(receiver, "Service") {
+            if String.equals(name, "advertise") {
+                return true;
+            }
+            if String.equals(name, "discover") {
+                return true;
+            }
+            return String.equals(name, "peers");
         }
         return false;
+    }
+
+    msg bytecodeStaticArity receiver: &String member name: &String -> String {
+        if String.equals(receiver, "String") {
+            return [self bytecodeStringStaticArity: name];
+        }
+        if String.equals(receiver, "Number") {
+            return [self bytecodeNumberStaticArity: name];
+        }
+        if String.equals(receiver, "Json") {
+            if String.equals(name, "object") {
+                return "0";
+            }
+            if String.equals(name, "array") {
+                return "0";
+            }
+            if String.equals(name, "parse") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Result") {
+            if String.equals(name, "ok") {
+                return "1";
+            }
+            if String.equals(name, "err") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Api") {
+            if String.equals(name, "new") {
+                return "0";
+            }
+        }
+        if String.equals(receiver, "Response") {
+            if String.equals(name, "json") {
+                return "1";
+            }
+            if String.equals(name, "text") {
+                return "1";
+            }
+            if String.equals(name, "html") {
+                return "1";
+            }
+            if String.equals(name, "file") {
+                return "2";
+            }
+            if String.equals(name, "redirect") {
+                return "1";
+            }
+            if String.equals(name, "status") {
+                return "2";
+            }
+        }
+        if String.equals(receiver, "TokenBuffer") {
+            if String.equals(name, "new") {
+                return "0";
+            }
+        }
+        if String.equals(receiver, "TokenCursor") {
+            if String.equals(name, "new") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "SourceCursor") {
+            if String.equals(name, "new") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "File") {
+            if String.equals(name, "read") {
+                return "1";
+            }
+            if String.equals(name, "exists") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Database") {
+            if String.equals(name, "open") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Config") {
+            if String.equals(name, "get") {
+                return "1";
+            }
+            if String.equals(name, "set") {
+                return "2";
+            }
+        }
+        if String.equals(receiver, "Harness") {
+            if String.equals(name, "name") {
+                return "0";
+            }
+            if String.equals(name, "activate") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Clock") {
+            if String.equals(name, "now") {
+                return "0";
+            }
+        }
+        if String.equals(receiver, "Id") {
+            if String.equals(name, "new") {
+                return "0";
+            }
+        }
+        if String.equals(receiver, "Tool") {
+            if String.equals(name, "register") {
+                return "2";
+            }
+            if String.equals(name, "named") {
+                return "1";
+            }
+            if String.equals(name, "available") {
+                return "0";
+            }
+        }
+        if String.equals(receiver, "Session") {
+            if String.equals(name, "issue") {
+                return "1";
+            }
+            if String.equals(name, "subject") {
+                return "1";
+            }
+            if String.equals(name, "csrf") {
+                return "1";
+            }
+            if String.equals(name, "role") {
+                return "1";
+            }
+            if String.equals(name, "issueRole") {
+                return "2";
+            }
+            if String.equals(name, "validateCsrf") {
+                return "2";
+            }
+            if String.equals(name, "hasRole") {
+                return "2";
+            }
+        }
+        if String.equals(receiver, "Audit") {
+            if String.equals(name, "record") {
+                return "3";
+            }
+        }
+        if String.equals(receiver, "Payment") {
+            if String.equals(name, "verifyWebhook") {
+                return "2";
+            }
+            if String.equals(name, "verifyWebhookAt") {
+                return "3";
+            }
+            if String.equals(name, "checkoutRedirect") {
+                return "1";
+            }
+            if String.equals(name, "createCheckout") {
+                return "4";
+            }
+        }
+        if String.equals(receiver, "Media") {
+            if String.equals(name, "mime") {
+                return "1";
+            }
+            if String.equals(name, "saveBase64") {
+                return "2";
+            }
+            if String.equals(name, "saveBase64WithDelegate") {
+                return "3";
+            }
+        }
+        if String.equals(receiver, "Model") {
+            if String.equals(name, "available") {
+                return "0";
+            }
+            if String.equals(name, "active") {
+                return "0";
+            }
+            if String.equals(name, "use") {
+                return "1";
+            }
+            if String.equals(name, "require") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "EmbeddingModel") {
+            if String.equals(name, "available") {
+                return "0";
+            }
+            if String.equals(name, "status") {
+                return "1";
+            }
+            if String.equals(name, "require") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "ImageModel") {
+            if String.equals(name, "native") {
+                return "0";
+            }
+            if String.equals(name, "available") {
+                return "0";
+            }
+            if String.equals(name, "status") {
+                return "1";
+            }
+            if String.equals(name, "require") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Job") {
+            if String.equals(name, "start") {
+                return "1";
+            }
+            if String.equals(name, "status") {
+                return "1";
+            }
+            if String.equals(name, "result") {
+                return "1";
+            }
+            if String.equals(name, "cancel") {
+                return "1";
+            }
+            if String.equals(name, "await") {
+                return "1";
+            }
+            if String.equals(name, "stage") {
+                return "1";
+            }
+            if String.equals(name, "progress") {
+                return "1";
+            }
+            if String.equals(name, "json") {
+                return "1";
+            }
+        }
+        if String.equals(receiver, "Service") {
+            if String.equals(name, "advertise") {
+                return "2";
+            }
+            if String.equals(name, "discover") {
+                return "1";
+            }
+            if String.equals(name, "peers") {
+                return "0";
+            }
+        }
+        return "";
+    }
+
+    msg bytecodeStaticParameterTypes receiver: &String member name: &String -> String {
+        if String.equals(receiver, "String") {
+            return [self bytecodeStringStaticParameterTypes: name];
+        }
+        if String.equals(receiver, "Number") {
+            return [self bytecodeNumberStaticParameterTypes: name];
+        }
+        if String.equals(receiver, "Json") {
+            if String.equals(name, "parse") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Result") {
+            if String.equals(name, "ok") {
+                return "Any";
+            }
+            if String.equals(name, "err") {
+                return "Any";
+            }
+        }
+        if String.equals(receiver, "Response") {
+            if String.equals(name, "json") {
+                return "String";
+            }
+            if String.equals(name, "text") {
+                return "String";
+            }
+            if String.equals(name, "html") {
+                return "String";
+            }
+            if String.equals(name, "file") {
+                return "String\nString";
+            }
+            if String.equals(name, "redirect") {
+                return "String";
+            }
+            if String.equals(name, "status") {
+                return "Number\nString";
+            }
+        }
+        if String.equals(receiver, "TokenCursor") {
+            if String.equals(name, "new") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "SourceCursor") {
+            if String.equals(name, "new") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "File") {
+            if String.equals(name, "read") {
+                return "String";
+            }
+            if String.equals(name, "exists") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Database") {
+            if String.equals(name, "open") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Config") {
+            if String.equals(name, "get") {
+                return "String";
+            }
+            if String.equals(name, "set") {
+                return "String\nString";
+            }
+        }
+        if String.equals(receiver, "Harness") {
+            if String.equals(name, "activate") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Tool") {
+            if String.equals(name, "register") {
+                return "String\nFunction";
+            }
+            if String.equals(name, "named") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Session") {
+            if String.equals(name, "issue") {
+                return "String";
+            }
+            if String.equals(name, "subject") {
+                return "String";
+            }
+            if String.equals(name, "csrf") {
+                return "String";
+            }
+            if String.equals(name, "role") {
+                return "String";
+            }
+            if String.equals(name, "issueRole") {
+                return "String\nString";
+            }
+            if String.equals(name, "validateCsrf") {
+                return "String\nString";
+            }
+            if String.equals(name, "hasRole") {
+                return "String\nString";
+            }
+        }
+        if String.equals(receiver, "Audit") {
+            if String.equals(name, "record") {
+                return "String\nString\nString";
+            }
+        }
+        if String.equals(receiver, "Payment") {
+            if String.equals(name, "verifyWebhook") {
+                return "String\nString";
+            }
+            if String.equals(name, "verifyWebhookAt") {
+                return "String\nString\nNumber";
+            }
+            if String.equals(name, "checkoutRedirect") {
+                return "String";
+            }
+            if String.equals(name, "createCheckout") {
+                return "String\nNumber\nString\nString";
+            }
+        }
+        if String.equals(receiver, "Media") {
+            if String.equals(name, "mime") {
+                return "String";
+            }
+            if String.equals(name, "saveBase64") {
+                return "String\nString";
+            }
+            if String.equals(name, "saveBase64WithDelegate") {
+                return "String\nString\nObject";
+            }
+        }
+        if String.equals(receiver, "Model") {
+            if String.equals(name, "use") {
+                return "String";
+            }
+            if String.equals(name, "require") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "EmbeddingModel") {
+            if String.equals(name, "status") {
+                return "String";
+            }
+            if String.equals(name, "require") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "ImageModel") {
+            if String.equals(name, "status") {
+                return "String";
+            }
+            if String.equals(name, "require") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Job") {
+            if String.equals(name, "start") {
+                return "String";
+            }
+            if String.equals(name, "status") {
+                return "Number";
+            }
+            if String.equals(name, "result") {
+                return "Number";
+            }
+            if String.equals(name, "cancel") {
+                return "Number";
+            }
+            if String.equals(name, "await") {
+                return "Number";
+            }
+            if String.equals(name, "stage") {
+                return "Number";
+            }
+            if String.equals(name, "progress") {
+                return "Number";
+            }
+            if String.equals(name, "json") {
+                return "Number";
+            }
+        }
+        if String.equals(receiver, "Service") {
+            if String.equals(name, "advertise") {
+                return "String\nString";
+            }
+            if String.equals(name, "discover") {
+                return "String";
+            }
+        }
+        return "";
+    }
+
+    msg bytecodeStringStaticParameterTypes name: &String -> String {
+        if String.equals(name, "concat") {
+            return "String\nString";
+        }
+        if String.equals(name, "startsWith") {
+            return "String\nString";
+        }
+        if String.equals(name, "equals") {
+            return "String\nString";
+        }
+        if String.equals(name, "firstLine") {
+            return "String";
+        }
+        if String.equals(name, "afterFirstLine") {
+            return "String";
+        }
+        if String.equals(name, "isEmpty") {
+            return "String";
+        }
+        if String.equals(name, "firstChar") {
+            return "String";
+        }
+        if String.equals(name, "afterFirstChar") {
+            return "String";
+        }
+        if String.equals(name, "isWhitespace") {
+            return "String";
+        }
+        if String.equals(name, "isIdentifierStart") {
+            return "String";
+        }
+        if String.equals(name, "isIdentifierContinue") {
+            return "String";
+        }
+        if String.equals(name, "isDigit") {
+            return "String";
+        }
+        return "";
+    }
+
+    msg bytecodeNumberStaticParameterTypes name: &String -> String {
+        if String.equals(name, "parse") {
+            return "String";
+        }
+        if String.equals(name, "parseOr") {
+            return "String\nNumber";
+        }
+        if String.equals(name, "toString") {
+            return "Number";
+        }
+        if String.equals(name, "isPositive") {
+            return "Number";
+        }
+        if String.equals(name, "add") {
+            return "Number\nNumber";
+        }
+        if String.equals(name, "subtract") {
+            return "Number\nNumber";
+        }
+        return "";
+    }
+
+    msg bytecodeValidateStaticArguments tokens: &String expected expectedTypes: &String callee name: &String source sourceTokens: &String {
+        if String.isEmpty(expectedTypes) {
+            return;
+        }
+        let token = String.firstLine(tokens);
+        let expectedType = String.firstLine(expectedTypes);
+        if String.equals(expectedType, "Any") {
+
+        } else {
+            if String.equals(expectedType, "Function") {
+                [self bytecodeValidateToolHandlerArgument: token];
+            } else {
+                let actualType = [self argumentExpressionType: tokens source: sourceTokens];
+                if String.isEmpty(actualType) {
+
+                } else {
+                    if String.equals(actualType, expectedType) {
+
+                    } else {
+                        if String.isEmpty(self.unknownType) {
+                            let prefix = String.concat("function ", String.concat(name, " argument expects "));
+                            self.unknownType = String.concat(prefix, String.concat(expectedType, String.concat(" but got ", actualType)));
+                        }
+                    }
+                }
+            }
+        }
+        [self bytecodeValidateStaticArguments: [self bytecodeAfterFirstArgument: tokens] expected: String.afterFirstLine(expectedTypes) callee: name source: sourceTokens];
+    }
+
+    msg bytecodeStringStaticArity name: &String -> String {
+        if String.equals(name, "concat") {
+            return "2";
+        }
+        if String.equals(name, "startsWith") {
+            return "2";
+        }
+        if String.equals(name, "equals") {
+            return "2";
+        }
+        if String.equals(name, "firstLine") {
+            return "1";
+        }
+        if String.equals(name, "afterFirstLine") {
+            return "1";
+        }
+        if String.equals(name, "isEmpty") {
+            return "1";
+        }
+        if String.equals(name, "firstChar") {
+            return "1";
+        }
+        if String.equals(name, "afterFirstChar") {
+            return "1";
+        }
+        if String.equals(name, "isWhitespace") {
+            return "1";
+        }
+        if String.equals(name, "isIdentifierStart") {
+            return "1";
+        }
+        if String.equals(name, "isIdentifierContinue") {
+            return "1";
+        }
+        if String.equals(name, "isDigit") {
+            return "1";
+        }
+        return "";
+    }
+
+    msg bytecodeNumberStaticArity name: &String -> String {
+        if String.equals(name, "parse") {
+            return "1";
+        }
+        if String.equals(name, "parseOr") {
+            return "2";
+        }
+        if String.equals(name, "toString") {
+            return "1";
+        }
+        if String.equals(name, "isPositive") {
+            return "1";
+        }
+        if String.equals(name, "add") {
+            return "2";
+        }
+        if String.equals(name, "subtract") {
+            return "2";
+        }
+        return "";
+    }
+
+    msg bytecodeAllowedStringStaticCall name: &String -> Bool {
+        if String.equals(name, "concat") {
+            return true;
+        }
+        if String.equals(name, "firstLine") {
+            return true;
+        }
+        if String.equals(name, "afterFirstLine") {
+            return true;
+        }
+        if String.equals(name, "startsWith") {
+            return true;
+        }
+        if String.equals(name, "equals") {
+            return true;
+        }
+        if String.equals(name, "isEmpty") {
+            return true;
+        }
+        if String.equals(name, "firstChar") {
+            return true;
+        }
+        if String.equals(name, "afterFirstChar") {
+            return true;
+        }
+        if String.equals(name, "isWhitespace") {
+            return true;
+        }
+        if String.equals(name, "isIdentifierStart") {
+            return true;
+        }
+        if String.equals(name, "isIdentifierContinue") {
+            return true;
+        }
+        return String.equals(name, "isDigit");
+    }
+
+    msg bytecodeAllowedNumberStaticCall name: &String -> Bool {
+        if String.equals(name, "parse") {
+            return true;
+        }
+        if String.equals(name, "parseOr") {
+            return true;
+        }
+        if String.equals(name, "toString") {
+            return true;
+        }
+        if String.equals(name, "isPositive") {
+            return true;
+        }
+        if String.equals(name, "add") {
+            return true;
+        }
+        return String.equals(name, "subtract");
+    }
+
+    msg bytecodeAllowedJsonStaticCall name: &String -> Bool {
+        if String.equals(name, "object") {
+            return true;
+        }
+        if String.equals(name, "array") {
+            return true;
+        }
+        return String.equals(name, "parse");
+    }
+
+    msg bytecodeAllowedResultStaticCall name: &String -> Bool {
+        if String.equals(name, "ok") {
+            return true;
+        }
+        return String.equals(name, "err");
     }
 
     msg bytecodeUnsupportedProtocol tokens: &String -> String {
@@ -985,6 +2239,18 @@ class OxCompiler: CompilerBootstrap {
                 if [self bytecodeAllowedJsonSelector: name] {
                     return [self bytecodeUnsupportedTokens: String.afterFirstLine(tokens)];
                 }
+                if [self bytecodeAllowedApiSelector: name] {
+                    return [self bytecodeUnsupportedTokens: String.afterFirstLine(tokens)];
+                }
+                if [self bytecodeAllowedRequestSelector: name] {
+                    return [self bytecodeUnsupportedTokens: String.afterFirstLine(tokens)];
+                }
+                if [self bytecodeAllowedDatabaseSelector: name] {
+                    return [self bytecodeUnsupportedTokens: String.afterFirstLine(tokens)];
+                }
+                if String.equals(name, "withCookie") {
+                    return [self bytecodeUnsupportedTokens: String.afterFirstLine(tokens)];
+                }
                 if [self bytecodeKnownClassMessage: name] {
                     return [self bytecodeUnsupportedTokens: String.afterFirstLine(tokens)];
                 }
@@ -1043,6 +2309,108 @@ class OxCompiler: CompilerBootstrap {
             return true;
         }
         return false;
+    }
+
+    msg bytecodeAllowedApiSelector name: &String -> Bool {
+        if String.equals(name, "get") {
+            return true;
+        }
+        if String.equals(name, "post") {
+            return true;
+        }
+        if String.equals(name, "put") {
+            return true;
+        }
+        if String.equals(name, "patch") {
+            return true;
+        }
+        if String.equals(name, "delete") {
+            return true;
+        }
+        return String.equals(name, "listen");
+    }
+
+    msg bytecodeAllowedRequestSelector name: &String -> Bool {
+        if String.equals(name, "method") {
+            return true;
+        }
+        if String.equals(name, "path") {
+            return true;
+        }
+        if String.equals(name, "body") {
+            return true;
+        }
+        if String.equals(name, "header") {
+            return true;
+        }
+        if String.equals(name, "cookie") {
+            return true;
+        }
+        if String.equals(name, "form") {
+            return true;
+        }
+        if String.equals(name, "param") {
+            return true;
+        }
+        return String.equals(name, "query");
+    }
+
+    msg bytecodeAllowedDatabaseSelector name: &String -> Bool {
+        if String.equals(name, "execute") {
+            return true;
+        }
+        if String.equals(name, "query") {
+            return true;
+        }
+        if String.equals(name, "migrate") {
+            return true;
+        }
+        if String.equals(name, "transaction") {
+            return true;
+        }
+        if String.equals(name, "backup") {
+            return true;
+        }
+        if String.equals(name, "restore") {
+            return true;
+        }
+        if String.equals(name, "transitionOrder") {
+            return true;
+        }
+        if String.equals(name, "checkoutDetails") {
+            return true;
+        }
+        if String.equals(name, "addCartItem") {
+            return true;
+        }
+        if String.equals(name, "prepareCheckout") {
+            return true;
+        }
+        if String.equals(name, "reserveInventory") {
+            return true;
+        }
+        if String.equals(name, "releaseReservations") {
+            return true;
+        }
+        if String.equals(name, "releaseExpiredReservations") {
+            return true;
+        }
+        if String.equals(name, "consumeReservations") {
+            return true;
+        }
+        if String.equals(name, "recordPaymentEvent") {
+            return true;
+        }
+        if String.equals(name, "finalizePayment") {
+            return true;
+        }
+        if String.equals(name, "finalizeRefund") {
+            return true;
+        }
+        if String.equals(name, "locator") {
+            return true;
+        }
+        return String.equals(name, "close");
     }
 
     msg bytecodeKnownClassMessage name: &String -> Bool {
@@ -1187,11 +2555,11 @@ class OxCompiler: CompilerBootstrap {
         }
     }
 
-    msg lexIdentifierCursor cursor: &SourceCursor word: &TokenBuffer buffer tokens: &TokenBuffer {
+    msg lexIdentifierCursor cursor: &SourceCursor word word: &TokenBuffer buffer tokens: &TokenBuffer {
         while String.isIdentifierContinue([cursor peek]) {
-            [value append: [cursor next]];
+            [word append: [cursor next]];
         }
-        [tokens append: [self tokenForWord: [value text]]];
+        [tokens append: [self tokenForWord: [word text]]];
     }
 
     msg lexNumberCursor cursor: &SourceCursor value number: &TokenBuffer buffer tokens: &TokenBuffer {
@@ -1770,6 +3138,13 @@ class OxCompiler: CompilerBootstrap {
 
     msg hasNextToken -> Bool {
         if [self.tokenCursor isEmpty] {
+            return false;
+        }
+        return true;
+    }
+
+    msg hasNextCursorToken cursor: &TokenCursor -> Bool {
+        if [cursor isEmpty] {
             return false;
         }
         return true;
@@ -2615,8 +3990,7 @@ class OxCompiler: CompilerBootstrap {
             }
             if String.equals(token, "return") {
                 let returnTokens = String.concat(tokens, "");
-                let literal = String.firstLine(String.afterFirstLine(returnTokens));
-                return [self literalType: literal];
+                return [self argumentExpressionType: String.afterFirstLine(returnTokens) source: tokens];
             }
             return [self returnLiteralInFunction: tail entered: true];
         }
@@ -2721,6 +4095,21 @@ class OxCompiler: CompilerBootstrap {
         }
         let names = self.bytecodeFunctionNames;
         let classes = [self bytecodeClasses: tokens];
+        if String.isEmpty(self.bytecodeConstructorError) {
+
+        } else {
+            return String.concat("compiler-error\n", self.bytecodeConstructorError);
+        }
+        if String.isEmpty(self.bytecodeMessageError) {
+
+        } else {
+            return String.concat("compiler-error\n", self.bytecodeMessageError);
+        }
+        if String.isEmpty(self.bytecodeFieldError) {
+
+        } else {
+            return String.concat("compiler-error\n", self.bytecodeFieldError);
+        }
         let bodies = [self bytecodeFunctions: names tokens: tokens];
         if String.isEmpty(self.bytecodeConstructorError) {
 
@@ -2771,70 +4160,101 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg bytecodeClasses tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "class") {
-            let name = String.firstLine(rest);
-            if String.startsWith(name, "ident ") {
-                return [self bytecodeClassOpen: [self identifierName: name] tokens: String.afterFirstLine(rest)];
+        let sections = TokenBuffer.new();
+        self.lookupTokenCursor = TokenCursor.new(tokens);
+        while [self hasNextLookupToken] {
+            let token = [self.lookupTokenCursor next];
+            if String.equals(token, "class") {
+                let name = [self.lookupTokenCursor next];
+                let classTokens = [self.lookupTokenCursor remaining];
+                if String.startsWith(name, "ident ") {
+                    let classBytecode = [self bytecodeClassOpen: [self identifierName: name] tokens: classTokens];
+                    [sections append: classBytecode];
+                    self.lookupTokenCursor = TokenCursor.new([self afterBlock: classTokens]);
+                }
             }
         }
-        return [self bytecodeClasses: rest];
+        return [sections join];
     }
 
     msg bytecodeClassOpen name: &String tokens classTokens: &String -> String {
-        if String.isEmpty(classTokens) {
-            return "";
+        self.bytecodeClassOpenTokens = String.concat(classTokens, "");
+        self.bytecodeClassOpenFound = false;
+        self.bytecodeClassOpenSeeking = true;
+        while self.bytecodeClassOpenSeeking {
+            if String.isEmpty(self.bytecodeClassOpenTokens) {
+                self.bytecodeClassOpenSeeking = false;
+            } else {
+                let token = String.firstLine(self.bytecodeClassOpenTokens);
+                self.bytecodeClassOpenTokens = String.afterFirstLine(self.bytecodeClassOpenTokens);
+                if String.equals(token, "lbrace") {
+                    self.bytecodeClassOpenFound = true;
+                    self.bytecodeClassOpenSeeking = false;
+                }
+            }
         }
-        let token = String.firstLine(classTokens);
-        if String.equals(token, "lbrace") {
+        if self.bytecodeClassOpenFound {
             self.bytecodeCurrentClass = String.concat(name, "");
-            let fields = [self bytecodeClassFields: String.afterFirstLine(classTokens)];
-            let initializers = [self bytecodeClassInitializers: String.afterFirstLine(classTokens)];
-            let methods = [self bytecodeClassMessages: String.afterFirstLine(classTokens)];
-            let tail = [self bytecodeClasses: [self afterBlock: classTokens]];
-            return String.concat("class ", String.concat(name, String.concat("\n", String.concat(fields, String.concat(initializers, String.concat(methods, String.concat("end_class\n", tail)))))));
+            let fields = [self bytecodeClassFields: self.bytecodeClassOpenTokens];
+            let initializers = [self bytecodeClassInitializers: self.bytecodeClassOpenTokens];
+            let methods = [self bytecodeClassMessages: self.bytecodeClassOpenTokens];
+            return String.concat("class ", String.concat(name, String.concat("\n", String.concat(fields, String.concat(initializers, String.concat(methods, "end_class\n"))))));
         }
-        return [self bytecodeClassOpen: name tokens: String.afterFirstLine(classTokens)];
+        return "";
     }
 
     msg bytecodeClassFields tokens: &String -> String {
+        let fields = TokenBuffer.new();
+        self.lookupTokenCursor = TokenCursor.new(tokens);
+        while [self hasNextLookupToken] {
+            let token = [self.lookupTokenCursor next];
+            if String.equals(token, "rbrace") {
+                return [fields join];
+            }
+            if String.equals(token, "var") {
+                let name = [self.lookupTokenCursor next];
+                if String.startsWith(name, "ident ") {
+                    let fieldTokens = [self.lookupTokenCursor remaining];
+                    let fieldBytecode = [self bytecodeClassField: [self identifierName: name] tokens: fieldTokens value: "" type: ""];
+                    [fields append: fieldBytecode];
+                    self.lookupTokenCursor = TokenCursor.new([self bytecodeAfterSemicolon: fieldTokens]);
+                }
+            }
+        }
+        return [fields join];
+    }
+
+    msg bytecodeAfterSemicolon tokens: &String -> String {
         if String.isEmpty(tokens) {
             return "";
         }
         let token = String.firstLine(tokens);
         let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "rbrace") {
-            return "";
+        if String.equals(token, "semicolon") {
+            return String.concat(rest, "");
         }
-        if String.equals(token, "var") {
-            let name = String.firstLine(rest);
-            if String.startsWith(name, "ident ") {
-                return [self bytecodeClassField: [self identifierName: name] tokens: String.afterFirstLine(rest) value: "" type: ""];
-            }
-        }
-        return [self bytecodeClassFields: rest];
+        return [self bytecodeAfterSemicolon: String.concat(rest, "")];
     }
 
     msg bytecodeClassInitializers tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
+        let sections = TokenBuffer.new();
+        self.lookupTokenCursor = TokenCursor.new(tokens);
+        while [self hasNextLookupToken] {
+            let token = [self.lookupTokenCursor next];
+            if String.equals(token, "rbrace") {
+                return [sections join];
+            }
+            if String.equals(token, "init") {
+                let initializerTokens = [self.lookupTokenCursor remaining];
+                let initializerBytecode = [self bytecodeClassInitializerOpen: initializerTokens];
+                [sections append: initializerBytecode];
+                self.lookupTokenCursor = TokenCursor.new([self afterBlock: initializerTokens]);
+            }
+            if String.equals(token, "msg") {
+                self.lookupTokenCursor = TokenCursor.new([self afterBlock: [self.lookupTokenCursor remaining]]);
+            }
         }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "rbrace") {
-            return "";
-        }
-        if String.equals(token, "init") {
-            return [self bytecodeClassInitializerOpen: rest];
-        }
-        if String.equals(token, "msg") {
-            return [self bytecodeClassInitializers: [self afterBlock: rest]];
-        }
-        return [self bytecodeClassInitializers: rest];
+        return [sections join];
     }
 
     msg bytecodeClassInitializerOpen tokens: &String -> String {
@@ -2897,34 +4317,48 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg bytecodeInitializerArity className: &String classes classRecords: &String arities arityRecords: &String -> String {
-        if String.isEmpty(classRecords) {
-            return "0";
+        let classCursor = TokenCursor.new(classRecords);
+        let arityCursor = TokenCursor.new(arityRecords);
+        while [self hasNextStatementToken: classCursor] {
+            let candidate = [classCursor next];
+            let arity = [arityCursor next];
+            if String.equals(candidate, className) {
+                return String.concat(arity, "");
+            }
         }
-        let candidate = String.firstLine(classRecords);
-        let arity = String.firstLine(arityRecords);
-        if String.equals(candidate, className) {
-            return String.concat(arity, "");
-        }
-        return [self bytecodeInitializerArity: className classes: String.afterFirstLine(classRecords) arities: String.afterFirstLine(arityRecords)];
+        return "0";
     }
 
     msg bytecodeMessageArity selectorText: &String selectors selectorRecords: &String arities arityRecords: &String -> String {
-        if String.isEmpty(selectorRecords) {
-            return "";
+        let selectorCursor = TokenCursor.new(selectorRecords);
+        let arityCursor = TokenCursor.new(arityRecords);
+        while [self hasNextStatementToken: selectorCursor] {
+            let candidate = [selectorCursor next];
+            let arity = [arityCursor next];
+            if String.equals(candidate, selectorText) {
+                return String.concat(arity, "");
+            }
+            if String.startsWith(candidate, selectorText) {
+                return String.concat(arity, "");
+            }
         }
-        let candidate = String.firstLine(selectorRecords);
-        let arity = String.firstLine(arityRecords);
-        if String.equals(candidate, selectorText) {
-            return String.concat(arity, "");
-        }
-        if String.startsWith(candidate, selectorText) {
-            return String.concat(arity, "");
-        }
-        return [self bytecodeMessageArity: selectorText selectors: String.afterFirstLine(selectorRecords) arities: String.afterFirstLine(arityRecords)];
+        return "";
     }
 
     msg validateBytecodeMessage selectorText: &String arity actualArity: &String {
         let expected = [self bytecodeMessageArity: selectorText selectors: self.bytecodeMessageSelectors arities: self.bytecodeMessageArities];
+        if String.isEmpty(expected) {
+            [self validateBytecodeBuiltinMessage: selectorText arity: actualArity];
+            return;
+        }
+        if String.equals(expected, actualArity) {
+            return;
+        }
+        self.bytecodeMessageError = String.concat("message ", String.concat(selectorText, String.concat(" expects ", String.concat(expected, String.concat(" arguments, got ", actualArity)))));
+    }
+
+    msg validateBytecodeBuiltinMessage selectorText: &String arity actualArity: &String {
+        let expected = [self bytecodeBuiltinMessageArity: selectorText];
         if String.isEmpty(expected) {
             return;
         }
@@ -2932,6 +4366,73 @@ class OxCompiler: CompilerBootstrap {
             return;
         }
         self.bytecodeMessageError = String.concat("message ", String.concat(selectorText, String.concat(" expects ", String.concat(expected, String.concat(" arguments, got ", actualArity)))));
+    }
+
+    msg bytecodeBuiltinMessageArity selectorText: &String -> String {
+        if String.equals(selectorText, "execute:") {
+            return "2";
+        }
+        if String.equals(selectorText, "execute:parameters:") {
+            return "2";
+        }
+        if String.equals(selectorText, "query:parameters:") {
+            return "2";
+        }
+        if String.equals(selectorText, "migrate:") {
+            return "2";
+        }
+        if String.equals(selectorText, "migrate:sql:") {
+            return "2";
+        }
+        if String.equals(selectorText, "transaction:") {
+            return "1";
+        }
+        if String.equals(selectorText, "backup:") {
+            return "1";
+        }
+        if String.equals(selectorText, "restore:") {
+            return "1";
+        }
+        if String.equals(selectorText, "transitionOrder:from:to:") {
+            return "3";
+        }
+        if String.equals(selectorText, "checkoutDetails:customer:") {
+            return "2";
+        }
+        if String.equals(selectorText, "addCartItem:customer:product:quantity:") {
+            return "4";
+        }
+        if String.equals(selectorText, "prepareCheckout:customer:order:provider:") {
+            return "4";
+        }
+        if String.equals(selectorText, "reserveInventory:product:quantity:expiresAt:") {
+            return "4";
+        }
+        if String.equals(selectorText, "releaseReservations:") {
+            return "1";
+        }
+        if String.equals(selectorText, "releaseExpiredReservations:") {
+            return "1";
+        }
+        if String.equals(selectorText, "consumeReservations:") {
+            return "1";
+        }
+        if String.equals(selectorText, "recordPaymentEvent:provider:order:eventType:payload:") {
+            return "5";
+        }
+        if String.equals(selectorText, "finalizePayment:provider:order:event:payload:") {
+            return "5";
+        }
+        if String.equals(selectorText, "finalizeRefund:provider:order:event:payload:") {
+            return "5";
+        }
+        if String.equals(selectorText, "locator") {
+            return "0";
+        }
+        if String.equals(selectorText, "close") {
+            return "0";
+        }
+        return "";
     }
 
     msg bytecodeClassField name: &String tokens fieldTokens: &String value defaultValue: &String type fieldType: &String -> String {
@@ -2944,11 +4445,10 @@ class OxCompiler: CompilerBootstrap {
             self.bytecodeFieldClasses = String.concat(self.bytecodeFieldClasses, String.concat(self.bytecodeCurrentClass, "\n"));
             self.bytecodeFieldNames = String.concat(self.bytecodeFieldNames, String.concat(name, "\n"));
             self.bytecodeFieldTypes = String.concat(self.bytecodeFieldTypes, String.concat(fieldType, "\n"));
-            let tail = [self bytecodeClassFields: rest];
             if String.isEmpty(defaultValue) {
-                return String.concat("field ", String.concat(name, String.concat("\n", tail)));
+                return String.concat("field ", String.concat(name, "\n"));
             }
-            return String.concat("field ", String.concat(name, String.concat("\n", String.concat([self bytecodePush: defaultValue], String.concat("\nstore_field_default ", String.concat(name, String.concat("\n", tail)))))));
+            return String.concat("field ", String.concat(name, String.concat("\n", String.concat([self bytecodePush: defaultValue], String.concat("\nstore_field_default ", String.concat(name, "\n"))))));
         }
         if String.equals(token, "eq") {
             return [self bytecodeClassField: name tokens: String.afterFirstLine(fieldTokens) value: String.firstLine(rest) type: fieldType];
@@ -2963,15 +4463,18 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg bytecodeKnownField className: &String field fieldName: &String classes classRecords: &String names fieldRecords: &String -> Bool {
-        if String.isEmpty(classRecords) {
-            return false;
-        }
-        if String.equals(String.firstLine(classRecords), className) {
-            if String.equals(String.firstLine(fieldRecords), fieldName) {
-                return true;
+        self.lookupTokenCursor = TokenCursor.new(classRecords);
+        self.blockTokenCursor = TokenCursor.new(fieldRecords);
+        while [self hasNextLookupToken] {
+            let candidateClass = [self.lookupTokenCursor next];
+            let candidateField = [self.blockTokenCursor next];
+            if String.equals(candidateClass, className) {
+                if String.equals(candidateField, fieldName) {
+                    return true;
+                }
             }
         }
-        return [self bytecodeKnownField: className field: fieldName classes: String.afterFirstLine(classRecords) names: String.afterFirstLine(fieldRecords)];
+        return false;
     }
 
     msg validateBytecodeSelfField fieldName: &String {
@@ -2982,15 +4485,20 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg bytecodeFieldType className: &String field fieldName: &String classes classRecords: &String names fieldRecords: &String types typeRecords: &String -> String {
-        if String.isEmpty(classRecords) {
-            return "";
-        }
-        if String.equals(String.firstLine(classRecords), className) {
-            if String.equals(String.firstLine(fieldRecords), fieldName) {
-                return String.concat(String.firstLine(typeRecords), "");
+        self.lookupTokenCursor = TokenCursor.new(classRecords);
+        self.blockTokenCursor = TokenCursor.new(fieldRecords);
+        self.classMessageCursor = TokenCursor.new(typeRecords);
+        while [self hasNextLookupToken] {
+            let candidateClass = [self.lookupTokenCursor next];
+            let candidateField = [self.blockTokenCursor next];
+            let candidateType = [self.classMessageCursor next];
+            if String.equals(candidateClass, className) {
+                if String.equals(candidateField, fieldName) {
+                    return String.concat(candidateType, "");
+                }
             }
         }
-        return [self bytecodeFieldType: className field: fieldName classes: String.afterFirstLine(classRecords) names: String.afterFirstLine(fieldRecords) types: String.afterFirstLine(typeRecords)];
+        return "";
     }
 
     msg validateBytecodeBoolSelfField fieldName: &String {
@@ -3031,7 +4539,8 @@ class OxCompiler: CompilerBootstrap {
                 let name = [self.classMessageCursor next];
                 if String.startsWith(name, "ident ") {
                     let messageTokens = [self.classMessageCursor remaining];
-                    [sections append: [self bytecodeClassMessageOpen: [self identifierName: name] tokens: messageTokens]];
+                    let messageBytecode = [self bytecodeClassMessageOpen: [self identifierName: name] tokens: messageTokens];
+                    [sections append: messageBytecode];
                     self.classMessageCursor = TokenCursor.new([self afterBlock: messageTokens]);
                 }
             }
@@ -3129,19 +4638,26 @@ class OxCompiler: CompilerBootstrap {
 
     msg bytecodeFunctions names: &String tokens sourceTokens: &String -> String {
         let sections = TokenBuffer.new();
-        self.tokenCursor = TokenCursor.new(names);
+        self.tokenCursor = TokenCursor.new(sourceTokens);
         while [self hasNextToken] {
-            let name = [self.tokenCursor next];
-            let functionTokens = [self functionTokensFor: sourceTokens name: name];
-            let parameters = [self bytecodeParametersFromFunctionTokens: functionTokens];
-            let parameterBytecode = [self bytecodeParameters: parameters];
-            let body = [self bytecodeBody: functionTokens];
-            let header = String.concat("fn ", String.concat(name, "\n"));
-            let content = String.concat(header, parameterBytecode);
-            if String.isEmpty(body) {
-                [sections append: String.concat(content, "end")];
-            } else {
-                [sections append: String.concat(content, String.concat(body, "end"))];
+            let token = [self.tokenCursor next];
+            if String.equals(token, "fn") {
+                let nameToken = [self.tokenCursor next];
+                if String.startsWith(nameToken, "ident ") {
+                    let name = [self identifierName: nameToken];
+                    let functionTokens = [self.tokenCursor remaining];
+                    let parameters = [self bytecodeParametersFromFunctionTokens: functionTokens];
+                    let parameterBytecode = [self bytecodeParameters: parameters];
+                    let body = [self bytecodeBody: functionTokens];
+                    let header = String.concat("fn ", String.concat(name, "\n"));
+                    let content = String.concat(header, parameterBytecode);
+                    if String.isEmpty(body) {
+                        [sections append: String.concat(content, "end")];
+                    } else {
+                        [sections append: String.concat(content, String.concat(body, "end"))];
+                    }
+                    self.tokenCursor = TokenCursor.new([self afterBlock: functionTokens]);
+                }
             }
         }
         return [sections join];
@@ -3383,6 +4899,145 @@ class OxCompiler: CompilerBootstrap {
         if String.isEmpty(tokens) {
             return "";
         }
+        let first = String.firstLine(tokens);
+        if String.equals(first, "rbrace") {
+            return "";
+        }
+        if String.equals(first, "let") {
+            return [self bytecodeStatements: tokens];
+        }
+        if String.equals(first, "if") {
+            return [self bytecodeStatements: tokens];
+        }
+        if String.equals(first, "while") {
+            return [self bytecodeStatements: tokens];
+        }
+        if String.equals(first, "return") {
+            return [self bytecodeStatements: tokens];
+        }
+        if String.equals(first, "lbracket") {
+            return [self bytecodeStatements: tokens];
+        }
+        if String.startsWith(first, "ident ") {
+            return [self bytecodeStatements: tokens];
+        }
+        return [self bytecodeBodyAfterOpenBrace: tokens];
+    }
+
+    msg bytecodeBodyAfterOpenBrace tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "lbrace") {
+            return [self bytecodeStatements: rest];
+        }
+        return [self bytecodeBodyAfterOpenBrace: rest];
+    }
+
+    msg bytecodeStatements tokens: &String -> String {
+        let cursor = TokenCursor.new(tokens);
+        let output = TokenBuffer.new();
+        while [self hasNextStatementToken: cursor] {
+            let next = [cursor peek];
+            if String.equals(next, "rbrace") {
+                return [output text];
+            }
+            let statement = [self bytecodeNextStatement: cursor];
+            if String.isEmpty(statement) {
+                return [output text];
+            }
+            let terminated = String.concat(statement, "\nrbrace");
+            let bytecode = [self bytecodeBodyStatement: terminated];
+            if String.isEmpty(bytecode) {
+
+            } else {
+                [output append: bytecode];
+            }
+        }
+        return [output text];
+    }
+
+    msg bytecodeNextStatement cursor: &TokenCursor -> String {
+        if [cursor isEmpty] {
+            return "";
+        }
+        let statement = TokenBuffer.new();
+        let first = [cursor next];
+        [statement append: first];
+        if String.equals(first, "if") {
+            let afterThen = [self bytecodeNextBlockStatement: cursor buffer: statement];
+            if String.equals([cursor peek], "else") {
+                [statement append: [cursor next]];
+                return [self bytecodeNextBlockStatement: cursor buffer: statement];
+            }
+            return afterThen;
+        }
+        if String.equals(first, "while") {
+            return [self bytecodeNextBlockStatement: cursor buffer: statement];
+        }
+        if String.equals(first, "let") {
+            return [self bytecodeNextSemicolonStatement: cursor buffer: statement];
+        }
+        if String.equals(first, "return") {
+            return [self bytecodeNextSemicolonStatement: cursor buffer: statement];
+        }
+        if String.equals(first, "lbracket") {
+            return [self bytecodeNextSemicolonStatement: cursor buffer: statement];
+        }
+        if String.startsWith(first, "ident ") {
+            return [self bytecodeNextSemicolonStatement: cursor buffer: statement];
+        }
+        return [statement join];
+    }
+
+    msg bytecodeNextSemicolonStatement cursor: &TokenCursor buffer tokens: &TokenBuffer -> String {
+        while [self hasNextStatementToken: cursor] {
+            let token = [cursor next];
+            [tokens append: token];
+            if String.equals(token, "semicolon") {
+                return [tokens join];
+            }
+        }
+        return [tokens join];
+    }
+
+    msg bytecodeNextBlockStatement cursor: &TokenCursor buffer tokens: &TokenBuffer -> String {
+        self.bytecodeStatementBlockDepth = 0;
+        self.bytecodeStatementBlockEntered = false;
+        while [self hasNextStatementToken: cursor] {
+            let token = [cursor next];
+            [tokens append: token];
+            if String.equals(token, "lbrace") {
+                self.bytecodeStatementBlockDepth = Number.add(self.bytecodeStatementBlockDepth, 1);
+                self.bytecodeStatementBlockEntered = true;
+            }
+            if String.equals(token, "rbrace") {
+                if self.bytecodeStatementBlockEntered {
+                    self.bytecodeStatementBlockDepth = Number.subtract(self.bytecodeStatementBlockDepth, 1);
+                    if Number.isPositive(self.bytecodeStatementBlockDepth) {
+
+                    } else {
+                        return [tokens join];
+                    }
+                }
+            }
+        }
+        return [tokens join];
+    }
+
+    msg hasNextStatementToken cursor: &TokenCursor -> Bool {
+        if [cursor isEmpty] {
+            return false;
+        }
+        return true;
+    }
+
+    msg bytecodeBodyStatement tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
         let token = String.firstLine(tokens);
         let rest = String.afterFirstLine(tokens);
         if String.equals(token, "rbrace") {
@@ -3430,8 +5085,24 @@ class OxCompiler: CompilerBootstrap {
                     }
                     let value = String.firstLine(String.afterFirstLine(afterField));
                     let tail = String.afterFirstLine(String.afterFirstLine(afterField));
+                    if String.equals(value, "lbracket") {
+                        let bytecode = [self bytecodeMessageExpression: tail];
+                        let afterMessage = [self bytecodeAfterMessageExpression: tail];
+                        return String.concat(bytecode, String.concat("\nload_local self\nstore_field ", String.concat([self identifierName: field], String.concat("\n", [self bytecodeLetClose: afterMessage]))));
+                    }
                     if String.equals(value, "ident self") {
                         return [self bytecodeSelfFieldAssignment: [self identifierName: field] tokens: tail];
+                    }
+                    if String.startsWith(value, "ident ") {
+                        if String.equals(String.firstLine(tail), "dot") {
+                            let bytecode = [self bytecodeStaticCall: [self identifierName: value] tokens: tail];
+                            if String.isEmpty(bytecode) {
+
+                            } else {
+                                let afterCall = [self bytecodeAfterStaticCall: tail];
+                                return String.concat(bytecode, String.concat("\nload_local self\nstore_field ", String.concat([self identifierName: field], String.concat("\n", [self bytecodeLetClose: afterCall]))));
+                            }
+                        }
                     }
                     [self validateBytecodeFieldAssignment: [self identifierName: field] valueType: [self literalType: value]];
                     if String.isEmpty(self.bytecodeFieldError) {
@@ -3444,6 +5115,41 @@ class OxCompiler: CompilerBootstrap {
             }
         }
         return "";
+    }
+
+    msg bytecodeAfterStaticCall tokens: &String -> String {
+        let afterDot = String.afterFirstLine(tokens);
+        let afterMember = String.afterFirstLine(afterDot);
+        return [self bytecodeAfterCall: afterMember];
+    }
+
+    msg bytecodeAfterCall tokens: &String -> String {
+        self.bytecodeStaticCallTail = String.afterFirstLine(tokens);
+        self.bytecodeStaticCallDepth = 1;
+        while Number.isPositive(self.bytecodeStaticCallDepth) {
+            let token = String.firstLine(self.bytecodeStaticCallTail);
+            self.bytecodeStaticCallTail = String.afterFirstLine(self.bytecodeStaticCallTail);
+            if String.equals(token, "lparen") {
+                self.bytecodeStaticCallDepth = Number.add(self.bytecodeStaticCallDepth, 1);
+            }
+            if String.equals(token, "rparen") {
+                self.bytecodeStaticCallDepth = Number.subtract(self.bytecodeStaticCallDepth, 1);
+            }
+        }
+        return self.bytecodeStaticCallTail;
+    }
+
+    msg bytecodeAfterMessageExpression tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        let afterMessage = String.concat(rest, "");
+        if String.equals(token, "rbracket") {
+            return afterMessage;
+        }
+        return [self bytecodeAfterMessageExpression: rest];
     }
 
     msg bytecodeSelfFieldAssignment destination: &String tokens assignmentTokens: &String -> String {
@@ -3499,7 +5205,9 @@ class OxCompiler: CompilerBootstrap {
             return [self bytecodeBody: String.afterFirstLine(tokens)];
         }
         let branchLabel = String.concat(self.nextBranchLabel, "");
-        self.nextBranchLabel = [self nextBytecodeArity: self.nextBranchLabel];
+        let branchNumber = Number.parse(self.nextBranchLabel);
+        let nextBranchNumber = Number.add(branchNumber, 1);
+        self.nextBranchLabel = Number.toString(nextBranchNumber);
         return [self bytecodeIfOpen: String.afterFirstLine(tokens) condition: conditionBytecode label: branchLabel];
     }
 
@@ -3513,7 +5221,9 @@ class OxCompiler: CompilerBootstrap {
             return [self bytecodeBody: String.afterFirstLine(tokens)];
         }
         let branchLabel = String.concat(self.nextBranchLabel, "");
-        self.nextBranchLabel = [self nextBytecodeArity: self.nextBranchLabel];
+        let branchNumber = Number.parse(self.nextBranchLabel);
+        let nextBranchNumber = Number.add(branchNumber, 1);
+        self.nextBranchLabel = Number.toString(nextBranchNumber);
         return [self bytecodeWhileOpen: String.afterFirstLine(tokens) condition: conditionBytecode label: branchLabel];
     }
 
@@ -3617,6 +5327,183 @@ class OxCompiler: CompilerBootstrap {
                 return [self bytecodeCall: "Result.err" tokens: callTokens];
             }
         }
+        if String.equals(receiverName, "Config") {
+            if String.equals(member, "ident get") {
+                return [self bytecodeCall: "Config.get" tokens: callTokens];
+            }
+            if String.equals(member, "ident set") {
+                return [self bytecodeCall: "Config.set" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Api") {
+            if String.equals(member, "ident new") {
+                return [self bytecodeCall: "Api.new" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Response") {
+            if String.equals(member, "ident json") {
+                return [self bytecodeCall: "Response.json" tokens: callTokens];
+            }
+            if String.equals(member, "ident text") {
+                return [self bytecodeCall: "Response.text" tokens: callTokens];
+            }
+            if String.equals(member, "ident html") {
+                return [self bytecodeCall: "Response.html" tokens: callTokens];
+            }
+            if String.equals(member, "ident file") {
+                return [self bytecodeCall: "Response.file" tokens: callTokens];
+            }
+            if String.equals(member, "ident redirect") {
+                return [self bytecodeCall: "Response.redirect" tokens: callTokens];
+            }
+            if String.equals(member, "ident status") {
+                return [self bytecodeCall: "Response.status" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Harness") {
+            if String.equals(member, "ident name") {
+                return [self bytecodeCall: "Harness.name" tokens: callTokens];
+            }
+            if String.equals(member, "ident activate") {
+                return [self bytecodeCall: "Harness.activate" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Clock") {
+            if String.equals(member, "ident now") {
+                return [self bytecodeCall: "Clock.now" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Id") {
+            if String.equals(member, "ident new") {
+                return [self bytecodeCall: "Id.new" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Tool") {
+            if String.equals(member, "ident register") {
+                return [self bytecodeCall: "Tool.register" tokens: callTokens];
+            }
+            if String.equals(member, "ident available") {
+                return [self bytecodeCall: "Tool.available" tokens: callTokens];
+            }
+            if String.equals(member, "ident named") {
+                return [self bytecodeCall: "Tool.named" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "File") {
+            if String.equals(member, "ident read") {
+                return [self bytecodeCall: "File.read" tokens: callTokens];
+            }
+            if String.equals(member, "ident exists") {
+                return [self bytecodeCall: "File.exists" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Database") {
+            if String.equals(member, "ident open") {
+                return [self bytecodeCall: "Database.open" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Media") {
+            if String.equals(member, "ident mime") {
+                return [self bytecodeCall: "Media.mime" tokens: callTokens];
+            }
+            if String.equals(member, "ident saveBase64") {
+                return [self bytecodeCall: "Media.saveBase64" tokens: callTokens];
+            }
+            if String.equals(member, "ident saveBase64WithDelegate") {
+                return [self bytecodeCall: "Media.saveBase64WithDelegate" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Model") {
+            if String.equals(member, "ident available") {
+                return [self bytecodeCall: "Model.available" tokens: callTokens];
+            }
+            if String.equals(member, "ident active") {
+                return [self bytecodeCall: "Model.active" tokens: callTokens];
+            }
+            if String.equals(member, "ident use") {
+                return [self bytecodeCall: "Model.use" tokens: callTokens];
+            }
+            if String.equals(member, "ident require") {
+                return [self bytecodeCall: "Model.require" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "EmbeddingModel") {
+            if String.equals(member, "ident available") {
+                return [self bytecodeCall: "EmbeddingModel.available" tokens: callTokens];
+            }
+            if String.equals(member, "ident status") {
+                return [self bytecodeCall: "EmbeddingModel.status" tokens: callTokens];
+            }
+            if String.equals(member, "ident require") {
+                return [self bytecodeCall: "EmbeddingModel.require" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "ImageModel") {
+            if String.equals(member, "ident native") {
+                return [self bytecodeCall: "ImageModel.native" tokens: callTokens];
+            }
+            if String.equals(member, "ident available") {
+                return [self bytecodeCall: "ImageModel.available" tokens: callTokens];
+            }
+            if String.equals(member, "ident status") {
+                return [self bytecodeCall: "ImageModel.status" tokens: callTokens];
+            }
+            if String.equals(member, "ident require") {
+                return [self bytecodeCall: "ImageModel.require" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Job") {
+            if String.equals(member, "ident start") {
+                return [self bytecodeCall: "Job.start" tokens: callTokens];
+            }
+            if String.equals(member, "ident status") {
+                return [self bytecodeCall: "Job.status" tokens: callTokens];
+            }
+            if String.equals(member, "ident result") {
+                return [self bytecodeCall: "Job.result" tokens: callTokens];
+            }
+            if String.equals(member, "ident cancel") {
+                return [self bytecodeCall: "Job.cancel" tokens: callTokens];
+            }
+            if String.equals(member, "ident await") {
+                return [self bytecodeCall: "Job.await" tokens: callTokens];
+            }
+            if String.equals(member, "ident stage") {
+                return [self bytecodeCall: "Job.stage" tokens: callTokens];
+            }
+            if String.equals(member, "ident progress") {
+                return [self bytecodeCall: "Job.progress" tokens: callTokens];
+            }
+            if String.equals(member, "ident json") {
+                return [self bytecodeCall: "Job.json" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "Service") {
+            if String.equals(member, "ident advertise") {
+                return [self bytecodeCall: "Service.advertise" tokens: callTokens];
+            }
+            if String.equals(member, "ident discover") {
+                return [self bytecodeCall: "Service.discover" tokens: callTokens];
+            }
+            if String.equals(member, "ident peers") {
+                return [self bytecodeCall: "Service.peers" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "TokenBuffer") {
+            if String.equals(member, "ident new") {
+                return [self bytecodeCall: "TokenBuffer.new" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "TokenCursor") {
+            if String.equals(member, "ident new") {
+                return [self bytecodeCall: "TokenCursor.new" tokens: callTokens];
+            }
+        }
+        if String.equals(receiverName, "SourceCursor") {
+            if String.equals(member, "ident new") {
+                return [self bytecodeCall: "SourceCursor.new" tokens: callTokens];
+            }
+        }
         return "";
     }
 
@@ -3693,18 +5580,18 @@ class OxCompiler: CompilerBootstrap {
 
     msg afterBlock tokens: &String -> String {
         self.blockTokenCursor = TokenCursor.new(tokens);
-        let depth = 0;
-        let entered = false;
+        self.bytecodeBlockDepth = 0;
+        self.bytecodeBlockEntered = false;
         while [self hasNextBlockToken] {
             let token = [self.blockTokenCursor next];
             if String.equals(token, "lbrace") {
-                depth = Number.add(depth, 1);
-                entered = true;
+                self.bytecodeBlockDepth = Number.add(self.bytecodeBlockDepth, 1);
+                self.bytecodeBlockEntered = true;
             }
             if String.equals(token, "rbrace") {
-                if entered {
-                    depth = Number.subtract(depth, 1);
-                    if Number.isPositive(depth) {
+                if self.bytecodeBlockEntered {
+                    self.bytecodeBlockDepth = Number.subtract(self.bytecodeBlockDepth, 1);
+                    if Number.isPositive(self.bytecodeBlockDepth) {
 
                     } else {
                         return [self.blockTokenCursor remaining];
@@ -3874,6 +5761,12 @@ class OxCompiler: CompilerBootstrap {
                 let argument = String.firstLine(String.afterFirstLine(rest));
                 let nextSelector = String.concat(selectorName, String.concat(name, ":"));
                 let argumentTail = String.afterFirstLine(String.afterFirstLine(rest));
+                if String.equals(argument, "lbracket") {
+                    let bytecode = [self bytecodeMessageExpression: argumentTail];
+                    let afterMessage = [self bytecodeAfterMessageExpression: argumentTail];
+                    let nextPushes = String.concat(pushed, String.concat(bytecode, "\n"));
+                    return [self bytecodeLocalMessage: receiver tokens: afterMessage selector: nextSelector pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
+                }
                 if String.equals(argument, "ident self") {
                     if String.equals(String.firstLine(argumentTail), "dot") {
                         let source = String.firstLine(String.afterFirstLine(argumentTail));
@@ -3886,6 +5779,18 @@ class OxCompiler: CompilerBootstrap {
                             }
                             let nextPushes = String.concat(pushed, String.concat("load_local self\nload_field ", String.concat([self identifierName: source], "\n")));
                             return [self bytecodeLocalMessage: receiver tokens: String.afterFirstLine(String.afterFirstLine(argumentTail)) selector: nextSelector pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
+                        }
+                    }
+                }
+                if String.startsWith(argument, "ident ") {
+                    if String.equals(String.firstLine(argumentTail), "dot") {
+                        let bytecode = [self bytecodeStaticCall: [self identifierName: argument] tokens: argumentTail];
+                        if String.isEmpty(bytecode) {
+
+                        } else {
+                            let nextPushes = String.concat(pushed, String.concat(bytecode, "\n"));
+                            let afterCall = [self bytecodeAfterStaticCall: argumentTail];
+                            return [self bytecodeLocalMessage: receiver tokens: afterCall selector: nextSelector pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
                         }
                     }
                 }
@@ -3903,6 +5808,11 @@ class OxCompiler: CompilerBootstrap {
     msg bytecodeValueMessage receiver: &String tokens selectorTokens: &String selector selectorName: &String pushes pushed: &String count arityCount: &String -> String {
         let token = String.firstLine(selectorTokens);
         if String.equals(token, "rbracket") {
+            if String.equals(selectorName, "encode") {
+                if String.equals(arityCount, "0") {
+                    return String.concat("load_local ", String.concat(receiver, "\nsend encode 0"));
+                }
+            }
             [self validateBytecodeMessage: selectorName arity: arityCount];
             if String.isEmpty(self.bytecodeMessageError) {
                 return String.concat("load_local ", String.concat(receiver, String.concat("\n", String.concat(pushed, String.concat("send ", String.concat(selectorName, String.concat(" ", arityCount)))))));
@@ -3917,6 +5827,12 @@ class OxCompiler: CompilerBootstrap {
                 let argument = String.firstLine(String.afterFirstLine(rest));
                 let nextSelector = String.concat(selectorName, String.concat(name, ":"));
                 let argumentTail = String.afterFirstLine(String.afterFirstLine(rest));
+                if String.equals(argument, "lbracket") {
+                    let bytecode = [self bytecodeMessageExpression: argumentTail];
+                    let afterMessage = [self bytecodeAfterMessageExpression: argumentTail];
+                    let nextPushes = String.concat(pushed, String.concat(bytecode, "\n"));
+                    return [self bytecodeValueMessage: receiver tokens: afterMessage selector: nextSelector pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
+                }
                 if String.equals(argument, "ident self") {
                     if String.equals(String.firstLine(argumentTail), "dot") {
                         let source = String.firstLine(String.afterFirstLine(argumentTail));
@@ -3927,6 +5843,18 @@ class OxCompiler: CompilerBootstrap {
                                 return [self bytecodeValueMessage: receiver tokens: String.afterFirstLine(String.afterFirstLine(argumentTail)) selector: nextSelector pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
                             }
                             return "";
+                        }
+                    }
+                }
+                if String.startsWith(argument, "ident ") {
+                    if String.equals(String.firstLine(argumentTail), "dot") {
+                        let bytecode = [self bytecodeStaticCall: [self identifierName: argument] tokens: argumentTail];
+                        if String.isEmpty(bytecode) {
+
+                        } else {
+                            let nextPushes = String.concat(pushed, String.concat(bytecode, "\n"));
+                            let afterCall = [self bytecodeAfterStaticCall: argumentTail];
+                            return [self bytecodeValueMessage: receiver tokens: afterCall selector: nextSelector pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
                         }
                     }
                 }
@@ -3989,47 +5917,47 @@ class OxCompiler: CompilerBootstrap {
         return String.concat([self bytecodePush: token], String.concat("\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: rest]))));
     }
 
-    msg bytecodeLetTryIdentifier name: &String value: &String tokens tokenTail: &String -> String {
+    msg bytecodeLetTryIdentifier name: &String value assignedValue: &String tokens tokenTail: &String -> String {
         let token = String.firstLine(tokenTail);
         if String.equals(token, "lparen") {
-            return String.concat([self bytecodeCall: value tokens: tokenTail], String.concat("\ntry_unwrap_or_return\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: String.afterFirstLine(tokenTail)]))));
+            return String.concat([self bytecodeCall: assignedValue tokens: tokenTail], String.concat("\ntry_unwrap_or_return\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: String.afterFirstLine(tokenTail)]))));
         }
         return "";
     }
 
-    msg bytecodeLetIdentifier name: &String value: &String tokens tokenTail: &String -> String {
+    msg bytecodeLetIdentifier name: &String value assignedValue: &String tokens tokenTail: &String -> String {
         if String.isEmpty(tokenTail) {
             return "";
         }
         let token = String.firstLine(tokenTail);
         let rest = String.afterFirstLine(tokenTail);
         if String.equals(token, "lparen") {
-            return String.concat([self bytecodeCall: value tokens: tokenTail], String.concat("\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: rest]))));
+            return String.concat([self bytecodeCall: assignedValue tokens: tokenTail], String.concat("\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: rest]))));
         }
         if String.equals(token, "dot") {
-            if String.equals(value, "self") {
+            if String.equals(assignedValue, "self") {
                 return [self bytecodeLetSelfField: name tokens: tokenTail];
             }
-            let bytecode = [self bytecodeStaticCall: value tokens: tokenTail];
+            let bytecode = [self bytecodeStaticCall: assignedValue tokens: tokenTail];
             if String.isEmpty(bytecode) {
                 return "";
             }
             return String.concat(bytecode, String.concat("\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: rest]))));
         }
         if String.equals(token, "semicolon") {
-            if [self hasDeclaredName: value records: self.bytecodeClassNames] {
-                let expected = [self bytecodeInitializerArity: value classes: self.bytecodeInitializerClasses arities: self.bytecodeInitializerArities];
+            if [self hasDeclaredName: assignedValue records: self.bytecodeClassNames] {
+                let expected = [self bytecodeInitializerArity: assignedValue classes: self.bytecodeInitializerClasses arities: self.bytecodeInitializerArities];
                 if String.equals(expected, "0") {
-                    return String.concat("construct ", String.concat(value, String.concat(" 0\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeBody: rest])))));
+                    return String.concat("construct ", String.concat(assignedValue, String.concat(" 0\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeBody: rest])))));
                 }
-                self.bytecodeConstructorError = String.concat("class ", String.concat(value, String.concat(" initializer expects ", String.concat(expected, " arguments"))));
+                self.bytecodeConstructorError = String.concat("class ", String.concat(assignedValue, String.concat(" initializer expects ", String.concat(expected, " arguments"))));
                 return "";
             }
         }
-        if [self hasDeclaredName: value records: self.bytecodeClassNames] {
-            return [self bytecodeLetClassConstructor: name className: value tokens: tokenTail pushes: "" count: "0"];
+        if [self hasDeclaredName: assignedValue records: self.bytecodeClassNames] {
+            return [self bytecodeLetClassConstructor: name className: assignedValue tokens: tokenTail pushes: "" count: "0"];
         }
-        return String.concat("load_local ", String.concat(value, String.concat("\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: tokenTail])))));
+        return String.concat("load_local ", String.concat(assignedValue, String.concat("\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: tokenTail])))));
     }
 
     msg bytecodeLetSelfField name: &String tokens fieldTokens: &String -> String {
@@ -4058,6 +5986,14 @@ class OxCompiler: CompilerBootstrap {
             if String.equals(String.firstLine(rest), "colon") {
                 let argument = String.firstLine(String.afterFirstLine(rest));
                 let argumentTail = String.afterFirstLine(String.afterFirstLine(rest));
+                if String.startsWith(argument, "ident ") {
+                    if String.equals(String.firstLine(argumentTail), "lparen") {
+                        let bytecode = [self bytecodeCall: [self identifierName: argument] tokens: argumentTail];
+                        let afterCall = [self bytecodeAfterCall: argumentTail];
+                        let nextPushes = String.concat(pushed, String.concat(bytecode, "\n"));
+                        return [self bytecodeLetClassConstructor: name className: classType tokens: afterCall pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
+                    }
+                }
                 if String.equals(argument, "ident self") {
                     if String.equals(String.firstLine(argumentTail), "dot") {
                         let source = String.firstLine(String.afterFirstLine(argumentTail));
@@ -4077,6 +6013,7 @@ class OxCompiler: CompilerBootstrap {
                 return [self bytecodeLetClassConstructor: name className: classType tokens: String.afterFirstLine(String.afterFirstLine(rest)) pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
             }
         }
+        self.bytecodeConstructorError = "unsupported bootstrap bytecode constructor argument";
         return "";
     }
 
@@ -4119,6 +6056,9 @@ class OxCompiler: CompilerBootstrap {
             return String.concat("load_local ", String.concat(name, "\nreturn_value\n"));
         }
         let token = String.firstLine(tokenTail);
+        if [self hasDeclaredName: name records: self.bytecodeClassNames] {
+            return [self bytecodeReturnClassConstructor: name tokens: tokenTail pushes: "" count: "0"];
+        }
         if String.equals(token, "lparen") {
             return String.concat([self bytecodeCall: name tokens: tokenTail], "\nreturn_value\n");
         }
@@ -4138,6 +6078,32 @@ class OxCompiler: CompilerBootstrap {
         return String.concat("load_local ", String.concat(name, "\nreturn_value\n"));
     }
 
+    msg bytecodeReturnClassConstructor classType: &String tokens constructorTokens: &String pushes pushed: &String count arityCount: &String -> String {
+        if String.isEmpty(constructorTokens) {
+            return "";
+        }
+        let token = String.firstLine(constructorTokens);
+        let rest = String.afterFirstLine(constructorTokens);
+        if String.equals(token, "semicolon") {
+            let expected = [self bytecodeInitializerArity: classType classes: self.bytecodeInitializerClasses arities: self.bytecodeInitializerArities];
+            if String.equals(expected, arityCount) {
+                return String.concat(pushed, String.concat("construct ", String.concat(classType, String.concat(" ", String.concat(arityCount, "\nreturn_value\n")))));
+            }
+            self.bytecodeConstructorError = String.concat("class ", String.concat(classType, String.concat(" initializer expects ", String.concat(expected, String.concat(" arguments, got ", arityCount)))));
+            return "";
+        }
+        if String.startsWith(token, "ident ") {
+            if String.equals(String.firstLine(rest), "colon") {
+                let argument = String.firstLine(String.afterFirstLine(rest));
+                let argumentTail = String.afterFirstLine(String.afterFirstLine(rest));
+                let nextPushes = String.concat(pushed, String.concat([self bytecodePush: argument], "\n"));
+                return [self bytecodeReturnClassConstructor: classType tokens: argumentTail pushes: nextPushes count: [self nextBytecodeArity: arityCount]];
+            }
+        }
+        self.bytecodeConstructorError = "unsupported bootstrap bytecode constructor argument";
+        return "";
+    }
+
     msg bytecodeSelfField tokens: &String -> String {
         let token = String.firstLine(tokens);
         if String.equals(token, "dot") {
@@ -4154,6 +6120,7 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg bytecodeCall name: &String tokens tokenTail: &String -> String {
+        [self bytecodeRecordCapability: name];
         if String.isEmpty(tokenTail) {
             return String.concat("call ", String.concat(name, " 0"));
         }
@@ -4194,6 +6161,11 @@ class OxCompiler: CompilerBootstrap {
         if String.equals(token, "false") {
             return String.concat("push_bool false\n", [self bytecodeCallPushes: rest]);
         }
+        if String.equals(token, "lbracket") {
+            let bytecode = [self bytecodeMessageExpression: rest];
+            let afterMessage = [self bytecodeAfterMessageExpression: rest];
+            return String.concat(bytecode, String.concat("\n", [self bytecodeCallPushes: afterMessage]));
+        }
         if String.equals(token, "ident self") {
             if String.equals(String.firstLine(rest), "dot") {
                 let field = String.firstLine(String.afterFirstLine(rest));
@@ -4203,7 +6175,27 @@ class OxCompiler: CompilerBootstrap {
             }
         }
         if String.startsWith(token, "ident ") {
-            return String.concat("load_local ", String.concat([self identifierName: token], String.concat("\n", [self bytecodeCallPushes: rest])));
+            let name = [self identifierName: token];
+            if String.equals(String.firstLine(rest), "lparen") {
+                if [self hasDeclaredName: name records: self.bytecodeFunctionNames] {
+                    let bytecode = [self bytecodeCall: name tokens: rest];
+                    let afterCall = [self bytecodeAfterCall: rest];
+                    return String.concat(bytecode, String.concat("\n", [self bytecodeCallPushes: afterCall]));
+                }
+            }
+            if String.equals(String.firstLine(rest), "dot") {
+                let bytecode = [self bytecodeStaticCall: name tokens: rest];
+                if String.isEmpty(bytecode) {
+
+                } else {
+                    let afterCall = [self bytecodeAfterStaticCall: rest];
+                    return String.concat(bytecode, String.concat("\n", [self bytecodeCallPushes: afterCall]));
+                }
+            }
+            if [self hasDeclaredName: name records: self.bytecodeFunctionNames] {
+                return String.concat("push_function ", String.concat(name, String.concat("\n", [self bytecodeCallPushes: rest])));
+            }
+            return String.concat("load_local ", String.concat(name, String.concat("\n", [self bytecodeCallPushes: rest])));
         }
         return [self bytecodeCallPushes: rest];
     }
@@ -4219,29 +6211,38 @@ class OxCompiler: CompilerBootstrap {
             if String.equals(token, "comma") {
 
             } else {
-                if String.startsWith(token, "string ") {
+                if String.equals(token, "lbracket") {
                     self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                    [self skipBytecodeCallMessageArgument];
                 } else {
-                    if String.startsWith(token, "number ") {
+                    if String.startsWith(token, "string ") {
                         self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
                     } else {
-                        if String.equals(token, "true") {
+                        if String.startsWith(token, "number ") {
                             self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
                         } else {
-                            if String.equals(token, "false") {
+                            if String.equals(token, "true") {
                                 self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
                             } else {
-                                if String.equals(token, "ident self") {
-                                    if String.equals([self.lookupTokenCursor peek], "dot") {
-                                        let dot = [self.lookupTokenCursor next];
-                                        let field = [self.lookupTokenCursor next];
-                                        if String.startsWith(field, "ident ") {
-                                            self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
-                                        }
-                                    }
+                                if String.equals(token, "false") {
+                                    self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
                                 } else {
                                     if String.startsWith(token, "ident ") {
-                                        self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                                        if String.equals([self.lookupTokenCursor peek], "dot") {
+                                            let dot = [self.lookupTokenCursor next];
+                                            let member = [self.lookupTokenCursor next];
+                                            self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                                            if String.equals([self.lookupTokenCursor peek], "lparen") {
+                                                [self skipBytecodeCallStaticArgument];
+                                            }
+                                        } else {
+                                            self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                                            if String.equals([self.lookupTokenCursor peek], "lparen") {
+                                                [self skipBytecodeCallStaticArgument];
+                                            }
+                                        }
+                                    } else {
+
                                     }
                                 }
                             }
@@ -4251,6 +6252,33 @@ class OxCompiler: CompilerBootstrap {
             }
         }
         return String.concat(self.bytecodeArity, "");
+    }
+
+    msg skipBytecodeCallMessageArgument {
+        while [self hasNextLookupToken] {
+            let token = [self.lookupTokenCursor next];
+            if String.equals(token, "rbracket") {
+                return;
+            }
+        }
+    }
+
+    msg skipBytecodeCallStaticArgument {
+        self.bytecodeSkipCallDepth = 0;
+        while [self hasNextLookupToken] {
+            let token = [self.lookupTokenCursor next];
+            if String.equals(token, "lparen") {
+                self.bytecodeSkipCallDepth = Number.add(self.bytecodeSkipCallDepth, 1);
+            }
+            if String.equals(token, "rparen") {
+                self.bytecodeSkipCallDepth = Number.subtract(self.bytecodeSkipCallDepth, 1);
+                if Number.isPositive(self.bytecodeSkipCallDepth) {
+
+                } else {
+                    return;
+                }
+            }
+        }
     }
 
     msg nextBytecodeArity count: &String -> String {
@@ -4282,47 +6310,50 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg validateCallArities tokens: &String source sourceTokens: &String {
-        if String.isEmpty(tokens) {
-            return;
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "return") {
-            let callee = String.firstLine(rest);
-            if String.startsWith(callee, "ident ") {
-                [self validateCallAt: callee tokens: String.afterFirstLine(rest) source: sourceTokens];
+        let cursor = TokenCursor.new(tokens);
+        while [self hasNextCursorToken: cursor] {
+            let token = [cursor next];
+            if String.equals(token, "return") {
+                let callee = [cursor peek];
+                if String.startsWith(callee, "ident ") {
+                    [self validateCallAt: callee tokens: String.afterFirstLine([cursor remaining]) source: sourceTokens];
+                }
+            }
+            if String.equals(token, "eq") {
+                let callee = [cursor peek];
+                if String.startsWith(callee, "ident ") {
+                    [self validateCallAt: callee tokens: String.afterFirstLine([cursor remaining]) source: sourceTokens];
+                }
             }
         }
-        if String.equals(token, "eq") {
-            let callee = String.firstLine(rest);
-            if String.startsWith(callee, "ident ") {
-                [self validateCallAt: callee tokens: String.afterFirstLine(rest) source: sourceTokens];
-            }
-        }
-        [self validateCallArities: rest source: sourceTokens];
     }
 
     msg validateCallArgumentTypes tokens: &String source sourceTokens: &String {
-        if String.isEmpty(tokens) {
-            return;
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "return") {
-            let callee = String.firstLine(rest);
-            if String.startsWith(callee, "ident ") {
-                [self validateCallArgumentTypesAt: callee tokens: String.afterFirstLine(rest) source: sourceTokens];
-                [self validateStaticCallAt: callee tokens: String.afterFirstLine(rest) source: sourceTokens];
+        let cursor = TokenCursor.new(tokens);
+        while [self hasNextCursorToken: cursor] {
+            let token = [cursor next];
+            let rest = [cursor remaining];
+            if String.startsWith(token, "ident ") {
+                [self validateCallArgumentTypesAt: token tokens: rest source: sourceTokens];
+                [self validateStaticCallAt: token tokens: rest source: sourceTokens];
+            }
+            if String.equals(token, "return") {
+                let callee = [cursor peek];
+                if String.startsWith(callee, "ident ") {
+                    let callTokens = String.afterFirstLine(rest);
+                    [self validateCallArgumentTypesAt: callee tokens: callTokens source: sourceTokens];
+                    [self validateStaticCallAt: callee tokens: callTokens source: sourceTokens];
+                }
+            }
+            if String.equals(token, "eq") {
+                let callee = [cursor peek];
+                if String.startsWith(callee, "ident ") {
+                    let callTokens = String.afterFirstLine(rest);
+                    [self validateCallArgumentTypesAt: callee tokens: callTokens source: sourceTokens];
+                    [self validateStaticCallAt: callee tokens: callTokens source: sourceTokens];
+                }
             }
         }
-        if String.equals(token, "eq") {
-            let callee = String.firstLine(rest);
-            if String.startsWith(callee, "ident ") {
-                [self validateCallArgumentTypesAt: callee tokens: String.afterFirstLine(rest) source: sourceTokens];
-                [self validateStaticCallAt: callee tokens: String.afterFirstLine(rest) source: sourceTokens];
-            }
-        }
-        [self validateCallArgumentTypes: rest source: sourceTokens];
     }
 
     msg validateStaticCallAt receiver: &String tokens tokenTail: &String source sourceTokens: &String {
@@ -4473,18 +6504,8 @@ class OxCompiler: CompilerBootstrap {
             if String.equals(nextToken, "dot") {
                 let receiver = [self identifierName: condition];
                 let member = String.firstLine(String.afterFirstLine(tokenTail));
-                if String.equals(receiver, "String") {
-                    if String.equals(member, "ident equals") {
-                        return "Bool";
-                    }
-                    if String.equals(member, "ident isEmpty") {
-                        return "Bool";
-                    }
-                }
-                if String.equals(receiver, "Number") {
-                    if String.equals(member, "ident isPositive") {
-                        return "Bool";
-                    }
+                if String.startsWith(member, "ident ") {
+                    return [self bytecodeStaticReturnType: receiver member: [self identifierName: member]];
                 }
             }
         }
@@ -4517,7 +6538,7 @@ class OxCompiler: CompilerBootstrap {
             return;
         }
         let expectedType = String.firstLine(expectedTypes);
-        let actualType = [self argumentType: token source: sourceTokens];
+        let actualType = [self argumentExpressionType: tokens source: sourceTokens];
         if String.isEmpty(actualType) {
 
         } else {
@@ -4544,25 +6565,356 @@ class OxCompiler: CompilerBootstrap {
         return literal;
     }
 
-    msg localLiteralType name: &String tokens sourceTokens: &String -> String {
-        if String.isEmpty(sourceTokens) {
+    msg argumentExpressionType tokens: &String source sourceTokens: &String -> String {
+        let token = String.firstLine(tokens);
+        let literal = [self literalType: token];
+        if String.isEmpty(literal) {
+            if String.startsWith(token, "ident ") {
+                let tail = String.afterFirstLine(tokens);
+                if String.equals(String.firstLine(tail), "lparen") {
+                    return [self functionReturnTypeFor: sourceTokens name: [self identifierName: token]];
+                }
+                let dot = String.firstLine(tail);
+                let member = String.firstLine(String.afterFirstLine(tail));
+                let open = String.firstLine(String.afterFirstLine(String.afterFirstLine(tail)));
+                if String.equals(dot, "dot") {
+                    if String.startsWith(member, "ident ") {
+                        if String.equals(open, "lparen") {
+                            return [self bytecodeStaticReturnType: [self identifierName: token] member: [self identifierName: member]];
+                        }
+                    }
+                }
+                return [self localLiteralType: [self identifierName: token] tokens: sourceTokens];
+            }
             return "";
         }
-        let token = String.firstLine(sourceTokens);
-        let rest = String.afterFirstLine(sourceTokens);
-        if String.equals(token, "let") {
-            let candidate = String.firstLine(rest);
-            if String.startsWith(candidate, "ident ") {
-                let normalized = [self identifierName: candidate];
-                let equals = String.firstLine(String.afterFirstLine(rest));
-                if String.equals(normalized, name) {
-                    if String.equals(equals, "eq") {
-                        return [self literalType: String.firstLine(String.afterFirstLine(String.afterFirstLine(rest)))];
+        return literal;
+    }
+
+    msg bytecodeStaticReturnType receiver: &String member name: &String -> String {
+        if String.equals(receiver, "String") {
+            if String.equals(name, "concat") {
+                return "String";
+            }
+            if String.equals(name, "firstLine") {
+                return "String";
+            }
+            if String.equals(name, "afterFirstLine") {
+                return "String";
+            }
+            if String.equals(name, "firstChar") {
+                return "String";
+            }
+            if String.equals(name, "afterFirstChar") {
+                return "String";
+            }
+            if String.equals(name, "startsWith") {
+                return "Bool";
+            }
+            if String.equals(name, "equals") {
+                return "Bool";
+            }
+            if String.equals(name, "isEmpty") {
+                return "Bool";
+            }
+            if String.equals(name, "isWhitespace") {
+                return "Bool";
+            }
+            if String.equals(name, "isIdentifierStart") {
+                return "Bool";
+            }
+            if String.equals(name, "isIdentifierContinue") {
+                return "Bool";
+            }
+            if String.equals(name, "isDigit") {
+                return "Bool";
+            }
+        }
+        if String.equals(receiver, "Number") {
+            if String.equals(name, "parse") {
+                return "Number";
+            }
+            if String.equals(name, "parseOr") {
+                return "Number";
+            }
+            if String.equals(name, "add") {
+                return "Number";
+            }
+            if String.equals(name, "subtract") {
+                return "Number";
+            }
+            if String.equals(name, "toString") {
+                return "String";
+            }
+            if String.equals(name, "isPositive") {
+                return "Bool";
+            }
+        }
+        if String.equals(receiver, "Json") {
+            if String.equals(name, "object") {
+                return "Json";
+            }
+            if String.equals(name, "array") {
+                return "Json";
+            }
+            if String.equals(name, "parse") {
+                return "Json";
+            }
+        }
+        if String.equals(receiver, "Result") {
+            if String.equals(name, "ok") {
+                return "Result";
+            }
+            if String.equals(name, "err") {
+                return "Result";
+            }
+        }
+        if String.equals(receiver, "Api") {
+            if String.equals(name, "new") {
+                return "Api";
+            }
+        }
+        if String.equals(receiver, "Response") {
+            if String.equals(name, "json") {
+                return "Response";
+            }
+            if String.equals(name, "text") {
+                return "Response";
+            }
+            if String.equals(name, "html") {
+                return "Response";
+            }
+            if String.equals(name, "file") {
+                return "Response";
+            }
+            if String.equals(name, "redirect") {
+                return "Response";
+            }
+            if String.equals(name, "status") {
+                return "Response";
+            }
+        }
+        if String.equals(receiver, "TokenBuffer") {
+            if String.equals(name, "new") {
+                return "TokenBuffer";
+            }
+        }
+        if String.equals(receiver, "TokenCursor") {
+            if String.equals(name, "new") {
+                return "TokenCursor";
+            }
+        }
+        if String.equals(receiver, "SourceCursor") {
+            if String.equals(name, "new") {
+                return "SourceCursor";
+            }
+        }
+        if String.equals(receiver, "File") {
+            if String.equals(name, "read") {
+                return "String";
+            }
+            if String.equals(name, "exists") {
+                return "Bool";
+            }
+        }
+        if String.equals(receiver, "Database") {
+            if String.equals(name, "open") {
+                return "Database";
+            }
+        }
+        if String.equals(receiver, "Config") {
+            if String.equals(name, "get") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Harness") {
+            if String.equals(name, "name") {
+                return "String";
+            }
+            if String.equals(name, "activate") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Clock") {
+            if String.equals(name, "now") {
+                return "Number";
+            }
+        }
+        if String.equals(receiver, "Id") {
+            if String.equals(name, "new") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Tool") {
+            if String.equals(name, "register") {
+                return "Tool";
+            }
+            if String.equals(name, "named") {
+                return "Tool";
+            }
+            if String.equals(name, "available") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Session") {
+            if String.equals(name, "issue") {
+                return "String";
+            }
+            if String.equals(name, "subject") {
+                return "String";
+            }
+            if String.equals(name, "csrf") {
+                return "String";
+            }
+            if String.equals(name, "role") {
+                return "String";
+            }
+            if String.equals(name, "issueRole") {
+                return "String";
+            }
+            if String.equals(name, "validateCsrf") {
+                return "Bool";
+            }
+            if String.equals(name, "hasRole") {
+                return "Bool";
+            }
+        }
+        if String.equals(receiver, "Audit") {
+            if String.equals(name, "record") {
+                return "Unit";
+            }
+        }
+        if String.equals(receiver, "Payment") {
+            if String.equals(name, "verifyWebhook") {
+                return "Bool";
+            }
+            if String.equals(name, "verifyWebhookAt") {
+                return "Bool";
+            }
+            if String.equals(name, "checkoutRedirect") {
+                return "Response";
+            }
+            if String.equals(name, "createCheckout") {
+                return "Response";
+            }
+        }
+        if String.equals(receiver, "Media") {
+            if String.equals(name, "mime") {
+                return "String";
+            }
+            if String.equals(name, "saveBase64") {
+                return "String";
+            }
+            if String.equals(name, "saveBase64WithDelegate") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Model") {
+            if String.equals(name, "available") {
+                return "String";
+            }
+            if String.equals(name, "active") {
+                return "String";
+            }
+            if String.equals(name, "use") {
+                return "String";
+            }
+            if String.equals(name, "require") {
+                return "LocalModel";
+            }
+        }
+        if String.equals(receiver, "EmbeddingModel") {
+            if String.equals(name, "available") {
+                return "String";
+            }
+            if String.equals(name, "status") {
+                return "String";
+            }
+            if String.equals(name, "require") {
+                return "EmbeddingModel";
+            }
+        }
+        if String.equals(receiver, "ImageModel") {
+            if String.equals(name, "native") {
+                return "ImageModel";
+            }
+            if String.equals(name, "available") {
+                return "String";
+            }
+            if String.equals(name, "status") {
+                return "String";
+            }
+            if String.equals(name, "require") {
+                return "ImageModel";
+            }
+        }
+        if String.equals(receiver, "Job") {
+            if String.equals(name, "start") {
+                return "Job";
+            }
+            if String.equals(name, "status") {
+                return "String";
+            }
+            if String.equals(name, "result") {
+                return "String";
+            }
+            if String.equals(name, "cancel") {
+                return "String";
+            }
+            if String.equals(name, "await") {
+                return "String";
+            }
+            if String.equals(name, "stage") {
+                return "String";
+            }
+            if String.equals(name, "progress") {
+                return "Number";
+            }
+            if String.equals(name, "json") {
+                return "String";
+            }
+        }
+        if String.equals(receiver, "Service") {
+            if String.equals(name, "advertise") {
+                return "Peer";
+            }
+            if String.equals(name, "discover") {
+                return "Peer";
+            }
+            if String.equals(name, "peers") {
+                return "String";
+            }
+        }
+        return "";
+    }
+
+    msg localLiteralType name: &String tokens sourceTokens: &String -> String {
+        let cursor = TokenCursor.new(sourceTokens);
+        while [self hasNextCursorToken: cursor] {
+            let token = [cursor next];
+            if String.equals(token, "let") {
+                let remaining = [cursor remaining];
+                let candidate = String.firstLine(remaining);
+                if String.startsWith(candidate, "ident ") {
+                    let normalized = [self identifierName: candidate];
+                    let afterCandidate = String.afterFirstLine(remaining);
+                    let equals = String.firstLine(afterCandidate);
+                    if String.equals(normalized, name) {
+                        if String.equals(equals, "eq") {
+                            let initializer = String.afterFirstLine(afterCandidate);
+                            let initializerToken = String.firstLine(initializer);
+                            if String.startsWith(initializerToken, "ident ") {
+                                if String.equals([self identifierName: initializerToken], name) {
+                                    return "";
+                                }
+                            }
+                            return [self argumentExpressionType: initializer source: sourceTokens];
+                        }
                     }
                 }
             }
         }
-        return [self localLiteralType: name tokens: rest];
+        return "";
     }
 
     msg validateCallAt callee: &String tokens tokenTail: &String source sourceTokens: &String {
@@ -4671,43 +7023,32 @@ class OxCompiler: CompilerBootstrap {
             return;
         }
         if String.equals(token, "return") {
-            let callee = String.firstLine(rest);
-            let callOpen = String.firstLine(String.afterFirstLine(rest));
-            if String.startsWith(callee, "ident ") {
-                if String.equals(callOpen, "lparen") {
-                    let calleeName = [self identifierName: callee];
-                    let actualType = [self functionReturnTypeFor: sourceTokens name: calleeName];
-                    if String.isEmpty(actualType) {
+            let actualType = [self returnedExpressionType: rest source: sourceTokens scope: scopeTokens];
+            if String.isEmpty(actualType) {
 
-                    } else {
-                        if String.equals(actualType, expectedType) {
+            } else {
+                if String.equals(actualType, expectedType) {
 
-                        } else {
-                            if String.isEmpty(self.unknownType) {
-                                let prefix = String.concat("function ", String.concat(name, " returns "));
-                                self.unknownType = String.concat(prefix, String.concat(actualType, String.concat(" but declares ", expectedType)));
-                            }
-                        }
-                    }
                 } else {
-                    let localName = [self identifierName: callee];
-                    let actualType = [self localLiteralType: localName tokens: scopeTokens];
-                    if String.isEmpty(actualType) {
-
-                    } else {
-                        if String.equals(actualType, expectedType) {
-
-                        } else {
-                            if String.isEmpty(self.unknownType) {
-                                let prefix = String.concat("function ", String.concat(name, " returns "));
-                                self.unknownType = String.concat(prefix, String.concat(actualType, String.concat(" but declares ", expectedType)));
-                            }
-                        }
+                    if String.isEmpty(self.unknownType) {
+                        let prefix = String.concat("function ", String.concat(name, " returns "));
+                        self.unknownType = String.concat(prefix, String.concat(actualType, String.concat(" but declares ", expectedType)));
                     }
                 }
             }
         }
         [self validateReturnedCallsInBlock: rest functionName: name expected: expectedType source: sourceTokens scope: scopeTokens];
+    }
+
+    msg returnedExpressionType tokens: &String source sourceTokens: &String scope scopeTokens: &String -> String {
+        let token = String.firstLine(tokens);
+        if String.startsWith(token, "ident ") {
+            let tail = String.afterFirstLine(tokens);
+            if String.equals(String.firstLine(tail), "lparen") {
+                return [self functionReturnTypeFor: sourceTokens name: [self identifierName: token]];
+            }
+        }
+        return [self argumentExpressionType: tokens source: scopeTokens];
     }
 
     msg firstLiteral tokens: &String -> String {
@@ -4737,16 +7078,55 @@ class OxCompiler: CompilerBootstrap {
     msg bytecodePush literal: &String -> String {
         if String.startsWith(literal, "string ") {
             let quotedValue = String.concat("\"", String.concat([self stringValue: literal], "\""));
-            return String.concat("push_string ", quotedValue);
+            if self.bytecodeUseConstants {
+
+            } else {
+                return String.concat("push_string ", quotedValue);
+            }
+            let index = Number.toString(self.bytecodeConstantCount);
+            self.bytecodeConstants = String.concat(self.bytecodeConstants, String.concat("constant string ", String.concat(quotedValue, "\n")));
+            self.bytecodeConstantCount = Number.add(self.bytecodeConstantCount, 1);
+            return String.concat("load_const ", index);
         }
         if String.startsWith(literal, "number ") {
-            return String.concat("push_number ", [self numberValue: literal]);
+            if self.bytecodeUseConstants {
+
+            } else {
+                return String.concat("push_number ", [self numberValue: literal]);
+            }
+            let index = Number.toString(self.bytecodeConstantCount);
+            self.bytecodeConstants = String.concat(self.bytecodeConstants, String.concat("constant number ", String.concat([self numberValue: literal], "\n")));
+            self.bytecodeConstantCount = Number.add(self.bytecodeConstantCount, 1);
+            return String.concat("load_const ", index);
         }
         if String.equals(literal, "true") {
-            return "push_bool true";
+            if self.bytecodeUseConstants {
+
+            } else {
+                return "push_bool true";
+            }
+            let index = Number.toString(self.bytecodeConstantCount);
+            self.bytecodeConstants = String.concat(self.bytecodeConstants, "constant bool true\n");
+            self.bytecodeConstantCount = Number.add(self.bytecodeConstantCount, 1);
+            return String.concat("load_const ", index);
+        }
+        if String.equals(literal, "false") {
+            if self.bytecodeUseConstants {
+
+            } else {
+                return "push_bool false";
+            }
+            let index = Number.toString(self.bytecodeConstantCount);
+            self.bytecodeConstants = String.concat(self.bytecodeConstants, "constant bool false\n");
+            self.bytecodeConstantCount = Number.add(self.bytecodeConstantCount, 1);
+            return String.concat("load_const ", index);
         }
         if String.startsWith(literal, "ident ") {
-            return String.concat("load_local ", [self identifierName: literal]);
+            let name = [self identifierName: literal];
+            if [self hasDeclaredName: name records: self.bytecodeFunctionNames] {
+                return String.concat("push_function ", name);
+            }
+            return String.concat("load_local ", name);
         }
         return "push_bool false";
     }
@@ -4756,58 +7136,56 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg validTopLevel tokens: &String -> Bool {
-        if String.isEmpty(tokens) {
-            return true;
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "fn") {
-            let name = String.firstLine(rest);
-            if String.startsWith(name, "ident ") {
-                return [self validTopLevel: String.afterFirstLine(rest)];
-            }
-            return false;
-        }
-        if String.equals(token, "class") {
-            let name = String.firstLine(rest);
-            if String.startsWith(name, "ident ") {
-                return [self validTopLevel: String.afterFirstLine(rest)];
-            }
-            return false;
-        }
-        if String.equals(token, "protocol") {
-            let name = String.firstLine(rest);
-            if String.startsWith(name, "ident ") {
-                return [self validTopLevel: String.afterFirstLine(rest)];
-            }
-            return false;
-        }
-        if String.equals(token, "msg") {
-            let selector = String.firstLine(rest);
-            if String.startsWith(selector, "ident ") {
-                return [self validTopLevel: String.afterFirstLine(rest)];
-            }
-            return false;
-        }
-        if String.equals(token, "var") {
-            let name = String.firstLine(rest);
-            if String.startsWith(name, "ident ") {
-                let typeName = [self fieldTypeFrom: String.afterFirstLine(rest)];
-                if String.isEmpty(typeName) {
+        self.tokenCursor = TokenCursor.new(tokens);
+        while [self hasNextToken] {
+            let token = [self.tokenCursor next];
+            if String.equals(token, "fn") {
+                if String.startsWith([self.tokenCursor next], "ident ") {
+
+                } else {
                     return false;
                 }
-                return [self validTopLevel: String.afterFirstLine(rest)];
             }
-            return false;
-        }
-        if String.equals(token, "import") {
-            let path = String.firstLine(rest);
-            if String.startsWith(path, "string ") {
-                return [self validTopLevel: String.afterFirstLine(rest)];
+            if String.equals(token, "class") {
+                if String.startsWith([self.tokenCursor next], "ident ") {
+
+                } else {
+                    return false;
+                }
             }
-            return false;
+            if String.equals(token, "protocol") {
+                if String.startsWith([self.tokenCursor next], "ident ") {
+
+                } else {
+                    return false;
+                }
+            }
+            if String.equals(token, "msg") {
+                if String.startsWith([self.tokenCursor next], "ident ") {
+
+                } else {
+                    return false;
+                }
+            }
+            if String.equals(token, "var") {
+                if String.startsWith([self.tokenCursor next], "ident ") {
+                    let typeName = [self fieldTypeFrom: [self.tokenCursor remaining]];
+                    if String.isEmpty(typeName) {
+                        return false;
+                    }
+                } else {
+                    return false;
+                }
+            }
+            if String.equals(token, "import") {
+                if String.startsWith([self.tokenCursor next], "string ") {
+
+                } else {
+                    return false;
+                }
+            }
         }
-        return [self validTopLevel: rest];
+        return true;
     }
 
     msg syntaxDiagnostic tokens: &String -> String {
@@ -4886,6 +7264,11 @@ class OxCompiler: CompilerBootstrap {
 fn main() -> String {
     let compiler = OxCompiler target: "oox-ir";
     let mode = Config.get("compiler.mode");
+    if String.equals(mode, "package-plan") {
+        let plan = [compiler packagePlan: Config.get("compiler.package")];
+        println(plan);
+        return plan;
+    }
     if String.equals(mode, "bytecode") {
         [compiler emitBytecode: Config.get("compiler.input")];
         return "";

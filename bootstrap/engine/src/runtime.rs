@@ -38,9 +38,14 @@ use crate::parser::Parser;
 const MAX_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_MEDIA_BYTES: usize = 12 * 1024 * 1024;
-const MAX_STRING_COMPOSITION_BYTES: usize = 1024 * 1024;
-const MAX_BYTECODE_CALL_DEPTH: usize = 32;
-const MAX_BYTECODE_INSTRUCTIONS: usize = 100_000;
+const MAX_STRING_COMPOSITION_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOKEN_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+// Bytecode calls recurse through the bootstrap VM's Rust frames. Keep ordinary
+// execution below the smallest supported thread stack; compiler bootstrap uses
+// its explicitly provisioned worker and a separately supplied limit.
+const MAX_BYTECODE_CALL_DEPTH: usize = 16;
+const MAX_BYTECODE_INSTRUCTIONS: usize = 50_000_000;
+const MAX_RUNTIME_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_OUTBOUND_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
 const OUTBOUND_HTTP_TIMEOUT_MS: u64 = 15_000;
 const SERVER_READ_TIMEOUT_MS: usize = 15_000;
@@ -139,6 +144,23 @@ pub enum Value {
 pub struct TokenBufferValue {
     pub tokens: Vec<String>,
     pub cursor: usize,
+    pub bytes: usize,
+}
+
+fn append_token_buffer_token(buffer: &mut TokenBufferValue, token: String) -> Result<(), String> {
+    let separator_bytes = usize::from(!buffer.tokens.is_empty());
+    let next_bytes = buffer
+        .bytes
+        .saturating_add(separator_bytes)
+        .saturating_add(token.len());
+    if next_bytes > MAX_TOKEN_BUFFER_BYTES {
+        return Err(format!(
+            "token buffer budget exceeded (max {MAX_TOKEN_BUFFER_BYTES} bytes)"
+        ));
+    }
+    buffer.bytes = next_bytes;
+    buffer.tokens.push(token);
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -209,6 +231,7 @@ pub struct RequestValue {
     pub path: String,
     pub body: String,
     pub headers: HashMap<String, String>,
+    pub params: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -388,6 +411,7 @@ pub struct Runtime<'a> {
     functions: HashMap<&'a str, &'a Function>,
     classes: HashMap<&'a str, &'a Class>,
     output: Vec<String>,
+    output_bytes: usize,
     options: RuntimeOptions,
     next_job_id: u64,
     resolved_models: HashSet<String>,
@@ -456,6 +480,7 @@ impl<'a> Runtime<'a> {
             functions,
             classes,
             output: Vec::new(),
+            output_bytes: 0,
             options,
             next_job_id: next_persisted_job_id(),
             resolved_models: HashSet::new(),
@@ -474,6 +499,23 @@ impl<'a> Runtime<'a> {
 
     pub fn take_output(self) -> Vec<String> {
         self.output
+    }
+
+    fn capture_output(&mut self, text: String) -> Result<(), RuntimeError> {
+        let max_output_bytes = setting_usize(
+            &self.options.settings,
+            "runtime.max_output_bytes",
+            MAX_RUNTIME_OUTPUT_BYTES,
+        );
+        let next_output_bytes = self.output_bytes.saturating_add(text.len());
+        if next_output_bytes > max_output_bytes {
+            return Err(RuntimeError::new(format!(
+                "runtime output budget exceeded (max {max_output_bytes} bytes)"
+            )));
+        }
+        self.output_bytes = next_output_bytes;
+        self.output.push(text);
+        Ok(())
     }
 
     pub fn options(&self) -> &RuntimeOptions {
@@ -910,8 +952,8 @@ impl<'a> Runtime<'a> {
 
     fn builtin_println(&mut self, args: Vec<Value>) -> Result<Value, RuntimeError> {
         let text = args.iter().map(format_value).collect::<Vec<_>>().join(" ");
+        self.capture_output(text.clone())?;
         println!("{text}");
-        self.output.push(text);
         Ok(Value::Unit)
     }
 
@@ -1252,6 +1294,11 @@ impl<'a> Runtime<'a> {
                     let fallback = expect_number(args.next().unwrap(), "Number.parseOr fallback")?;
                     Ok(Value::Number(source.parse::<i64>().unwrap_or(fallback)))
                 }
+                Expr::Ident(base) if base == "Number" && field == "toString" => {
+                    expect_arity("Number.toString", 1, args.len())?;
+                    let value = expect_number(args.into_iter().next().unwrap(), "Number.toString")?;
+                    Ok(Value::String(value.to_string()))
+                }
                 Expr::Ident(base) if base == "Number" && field == "isPositive" => {
                     expect_arity("Number.isPositive", 1, args.len())?;
                     let value =
@@ -1399,6 +1446,7 @@ impl<'a> Runtime<'a> {
                         TokenBufferValue {
                             tokens: Vec::new(),
                             cursor: 0,
+                            bytes: 0,
                         },
                     ))))
                 }
@@ -1999,11 +2047,10 @@ impl<'a> Runtime<'a> {
         class_name: &str,
         args: Vec<(String, Value)>,
     ) -> Result<Value, RuntimeError> {
-        let class = (*self
+        let class = *self
             .classes
             .get(class_name)
-            .ok_or_else(|| RuntimeError::new(format!("unknown class `{class_name}`")))?)
-        .clone();
+            .ok_or_else(|| RuntimeError::new(format!("unknown class `{class_name}`")))?;
 
         let mut fields = HashMap::new();
         for member in &class.members {
@@ -2194,7 +2241,7 @@ impl<'a> Runtime<'a> {
                 expect_arity("TokenBuffer.append", 1, args.len())?;
                 let token =
                     expect_string(args.into_iter().next().unwrap().1, "TokenBuffer.append")?;
-                buffer.tokens.push(token);
+                append_token_buffer_token(&mut buffer, token).map_err(RuntimeError::new)?;
                 Ok(Value::Unit)
             }
             "next" => {
@@ -2268,11 +2315,10 @@ impl<'a> Runtime<'a> {
         selector: &Selector,
         scope: &mut Scope,
     ) -> Result<Value, RuntimeError> {
-        let class = (*self
+        let class = *self
             .classes
             .get(object.class_name.as_str())
-            .ok_or_else(|| RuntimeError::new(format!("unknown class `{}`", object.class_name)))?)
-        .clone();
+            .ok_or_else(|| RuntimeError::new(format!("unknown class `{}`", object.class_name)))?;
 
         let method = class
             .members
@@ -2365,11 +2411,10 @@ impl<'a> Runtime<'a> {
         selector: &Selector,
         args: Vec<(&str, Value)>,
     ) -> Result<Value, RuntimeError> {
-        let class = (*self
+        let class = *self
             .classes
             .get(object.class_name.as_str())
-            .ok_or_else(|| RuntimeError::new(format!("unknown class `{}`", object.class_name)))?)
-        .clone();
+            .ok_or_else(|| RuntimeError::new(format!("unknown class `{}`", object.class_name)))?;
 
         let method = class
             .members
@@ -2445,6 +2490,29 @@ impl<'a> Runtime<'a> {
                 }
                 Ok(Value::Unit)
             }
+            "put:use:" | "patch:use:" | "delete:use:" => {
+                let args = self.eval_selector_args(selector, scope)?;
+                let verb = selector_name(selector);
+                let path = expect_labeled_string(&args, &verb[..verb.len() - 5])?;
+                let handler = expect_labeled_function(&args, "use")?;
+                let method = match verb.as_str() {
+                    "put:use:" => "PUT",
+                    "patch:use:" => "PATCH",
+                    "delete:use:" => "DELETE",
+                    _ => unreachable!("matched API route selector"),
+                };
+                api.routes.push(Route {
+                    method: method.to_string(),
+                    path,
+                    handler,
+                });
+                if let Some(receiver_name) = receiver_name {
+                    scope
+                        .bindings
+                        .insert(receiver_name.to_string(), Value::Api(api));
+                }
+                Ok(Value::Unit)
+            }
             "listen:" => {
                 let args = self.eval_selector_args(selector, scope)?;
                 let port = expect_labeled_number(&args, "listen")?;
@@ -2497,6 +2565,13 @@ impl<'a> Runtime<'a> {
                 let key = expect_labeled_string(&args, "query")?;
                 Ok(Value::String(
                     query_param(&request.path, &key).unwrap_or_default(),
+                ))
+            }
+            "param:" => {
+                let args = self.eval_selector_args(selector, &mut Scope::default())?;
+                let name = expect_labeled_string(&args, "param")?;
+                Ok(Value::String(
+                    request.params.get(&name).cloned().unwrap_or_default(),
                 ))
             }
             _ => Err(RuntimeError::new(format!(
@@ -3443,8 +3518,8 @@ impl<'a> Runtime<'a> {
             }
             "send" => {
                 let body = response_text(&response)?;
+                self.capture_output(body.clone())?;
                 println!("{body}");
-                self.output.push(body);
                 Ok(Value::Unit)
             }
             _ => Err(RuntimeError::new(format!(
@@ -3697,12 +3772,29 @@ impl<'a> Runtime<'a> {
         };
         let route_path = path.split('?').next().unwrap_or(&path);
 
-        let response = if let Some(route) = routes
+        let matched_route = routes
             .iter()
             .find(|route| route.method == method && route.path == route_path)
-        {
+            .map(|route| (route.clone(), HashMap::new()))
+            .or_else(|| {
+                routes
+                    .iter()
+                    .filter(|route| route.method == method)
+                    .find_map(|route| {
+                        route_params(&route.path, route_path).map(|params| (route.clone(), params))
+                    })
+            });
+
+        let response = if let Some((route, params)) = matched_route {
             let handler = route.handler.clone();
-            match self.route_response(&handler, method.clone(), path.clone(), body, headers) {
+            match self.route_response_with_params(
+                &handler,
+                method.clone(),
+                path.clone(),
+                body,
+                headers,
+                params,
+            ) {
                 Ok(response) => response,
                 Err(_) => internal_server_error_response(),
             }
@@ -4025,6 +4117,7 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    #[cfg(test)]
     fn route_response(
         &mut self,
         handler: &str,
@@ -4032,6 +4125,18 @@ impl<'a> Runtime<'a> {
         path: String,
         body: String,
         headers: HashMap<String, String>,
+    ) -> Result<ResponseValue, RuntimeError> {
+        self.route_response_with_params(handler, method, path, body, headers, HashMap::new())
+    }
+
+    fn route_response_with_params(
+        &mut self,
+        handler: &str,
+        method: String,
+        path: String,
+        body: String,
+        headers: HashMap<String, String>,
+        params: HashMap<String, String>,
     ) -> Result<ResponseValue, RuntimeError> {
         let function = self
             .functions
@@ -4045,6 +4150,7 @@ impl<'a> Runtime<'a> {
                 path,
                 body,
                 headers,
+                params,
             })]
         };
         normalize_response(self.call_function(handler, args)?)
@@ -4249,9 +4355,18 @@ enum BytecodeValue {
     Number(i64),
     String(String),
     Json(JsonValue),
+    Api(Rc<RefCell<BytecodeApiValue>>),
+    Request(BytecodeRequestValue),
+    Response(BytecodeResponseValue),
     TokenBuffer(Rc<RefCell<TokenBufferValue>>),
     SourceCursor(Rc<RefCell<SourceCursorValue>>),
     TokenCursor(Rc<RefCell<TokenCursorValue>>),
+    Database(Rc<RefCell<DatabaseValue>>),
+    Job(Rc<RefCell<BytecodeJobValue>>),
+    LocalModel(BytecodeLocalModelValue),
+    EmbeddingModel(BytecodeEmbeddingModelValue),
+    Function(String),
+    Tool(String),
     Object(u64),
     Result {
         value: Option<Box<BytecodeValue>>,
@@ -4259,11 +4374,88 @@ enum BytecodeValue {
     },
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct BytecodeRoute {
+    method: String,
+    path: String,
+    handler: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct BytecodeApiValue {
+    routes: Vec<BytecodeRoute>,
+    listening_port: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BytecodeResponseValue {
+    status: u16,
+    content_type: String,
+    body: String,
+    cookies: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BytecodeJobValue {
+    id: u64,
+    name: String,
+    status: String,
+    progress: i64,
+    stage: String,
+    result: String,
+    on_complete: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BytecodeLocalModelValue {
+    model: String,
+    endpoint: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BytecodeEmbeddingModelValue {
+    model: String,
+    endpoint: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum BytecodeModelJobTask {
+    Text {
+        model: BytecodeLocalModelValue,
+        prompt: String,
+    },
+    Embedding {
+        model: BytecodeEmbeddingModelValue,
+        text: String,
+    },
+}
+
+const BYTECODE_REDIRECT_CONTENT_TYPE: &str = "application/x-objective-oxide-redirect";
+const BYTECODE_FILE_CONTENT_TYPE_PREFIX: &str = "application/x-objective-oxide-file:";
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct BytecodeRequestValue {
+    method: String,
+    path: String,
+    body: String,
+    headers: HashMap<String, String>,
+    params: HashMap<String, String>,
+}
+
 #[derive(Clone)]
 struct BytecodeFunction {
     parameters: Vec<String>,
     instructions: Vec<String>,
     labels: HashMap<String, usize>,
+    debug_location: Option<BytecodeDebugLocation>,
+}
+
+#[derive(Clone)]
+struct BytecodeDebugLocation {
+    path: String,
+    line: usize,
 }
 
 #[derive(Clone)]
@@ -4281,36 +4473,323 @@ struct BytecodeObject {
 struct BytecodeVm {
     functions: HashMap<String, BytecodeFunction>,
     classes: HashMap<String, BytecodeClass>,
+    constants: Vec<BytecodeValue>,
+    settings: HashMap<String, String>,
+    harness_name: String,
     objects: HashMap<u64, BytecodeObject>,
     next_object_id: u64,
     call_depth: usize,
+    max_call_depth: usize,
+    call_stack: Vec<String>,
     instruction_steps: usize,
+    max_instruction_steps: usize,
     output: Vec<String>,
+    output_bytes: usize,
+    max_output_bytes: usize,
+    tools: HashMap<String, String>,
+    apis: Vec<Rc<RefCell<BytecodeApiValue>>>,
+    next_job_id: u64,
+    jobs: HashMap<u64, Rc<RefCell<BytecodeJobValue>>>,
+    model_job_tasks: HashMap<u64, BytecodeModelJobTask>,
+    resolved_models: HashSet<String>,
 }
 
 pub fn execute_bytecode_for_host(bytecode: &str) -> Result<Vec<String>, String> {
-    let mut vm = BytecodeVm::parse(bytecode)?;
+    execute_bytecode_for_host_with_settings(bytecode, HashMap::new())
+}
+
+pub fn execute_bytecode_for_host_with_settings(
+    bytecode: &str,
+    settings: HashMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let mut vm = BytecodeVm::parse(bytecode, settings)?;
     vm.call("main", Vec::new())?;
     Ok(vm.output)
 }
 
+pub fn execute_bytecode_for_host_with_settings_and_call_depth(
+    bytecode: &str,
+    settings: HashMap<String, String>,
+    max_call_depth: usize,
+) -> Result<Vec<String>, String> {
+    let mut vm = BytecodeVm::parse(bytecode, settings)?;
+    vm.max_call_depth = max_call_depth;
+    vm.call("main", Vec::new())?;
+    Ok(vm.output)
+}
+
+pub fn execute_bytecode_main_string_for_host_with_settings_and_call_depth(
+    bytecode: &str,
+    settings: HashMap<String, String>,
+    max_call_depth: usize,
+) -> Result<String, String> {
+    let mut vm = BytecodeVm::parse(bytecode, settings)?;
+    vm.max_call_depth = max_call_depth;
+    match vm.call("main", Vec::new())? {
+        BytecodeValue::String(value) => Ok(value),
+        value => Err(format!(
+            "bytecode main returned {} instead of String",
+            format_bytecode_value(&value)
+        )),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BytecodeServerConfig {
+    max_request_bytes: usize,
+    read_timeout_ms: usize,
+    write_timeout_ms: usize,
+    rate_limit_requests: usize,
+    rate_limit_window_ms: usize,
+    rate_limit_buckets: usize,
+}
+
+impl BytecodeServerConfig {
+    fn from_settings(settings: &HashMap<String, String>) -> Self {
+        Self {
+            max_request_bytes: setting_usize(
+                settings,
+                "server.max_request_bytes",
+                MAX_REQUEST_BYTES,
+            ),
+            read_timeout_ms: setting_usize(
+                settings,
+                "server.read_timeout_ms",
+                SERVER_READ_TIMEOUT_MS,
+            ),
+            write_timeout_ms: setting_usize(
+                settings,
+                "server.write_timeout_ms",
+                SERVER_WRITE_TIMEOUT_MS,
+            ),
+            rate_limit_requests: setting_usize(
+                settings,
+                "server.rate_limit_requests",
+                SERVER_RATE_LIMIT_REQUESTS,
+            ),
+            rate_limit_window_ms: setting_usize(
+                settings,
+                "server.rate_limit_window_ms",
+                SERVER_RATE_LIMIT_WINDOW_MS,
+            ),
+            rate_limit_buckets: setting_usize(
+                settings,
+                "server.rate_limit_buckets",
+                SERVER_RATE_LIMIT_BUCKETS,
+            ),
+        }
+    }
+}
+
+/// Serve an API declared by executable Objective Oxide bytecode.
+///
+/// The bytecode VM owns route registration and handler dispatch. The bootstrap
+/// host remains responsible for bounded HTTP framing and socket I/O.
+pub fn serve_bytecode_for_host(
+    bytecode: &str,
+    settings: HashMap<String, String>,
+) -> Result<(), String> {
+    let config = BytecodeServerConfig::from_settings(&settings);
+    let mut vm = BytecodeVm::parse(bytecode, settings)?;
+    vm.call("main", Vec::new())?;
+    let api = vm.latest_api()?;
+    let port = api
+        .borrow()
+        .listening_port
+        .ok_or_else(|| "bytecode API did not declare a listener port".to_string())?;
+    let port = u16::try_from(port)
+        .ok()
+        .filter(|port| *port != 0)
+        .ok_or_else(|| "bytecode API listener port is out of range".to_string())?;
+    let address = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&address)
+        .map_err(|error| format!("failed to bind {address}: {error}"))?;
+    println!("Objective Oxide compiled API listening on http://{address}");
+
+    let mut request_buckets = HashMap::new();
+    for stream in listener.incoming() {
+        let stream = stream.map_err(|error| format!("connection failed: {error}"))?;
+        if let Err(error) =
+            handle_bytecode_connection(&mut vm, &api, stream, config, &mut request_buckets)
+        {
+            eprintln!("request error: {error}");
+        }
+    }
+    Ok(())
+}
+
+fn handle_bytecode_connection(
+    vm: &mut BytecodeVm,
+    api: &Rc<RefCell<BytecodeApiValue>>,
+    mut stream: TcpStream,
+    config: BytecodeServerConfig,
+    request_buckets: &mut HashMap<String, (u64, usize)>,
+) -> Result<(), String> {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(config.read_timeout_ms as u64)))
+        .and_then(|_| {
+            stream.set_write_timeout(Some(Duration::from_millis(config.write_timeout_ms as u64)))
+        })
+        .map_err(|error| format!("failed to configure request timeout: {error}"))?;
+    let client = stream
+        .peer_addr()
+        .map(|address| address.ip().to_string())
+        .unwrap_or_else(|_| "unknown".to_string());
+    if !allow_bytecode_server_request(&client, config, request_buckets) {
+        return write_bytecode_http_response(
+            &mut stream,
+            "UNKNOWN",
+            "",
+            ResponseValue {
+                status: 429,
+                content_type: "application/json".to_string(),
+                body: ResponseBody::Text(r#"{"error":"rate limit exceeded"}"#.to_string()),
+            },
+        );
+    }
+
+    let raw_request = match read_http_request(&mut stream, config.max_request_bytes) {
+        Ok(raw_request) => raw_request,
+        Err(error) => {
+            return write_bytecode_http_response(
+                &mut stream,
+                "UNKNOWN",
+                "",
+                request_error_response(&error.message),
+            );
+        }
+    };
+    let mut request_line = raw_request.lines().next().unwrap_or("").split_whitespace();
+    let method = request_line.next().unwrap_or("").to_string();
+    let path = request_line.next().unwrap_or("").to_string();
+    if method.is_empty() || path.is_empty() {
+        return write_bytecode_http_response(
+            &mut stream,
+            &method,
+            &path,
+            bad_request_response("malformed request line"),
+        );
+    }
+    let headers = match parse_http_headers(&raw_request) {
+        Ok(headers) => headers,
+        Err(error) => {
+            return write_bytecode_http_response(
+                &mut stream,
+                &method,
+                &path,
+                bad_request_response(&error.message),
+            );
+        }
+    };
+    let response = match vm.invoke_api_route(
+        api,
+        BytecodeRequestValue {
+            method: method.clone(),
+            path: path.clone(),
+            body: parse_http_body(&raw_request),
+            headers,
+            params: HashMap::new(),
+        },
+    ) {
+        Ok(response) => {
+            let (content_type, mut body) =
+                if response.content_type == BYTECODE_REDIRECT_CONTENT_TYPE {
+                    (
+                        "text/plain; charset=utf-8".to_string(),
+                        ResponseBody::Redirect(response.body),
+                    )
+                } else if let Some(content_type) = response
+                    .content_type
+                    .strip_prefix(BYTECODE_FILE_CONTENT_TYPE_PREFIX)
+                {
+                    let bytes = fs::read(&response.body).map_err(|error| {
+                        format!(
+                            "failed to read compiled media file `{}`: {error}",
+                            response.body
+                        )
+                    })?;
+                    (content_type.to_string(), ResponseBody::Binary(bytes))
+                } else {
+                    (response.content_type, ResponseBody::Text(response.body))
+                };
+            for set_cookie in response.cookies.into_iter().rev() {
+                body = ResponseBody::Cookie {
+                    body: Box::new(body),
+                    set_cookie,
+                };
+            }
+            ResponseValue {
+                status: response.status,
+                content_type,
+                body,
+            }
+        }
+        Err(error) if error.starts_with("bytecode API has no ") => ResponseValue {
+            status: 404,
+            content_type: "text/plain; charset=utf-8".to_string(),
+            body: ResponseBody::Text("not found".to_string()),
+        },
+        Err(_) => internal_server_error_response(),
+    };
+    write_bytecode_http_response(&mut stream, &method, &path, response)
+}
+
+fn allow_bytecode_server_request(
+    client: &str,
+    config: BytecodeServerConfig,
+    request_buckets: &mut HashMap<String, (u64, usize)>,
+) -> bool {
+    let now = unix_time_ms();
+    let window_start = now.saturating_sub(config.rate_limit_window_ms as u64);
+    request_buckets.retain(|_, (started, _)| *started >= window_start);
+    if !request_buckets.contains_key(client) && request_buckets.len() >= config.rate_limit_buckets {
+        return false;
+    }
+    let entry = request_buckets
+        .entry(client.to_string())
+        .or_insert((now, 0));
+    if now.saturating_sub(entry.0) >= config.rate_limit_window_ms as u64 {
+        *entry = (now, 0);
+    }
+    if entry.1 >= config.rate_limit_requests {
+        return false;
+    }
+    entry.1 += 1;
+    true
+}
+
+fn write_bytecode_http_response(
+    stream: &mut TcpStream,
+    method: &str,
+    path: &str,
+    response: ResponseValue,
+) -> Result<(), String> {
+    let status = response.status;
+    let bytes = response_body_len(&response);
+    eprintln!("{}", structured_request_log(method, path, status, bytes));
+    write_http_response(stream, response).map_err(|error| error.to_string())
+}
+
 impl BytecodeVm {
-    fn parse(bytecode: &str) -> Result<Self, String> {
+    fn parse(bytecode: &str, settings: HashMap<String, String>) -> Result<Self, String> {
         let mut functions = HashMap::new();
         let mut classes = HashMap::new();
         let lines = bytecode.lines().collect::<Vec<_>>();
-        let mut index = 0usize;
+        let module_header = parse_bytecode_module_header(&lines, &settings)?;
+        let mut index = module_header.body_index;
         while index < lines.len() {
             let line = lines[index];
             if let Some(name) = line.strip_prefix("fn ") {
                 index += 1;
-                functions.insert(
-                    name.to_string(),
-                    parse_bytecode_function(&lines, &mut index, "end")?,
-                );
+                let mut function = parse_bytecode_function(&lines, &mut index, "end")?;
+                function.debug_location = module_header.debug_locations.get(name).cloned();
+                functions.insert(name.to_string(), function);
             } else if let Some(name) = line.strip_prefix("class ") {
                 index += 1;
-                classes.insert(name.to_string(), parse_bytecode_class(&lines, &mut index)?);
+                classes.insert(
+                    name.to_string(),
+                    parse_bytecode_class(&lines, &mut index, &module_header.constants)?,
+                );
             } else {
                 index += 1;
             }
@@ -4319,15 +4798,254 @@ impl BytecodeVm {
         if !functions.contains_key("main") {
             return Err("bytecode has no main entry".to_string());
         }
+        let max_instruction_steps = setting_usize(
+            &settings,
+            "runtime.max_instruction_steps",
+            MAX_BYTECODE_INSTRUCTIONS,
+        );
+        let max_call_depth =
+            setting_usize(&settings, "runtime.max_call_depth", MAX_BYTECODE_CALL_DEPTH);
+        let max_output_bytes = setting_usize(
+            &settings,
+            "runtime.max_output_bytes",
+            MAX_RUNTIME_OUTPUT_BYTES,
+        );
         Ok(Self {
             functions,
             classes,
+            constants: module_header.constants,
+            settings,
+            harness_name: "default".to_string(),
             objects: HashMap::new(),
             next_object_id: 1,
             call_depth: 0,
+            max_call_depth,
+            call_stack: Vec::new(),
             instruction_steps: 0,
+            max_instruction_steps,
             output: Vec::new(),
+            output_bytes: 0,
+            max_output_bytes,
+            tools: HashMap::new(),
+            apis: Vec::new(),
+            next_job_id: 1,
+            jobs: HashMap::new(),
+            model_job_tasks: HashMap::new(),
+            resolved_models: HashSet::new(),
         })
+    }
+
+    fn capture_output(&mut self, text: String) -> Result<(), String> {
+        let next_output_bytes = self.output_bytes.saturating_add(text.len());
+        if next_output_bytes > self.max_output_bytes {
+            return Err(format!(
+                "runtime output budget exceeded (max {} bytes)",
+                self.max_output_bytes
+            ));
+        }
+        self.output_bytes = next_output_bytes;
+        self.output.push(text);
+        Ok(())
+    }
+
+    fn bytecode_model_endpoint(&self) -> String {
+        self.settings
+            .get("model.endpoint")
+            .cloned()
+            .unwrap_or_else(|| "127.0.0.1:11434".to_string())
+    }
+
+    fn bytecode_model_dependency(&self, name: &str) -> Result<String, String> {
+        self.settings
+            .get(&format!("model.{name}"))
+            .cloned()
+            .ok_or_else(|| format!("unknown model `{name}`"))
+    }
+
+    fn bytecode_model_expected_digest(&self, name: &str) -> Result<Option<String>, String> {
+        self.settings
+            .get(&format!("model.{name}.digest"))
+            .map(|digest| normalize_model_digest(digest).map_err(|error| error.message))
+            .transpose()
+    }
+
+    fn bytecode_require_ollama_model(
+        &mut self,
+        dependency: &str,
+        expected_digest: Option<&str>,
+        target: &str,
+    ) -> Result<BytecodeLocalModelValue, String> {
+        let Some(model) = dependency.strip_prefix("ollama://") else {
+            return Err(format!(
+                "unsupported model dependency `{dependency}`; expected `ollama://model-name`"
+            ));
+        };
+        let endpoint = self.bytecode_model_endpoint();
+        let cache_key = model_cache_key(&endpoint, model, expected_digest);
+        if !self.resolved_models.contains(&cache_key) {
+            if !ollama_model_matches_digest(&endpoint, model, expected_digest)
+                .map_err(|error| error.message)?
+            {
+                let body = format!(
+                    r#"{{\"name\":\"{}\",\"stream\":false}}"#,
+                    escape_json_string(model)
+                );
+                let response =
+                    http_post(&endpoint, "/api/pull", "application/json", body.as_bytes())
+                        .map_err(|error| error.message)?;
+                if response.status != 200
+                    || !ollama_model_matches_digest(&endpoint, model, expected_digest)
+                        .map_err(|error| error.message)?
+                {
+                    return Err(format!(
+                        "failed to fetch model dependency `ollama://{model}` for `{target}`: HTTP {} {}",
+                        response.status, response.body
+                    ));
+                }
+            }
+            self.resolved_models.insert(cache_key);
+        }
+        Ok(BytecodeLocalModelValue {
+            model: model.to_string(),
+            endpoint,
+        })
+    }
+
+    fn start_bytecode_job(&mut self, name: &str) -> BytecodeValue {
+        let id = self.next_job_id;
+        self.next_job_id += 1;
+        let now = now_epoch_ms();
+        let job = Rc::new(RefCell::new(BytecodeJobValue {
+            id,
+            name: name.to_string(),
+            status: "pending".to_string(),
+            progress: 0,
+            stage: "queued".to_string(),
+            result: String::new(),
+            on_complete: None,
+            created_at: now,
+            updated_at: now,
+        }));
+        self.jobs.insert(id, job.clone());
+        BytecodeValue::Job(job)
+    }
+
+    fn settle_bytecode_model_job(&mut self, id: i64) -> Result<(), String> {
+        let id = u64::try_from(id).map_err(|_| format!("unknown job `{id}`"))?;
+        let Some(task) = self.model_job_tasks.remove(&id) else {
+            return Ok(());
+        };
+        let job = self
+            .jobs
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("unknown job `{id}`"))?;
+        {
+            let mut value = job.borrow_mut();
+            if value.status == "canceled" {
+                return Ok(());
+            }
+            value.status = "running".to_string();
+            value.progress = 50;
+            value.updated_at = now_epoch_ms();
+            value.stage = match &task {
+                BytecodeModelJobTask::Text { .. } => "completing",
+                BytecodeModelJobTask::Embedding { .. } => "embedding",
+            }
+            .to_string();
+        }
+        let result = match task {
+            BytecodeModelJobTask::Text { model, prompt } => {
+                let body = ollama_generate_body(&model.model, &prompt, None, false);
+                http_post(
+                    &model.endpoint,
+                    "/api/generate",
+                    "application/json",
+                    body.as_bytes(),
+                )
+                .map_err(|error| error.message)
+                .and_then(|response| {
+                    if response.status != 200 {
+                        return Err(format!(
+                            "Ollama returned HTTP {}: {}",
+                            response.status, response.body
+                        ));
+                    }
+                    extract_json_string_field(&response.body, "response")
+                        .map(|text| {
+                            format!(
+                                r#"{{"text":"{}","model":"{}","backend":"ollama-text"}}"#,
+                                escape_json_string(&text),
+                                escape_json_string(&model.model)
+                            )
+                        })
+                        .ok_or_else(|| {
+                            "Ollama response did not include a string `response` field".to_string()
+                        })
+                })
+            }
+            BytecodeModelJobTask::Embedding { model, text } => {
+                let body = ollama_embedding_body(&model.model, &text);
+                http_post(
+                    &model.endpoint,
+                    "/api/embeddings",
+                    "application/json",
+                    body.as_bytes(),
+                )
+                .map_err(|error| error.message)
+                .and_then(|response| {
+                    if response.status != 200 {
+                        return Err(format!(
+                            "Ollama returned HTTP {}: {}",
+                            response.status, response.body
+                        ));
+                    }
+                    extract_json_array_field(&response.body, "embedding")
+                        .map(|embedding| {
+                            format!(
+                                r#"{{"embedding":{},"model":"{}","backend":"ollama-embedding"}}"#,
+                                embedding,
+                                escape_json_string(&model.model)
+                            )
+                        })
+                        .ok_or_else(|| {
+                            "Ollama response did not include an `embedding` array".to_string()
+                        })
+                })
+            }
+        };
+        let handler = {
+            let mut value = job.borrow_mut();
+            value.progress = 100;
+            value.stage = "finished".to_string();
+            value.updated_at = now_epoch_ms();
+            match result {
+                Ok(result) => {
+                    value.status = "complete".to_string();
+                    value.result = result;
+                }
+                Err(error) => {
+                    value.status = "failed".to_string();
+                    value.result = error;
+                }
+            }
+            value.on_complete.clone()
+        };
+        if let Some(handler) = handler {
+            self.call(&handler, vec![BytecodeValue::Job(job)])?;
+        }
+        Ok(())
+    }
+
+    fn bytecode_job(&self, id: i64, target: &str) -> Result<Rc<RefCell<BytecodeJobValue>>, String> {
+        let id = u64::try_from(id)
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| format!("bytecode `{target}` expected a positive job id"))?;
+        self.jobs
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| format!("unknown job `{id}`"))
     }
 
     fn call(&mut self, name: &str, args: Vec<BytecodeValue>) -> Result<BytecodeValue, String> {
@@ -4346,14 +5064,37 @@ impl BytecodeVm {
         args: Vec<BytecodeValue>,
         receiver: Option<BytecodeValue>,
     ) -> Result<BytecodeValue, String> {
-        if self.call_depth >= MAX_BYTECODE_CALL_DEPTH {
+        if self.call_depth >= self.max_call_depth {
+            let mut trace = self
+                .call_stack
+                .iter()
+                .rev()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>();
+            trace.reverse();
             return Err(format!(
-                "bytecode call depth exceeded (max {MAX_BYTECODE_CALL_DEPTH})"
+                "bytecode call depth exceeded (max {}); recent calls: {}",
+                self.max_call_depth,
+                trace.join(" -> ")
             ));
         }
         self.call_depth += 1;
+        self.call_stack.push(name.to_string());
+        let debug_location = function.debug_location.clone();
         let result = self.execute_function_unchecked(name, function, args, receiver);
+        self.call_stack.pop();
         self.call_depth -= 1;
+        if self
+            .settings
+            .get("runtime.debug_locations")
+            .is_some_and(|value| value == "true")
+        {
+            if let Some(location) = debug_location {
+                return result
+                    .map_err(|error| format!("{error} at {}:{}", location.path, location.line));
+            }
+        }
         result
     }
 
@@ -4386,9 +5127,11 @@ impl BytecodeVm {
         let mut pc = 0usize;
 
         while pc < instructions.len() {
-            if self.instruction_steps >= MAX_BYTECODE_INSTRUCTIONS {
+            if self.instruction_steps >= self.max_instruction_steps {
+                let trace = self.call_stack.join(" -> ");
                 return Err(format!(
-                    "bytecode instruction budget exceeded (max {MAX_BYTECODE_INSTRUCTIONS})"
+                    "bytecode instruction budget exceeded (max {}) in `{name}` at instruction {pc}; calls: {trace}",
+                    self.max_instruction_steps
                 ));
             }
             self.instruction_steps += 1;
@@ -4397,7 +5140,17 @@ impl BytecodeVm {
                 pc += 1;
                 continue;
             }
-            if let Some(value) = instruction.strip_prefix("push_string ") {
+            if let Some(index) = instruction.strip_prefix("load_const ") {
+                let index = index
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid bytecode constant index `{index}`"))?;
+                stack.push(
+                    self.constants
+                        .get(index)
+                        .cloned()
+                        .ok_or_else(|| format!("unknown bytecode constant `{index}`"))?,
+                );
+            } else if let Some(value) = instruction.strip_prefix("push_string ") {
                 let value = serde_json::from_str::<String>(value)
                     .map_err(|error| format!("invalid bytecode string: {error}"))?;
                 stack.push(BytecodeValue::String(value));
@@ -4413,6 +5166,12 @@ impl BytecodeVm {
                         .parse::<i64>()
                         .map_err(|_| format!("invalid bytecode Number `{value}`"))?,
                 ));
+            } else if let Some(name) = instruction.strip_prefix("push_function ") {
+                if self.functions.contains_key(name) {
+                    stack.push(BytecodeValue::Function(name.to_string()));
+                } else {
+                    return Err(format!("unknown bytecode function `{name}`"));
+                }
             } else if let Some(class) = instruction.strip_prefix("construct ") {
                 let (class, arity) = bytecode_call(class)?;
                 let args = pop_bytecode_args(&mut stack, arity, instruction)?;
@@ -4473,14 +5232,15 @@ impl BytecodeVm {
                 }
             } else if let Some(call) = instruction.strip_prefix("call ") {
                 let (target, arity) = bytecode_call(call)?;
-                let args = pop_bytecode_args(&mut stack, arity, instruction)?;
+                let args = pop_bytecode_args(&mut stack, arity, instruction)
+                    .map_err(|error| format!("{error} in `{name}` at instruction {pc}"))?;
                 let value = if target == "println" {
                     let text = args
                         .iter()
                         .map(format_bytecode_value)
                         .collect::<Vec<_>>()
                         .join(" ");
-                    self.output.push(text);
+                    self.capture_output(text)?;
                     BytecodeValue::Unit
                 } else if target == "Result.ok" {
                     expect_bytecode_arity(target, 1, args.len())?;
@@ -4494,11 +5254,167 @@ impl BytecodeVm {
                         value: None,
                         error: Some(Box::new(args.into_iter().next().unwrap())),
                     }
+                } else if target == "Config.get" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let key = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(
+                        self.settings
+                            .get(&key)
+                            .cloned()
+                            .ok_or_else(|| format!("unknown config key `{key}`"))?,
+                    )
+                } else if target == "Config.set" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let key = expect_bytecode_string(args.next().unwrap(), "Config.set key")?;
+                    let value = expect_bytecode_string(args.next().unwrap(), "Config.set value")?;
+                    self.settings.insert(key, value);
+                    BytecodeValue::Unit
+                } else if target == "Model.available" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    let mut names = self
+                        .settings
+                        .iter()
+                        .filter(|(_, dependency)| dependency.starts_with("ollama://"))
+                        .filter_map(|(key, _)| key.strip_prefix("model."))
+                        .map(str::to_string)
+                        .collect::<Vec<_>>();
+                    names.sort();
+                    BytecodeValue::String(names.join(","))
+                } else if target == "Model.require" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let requested =
+                        expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    let (dependency, digest) = if requested.starts_with("ollama://") {
+                        (requested, None)
+                    } else {
+                        (
+                            self.bytecode_model_dependency(&requested)?,
+                            self.bytecode_model_expected_digest(&requested)?,
+                        )
+                    };
+                    BytecodeValue::LocalModel(self.bytecode_require_ollama_model(
+                        &dependency,
+                        digest.as_deref(),
+                        target,
+                    )?)
+                } else if target == "EmbeddingModel.require" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let name = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    let dependency = self.bytecode_model_dependency(&name)?;
+                    let Some(model) = dependency.strip_prefix("embedding://ollama/") else {
+                        return Err(format!(
+                            "unsupported embedding model dependency `{dependency}`; expected `embedding://ollama/<model-name>`"
+                        ));
+                    };
+                    let endpoint = self.bytecode_model_endpoint();
+                    let digest = self.bytecode_model_expected_digest(&name)?;
+                    let resolved = self.bytecode_require_ollama_model(
+                        &format!("ollama://{model}"),
+                        digest.as_deref(),
+                        target,
+                    )?;
+                    BytecodeValue::EmbeddingModel(BytecodeEmbeddingModelValue {
+                        model: resolved.model,
+                        endpoint,
+                    })
+                } else if target == "Harness.name" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    BytecodeValue::String(self.harness_name.clone())
+                } else if target == "Harness.activate" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let path = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    let options = load_harness_context(&path)
+                        .map_err(|error| error.message)?
+                        .into_runtime_options();
+                    self.harness_name = options.harness_name.unwrap_or_else(|| path.clone());
+                    self.settings = options.settings;
+                    BytecodeValue::String(self.harness_name.clone())
+                } else if target == "Clock.now" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    BytecodeValue::Number(now_epoch_ms())
+                } else if target == "Id.new" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    BytecodeValue::String(new_identifier())
+                } else if target == "File.read" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let path = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(
+                        fs::read_to_string(&path)
+                            .map_err(|error| format!("failed to read `{path}`: {error}"))?,
+                    )
+                } else if target == "File.exists" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let path = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Bool(Path::new(&path).exists())
+                } else if target == "Database.open" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let locator = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Database(Rc::new(RefCell::new(
+                        database_open(&locator).map_err(|error| error.message)?,
+                    )))
+                } else if target == "Job.start" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let name = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    self.start_bytecode_job(&name)
+                } else if target == "Job.status" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(self.bytecode_job(id, target)?.borrow().status.clone())
+                } else if target == "Job.result" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(self.bytecode_job(id, target)?.borrow().result.clone())
+                } else if target == "Job.progress" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Number(self.bytecode_job(id, target)?.borrow().progress)
+                } else if target == "Job.stage" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(self.bytecode_job(id, target)?.borrow().stage.clone())
+                } else if target == "Job.json" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    let job = self.bytecode_job(id, target)?;
+                    let job = job.borrow();
+                    BytecodeValue::String(format!(
+                        r#"{{"id":{},"name":"{}","status":"{}","progress":{},"stage":"{}","result":"{}","createdAt":{},"updatedAt":{}}}"#,
+                        job.id,
+                        escape_json_string(&job.name),
+                        escape_json_string(&job.status),
+                        job.progress,
+                        escape_json_string(&job.stage),
+                        escape_json_string(&job.result),
+                        job.created_at,
+                        job.updated_at
+                    ))
+                } else if target == "Job.await" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    self.settle_bytecode_model_job(id)?;
+                    BytecodeValue::String(self.bytecode_job(id, target)?.borrow().status.clone())
+                } else if target == "Job.cancel" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    let job = self.bytecode_job(id, target)?;
+                    let mut job = job.borrow_mut();
+                    if job.status == "complete"
+                        || job.status == "canceled"
+                        || job.status == "failed"
+                    {
+                        return Err(format!("cannot cancel terminal job `{}`", job.id));
+                    }
+                    job.status = "canceled".to_string();
+                    job.stage = "canceled".to_string();
+                    BytecodeValue::String(job.status.clone())
                 } else if target == "String.concat" {
                     expect_bytecode_arity(target, 2, args.len())?;
                     let mut args = args.into_iter();
-                    let left = expect_bytecode_string(args.next().unwrap(), target)?;
-                    let right = expect_bytecode_string(args.next().unwrap(), target)?;
+                    let left = expect_bytecode_string(args.next().unwrap(), target)
+                        .map_err(|error| format!("{error} in `{name}` at instruction {pc}"))?;
+                    let right = expect_bytecode_string(args.next().unwrap(), target)
+                        .map_err(|error| format!("{error} in `{name}` at instruction {pc}"))?;
                     BytecodeValue::String(
                         bounded_string_concat(&left, &right).map_err(|error| error.message)?,
                     )
@@ -4585,6 +5501,10 @@ impl BytecodeVm {
                     let source = expect_bytecode_string(args.next().unwrap(), target)?;
                     let fallback = expect_bytecode_number(args.next().unwrap(), target)?;
                     BytecodeValue::Number(source.parse::<i64>().unwrap_or(fallback))
+                } else if target == "Number.toString" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let value = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(value.to_string())
                 } else if target == "Number.isPositive" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let value = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
@@ -4615,11 +5535,83 @@ impl BytecodeVm {
                             format!("bytecode `{target}` invalid JSON: {error}")
                         })?,
                     )
+                } else if target == "Api.new" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    let api = Rc::new(RefCell::new(BytecodeApiValue::default()));
+                    self.apis.push(api.clone());
+                    BytecodeValue::Api(api)
+                } else if target == "Response.json" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let body = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Response(BytecodeResponseValue {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body,
+                        cookies: Vec::new(),
+                    })
+                } else if target == "Response.text" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let body = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Response(BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body,
+                        cookies: Vec::new(),
+                    })
+                } else if target == "Response.html" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let body = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Response(BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/html; charset=utf-8".to_string(),
+                        body,
+                        cookies: Vec::new(),
+                    })
+                } else if target == "Response.redirect" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let target = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    validate_redirect_target(&target).map_err(|error| error.message)?;
+                    BytecodeValue::Response(BytecodeResponseValue {
+                        status: 303,
+                        content_type: BYTECODE_REDIRECT_CONTENT_TYPE.to_string(),
+                        body: target,
+                        cookies: Vec::new(),
+                    })
+                } else if target == "Response.status" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let status = expect_bytecode_number(args.next().unwrap(), target)?;
+                    let status = u16::try_from(status)
+                        .ok()
+                        .filter(|status| (100..=599).contains(status))
+                        .ok_or_else(|| {
+                            "bytecode `Response.status` code must be 100 through 599".to_string()
+                        })?;
+                    let body = expect_bytecode_string(args.next().unwrap(), target)?;
+                    BytecodeValue::Response(BytecodeResponseValue {
+                        status,
+                        content_type: "application/json".to_string(),
+                        body,
+                        cookies: Vec::new(),
+                    })
+                } else if target == "Response.file" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let path = expect_bytecode_string(args.next().unwrap(), target)?;
+                    let content_type = expect_bytecode_string(args.next().unwrap(), target)?;
+                    require_media_path(&path).map_err(|error| error.message)?;
+                    BytecodeValue::Response(BytecodeResponseValue {
+                        status: 200,
+                        content_type: format!("{BYTECODE_FILE_CONTENT_TYPE_PREFIX}{content_type}"),
+                        body: path,
+                        cookies: Vec::new(),
+                    })
                 } else if target == "TokenBuffer.new" {
                     expect_bytecode_arity(target, 0, args.len())?;
                     BytecodeValue::TokenBuffer(Rc::new(RefCell::new(TokenBufferValue {
                         tokens: Vec::new(),
                         cursor: 0,
+                        bytes: 0,
                     })))
                 } else if target == "SourceCursor.new" {
                     expect_bytecode_arity(target, 1, args.len())?;
@@ -4635,6 +5627,31 @@ impl BytecodeVm {
                         tokens: tokens.lines().map(str::to_string).collect(),
                         cursor: 0,
                     })))
+                } else if target == "Tool.register" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let tool_name = expect_bytecode_string(args.next().unwrap(), target)?;
+                    let BytecodeValue::Function(handler) = args.next().unwrap() else {
+                        return Err(
+                            "bytecode `Tool.register` expected a function reference".to_string()
+                        );
+                    };
+                    self.tools.insert(tool_name.clone(), handler);
+                    BytecodeValue::Tool(tool_name)
+                } else if target == "Tool.named" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let tool_name =
+                        expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    if self.tools.contains_key(&tool_name) {
+                        BytecodeValue::Tool(tool_name)
+                    } else {
+                        return Err(format!("unknown tool `{tool_name}`"));
+                    }
+                } else if target == "Tool.available" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    let mut names = self.tools.keys().cloned().collect::<Vec<_>>();
+                    names.sort();
+                    BytecodeValue::String(names.join(","))
                 } else {
                     self.call(target, args)?
                 };
@@ -4746,6 +5763,293 @@ impl BytecodeVm {
         selector: &str,
         args: Vec<BytecodeValue>,
     ) -> Result<BytecodeValue, String> {
+        if let BytecodeValue::Api(api) = receiver.clone() {
+            return match selector {
+                "get:use:" | "post:use:" | "put:use:" | "patch:use:" | "delete:use:" => {
+                    expect_bytecode_arity(selector, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let path = expect_bytecode_string(args.next().unwrap(), selector)?;
+                    let BytecodeValue::Function(handler) = args.next().unwrap() else {
+                        return Err(format!(
+                            "bytecode `Api.{selector}` expected a function handler"
+                        ));
+                    };
+                    let method = match selector {
+                        "get:use:" => "GET",
+                        "post:use:" => "POST",
+                        "put:use:" => "PUT",
+                        "patch:use:" => "PATCH",
+                        "delete:use:" => "DELETE",
+                        _ => unreachable!("matched bytecode API route selector"),
+                    };
+                    api.borrow_mut().routes.push(BytecodeRoute {
+                        method: method.to_string(),
+                        path,
+                        handler,
+                    });
+                    Ok(BytecodeValue::Unit)
+                }
+                "listen:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let port = expect_bytecode_number(args.into_iter().next().unwrap(), selector)?;
+                    if !(1..=65535).contains(&port) {
+                        return Err(format!(
+                            "bytecode `Api.listen:` port {port} is out of range"
+                        ));
+                    }
+                    api.borrow_mut().listening_port = Some(port);
+                    Ok(BytecodeValue::Unit)
+                }
+                _ => Err(format!(
+                    "bytecode Api does not understand message `{selector}`"
+                )),
+            };
+        }
+        if let BytecodeValue::Request(request) = receiver.clone() {
+            return match selector {
+                "method" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(request.method))
+                }
+                "path" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(request.path))
+                }
+                "body" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(request.body))
+                }
+                "header:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let name = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    Ok(BytecodeValue::String(
+                        request
+                            .headers
+                            .get(&name.to_ascii_lowercase())
+                            .cloned()
+                            .unwrap_or_default(),
+                    ))
+                }
+                "cookie:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let name = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    Ok(BytecodeValue::String(
+                        request_cookie(&request.headers, &name).unwrap_or_default(),
+                    ))
+                }
+                "form:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let field = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    Ok(BytecodeValue::String(
+                        form_value(&request.body, &field).unwrap_or_default(),
+                    ))
+                }
+                "query:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let key = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    Ok(BytecodeValue::String(
+                        query_param(&request.path, &key).unwrap_or_default(),
+                    ))
+                }
+                "param:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let name = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    Ok(BytecodeValue::String(
+                        request.params.get(&name).cloned().unwrap_or_default(),
+                    ))
+                }
+                _ => Err(format!(
+                    "bytecode Request does not understand message `{selector}`"
+                )),
+            };
+        }
+        if let BytecodeValue::Response(mut response) = receiver {
+            return match selector {
+                "withCookie:value:" => {
+                    expect_bytecode_arity(selector, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let name = expect_bytecode_string(args.next().unwrap(), selector)?;
+                    let value = expect_bytecode_string(args.next().unwrap(), selector)?;
+                    let set_cookie =
+                        secure_session_cookie(&name, &value).map_err(|error| error.message)?;
+                    response.cookies.push(set_cookie);
+                    Ok(BytecodeValue::Response(response))
+                }
+                _ => Err(format!(
+                    "bytecode Response does not understand message `{selector}`"
+                )),
+            };
+        }
+        if let BytecodeValue::Tool(tool_name) = receiver.clone() {
+            return match selector {
+                "name" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(tool_name))
+                }
+                "invoke:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let handler = self
+                        .tools
+                        .get(&tool_name)
+                        .cloned()
+                        .ok_or_else(|| format!("unknown bytecode tool `{tool_name}`"))?;
+                    self.call(&handler, args)
+                }
+                _ => Err(format!(
+                    "bytecode Tool does not understand message `{selector}`"
+                )),
+            };
+        }
+        if let BytecodeValue::LocalModel(model) = receiver {
+            return Ok(match selector {
+                "complete:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let prompt =
+                        expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    let body = ollama_generate_body(&model.model, &prompt, None, false);
+                    let response = http_post(
+                        &model.endpoint,
+                        "/api/generate",
+                        "application/json",
+                        body.as_bytes(),
+                    )
+                    .map_err(|error| error.message)?;
+                    if response.status != 200 {
+                        return Err(format!(
+                            "Ollama returned HTTP {}: {}",
+                            response.status, response.body
+                        ));
+                    }
+                    BytecodeValue::String(
+                        extract_json_string_field(&response.body, "response").ok_or_else(|| {
+                            "Ollama response did not include a string `response` field".to_string()
+                        })?,
+                    )
+                }
+                "completeJob:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let prompt =
+                        expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    let job = self.start_bytecode_job("text-completion");
+                    let BytecodeValue::Job(value) = &job else {
+                        unreachable!("job value")
+                    };
+                    self.model_job_tasks.insert(
+                        value.borrow().id,
+                        BytecodeModelJobTask::Text { model, prompt },
+                    );
+                    job
+                }
+                _ => {
+                    return Err(format!(
+                        "bytecode LocalModel does not understand message `{selector}`"
+                    ));
+                }
+            });
+        }
+        if let BytecodeValue::EmbeddingModel(model) = receiver {
+            return Ok(match selector {
+                "embed:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let text = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    let body = ollama_embedding_body(&model.model, &text);
+                    let response = http_post(
+                        &model.endpoint,
+                        "/api/embeddings",
+                        "application/json",
+                        body.as_bytes(),
+                    )
+                    .map_err(|error| error.message)?;
+                    if response.status != 200 {
+                        return Err(format!(
+                            "Ollama returned HTTP {}: {}",
+                            response.status, response.body
+                        ));
+                    }
+                    BytecodeValue::String(
+                        extract_json_array_field(&response.body, "embedding").ok_or_else(|| {
+                            "Ollama response did not include an `embedding` array".to_string()
+                        })?,
+                    )
+                }
+                "embedJob:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let text = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    let job = self.start_bytecode_job("embedding");
+                    let BytecodeValue::Job(value) = &job else {
+                        unreachable!("job value")
+                    };
+                    self.model_job_tasks.insert(
+                        value.borrow().id,
+                        BytecodeModelJobTask::Embedding { model, text },
+                    );
+                    job
+                }
+                _ => {
+                    return Err(format!(
+                        "bytecode EmbeddingModel does not understand message `{selector}`"
+                    ));
+                }
+            });
+        }
+        if let BytecodeValue::Job(job) = receiver {
+            return match selector {
+                "id" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::Number(job.borrow().id as i64))
+                }
+                "name" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(job.borrow().name.clone()))
+                }
+                "status" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(job.borrow().status.clone()))
+                }
+                "progress" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::Number(job.borrow().progress))
+                }
+                "stage" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(job.borrow().stage.clone()))
+                }
+                "result" => {
+                    expect_bytecode_arity(selector, 0, args.len())?;
+                    Ok(BytecodeValue::String(job.borrow().result.clone()))
+                }
+                "onComplete:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let BytecodeValue::Function(handler) = args.into_iter().next().unwrap() else {
+                        return Err(
+                            "bytecode `Job.onComplete:` expected a function reference".to_string()
+                        );
+                    };
+                    job.borrow_mut().on_complete = Some(handler);
+                    Ok(BytecodeValue::Unit)
+                }
+                "finish:" => {
+                    expect_bytecode_arity(selector, 1, args.len())?;
+                    let result =
+                        expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+                    let handler = {
+                        let mut job_value = job.borrow_mut();
+                        job_value.status = "complete".to_string();
+                        job_value.progress = 100;
+                        job_value.stage = "finished".to_string();
+                        job_value.result = result;
+                        job_value.on_complete.clone()
+                    };
+                    if let Some(handler) = handler {
+                        self.call(&handler, vec![BytecodeValue::Job(job.clone())])?;
+                    }
+                    Ok(BytecodeValue::Unit)
+                }
+                _ => Err(format!(
+                    "bytecode Job does not understand message `{selector}`"
+                )),
+            };
+        }
         if let BytecodeValue::Object(id) = receiver.clone() {
             let class_name = self
                 .objects
@@ -4766,6 +6070,223 @@ impl BytecodeVm {
         }
         bytecode_send(receiver, selector, args)
     }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn latest_api(&self) -> Result<Rc<RefCell<BytecodeApiValue>>, String> {
+        self.apis
+            .last()
+            .cloned()
+            .ok_or_else(|| "bytecode program did not create an API value".to_string())
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn invoke_api_route(
+        &mut self,
+        api: &Rc<RefCell<BytecodeApiValue>>,
+        request: BytecodeRequestValue,
+    ) -> Result<BytecodeResponseValue, String> {
+        let route_path = request.path.split('?').next().unwrap_or(&request.path);
+        let route = api
+            .borrow()
+            .routes
+            .iter()
+            .find(|route| route.method == request.method && route.path == route_path)
+            .cloned()
+            .map(|route| (route, HashMap::new()))
+            .or_else(|| {
+                api.borrow()
+                    .routes
+                    .iter()
+                    .filter(|route| route.method == request.method)
+                    .find_map(|route| {
+                        route_params(&route.path, route_path).map(|params| (route.clone(), params))
+                    })
+            })
+            .ok_or_else(|| {
+                format!(
+                    "bytecode API has no {} route for `{}`",
+                    request.method, request.path
+                )
+            })?;
+        let (route, params) = route;
+        let handler_arity = self
+            .functions
+            .get(&route.handler)
+            .map(|function| function.parameters.len())
+            .ok_or_else(|| format!("unknown bytecode API handler `{}`", route.handler))?;
+        let arguments = match handler_arity {
+            0 => Vec::new(),
+            1 => vec![BytecodeValue::Request(BytecodeRequestValue {
+                params,
+                ..request
+            })],
+            arity => {
+                return Err(format!(
+                    "bytecode API handler `{}` expects {arity} arguments; routes support at most one request argument",
+                    route.handler
+                ));
+            }
+        };
+        match self.call(&route.handler, arguments)? {
+            BytecodeValue::Response(response) => Ok(response),
+            value => Err(format!(
+                "bytecode API handler `{}` returned {} instead of Response",
+                route.handler,
+                format_bytecode_value(&value)
+            )),
+        }
+    }
+}
+
+const BYTECODE_CAPABILITIES: [&str; 9] = [
+    "cluster",
+    "configuration",
+    "database",
+    "filesystem",
+    "jobs",
+    "media",
+    "models",
+    "server",
+    "time_random",
+];
+
+struct BytecodeModuleHeader {
+    body_index: usize,
+    constants: Vec<BytecodeValue>,
+    debug_locations: HashMap<String, BytecodeDebugLocation>,
+}
+
+fn parse_bytecode_module_header(
+    lines: &[&str],
+    settings: &HashMap<String, String>,
+) -> Result<BytecodeModuleHeader, String> {
+    let Some(first) = lines.first() else {
+        return Err("bytecode has no main entry".to_string());
+    };
+    if *first == "oox-bytecode 1" {
+        let module = lines
+            .get(1)
+            .and_then(|line| line.strip_prefix("module "))
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| "bytecode module header is missing module identity".to_string())?;
+        if module.contains('\r') {
+            return Err("bytecode module identity is invalid".to_string());
+        }
+        let mut index = 2usize;
+        let mut imports = HashSet::new();
+        while let Some(import) = lines
+            .get(index)
+            .and_then(|line| line.strip_prefix("import "))
+        {
+            if import.is_empty() || import.contains('\r') || !imports.insert(import) {
+                return Err("bytecode module import metadata is invalid".to_string());
+            }
+            index += 1;
+        }
+        let mut capabilities = HashSet::new();
+        let mut previous_capability_index = None;
+        while let Some(capability) = lines
+            .get(index)
+            .and_then(|line| line.strip_prefix("capability "))
+        {
+            let capability_index = BYTECODE_CAPABILITIES
+                .iter()
+                .position(|known| known == &capability)
+                .ok_or_else(|| "bytecode capability metadata is invalid".to_string())?;
+            if !capabilities.insert(capability)
+                || previous_capability_index.is_some_and(|previous| capability_index <= previous)
+            {
+                return Err("bytecode capability metadata is invalid".to_string());
+            }
+            previous_capability_index = Some(capability_index);
+            index += 1;
+        }
+        if let Some(allowed) = settings.get("runtime.allowed_capabilities") {
+            let allowed = allowed
+                .split(',')
+                .filter(|capability| !capability.is_empty())
+                .collect::<HashSet<_>>();
+            let denied = capabilities
+                .iter()
+                .filter(|capability| !allowed.contains(**capability))
+                .copied()
+                .collect::<Vec<_>>();
+            if !denied.is_empty() {
+                return Err(format!(
+                    "bytecode requires denied capabilities: {}",
+                    denied.join(",")
+                ));
+            }
+        }
+        let mut constants = Vec::new();
+        while let Some(constant) = lines
+            .get(index)
+            .and_then(|line| line.strip_prefix("constant "))
+        {
+            let value =
+                if let Some(value) = constant.strip_prefix("string ") {
+                    BytecodeValue::String(serde_json::from_str(value).map_err(|error| {
+                        format!("bytecode constant metadata is invalid: {error}")
+                    })?)
+                } else if let Some(value) = constant.strip_prefix("number ") {
+                    BytecodeValue::Number(
+                        value
+                            .parse::<i64>()
+                            .map_err(|_| "bytecode constant metadata is invalid".to_string())?,
+                    )
+                } else if let Some(value) = constant.strip_prefix("bool ") {
+                    BytecodeValue::Bool(
+                        value
+                            .parse::<bool>()
+                            .map_err(|_| "bytecode constant metadata is invalid".to_string())?,
+                    )
+                } else {
+                    return Err("bytecode constant metadata is invalid".to_string());
+                };
+            constants.push(value);
+            index += 1;
+        }
+        let mut debug_locations = HashMap::new();
+        while let Some(debug) = lines
+            .get(index)
+            .and_then(|line| line.strip_prefix("debug "))
+        {
+            let mut fields = debug.splitn(3, ' ');
+            let Some(function) = fields.next().filter(|value| !value.is_empty()) else {
+                return Err("bytecode debug metadata is invalid".to_string());
+            };
+            let Some(path) = fields.next().filter(|value| !value.is_empty()) else {
+                return Err("bytecode debug metadata is invalid".to_string());
+            };
+            let Some(line) = fields.next().and_then(|value| value.parse::<usize>().ok()) else {
+                return Err("bytecode debug metadata is invalid".to_string());
+            };
+            if line == 0 || debug_locations.contains_key(function) {
+                return Err("bytecode debug metadata is invalid".to_string());
+            }
+            debug_locations.insert(
+                function.to_string(),
+                BytecodeDebugLocation {
+                    path: path.to_string(),
+                    line,
+                },
+            );
+            index += 1;
+        }
+        return Ok(BytecodeModuleHeader {
+            body_index: index,
+            constants,
+            debug_locations,
+        });
+    }
+    if first.starts_with("oox-bytecode ") {
+        return Err(format!("unsupported bytecode module format `{first}`"));
+    }
+    Ok(BytecodeModuleHeader {
+        body_index: 0,
+        constants: Vec::new(),
+        debug_locations: HashMap::new(),
+    })
 }
 
 fn parse_bytecode_function(
@@ -4792,6 +6313,7 @@ fn parse_bytecode_function(
                 parameters,
                 instructions,
                 labels,
+                debug_location: None,
             });
         }
         if let Some(name) = line.strip_prefix("param ") {
@@ -4806,7 +6328,11 @@ fn parse_bytecode_function(
     Err(format!("bytecode function is missing `{terminator}`"))
 }
 
-fn parse_bytecode_class(lines: &[&str], index: &mut usize) -> Result<BytecodeClass, String> {
+fn parse_bytecode_class(
+    lines: &[&str],
+    index: &mut usize,
+    constants: &[BytecodeValue],
+) -> Result<BytecodeClass, String> {
     let mut fields = HashMap::new();
     let mut init = None;
     let mut methods = HashMap::new();
@@ -4825,7 +6351,7 @@ fn parse_bytecode_class(lines: &[&str], index: &mut usize) -> Result<BytecodeCla
             if *index + 1 < lines.len()
                 && lines[*index + 1] == format!("store_field_default {name}")
             {
-                let default = parse_bytecode_literal(lines[*index])?;
+                let default = parse_bytecode_literal(lines[*index], constants)?;
                 fields.insert(name.to_string(), default);
                 *index += 2;
             }
@@ -4843,7 +6369,19 @@ fn parse_bytecode_class(lines: &[&str], index: &mut usize) -> Result<BytecodeCla
     Err("bytecode class is missing `end_class`".to_string())
 }
 
-fn parse_bytecode_literal(instruction: &str) -> Result<BytecodeValue, String> {
+fn parse_bytecode_literal(
+    instruction: &str,
+    constants: &[BytecodeValue],
+) -> Result<BytecodeValue, String> {
+    if let Some(index) = instruction.strip_prefix("load_const ") {
+        let index = index
+            .parse::<usize>()
+            .map_err(|_| format!("invalid bytecode constant index `{index}`"))?;
+        return constants
+            .get(index)
+            .cloned()
+            .ok_or_else(|| format!("unknown bytecode constant `{index}`"));
+    }
     if let Some(value) = instruction.strip_prefix("push_string ") {
         return serde_json::from_str::<String>(value)
             .map(BytecodeValue::String)
@@ -4919,7 +6457,10 @@ fn expect_bytecode_arity(name: &str, expected: usize, actual: usize) -> Result<(
 fn expect_bytecode_string(value: BytecodeValue, context: &str) -> Result<String, String> {
     match value {
         BytecodeValue::String(value) => Ok(value),
-        _ => Err(format!("bytecode `{context}` expected String")),
+        value => Err(format!(
+            "bytecode `{context}` expected String, got {}",
+            format_bytecode_value(&value)
+        )),
     }
 }
 
@@ -4936,6 +6477,214 @@ fn bytecode_send(
     args: Vec<BytecodeValue>,
 ) -> Result<BytecodeValue, String> {
     match (receiver, selector) {
+        (BytecodeValue::Database(database), "execute:parameters:") => {
+            expect_bytecode_arity(selector, 2, args.len())?;
+            let mut args = args.into_iter();
+            let sql = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let parameters = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_execute(&database.borrow(), &sql, &parameters)
+                .map(|count| BytecodeValue::Number(count as i64))
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "query:parameters:") => {
+            expect_bytecode_arity(selector, 2, args.len())?;
+            let mut args = args.into_iter();
+            let sql = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let parameters = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_query(&database.borrow(), &sql, &parameters)
+                .map(BytecodeValue::String)
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "migrate:sql:") => {
+            expect_bytecode_arity(selector, 2, args.len())?;
+            let mut args = args.into_iter();
+            let id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let sql = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_migrate(&database.borrow(), &id, &sql)
+                .map(BytecodeValue::Bool)
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "transaction:") => {
+            expect_bytecode_arity(selector, 1, args.len())?;
+            let source = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+            database_transaction(&database.borrow(), &source)
+                .map(|count| BytecodeValue::Number(count as i64))
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "backup:") => {
+            expect_bytecode_arity(selector, 1, args.len())?;
+            let name = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+            database_backup(&database.borrow(), &name)
+                .map(BytecodeValue::String)
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "restore:") => {
+            expect_bytecode_arity(selector, 1, args.len())?;
+            let name = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+            database_restore(&database.borrow(), &name)
+                .map(BytecodeValue::Bool)
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "transitionOrder:from:to:") => {
+            expect_bytecode_arity(selector, 3, args.len())?;
+            let mut args = args.into_iter();
+            let id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let from = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let to = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_transition_order(&database.borrow(), &id, &from, &to)
+                .map(BytecodeValue::Bool)
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "checkoutDetails:customer:") => {
+            expect_bytecode_arity(selector, 2, args.len())?;
+            let mut args = args.into_iter();
+            let order_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let customer_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_checkout_details(&database.borrow(), &order_id, &customer_id)
+                .map(BytecodeValue::String)
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "addCartItem:customer:product:quantity:") => {
+            expect_bytecode_arity(selector, 4, args.len())?;
+            let mut args = args.into_iter();
+            let cart_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let customer_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let product_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let quantity = expect_bytecode_number(args.next().unwrap(), selector)?;
+            database_add_cart_item(
+                &database.borrow(),
+                &cart_id,
+                &customer_id,
+                &product_id,
+                quantity,
+            )
+            .map(BytecodeValue::Bool)
+            .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "prepareCheckout:customer:order:provider:") => {
+            expect_bytecode_arity(selector, 4, args.len())?;
+            let mut args = args.into_iter();
+            let cart_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let customer_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let order_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let provider = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_prepare_checkout(
+                &database.borrow(),
+                &cart_id,
+                &customer_id,
+                &order_id,
+                &provider,
+            )
+            .map(BytecodeValue::String)
+            .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "reserveInventory:product:quantity:expiresAt:") => {
+            expect_bytecode_arity(selector, 4, args.len())?;
+            let mut args = args.into_iter();
+            let order_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let product_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let quantity = expect_bytecode_number(args.next().unwrap(), selector)?;
+            let expires_at = expect_bytecode_number(args.next().unwrap(), selector)?;
+            database_reserve_inventory(
+                &database.borrow(),
+                &order_id,
+                &product_id,
+                quantity,
+                expires_at,
+            )
+            .map(BytecodeValue::Bool)
+            .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "releaseReservations:") => {
+            expect_bytecode_arity(selector, 1, args.len())?;
+            let order_id = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+            database_release_reservations(&database.borrow(), &order_id)
+                .map(|count| BytecodeValue::Number(count as i64))
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "releaseExpiredReservations:") => {
+            expect_bytecode_arity(selector, 1, args.len())?;
+            let now = expect_bytecode_number(args.into_iter().next().unwrap(), selector)?;
+            database_release_expired_reservations(&database.borrow(), now)
+                .map(|count| BytecodeValue::Number(count as i64))
+                .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "consumeReservations:") => {
+            expect_bytecode_arity(selector, 1, args.len())?;
+            let order_id = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+            database_consume_reservations(&database.borrow(), &order_id)
+                .map(|count| BytecodeValue::Number(count as i64))
+                .map_err(|error| error.message)
+        }
+        (
+            BytecodeValue::Database(database),
+            "recordPaymentEvent:provider:order:eventType:payload:",
+        ) => {
+            expect_bytecode_arity(selector, 5, args.len())?;
+            let mut args = args.into_iter();
+            let event_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let provider = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let order_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let event_type = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let payload = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_record_payment_event(
+                &database.borrow(),
+                &event_id,
+                &provider,
+                &order_id,
+                &event_type,
+                &payload,
+            )
+            .map(BytecodeValue::Bool)
+            .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "finalizePayment:provider:order:event:payload:") => {
+            expect_bytecode_arity(selector, 5, args.len())?;
+            let mut args = args.into_iter();
+            let event_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let provider = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let order_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let event_type = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let payload = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_finalize_payment(
+                &database.borrow(),
+                &event_id,
+                &provider,
+                &order_id,
+                &event_type,
+                &payload,
+            )
+            .map(BytecodeValue::Bool)
+            .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "finalizeRefund:provider:order:event:payload:") => {
+            expect_bytecode_arity(selector, 5, args.len())?;
+            let mut args = args.into_iter();
+            let event_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let provider = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let order_id = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let event_type = expect_bytecode_string(args.next().unwrap(), selector)?;
+            let payload = expect_bytecode_string(args.next().unwrap(), selector)?;
+            database_finalize_refund(
+                &database.borrow(),
+                &event_id,
+                &provider,
+                &order_id,
+                &event_type,
+                &payload,
+            )
+            .map(BytecodeValue::Bool)
+            .map_err(|error| error.message)
+        }
+        (BytecodeValue::Database(database), "locator") => {
+            expect_bytecode_arity(selector, 0, args.len())?;
+            Ok(BytecodeValue::String(database.borrow().locator.clone()))
+        }
+        (BytecodeValue::Database(database), "close") => {
+            expect_bytecode_arity(selector, 0, args.len())?;
+            database.borrow_mut().closed = true;
+            Ok(BytecodeValue::Unit)
+        }
         (BytecodeValue::TokenCursor(cursor), "tokenAt:") => {
             expect_bytecode_arity(selector, 1, args.len())?;
             let offset =
@@ -5032,10 +6781,8 @@ fn bytecode_send(
         }
         (BytecodeValue::TokenBuffer(buffer), "append:") => {
             expect_bytecode_arity(selector, 1, args.len())?;
-            buffer.borrow_mut().tokens.push(expect_bytecode_string(
-                args.into_iter().next().unwrap(),
-                selector,
-            )?);
+            let token = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
+            append_token_buffer_token(&mut buffer.borrow_mut(), token)?;
             Ok(BytecodeValue::Unit)
         }
         (BytecodeValue::TokenBuffer(buffer), "next") => {
@@ -5228,11 +6975,26 @@ fn format_bytecode_value(value: &BytecodeValue) -> String {
         BytecodeValue::Number(value) => value.to_string(),
         BytecodeValue::String(value) => value.clone(),
         BytecodeValue::Json(value) => value.to_string(),
+        BytecodeValue::Api(api) => format!("<Api {} routes>", api.borrow().routes.len()),
+        BytecodeValue::Request(request) => {
+            format!("<Request {} {}>", request.method, request.path)
+        }
+        BytecodeValue::Response(response) => response.body.clone(),
         BytecodeValue::TokenBuffer(buffer) => {
             format!("<TokenBuffer {}>", buffer.borrow().tokens.len())
         }
         BytecodeValue::SourceCursor(cursor) => format!("<SourceCursor {}>", cursor.borrow().cursor),
         BytecodeValue::TokenCursor(cursor) => format!("<TokenCursor {}>", cursor.borrow().cursor),
+        BytecodeValue::Database(database) => {
+            format!("<Database {}>", database.borrow().locator)
+        }
+        BytecodeValue::Job(job) => format!("<Job #{}>", job.borrow().id),
+        BytecodeValue::LocalModel(model) => format!("<LocalModel {}>", model.model),
+        BytecodeValue::EmbeddingModel(model) => {
+            format!("<EmbeddingModel {}>", model.model)
+        }
+        BytecodeValue::Function(name) => format!("<Function {name}>"),
+        BytecodeValue::Tool(name) => format!("<Tool {name}>"),
         BytecodeValue::Object(id) => format!("<Object #{id}>"),
         BytecodeValue::Result { value: Some(_), .. } => "<Result.ok>".to_string(),
         BytecodeValue::Result { .. } => "<Result.err>".to_string(),
@@ -5358,6 +7120,14 @@ fn compiler_bytecode_summary(program: &Program) -> String {
     let mut entry = "none";
     let mut lines = Vec::new();
     let mut next_label = 0;
+    let function_names = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Function(function) => Some(function.name.as_str()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
 
     for item in &program.items {
         match item {
@@ -5371,7 +7141,7 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                 for parameter in &function.params {
                     lines.push(format!("param {}", parameter.name));
                 }
-                emit_block_bytecode(&function.body, &mut lines, &mut next_label);
+                emit_block_bytecode(&function.body, &mut lines, &mut next_label, &function_names);
                 lines.push("end".to_string());
             }
             Item::Class(class) => {
@@ -5384,7 +7154,7 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                             lines.push(format!("field {}", field.name));
                             if let Some(default) = &field.default {
                                 ops += count_expr_ops(default);
-                                emit_expr_bytecode(default, &mut lines);
+                                emit_expr_bytecode(default, &mut lines, &function_names);
                                 lines.push(format!("store_field_default {}", field.name));
                             }
                         }
@@ -5394,7 +7164,12 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                             for parameter in &init.params {
                                 lines.push(format!("param {}", parameter.name));
                             }
-                            emit_block_bytecode(&init.body, &mut lines, &mut next_label);
+                            emit_block_bytecode(
+                                &init.body,
+                                &mut lines,
+                                &mut next_label,
+                                &function_names,
+                            );
                             lines.push("end_init".to_string());
                         }
                         ClassMember::Message(method) => {
@@ -5405,7 +7180,12 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                                     lines.push(format!("param {}", parameter.name));
                                 }
                             }
-                            emit_block_bytecode(&method.body, &mut lines, &mut next_label);
+                            emit_block_bytecode(
+                                &method.body,
+                                &mut lines,
+                                &mut next_label,
+                                &function_names,
+                            );
                             lines.push("end_msg".to_string());
                         }
                     }
@@ -5479,37 +7259,47 @@ fn count_selector_argument_ops(selector: &Selector) -> usize {
         .sum()
 }
 
-fn emit_block_bytecode(block: &Block, lines: &mut Vec<String>, next_label: &mut usize) {
+fn emit_block_bytecode(
+    block: &Block,
+    lines: &mut Vec<String>,
+    next_label: &mut usize,
+    function_names: &HashSet<&str>,
+) {
     for statement in &block.statements {
-        emit_stmt_bytecode(statement, lines, next_label);
+        emit_stmt_bytecode(statement, lines, next_label, function_names);
     }
 }
 
-fn emit_stmt_bytecode(statement: &Stmt, lines: &mut Vec<String>, next_label: &mut usize) {
+fn emit_stmt_bytecode(
+    statement: &Stmt,
+    lines: &mut Vec<String>,
+    next_label: &mut usize,
+    function_names: &HashSet<&str>,
+) {
     match statement {
         Stmt::Let { name, value } => {
-            emit_expr_bytecode(value, lines);
+            emit_expr_bytecode(value, lines, function_names);
             lines.push(format!("store_local {name}"));
         }
         Stmt::TryLet { name, value } => {
-            emit_expr_bytecode(value, lines);
+            emit_expr_bytecode(value, lines, function_names);
             lines.push("try_unwrap_or_return".to_string());
             lines.push(format!("store_local {name}"));
         }
         Stmt::Assign { target, value } => {
-            emit_expr_bytecode(value, lines);
-            emit_assign_target_bytecode(target, lines);
+            emit_expr_bytecode(value, lines, function_names);
+            emit_assign_target_bytecode(target, lines, function_names);
         }
         Stmt::Return(value) => {
             if let Some(value) = value {
-                emit_expr_bytecode(value, lines);
+                emit_expr_bytecode(value, lines, function_names);
                 lines.push("return_value".to_string());
             } else {
                 lines.push("return_unit".to_string());
             }
         }
         Stmt::Expr(expr) => {
-            emit_expr_bytecode(expr, lines);
+            emit_expr_bytecode(expr, lines, function_names);
             lines.push("pop".to_string());
         }
         Stmt::If {
@@ -5519,19 +7309,19 @@ fn emit_stmt_bytecode(statement: &Stmt, lines: &mut Vec<String>, next_label: &mu
         } => {
             let label = *next_label;
             *next_label += 1;
-            emit_expr_bytecode(condition, lines);
+            emit_expr_bytecode(condition, lines, function_names);
             match else_block {
                 Some(else_block) => {
                     lines.push(format!("jump_if_false else_if_{label}"));
-                    emit_block_bytecode(then_block, lines, next_label);
+                    emit_block_bytecode(then_block, lines, next_label, function_names);
                     lines.push(format!("jump end_if_{label}"));
                     lines.push(format!("label else_if_{label}"));
-                    emit_block_bytecode(else_block, lines, next_label);
+                    emit_block_bytecode(else_block, lines, next_label, function_names);
                     lines.push(format!("label end_if_{label}"));
                 }
                 None => {
                     lines.push(format!("jump_if_false end_if_{label}"));
-                    emit_block_bytecode(then_block, lines, next_label);
+                    emit_block_bytecode(then_block, lines, next_label, function_names);
                     lines.push(format!("label end_if_{label}"));
                 }
             }
@@ -5540,20 +7330,23 @@ fn emit_stmt_bytecode(statement: &Stmt, lines: &mut Vec<String>, next_label: &mu
             let label = *next_label;
             *next_label += 1;
             lines.push(format!("label while_{label}"));
-            emit_expr_bytecode(condition, lines);
+            emit_expr_bytecode(condition, lines, function_names);
             lines.push(format!("jump_if_false end_while_{label}"));
-            emit_block_bytecode(body, lines, next_label);
+            emit_block_bytecode(body, lines, next_label, function_names);
             lines.push(format!("jump while_{label}"));
             lines.push(format!("label end_while_{label}"));
         }
     }
 }
 
-fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>) {
+fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>, function_names: &HashSet<&str>) {
     match expr {
+        Expr::Ident(name) if function_names.contains(name.as_str()) => {
+            lines.push(format!("push_function {name}"))
+        }
         Expr::Ident(name) => lines.push(format!("load_local {name}")),
         Expr::Member { base, field } => {
-            emit_expr_bytecode(base, lines);
+            emit_expr_bytecode(base, lines, function_names);
             lines.push(format!("load_field {field}"));
         }
         Expr::String(value) => lines.push(format!("push_string {:?}", value)),
@@ -5561,14 +7354,14 @@ fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>) {
         Expr::Number(value) => lines.push(format!("push_number {value}")),
         Expr::Call { callee, args } => {
             for arg in args {
-                emit_expr_bytecode(arg, lines);
+                emit_expr_bytecode(arg, lines, function_names);
             }
             lines.push(format!("call {} {}", callable_name(callee), args.len()));
         }
         Expr::KeywordConstruct { callee, selector } => {
             for piece in &selector.pieces {
                 if let Some(argument) = &piece.argument {
-                    emit_expr_bytecode(argument, lines);
+                    emit_expr_bytecode(argument, lines, function_names);
                 }
             }
             lines.push(format!(
@@ -5584,17 +7377,17 @@ fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>) {
                 if is_mutating_json_selector(&name) {
                     for piece in &selector.pieces {
                         if let Some(argument) = &piece.argument {
-                            emit_expr_bytecode(argument, lines);
+                            emit_expr_bytecode(argument, lines, function_names);
                         }
                     }
                     lines.push(format!("send_local {local} {name} {arity}"));
                     return;
                 }
             }
-            emit_expr_bytecode(receiver, lines);
+            emit_expr_bytecode(receiver, lines, function_names);
             for piece in &selector.pieces {
                 if let Some(argument) = &piece.argument {
-                    emit_expr_bytecode(argument, lines);
+                    emit_expr_bytecode(argument, lines, function_names);
                 }
             }
             lines.push(format!("send {name} {arity}"));
@@ -5615,11 +7408,15 @@ fn is_mutating_json_selector(selector: &str) -> bool {
     )
 }
 
-fn emit_assign_target_bytecode(target: &Expr, lines: &mut Vec<String>) {
+fn emit_assign_target_bytecode(
+    target: &Expr,
+    lines: &mut Vec<String>,
+    function_names: &HashSet<&str>,
+) {
     match target {
         Expr::Ident(name) => lines.push(format!("store_local {name}")),
         Expr::Member { base, field } => {
-            emit_expr_bytecode(base, lines);
+            emit_expr_bytecode(base, lines, function_names);
             lines.push(format!("store_field {field}"));
         }
         _ => lines.push("store_invalid".to_string()),
@@ -6206,6 +8003,7 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "Id.new" => ("String", host_params(&[])),
         "Number.parse" => ("Number", host_borrowed_params(&["String"])),
         "Number.parseOr" => ("Number", host_borrowed_params(&["String", "Number"])),
+        "Number.toString" => ("String", host_params(&["Number"])),
         "Number.isPositive" => ("Bool", host_params(&["Number"])),
         "Number.add" | "Number.subtract" => ("Number", host_params(&["Number", "Number"])),
         "String.concat" => ("String", host_borrowed_params(&["String", "String"])),
@@ -6231,8 +8029,8 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "TokenBuffer.new" => ("TokenBuffer", host_params(&[])),
         "SourceCursor.new" => ("SourceCursor", host_borrowed_params(&["String"])),
         "TokenCursor.new" => ("TokenCursor", host_borrowed_params(&["String"])),
-        "File.read" => ("String", host_params(&["String"])),
-        "File.exists" => ("Bool", host_params(&["String"])),
+        "File.read" => ("String", host_borrowed_params(&["String"])),
+        "File.exists" => ("Bool", host_borrowed_params(&["String"])),
         "Database.open" => ("Database", host_params(&["String"])),
         "Compiler.lex" => ("String", host_borrowed_params(&["String"])),
         "Compiler.ast" => ("String", host_borrowed_params(&["String"])),
@@ -6351,6 +8149,7 @@ fn infer_message_type(
         }
         ("Request", "form:")
         | ("Request", "query:")
+        | ("Request", "param:")
         | ("Request", "cookie:")
         | ("Request", "header:") => ("String".to_string(), host_params(&["String"])),
         ("Json", "string:") => ("String".to_string(), host_borrowed_params(&["String"])),
@@ -6402,9 +8201,11 @@ fn infer_message_type(
         ("Response", "withCookie:value:") => {
             ("Response".to_string(), host_params(&["String", "String"]))
         }
-        ("Api", "get:use:") | ("Api", "post:use:") => {
-            ("Unit".to_string(), host_params(&["String", "Function"]))
-        }
+        ("Api", "get:use:")
+        | ("Api", "post:use:")
+        | ("Api", "put:use:")
+        | ("Api", "patch:use:")
+        | ("Api", "delete:use:") => ("Unit".to_string(), host_params(&["String", "Function"])),
         ("Api", "listen:") => ("Unit".to_string(), host_params(&["Number"])),
         ("LocalModel", "complete:") => ("String".to_string(), host_params(&["String"])),
         ("LocalModel", "stream:") => ("Response".to_string(), host_params(&["String"])),
@@ -7057,8 +8858,6 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         | "Id.new" => host_params(&[]),
         "Config.get"
         | "Harness.activate"
-        | "File.read"
-        | "File.exists"
         | "Response.text"
         | "Response.json"
         | "Response.html"
@@ -7077,6 +8876,7 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         | "Service.route"
         | "Job.start"
         | "Job.listStatus" => host_params(&["String"]),
+        "File.read" | "File.exists" => host_borrowed_params(&["String"]),
         "Response.status" => host_params(&["Number", "String"]),
         "Database.open" => host_params(&["String"]),
         "Job.status" | "Job.result" | "Job.cancel" | "Job.await" | "Job.stage" | "Job.json" => {
@@ -7101,6 +8901,7 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         "Payment.createCheckout" => host_borrowed_params(&["String", "Number", "String", "String"]),
         "Number.parse" => host_borrowed_params(&["String"]),
         "Number.parseOr" => host_borrowed_params(&["String", "Number"]),
+        "Number.toString" => host_params(&["Number"]),
         "Number.isPositive" => host_params(&["Number"]),
         "Number.add" | "Number.subtract" => host_params(&["Number", "Number"]),
         "String.concat" => host_borrowed_params(&["String", "String"]),
@@ -7162,6 +8963,7 @@ fn message_param_signatures(
         ("Request", "method") | ("Request", "path") | ("Request", "body") => host_params(&[]),
         ("Request", "form:")
         | ("Request", "query:")
+        | ("Request", "param:")
         | ("Request", "cookie:")
         | ("Request", "header:") => host_params(&["String"]),
         ("Json", "string:")
@@ -7195,7 +8997,11 @@ fn message_param_signatures(
         ("TokenCursor", "tokenAt:") | ("TokenCursor", "callTokensAfter:") => {
             host_params(&["Number"])
         }
-        ("Api", "get:use:") | ("Api", "post:use:") => host_params(&["String", "Function"]),
+        ("Api", "get:use:")
+        | ("Api", "post:use:")
+        | ("Api", "put:use:")
+        | ("Api", "patch:use:")
+        | ("Api", "delete:use:") => host_params(&["String", "Function"]),
         ("Api", "listen:") => host_params(&["Number"]),
         ("LocalModel", "complete:") | ("LocalModel", "stream:") => host_params(&["String"]),
         ("LocalModel", "stream:image:") => host_params(&["String", "String"]),
@@ -7367,6 +9173,7 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
         "Id.new" => "String",
         "Number.parse" => "Number",
         "Number.parseOr" => "Number",
+        "Number.toString" => "String",
         "Number.isPositive" => "Bool",
         "Number.add" | "Number.subtract" => "Number",
         "String.concat" => "String",
@@ -7423,6 +9230,7 @@ fn message_return_type(
         ("Request", "method") | ("Request", "path") | ("Request", "body") => "String".to_string(),
         ("Request", "form:")
         | ("Request", "query:")
+        | ("Request", "param:")
         | ("Request", "cookie:")
         | ("Request", "header:") => "String".to_string(),
         ("Json", "string:") | ("Json", "array:") | ("Json", "encode") => "String".to_string(),
@@ -7450,7 +9258,12 @@ fn message_return_type(
         | ("TokenCursor", "callTokens") => "String".to_string(),
         ("TokenCursor", "tokenAt:") | ("TokenCursor", "callTokensAfter:") => "String".to_string(),
         ("TokenCursor", "isEmpty") => "Bool".to_string(),
-        ("Api", "get:use:") | ("Api", "post:use:") | ("Api", "listen:") => "Unit".to_string(),
+        ("Api", "get:use:")
+        | ("Api", "post:use:")
+        | ("Api", "put:use:")
+        | ("Api", "patch:use:")
+        | ("Api", "delete:use:")
+        | ("Api", "listen:") => "Unit".to_string(),
         ("LocalModel", "complete:") => "String".to_string(),
         ("LocalModel", "stream:")
         | ("LocalModel", "stream:image:")
@@ -10886,8 +12699,35 @@ fn query_param(path: &str, name: &str) -> Option<String> {
     let query = path.split_once('?')?.1;
     query.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
-        (key == name).then(|| value.to_string())
+        (url_decode(key) == name).then(|| url_decode(value))
     })
+}
+
+fn route_params(pattern: &str, path: &str) -> Option<HashMap<String, String>> {
+    let pattern_segments = pattern.strip_prefix('/')?.split('/').collect::<Vec<_>>();
+    let path_segments = path.strip_prefix('/')?.split('/').collect::<Vec<_>>();
+    if pattern_segments.len() != path_segments.len() {
+        return None;
+    }
+
+    let mut params = HashMap::new();
+    for (pattern_segment, path_segment) in pattern_segments.into_iter().zip(path_segments) {
+        if let Some(name) = pattern_segment.strip_prefix(':') {
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+                || path_segment.is_empty()
+                || params.contains_key(name)
+            {
+                return None;
+            }
+            params.insert(name.to_string(), url_decode(path_segment));
+        } else if pattern_segment != path_segment {
+            return None;
+        }
+    }
+    Some(params)
 }
 
 fn read_http_request(
@@ -13766,6 +15606,912 @@ mod tests {
     }
 
     #[test]
+    fn bytecode_vm_exposes_config_and_file_host_calls() {
+        let source = r#"
+            fn main() {
+                println(Config.get("compiler.input"));
+                Config.set("compiler.input", "../../examples/hello.oox");
+                println(Config.get("compiler.input"));
+                println(File.exists(Config.get("compiler.input")));
+            }
+        "#;
+        let bytecode = compiler_bytecode_for_host(source).unwrap();
+        let mut settings = HashMap::new();
+        settings.insert(
+            "compiler.input".to_string(),
+            "examples/missing.oox".to_string(),
+        );
+
+        assert_eq!(
+            execute_bytecode_for_host_with_settings(&bytecode, settings).unwrap(),
+            vec!["examples/missing.oox", "../../examples/hello.oox", "true"]
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_dispatches_model_availability_through_api_routes() {
+        let bytecode = r#"
+entry main
+fn models
+param request
+call Model.available 0
+call Response.text 1
+return_value
+end
+fn main
+call Api.new 0
+store_local app
+push_string "/models"
+push_function models
+send_local app get:use: 2
+pop
+load_local app
+return_value
+end
+"#;
+        let mut settings = HashMap::new();
+        settings.insert("model.vision".to_string(), "ollama://llava:13b".to_string());
+        settings.insert(
+            "model.fast".to_string(),
+            "ollama://llama3.2:latest".to_string(),
+        );
+        settings.insert(
+            "model.image".to_string(),
+            "diffusion://onnx/models/sdxl".to_string(),
+        );
+
+        let mut vm = BytecodeVm::parse(bytecode, settings).unwrap();
+        let BytecodeValue::Api(api) = vm.call("main", Vec::new()).unwrap() else {
+            panic!("main did not return an API value");
+        };
+        assert_eq!(
+            vm.invoke_api_route(
+                &api,
+                BytecodeRequestValue {
+                    method: "GET".to_string(),
+                    path: "/models".to_string(),
+                    ..BytecodeRequestValue::default()
+                },
+            )
+            .unwrap(),
+            BytecodeResponseValue {
+                status: 200,
+                content_type: "text/plain; charset=utf-8".to_string(),
+                body: "fast,vision".to_string(),
+                cookies: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_runs_compiled_model_jobs_against_a_ready_registry() {
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("failed to bind mock Ollama registry: {error}"),
+        };
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let registry = format!(
+            r#"{{"models":[{{"name":"llama3.2:latest","digest":"{}"}},{{"name":"nomic-embed-text:latest","digest":"{}"}}]}}"#,
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        let server = thread::spawn(move || {
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
+                let body = if request.starts_with("GET /api/tags ") {
+                    registry.clone()
+                } else if request.starts_with("POST /api/generate ") {
+                    r#"{"response":"done"}"#.to_string()
+                } else if request.starts_with("POST /api/embeddings ") {
+                    r#"{"embedding":[0.1,2]}"#.to_string()
+                } else {
+                    panic!("unexpected mock Ollama request: {request}");
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+                stream.flush().unwrap();
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        let bytecode = compiler_bytecode_for_host(
+            r#"
+            fn notify(job: Job<String>) {
+                println([job status]);
+            }
+
+            fn main() {
+                let textModel = Model.require("fast");
+                let textJob = [textModel completeJob: "hello"];
+                [textJob onComplete: notify];
+                println(Job.progress([textJob id]));
+                println(Job.stage([textJob id]));
+                println(Job.await([textJob id]));
+                println(Job.progress([textJob id]));
+                println(Job.stage([textJob id]));
+                println(Job.result([textJob id]));
+                println(Job.json([textJob id]));
+                let embedModel = EmbeddingModel.require("embed");
+                let embedJob = [embedModel embedJob: "Objective Oxide"];
+                println(Job.await([embedJob id]));
+                println(Job.result([embedJob id]));
+            }
+        "#,
+        )
+        .unwrap();
+        let mut settings = HashMap::new();
+        settings.insert("model.endpoint".to_string(), endpoint);
+        settings.insert(
+            "model.fast".to_string(),
+            "ollama://llama3.2:latest".to_string(),
+        );
+        settings.insert(
+            "model.embed".to_string(),
+            "embedding://ollama/nomic-embed-text".to_string(),
+        );
+
+        let output = execute_bytecode_for_host_with_settings(&bytecode, settings).unwrap();
+        let expected = [
+            "0",
+            "queued",
+            "complete",
+            "complete",
+            "100",
+            "finished",
+            r#"{"text":"done","model":"llama3.2:latest","backend":"ollama-text"}"#,
+            "complete",
+            r#"{"embedding":[0.1,2],"model":"nomic-embed-text","backend":"ollama-embedding"}"#,
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+        assert_eq!(output[..7], expected[..7]);
+        let job_json = &output[7];
+        assert_eq!(extract_json_number_field(job_json, "id"), Some(1));
+        assert_eq!(
+            extract_json_string_field(job_json, "name"),
+            Some("text-completion".to_string())
+        );
+        assert_eq!(
+            extract_json_string_field(job_json, "status"),
+            Some("complete".to_string())
+        );
+        assert_eq!(extract_json_number_field(job_json, "progress"), Some(100));
+        assert_eq!(
+            extract_json_string_field(job_json, "stage"),
+            Some("finished".to_string())
+        );
+        assert_eq!(
+            extract_json_string_field(job_json, "result"),
+            Some(output[6].clone())
+        );
+        assert!(
+            extract_json_number_field(job_json, "updatedAt").unwrap()
+                >= extract_json_number_field(job_json, "createdAt").unwrap()
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn bytecode_vm_database_calls_bind_parameters_and_close_state() {
+        let path = env::temp_dir().join(format!(
+            "objective-oxide-bytecode-db-{}.sqlite",
+            now_epoch_ms()
+        ));
+        let locator = format!("sqlite://{}", path.display());
+        let source = format!(
+            r#"
+                fn main() {{
+                    let db = Database.open("{locator}");
+                    [db execute: "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)" parameters: "[]"];
+                    [db execute: "INSERT INTO notes (id, body) VALUES (?1, ?2)" parameters: "[1,\"bytecode\"]"];
+                    println([db query: "SELECT body FROM notes WHERE id = ?1" parameters: "[1]"]);
+                    [db close];
+                    [db query: "SELECT body FROM notes" parameters: "[]"];
+                }}
+            "#
+        );
+        let bytecode = compiler_bytecode_for_host(&source).unwrap();
+
+        let error = execute_bytecode_for_host(&bytecode).unwrap_err();
+        assert!(error.contains("database connection is closed"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn compiler_bytecode_artifact_compiles_and_runs_imported_programs() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let compiler_source = include_str!("../../../compiler/ooxc.oox");
+                let mut parser = Parser::new(compiler_source).unwrap();
+                let compiler_program = parser.parse_program().unwrap();
+                let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+                let compiler_path = root.join("compiler/ooxc.oox");
+                let example_path =
+                    root.join("fixtures/compiler-bootstrap-import-function-main.oox");
+                let class_example_path = root.join("fixtures/compiler-bootstrap-import-main.oox");
+                let cross_file_example_path = root.join("examples/cross-file-main.oox");
+                let generic_import_example_path =
+                    root.join("fixtures/compiler-bootstrap-import-generic-main.oox");
+                let api_example_path = root.join("examples/api.oox");
+                let server_example_path = root.join("examples/server.oox");
+                let request_server_example_path =
+                    root.join("fixtures/compiler-bootstrap-vm-api-request.oox");
+                let post_server_example_path =
+                    root.join("fixtures/compiler-bootstrap-vm-api-post.oox");
+                let response_server_example_path =
+                    root.join("fixtures/compiler-bootstrap-vm-api-responses.oox");
+                let tools_example_path = root.join("examples/tools.oox");
+
+                let mut bootstrap_settings = HashMap::new();
+                bootstrap_settings.insert(
+                    "compiler.input".to_string(),
+                    compiler_path.to_string_lossy().to_string(),
+                );
+                bootstrap_settings
+                    .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut compiler_runtime = Runtime::with_options(
+                    &compiler_program,
+                    RuntimeOptions {
+                        settings: bootstrap_settings,
+                        ..RuntimeOptions::default()
+                    },
+                );
+                let compiler_bytecode = match compiler_runtime.run_main().unwrap() {
+                    Value::String(bytecode) => bytecode,
+                    value => panic!("compiler returned {value:?} instead of bytecode"),
+                };
+
+                let mut artifact_settings = HashMap::new();
+                artifact_settings.insert(
+                    "compiler.input".to_string(),
+                    example_path.to_string_lossy().to_string(),
+                );
+                artifact_settings.insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut compiler_vm =
+                    BytecodeVm::parse(&compiler_bytecode, artifact_settings).unwrap();
+                compiler_vm.max_call_depth = 256;
+                let program_bytecode = match compiler_vm.call("main", Vec::new()).unwrap() {
+                    BytecodeValue::String(bytecode) => bytecode,
+                    value => panic!(
+                        "compiler artifact returned {} instead of bytecode",
+                        format_bytecode_value(&value)
+                    ),
+                };
+
+                assert_eq!(
+                    execute_bytecode_for_host(&program_bytecode).unwrap(),
+                    vec!["Imported Function"]
+                );
+
+                compiler_vm.settings.insert(
+                    "compiler.input".to_string(),
+                    class_example_path.to_string_lossy().to_string(),
+                );
+                let class_program_bytecode = match compiler_vm.call("main", Vec::new()).unwrap() {
+                    BytecodeValue::String(bytecode) => bytecode,
+                    value => panic!(
+                        "compiler artifact returned {} instead of bytecode",
+                        format_bytecode_value(&value)
+                    ),
+                };
+
+                assert_eq!(
+                    execute_bytecode_for_host(&class_program_bytecode).unwrap(),
+                    vec!["Imported"]
+                );
+
+                let mut cross_file_settings = HashMap::new();
+                cross_file_settings.insert(
+                    "compiler.input".to_string(),
+                    cross_file_example_path.to_string_lossy().to_string(),
+                );
+                cross_file_settings
+                    .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut cross_file_compiler_vm =
+                    BytecodeVm::parse(&compiler_bytecode, cross_file_settings).unwrap();
+                cross_file_compiler_vm.max_call_depth = 256;
+                let cross_file_program_bytecode =
+                    match cross_file_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+
+                assert_eq!(
+                    execute_bytecode_for_host(&cross_file_program_bytecode).unwrap(),
+                    vec!["Shared"]
+                );
+
+                let mut generic_import_settings = HashMap::new();
+                generic_import_settings.insert(
+                    "compiler.input".to_string(),
+                    generic_import_example_path.to_string_lossy().to_string(),
+                );
+                generic_import_settings
+                    .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut generic_import_compiler_vm =
+                    BytecodeVm::parse(&compiler_bytecode, generic_import_settings).unwrap();
+                generic_import_compiler_vm.max_call_depth = 256;
+                let generic_import_program_bytecode =
+                    match generic_import_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+
+                assert_eq!(
+                    execute_bytecode_for_host(&generic_import_program_bytecode).unwrap(),
+                    vec!["Imported Generic"]
+                );
+
+                let mut api_settings = HashMap::new();
+                api_settings.insert(
+                    "compiler.input".to_string(),
+                    api_example_path.to_string_lossy().to_string(),
+                );
+                api_settings.insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut api_compiler_vm =
+                    BytecodeVm::parse(&compiler_bytecode, api_settings).unwrap();
+                api_compiler_vm.max_call_depth = 256;
+                let api_program_bytecode = match api_compiler_vm.call("main", Vec::new()).unwrap() {
+                    BytecodeValue::String(bytecode) => bytecode,
+                    value => panic!(
+                        "compiler artifact returned {} instead of bytecode",
+                        format_bytecode_value(&value)
+                    ),
+                };
+
+                assert_eq!(
+                    execute_bytecode_for_host(&api_program_bytecode).unwrap(),
+                    vec!["{\"ok\":true}"]
+                );
+
+                let mut server_settings = HashMap::new();
+                server_settings.insert(
+                    "compiler.input".to_string(),
+                    server_example_path.to_string_lossy().to_string(),
+                );
+                server_settings.insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut server_compiler_vm =
+                    BytecodeVm::parse(&compiler_bytecode, server_settings).unwrap();
+                server_compiler_vm.max_call_depth = 256;
+                let server_program_bytecode =
+                    match server_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+
+                assert!(server_program_bytecode.contains("call Api.new 0"));
+                assert!(server_program_bytecode.contains("send_local app get:use: 2"));
+                assert!(server_program_bytecode.contains("send_local app listen: 1"));
+                let mut server_vm =
+                    BytecodeVm::parse(&server_program_bytecode, HashMap::new()).unwrap();
+                assert_eq!(
+                    server_vm.call("main", Vec::new()).unwrap(),
+                    BytecodeValue::Unit
+                );
+                let api = server_vm.latest_api().unwrap();
+                assert_eq!(
+                    server_vm
+                        .invoke_api_route(
+                            &api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/health".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body: "{\"ok\":true}".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+
+                server_compiler_vm.settings.insert(
+                    "compiler.input".to_string(),
+                    request_server_example_path.to_string_lossy().to_string(),
+                );
+                let request_server_program_bytecode =
+                    match server_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+                assert!(request_server_program_bytecode.contains("send path 0"));
+                let mut request_server_vm =
+                    BytecodeVm::parse(&request_server_program_bytecode, HashMap::new()).unwrap();
+                assert_eq!(
+                    request_server_vm.call("main", Vec::new()).unwrap(),
+                    BytecodeValue::Unit
+                );
+                let request_api = request_server_vm.latest_api().unwrap();
+                assert_eq!(
+                    request_server_vm
+                        .invoke_api_route(
+                            &request_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/echo".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body: "/echo".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+
+                server_compiler_vm.settings.insert(
+                    "compiler.input".to_string(),
+                    post_server_example_path.to_string_lossy().to_string(),
+                );
+                let post_server_program_bytecode =
+                    match server_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+                assert!(post_server_program_bytecode.contains("send_local app post:use: 2"));
+                let mut post_server_vm =
+                    BytecodeVm::parse(&post_server_program_bytecode, HashMap::new()).unwrap();
+                assert_eq!(
+                    post_server_vm.call("main", Vec::new()).unwrap(),
+                    BytecodeValue::Unit
+                );
+                let post_api = post_server_vm.latest_api().unwrap();
+                assert_eq!(
+                    post_server_vm
+                        .invoke_api_route(
+                            &post_api,
+                            BytecodeRequestValue {
+                                method: "POST".to_string(),
+                                path: "/echo".to_string(),
+                                body: "{\"message\":\"oxide\"}".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 201,
+                        content_type: "application/json".to_string(),
+                        body: "{\"message\":\"oxide\"}".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+
+                server_compiler_vm.settings.insert(
+                    "compiler.input".to_string(),
+                    response_server_example_path.to_string_lossy().to_string(),
+                );
+                let response_server_program_bytecode =
+                    match server_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+                assert!(response_server_program_bytecode.contains("call Response.text 1"));
+                assert!(response_server_program_bytecode.contains("call Response.html 1"));
+                assert!(response_server_program_bytecode.contains("call Response.file 2"));
+                assert!(response_server_program_bytecode.contains("call Response.redirect 1"));
+                assert!(response_server_program_bytecode.contains("send withCookie:value: 2"));
+                assert!(response_server_program_bytecode.contains("send cookie: 1"));
+                assert!(response_server_program_bytecode.contains("send query: 1"));
+                assert!(response_server_program_bytecode.contains("send form: 1"));
+                assert!(response_server_program_bytecode.contains("send param: 1"));
+                assert!(response_server_program_bytecode.contains("send_local app put:use: 2"));
+                assert!(response_server_program_bytecode.contains("send_local app patch:use: 2"));
+                assert!(response_server_program_bytecode.contains("send_local app delete:use: 2"));
+                let mut response_server_vm =
+                    BytecodeVm::parse(&response_server_program_bytecode, HashMap::new()).unwrap();
+                assert_eq!(
+                    response_server_vm.call("main", Vec::new()).unwrap(),
+                    BytecodeValue::Unit
+                );
+                let response_api = response_server_vm.latest_api().unwrap();
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/plain".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "Objective Oxide".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/asset".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: format!(
+                            "{BYTECODE_FILE_CONTENT_TYPE_PREFIX}text/plain; charset=utf-8"
+                        ),
+                        body: "media/compiler-bootstrap-response.txt".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/articles/objective%20oxide".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "objective oxide".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/articles/index".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "index".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "PUT".to_string(),
+                                path: "/record".to_string(),
+                                body: "{\"title\":\"updated\"}".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body: "{\"title\":\"updated\"}".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "PATCH".to_string(),
+                                path: "/record".to_string(),
+                                body: "{\"complete\":true}".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "application/json".to_string(),
+                        body: "{\"complete\":true}".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "DELETE".to_string(),
+                                path: "/record".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 204,
+                        content_type: "application/json".to_string(),
+                        body: String::new(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/search?q=oxide+language".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "oxide language".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "POST".to_string(),
+                                path: "/submit".to_string(),
+                                body: "name=Objective+Oxide".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "Objective Oxide".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/current-session".to_string(),
+                                headers: HashMap::from([(
+                                    "cookie".to_string(),
+                                    "theme=dark; session=signed-session-id".to_string(),
+                                )]),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "signed-session-id".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/session".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/plain; charset=utf-8".to_string(),
+                        body: "signed in".to_string(),
+                        cookies: vec![
+                            "session=signed-session-id; Path=/; HttpOnly; Secure; SameSite=Lax"
+                                .to_string(),
+                        ],
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/moved".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 303,
+                        content_type: BYTECODE_REDIRECT_CONTENT_TYPE.to_string(),
+                        body: "/page".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+                assert_eq!(
+                    response_server_vm
+                        .invoke_api_route(
+                            &response_api,
+                            BytecodeRequestValue {
+                                method: "GET".to_string(),
+                                path: "/page".to_string(),
+                                ..BytecodeRequestValue::default()
+                            },
+                        )
+                        .unwrap(),
+                    BytecodeResponseValue {
+                        status: 200,
+                        content_type: "text/html; charset=utf-8".to_string(),
+                        body: "<h1>Objective Oxide</h1>".to_string(),
+                        cookies: Vec::new(),
+                    }
+                );
+
+                let mut tools_settings = HashMap::new();
+                tools_settings.insert(
+                    "compiler.input".to_string(),
+                    tools_example_path.to_string_lossy().to_string(),
+                );
+                tools_settings.insert("compiler.mode".to_string(), "bytecode-value".to_string());
+                let mut tools_compiler_vm =
+                    BytecodeVm::parse(&compiler_bytecode, tools_settings).unwrap();
+                tools_compiler_vm.max_call_depth = 256;
+                let tools_program_bytecode =
+                    match tools_compiler_vm.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(bytecode) => bytecode,
+                        value => panic!(
+                            "compiler artifact returned {} instead of bytecode",
+                            format_bytecode_value(&value)
+                        ),
+                    };
+
+                assert_eq!(
+                    execute_bytecode_for_host(&tools_program_bytecode).unwrap(),
+                    vec![
+                        "uppercase",
+                        "OBJECTIVE OXIDE",
+                        "uppercase",
+                        "OBJECTIVE OXIDE"
+                    ]
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn bytecode_vm_validates_versioned_module_headers() {
+        let bytecode = "oox-bytecode 1\nmodule examples/main.oox\nimport stdlib/core.oox\ncapability filesystem\ncapability models\nconstant string \"compiled\"\nentry main\nfn main\nload_const 0\nreturn_value\nend";
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        assert_eq!(
+            vm.call("main", Vec::new()).unwrap(),
+            BytecodeValue::String("compiled".to_string())
+        );
+        assert!(
+            execute_bytecode_for_host("oox-bytecode 2\nentry main\nfn main\nend")
+                .unwrap_err()
+                .starts_with("unsupported bytecode module format")
+        );
+        assert_eq!(
+            execute_bytecode_for_host("oox-bytecode 1\nentry main\nfn main\nend").unwrap_err(),
+            "bytecode module header is missing module identity"
+        );
+        assert_eq!(
+            execute_bytecode_for_host(
+                "oox-bytecode 1\nmodule examples/main.oox\nimport stdlib/core.oox\nimport stdlib/core.oox\nentry main\nfn main\nend"
+            )
+            .unwrap_err(),
+            "bytecode module import metadata is invalid"
+        );
+        assert_eq!(
+            execute_bytecode_for_host(
+                "oox-bytecode 1\nmodule examples/main.oox\ncapability models\ncapability filesystem\nentry main\nfn main\nend"
+            )
+            .unwrap_err(),
+            "bytecode capability metadata is invalid"
+        );
+        let error = execute_bytecode_for_host_with_settings(
+            bytecode,
+            HashMap::from([(
+                "runtime.allowed_capabilities".to_string(),
+                "filesystem".to_string(),
+            )]),
+        )
+        .unwrap_err();
+        assert_eq!(error, "bytecode requires denied capabilities: models");
+        assert_eq!(
+            execute_bytecode_for_host_with_settings(
+                bytecode,
+                HashMap::from([(
+                    "runtime.allowed_capabilities".to_string(),
+                    "filesystem,models".to_string(),
+                )]),
+            )
+            .unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            execute_bytecode_for_host(
+                "oox-bytecode 1\nmodule examples/main.oox\nconstant decimal 1\nentry main\nfn main\nend"
+            )
+            .unwrap_err(),
+            "bytecode constant metadata is invalid"
+        );
+        let mut scalar_constants = BytecodeVm::parse(
+            "oox-bytecode 1\nmodule examples/main.oox\nconstant number 7\nconstant bool true\nentry main\nfn main\nload_const 0\nreturn_value\nend",
+            HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            scalar_constants.call("main", Vec::new()).unwrap(),
+            BytecodeValue::Number(7)
+        );
+        assert_eq!(
+            execute_bytecode_for_host(
+                "oox-bytecode 1\nmodule examples/main.oox\nentry main\nfn main\nload_const 0\nend"
+            )
+            .unwrap_err(),
+            "unknown bytecode constant `0`"
+        );
+        assert_eq!(
+            execute_bytecode_for_host_with_settings(
+                "oox-bytecode 1\nmodule examples/main.oox\ndebug main examples/main.oox 7\nentry main\nfn main\nload_const 0\nend",
+                HashMap::from([(
+                    "runtime.debug_locations".to_string(),
+                    "true".to_string(),
+                )]),
+            )
+            .unwrap_err(),
+            "unknown bytecode constant `0` at examples/main.oox:7"
+        );
+        assert_eq!(
+            execute_bytecode_for_host(
+                "oox-bytecode 1\nmodule examples/main.oox\ndebug main examples/main.oox 0\nentry main\nfn main\nend"
+            )
+            .unwrap_err(),
+            "bytecode debug metadata is invalid"
+        );
+    }
+
+    #[test]
     fn bytecode_vm_rejects_unsupported_instructions() {
         let bytecode = "bytecode ops=1\nentry main\nfn main\nconstruct Widget 0\nend";
 
@@ -13779,9 +16525,57 @@ mod tests {
     fn bytecode_vm_rejects_unbounded_recursion() {
         let bytecode = "bytecode ops=1\nentry main\nfn main\ncall main 0\nend";
 
+        assert!(
+            execute_bytecode_for_host(bytecode)
+                .unwrap_err()
+                .starts_with(&format!(
+                    "bytecode call depth exceeded (max {MAX_BYTECODE_CALL_DEPTH})"
+                ))
+        );
+    }
+
+    #[test]
+    fn source_and_bytecode_execution_honor_output_budgets() {
+        let source = r#"
+            fn main() {
+                println("x");
+                println("y");
+            }
+        "#;
+        let mut parser = Parser::new(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut source_options = RuntimeOptions::default();
+        source_options
+            .settings
+            .insert("runtime.max_output_bytes".to_string(), "1".to_string());
+        let mut runtime = Runtime::with_options(&program, source_options);
         assert_eq!(
-            execute_bytecode_for_host(bytecode).unwrap_err(),
-            format!("bytecode call depth exceeded (max {MAX_BYTECODE_CALL_DEPTH})")
+            runtime.run_main().unwrap_err().message,
+            "runtime output budget exceeded (max 1 bytes)"
+        );
+
+        let bytecode = "entry main\nfn main\npush_string \"x\"\ncall println 1\npush_string \"y\"\ncall println 1\nend";
+        assert_eq!(
+            execute_bytecode_for_host_with_settings(
+                bytecode,
+                HashMap::from([("runtime.max_output_bytes".to_string(), "1".to_string())]),
+            )
+            .unwrap_err(),
+            "runtime output budget exceeded (max 1 bytes)"
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_honors_configured_call_depth() {
+        let bytecode = "bytecode ops=1\nentry main\nfn main\ncall main 0\nend";
+
+        assert!(
+            execute_bytecode_for_host_with_settings(
+                bytecode,
+                HashMap::from([("runtime.max_call_depth".to_string(), "3".to_string())]),
+            )
+            .unwrap_err()
+            .starts_with("bytecode call depth exceeded (max 3)")
         );
     }
 
@@ -13789,9 +16583,26 @@ mod tests {
     fn bytecode_vm_rejects_unbounded_instruction_loops() {
         let bytecode = "bytecode ops=2\nentry main\nfn main\nlabel loop\njump loop\nend";
 
-        assert_eq!(
-            execute_bytecode_for_host(bytecode).unwrap_err(),
-            format!("bytecode instruction budget exceeded (max {MAX_BYTECODE_INSTRUCTIONS})")
+        assert!(
+            execute_bytecode_for_host(bytecode)
+                .unwrap_err()
+                .starts_with(&format!(
+                    "bytecode instruction budget exceeded (max {MAX_BYTECODE_INSTRUCTIONS})"
+                ))
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_honors_configured_instruction_budget() {
+        let bytecode = "bytecode ops=2\nentry main\nfn main\nlabel loop\njump loop\nend";
+
+        assert!(
+            execute_bytecode_for_host_with_settings(
+                bytecode,
+                HashMap::from([("runtime.max_instruction_steps".to_string(), "3".to_string())]),
+            )
+            .unwrap_err()
+            .starts_with("bytecode instruction budget exceeded (max 3)")
         );
     }
 
@@ -13845,6 +16656,319 @@ mod tests {
     }
 
     #[test]
+    fn bytecode_vm_records_api_routes_and_listener_ports() {
+        let bytecode = r#"
+entry main
+fn health
+push_string "{\"ok\":true}"
+call Response.json 1
+return_value
+end
+fn main
+call Api.new 0
+store_local app
+push_string "/health"
+push_function health
+send_local app get:use: 2
+pop
+push_number 3000
+send_local app listen: 1
+pop
+load_local app
+return_value
+end
+"#;
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        let BytecodeValue::Api(api) = vm.call("main", Vec::new()).unwrap() else {
+            panic!("main did not return an API value");
+        };
+        let route_state = api.borrow();
+        assert_eq!(route_state.listening_port, Some(3000));
+        assert_eq!(
+            route_state.routes,
+            vec![BytecodeRoute {
+                method: "GET".to_string(),
+                path: "/health".to_string(),
+                handler: "health".to_string(),
+            }]
+        );
+        drop(route_state);
+        assert_eq!(
+            vm.invoke_api_route(
+                &api,
+                BytecodeRequestValue {
+                    method: "GET".to_string(),
+                    path: "/health".to_string(),
+                    ..BytecodeRequestValue::default()
+                },
+            )
+            .unwrap(),
+            BytecodeResponseValue {
+                status: 200,
+                content_type: "application/json".to_string(),
+                body: "{\"ok\":true}".to_string(),
+                cookies: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_passes_request_values_to_api_handlers() {
+        let bytecode = r#"
+entry main
+fn echo
+param request
+load_local request
+send path 0
+call Response.json 1
+return_value
+end
+fn main
+call Api.new 0
+store_local app
+push_string "/echo"
+push_function echo
+send_local app get:use: 2
+pop
+load_local app
+return_value
+end
+"#;
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        let BytecodeValue::Api(api) = vm.call("main", Vec::new()).unwrap() else {
+            panic!("main did not return an API value");
+        };
+
+        assert_eq!(
+            vm.invoke_api_route(
+                &api,
+                BytecodeRequestValue {
+                    method: "GET".to_string(),
+                    path: "/echo".to_string(),
+                    body: "ignored".to_string(),
+                    headers: HashMap::from([("x-request-id".to_string(), "request-1".to_string())]),
+                    ..BytecodeRequestValue::default()
+                },
+            )
+            .unwrap(),
+            BytecodeResponseValue {
+                status: 200,
+                content_type: "application/json".to_string(),
+                body: "/echo".to_string(),
+                cookies: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_normalizes_request_header_names() {
+        let bytecode = r#"
+entry main
+fn readTrace
+param request
+load_local request
+push_string "X-Trace-Id"
+send header: 1
+call Response.text 1
+return_value
+end
+fn main
+call Api.new 0
+store_local app
+push_string "/trace"
+push_function readTrace
+send_local app get:use: 2
+pop
+load_local app
+return_value
+end
+"#;
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        let BytecodeValue::Api(api) = vm.call("main", Vec::new()).unwrap() else {
+            panic!("main did not return an API value");
+        };
+        assert_eq!(
+            vm.invoke_api_route(
+                &api,
+                BytecodeRequestValue {
+                    method: "GET".to_string(),
+                    path: "/trace".to_string(),
+                    headers: HashMap::from([("x-trace-id".to_string(), "trace-123".to_string())]),
+                    ..BytecodeRequestValue::default()
+                },
+            )
+            .unwrap(),
+            BytecodeResponseValue {
+                status: 200,
+                content_type: "text/plain; charset=utf-8".to_string(),
+                body: "trace-123".to_string(),
+                cookies: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_records_post_routes() {
+        let bytecode = r#"
+entry main
+fn echo
+param request
+push_number 201
+load_local request
+send body 0
+call Response.status 2
+return_value
+end
+fn main
+call Api.new 0
+store_local app
+push_string "/echo"
+push_function echo
+send_local app post:use: 2
+pop
+load_local app
+return_value
+end
+"#;
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        let BytecodeValue::Api(api) = vm.call("main", Vec::new()).unwrap() else {
+            panic!("main did not return an API value");
+        };
+        assert_eq!(
+            vm.invoke_api_route(
+                &api,
+                BytecodeRequestValue {
+                    method: "POST".to_string(),
+                    path: "/echo".to_string(),
+                    body: "payload".to_string(),
+                    ..BytecodeRequestValue::default()
+                },
+            )
+            .unwrap(),
+            BytecodeResponseValue {
+                status: 201,
+                content_type: "application/json".to_string(),
+                body: "payload".to_string(),
+                cookies: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_rejects_unsafe_redirect_targets() {
+        let bytecode = r#"
+entry main
+fn main
+push_string "https://example.invalid/redirect"
+call Response.redirect 1
+return_value
+end
+"#;
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        assert!(
+            vm.call("main", Vec::new())
+                .unwrap_err()
+                .contains("redirect target must be a local absolute path without line breaks")
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_rejects_unsafe_cookie_values() {
+        let bytecode = r#"
+entry main
+fn main
+push_string "ok"
+call Response.text 1
+push_string "session"
+push_string "signed\r\ninjected=true"
+send withCookie:value: 2
+return_value
+end
+"#;
+
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        assert!(
+            vm.call("main", Vec::new())
+                .unwrap_err()
+                .contains("cookie value must contain only letters, numbers, `.`, `_`, or `-`")
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_registers_and_invokes_local_tools() {
+        let bytecode = r#"
+            entry main
+            fn uppercase
+            param input
+            push_string "OBJECTIVE OXIDE"
+            return_value
+            end
+            fn main
+            push_string "uppercase"
+            push_function uppercase
+            call Tool.register 2
+            store_local tool
+            load_local tool
+            send name 0
+            call println 1
+            load_local tool
+            push_string "objective oxide"
+            send invoke: 1
+            call println 1
+            call Tool.available 0
+            call println 1
+            push_string "uppercase"
+            call Tool.named 1
+            push_string "again"
+            send invoke: 1
+            call println 1
+            end
+        "#;
+
+        let bytecode = bytecode
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert_eq!(
+            execute_bytecode_for_host(&bytecode).unwrap(),
+            vec![
+                "uppercase",
+                "OBJECTIVE OXIDE",
+                "uppercase",
+                "OBJECTIVE OXIDE"
+            ]
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_rejects_unknown_function_references() {
+        let bytecode = "entry main\nfn main\npush_function missing\nend";
+
+        assert_eq!(
+            execute_bytecode_for_host(bytecode).unwrap_err(),
+            "unknown bytecode function `missing`"
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_stack_failures_identify_the_function_and_instruction() {
+        let bytecode = "entry main\nfn main\ncall println 1\nend";
+
+        assert_eq!(
+            execute_bytecode_for_host(bytecode).unwrap_err(),
+            "bytecode stack underflow at `call println 1` in `main` at instruction 0"
+        );
+    }
+
+    #[test]
     fn bytecode_vm_executes_pure_string_and_number_intrinsics() {
         let bytecode = r#"
 bytecode ops=20
@@ -13874,6 +16998,32 @@ end
         assert_eq!(
             execute_bytecode_for_host(bytecode).unwrap(),
             vec!["cart-buyer", "42", "7", "true"]
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_returns_main_string_for_compiler_artifacts() {
+        let bytecode = "entry main\nfn main\npush_string \"compiled\"\nreturn_value\nend";
+
+        assert_eq!(
+            execute_bytecode_main_string_for_host_with_settings_and_call_depth(
+                bytecode,
+                HashMap::new(),
+                256,
+            )
+            .unwrap(),
+            "compiled"
+        );
+
+        let non_string = "entry main\nfn main\npush_number 1\nreturn_value\nend";
+        assert_eq!(
+            execute_bytecode_main_string_for_host_with_settings_and_call_depth(
+                non_string,
+                HashMap::new(),
+                256,
+            )
+            .unwrap_err(),
+            "bytecode main returned 1 instead of String"
         );
     }
 
@@ -15406,6 +18556,49 @@ end
     }
 
     #[test]
+    fn source_runtime_records_rest_mutation_routes() {
+        let source = r#"
+            fn handler(request: Request) -> Response {
+                return Response.text([request method]);
+            }
+
+            fn main() -> Api {
+                let app = Api.new();
+                [app put: "/record" use: handler];
+                [app patch: "/record" use: handler];
+                [app delete: "/record" use: handler];
+                return app;
+            }
+        "#;
+        let mut parser = Parser::new(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+
+        assert_eq!(
+            runtime.run_main().unwrap(),
+            Value::Api(ApiValue {
+                routes: vec![
+                    Route {
+                        method: "PUT".to_string(),
+                        path: "/record".to_string(),
+                        handler: "handler".to_string(),
+                    },
+                    Route {
+                        method: "PATCH".to_string(),
+                        path: "/record".to_string(),
+                        handler: "handler".to_string(),
+                    },
+                    Route {
+                        method: "DELETE".to_string(),
+                        path: "/record".to_string(),
+                        handler: "handler".to_string(),
+                    },
+                ],
+            })
+        );
+    }
+
+    #[test]
     fn remote_tools_register_allowlisted_handlers_and_escape_payloads() {
         let source = r#"
             fn main() {
@@ -15471,6 +18664,44 @@ end
                 "complete".to_string(),
                 "done".to_string(),
                 "complete".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_runs_generic_async_job_notification_example() {
+        let source = include_str!("../../../examples/async-job.oox");
+        let bytecode = compiler_bytecode_for_host(source).unwrap();
+
+        assert!(bytecode.contains("call Job.start 1"));
+        assert_eq!(
+            execute_bytecode_for_host(&bytecode).unwrap(),
+            vec![
+                "pending".to_string(),
+                "image-generation".to_string(),
+                "complete".to_string(),
+                "done".to_string(),
+                "complete".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn bytecode_vm_runs_durable_job_registry_example() {
+        let source = include_str!("../../../examples/durable-jobs.oox");
+        let bytecode = compiler_bytecode_for_host(source).unwrap();
+
+        assert!(bytecode.contains("call Job.status 1"));
+        assert!(bytecode.contains("call Job.cancel 1"));
+        assert_eq!(
+            execute_bytecode_for_host(&bytecode).unwrap(),
+            vec![
+                "pending".to_string(),
+                "complete".to_string(),
+                "complete".to_string(),
+                "media/generated/thumb.png".to_string(),
+                "canceled".to_string(),
+                "canceled".to_string(),
             ]
         );
     }
@@ -16524,10 +19755,29 @@ end
     #[test]
     fn reads_query_parameters() {
         assert_eq!(
-            query_param("/notes?page=2&filter=recent", "page"),
+            query_param("/notes?pa%67e=2&filter=recent+posts", "page"),
             Some("2".to_string())
         );
+        assert_eq!(
+            query_param("/notes?filter=recent+posts", "filter"),
+            Some("recent posts".to_string())
+        );
         assert_eq!(query_param("/notes?page=2", "missing"), None);
+    }
+
+    #[test]
+    fn route_parameters_require_valid_bounded_segments() {
+        assert_eq!(
+            route_params("/articles/:slug", "/articles/objective%20oxide"),
+            Some(HashMap::from([(
+                "slug".to_string(),
+                "objective oxide".to_string(),
+            )]))
+        );
+        assert_eq!(route_params("/articles/:slug", "/articles/"), None);
+        assert_eq!(route_params("/articles/:slug", "/articles/a/extra"), None);
+        assert_eq!(route_params("/articles/:bad-name", "/articles/item"), None);
+        assert_eq!(route_params("/pairs/:id/:id", "/pairs/1/2"), None);
     }
 
     #[test]
@@ -16810,6 +20060,7 @@ end
             functions: HashMap::new(),
             classes: HashMap::new(),
             output: Vec::new(),
+            output_bytes: 0,
             options: RuntimeOptions::default(),
             next_job_id: 1,
             resolved_models: HashSet::new(),
@@ -16862,6 +20113,7 @@ end
             functions: HashMap::new(),
             classes: HashMap::new(),
             output: Vec::new(),
+            output_bytes: 0,
             options: RuntimeOptions::default(),
             next_job_id: 1,
             resolved_models: HashSet::new(),
@@ -16897,6 +20149,29 @@ end
         let mut runtime = Runtime::new(&program);
         runtime.run_main().unwrap();
         assert_eq!(runtime.take_output(), vec!["alpha", "alpha", "2"]);
+    }
+
+    #[test]
+    fn token_buffer_enforces_a_byte_budget_including_join_separators() {
+        let mut buffer = TokenBufferValue {
+            tokens: Vec::new(),
+            cursor: 0,
+            bytes: 0,
+        };
+        append_token_buffer_token(&mut buffer, "ab".to_string()).unwrap();
+        append_token_buffer_token(&mut buffer, "cd".to_string()).unwrap();
+        assert_eq!(buffer.bytes, 5);
+        assert_eq!(buffer.tokens.join("\n"), "ab\ncd");
+
+        let mut full = TokenBufferValue {
+            tokens: vec!["x".repeat(MAX_TOKEN_BUFFER_BYTES)],
+            cursor: 0,
+            bytes: MAX_TOKEN_BUFFER_BYTES,
+        };
+        assert_eq!(
+            append_token_buffer_token(&mut full, "y".to_string()).unwrap_err(),
+            format!("token buffer budget exceeded (max {MAX_TOKEN_BUFFER_BYTES} bytes)")
+        );
     }
 
     #[test]

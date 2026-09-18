@@ -5,6 +5,10 @@ Created by Barrett Breshears.
 The active production tracker lives in
 [Production Readiness](production-readiness.md).
 
+The staged plan for removing the bootstrap runtime lives in
+[Zero-Rust Migration Plan](zero-rust-plan.md). It defines the current Rust
+boundary, milestone exit criteria, and the beta-safe sequence for replacing it.
+
 ## Milestone 1: Language Shape
 
 - Define lexical syntax.

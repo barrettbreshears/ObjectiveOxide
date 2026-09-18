@@ -1,0 +1,4 @@
+name "runtime-conformance-host-capabilities"
+set fixture.label "contract"
+
+check conformance ../fixtures/runtime-conformance-host-capabilities.oox

@@ -1,0 +1,4 @@
+name "runtime-conformance-missing-tool"
+
+check conformance-error ../fixtures/runtime-conformance-missing-tool.oox
+expect-error "unknown tool `missing`"

@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-reservation-consume"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-reservation-consume.oox
+expect-output "[{\"available_quantity\":3,\"reserved_quantity\":0}]"

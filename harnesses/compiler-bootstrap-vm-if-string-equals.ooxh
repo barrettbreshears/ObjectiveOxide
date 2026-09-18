@@ -1,0 +1,4 @@
+name "compiler-bootstrap-vm-if-string-equals"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-vm-if-string-equals.oox
+expect-output "different"

@@ -3,5 +3,8 @@ set compiler.input "fixtures/compiler-bootstrap-message-arity.oox"
 set compiler.mode "bytecode"
 
 check run ../compiler/ooxc.oox
+expect-output "oox-bytecode 1"
+expect-output "module fixtures/compiler-bootstrap-message-arity.oox"
+expect-output "debug main fixtures/compiler-bootstrap-message-arity.oox 7"
 expect-output "compiler-error"
 expect-output "message setTitle expects 1 arguments, got 0"

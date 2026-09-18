@@ -1,0 +1,7 @@
+name "compiler-bootstrap-if-static-condition-type"
+set compiler.input "fixtures/compiler-bootstrap-if-static-condition-type.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "if condition expects Bool but got String"

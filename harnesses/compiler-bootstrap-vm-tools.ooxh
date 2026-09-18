@@ -1,0 +1,7 @@
+name "compiler-bootstrap-vm-tools"
+
+check bootstrap-vm ../examples/tools.oox
+expect-output "uppercase"
+expect-output "OBJECTIVE OXIDE"
+expect-output "uppercase"
+expect-output "OBJECTIVE OXIDE"

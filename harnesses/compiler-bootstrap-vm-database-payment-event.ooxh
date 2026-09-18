@@ -1,0 +1,3 @@
+name "compiler-bootstrap-vm-database-payment-event"
+check bootstrap-vm ../fixtures/compiler-bootstrap-database-payment-event.oox
+expect-output "[{\"count\":1}]"

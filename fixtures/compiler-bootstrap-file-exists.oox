@@ -1,0 +1,5 @@
+fn main() -> Bool {
+    let exists = File.exists("fixtures/compiler-bootstrap-file-exists.oox");
+    println(exists);
+    return exists;
+}

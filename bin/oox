@@ -6,7 +6,18 @@ root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
 release_engine="$root/bootstrap/engine/target/release/objective-oxide"
 debug_engine="$root/bootstrap/engine/target/debug/objective-oxide"
 
-cd "$root"
+script_server=0
+if [ "${1-}" = "serve" ]; then
+    for argument in "$@"; do
+        case "$argument" in
+            *.oox) script_server=1 ;;
+        esac
+    done
+fi
+
+if [ "$script_server" -eq 0 ]; then
+    cd "$root"
+fi
 
 if [ -x "$release_engine" ]; then
     exec "$release_engine" "$@"
