@@ -1,0 +1,14 @@
+name "compiler-name-lookup"
+set runtime.max_call_depth "8"
+
+check run ../media/compiler-name-lookup.oox
+expect-output "true"
+expect-output "false"
+expect-output "true"
+expect-output "false"
+expect-output "true"
+expect-output "true"
+expect-output "false"
+expect-output "true"
+expect-output "true"
+expect-output "true"

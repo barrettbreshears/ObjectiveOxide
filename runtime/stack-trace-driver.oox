@@ -1,0 +1,49 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 1000;
+    let failing = "oox-bytecode 1\nmodule trace.oox\nentry main\nfn main\ncall helper 0\npop\nend\nfn helper\ncall leaf 0\npop\nend\nfn leaf\npush_number 1\nstore_local x\nunknown\nend";
+    println([vm execute: failing]);
+    println([vm stackTrace]);
+    println([vm stackTrace]);
+    println([vm execute: "oox-bytecode 1\nmodule recovery.oox\nentry main\nfn main\nreturn_unit\nend"]);
+    println([vm stackTrace]);
+    println([vm execute: "oox-bytecode 1\nmodule invalid.oox\nentry main\nfn main\njump nowhere\nend"]);
+    println([vm stackTrace]);
+    let returned = "oox-bytecode 1\nmodule returned.oox\nentry main\nfn main\ncall helper 0\npop\nunknown\nend\nfn helper\nreturn_unit\nend";
+    println([vm execute: returned]);
+    println([vm stackTrace]);
+    [vm depthLimit: 40];
+    println([vm execute: "oox-bytecode 1\nmodule recursive.oox\nentry main\nfn main\ncall helper 0\nend\nfn helper\ncall helper 0\nend"]);
+    let trace = [vm stackTrace];
+    let lines = TokenCursor.new(trace);
+    let count = 0;
+    let last = "";
+    let scanning = true;
+    while scanning {
+        if [lines isEmpty] {
+            scanning = false;
+        } else {
+            last = [lines next];
+            count = Number.add(count, 1);
+        }
+    }
+    println(count);
+    println(last);
+    let label = TokenBuffer.new();
+    let expected = TokenBuffer.new();
+    let remaining = 128;
+    while Number.isPositive(remaining) {
+        [label append: "x"];
+        [expected append: "x"];
+        remaining = Number.subtract(remaining, 1);
+    }
+    [label append: "x"];
+    let longModule = String.concat("oox-bytecode 1\nmodule long.oox\nentry main\nfn main\ncall ", String.concat([label text], String.concat(" 0\nend\nfn ", String.concat([label text], "\nunknown\nend"))));
+    println([vm execute: longModule]);
+    let expectedTrace = String.concat("at ", String.concat([expected text], "... pc 0\nat main pc 0"));
+    println(String.equals([vm stackTrace], expectedTrace));
+    vm.limit = 2;
+    println([vm execute: "oox-bytecode 1\nmodule budget.oox\nentry main\nfn main\npush_number 1\nstore_local x\nreturn_unit\nend"]);
+    println([vm stackTrace]);
+}

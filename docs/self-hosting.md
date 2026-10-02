@@ -260,6 +260,62 @@ semantic and bytecode passes, with completed paths suppressed during that
 compilation run. Import cycles, absolute paths, and parent-path traversal are
 rejected before the compiler reads an unsafe dependency, and missing imports
 are returned as compiler diagnostics.
+Source harness execution (`run`, legacy `vm`, and conformance source legs) now
+uses the shared standalone CLI import loader, rather than parsing only the entry
+file. It canonicalizes and deduplicates dependencies, omits library entrypoints,
+and reports cycles, missing imports, and dependency parse errors. Standalone
+source loading retains CLI filesystem semantics; package-boundary collection
+continues using its declared-source checks. This loader is native bootstrap
+infrastructure, not a new language-owned import implementation.
+The standalone loader bounds each graph to 128 active source levels (including
+the entry), 4096 canonical source files, 4 MiB per file, and 64 MiB combined
+source bytes. Canonical aliases count once. It rejects nonregular sources,
+caps each read at the per-file ceiling plus one byte, and checks byte budgets
+before UTF-8 decoding or parsing. These native input limits do not cover the
+separate declared-source package collector or the `.oox` compiler's traversal,
+and do not establish parser allocation limits or filesystem I/O deadlines.
+The `.oox` compiler now independently enforces 128 active import levels and
+4096 distinct resolved path records, including the entry source. Its internal
+`bytecodeLexWithImports:depthLimit:sourceLimit:` entrypoint permits positive
+limits for focused verification. Each invocation resets graph accounting;
+duplicates do not consume slots, and a failed dependency stops traversal and
+returns no token result. A source harness and executable-compiler artifact tests cover exact
+boundaries, exhaustion, invalid limits, deduplication, and re-execution.
+Resolved path records are not filesystem-canonical identities. Compiler file
+reads remain host-backed and lack pre-allocation source-byte quotas.
+A driver colocated with the compiler exceeded the default 50-million-step
+compiler budget during verification; artifact tests invoke the compiled methods
+directly without raising that budget. Compiler-plus-driver compilation cost
+remains a performance gate. The source harness driver and its input fixtures
+are declared `media/` assets so they are available in an isolated install.
+The shared `.oox` declaration/import name lookup now walks a local `TokenCursor`
+instead of recursively slicing the remaining record string. A declared source
+harness finds the final record and rejects a missing name across 4097 records
+with call depth limited to eight. Executable-compiler artifact tests also check
+large lists, empty records, CRLF boundaries, exact names, trailing-newline
+behavior, and repeated calls. The local cursor leaves shared compiler scan
+cursors untouched. This removes one recursive scan; it does not establish a
+general compiler throughput guarantee or resolve the compiler-plus-driver
+instruction-budget gate.
+Call-argument scans now balance nested message brackets when computing arity,
+and the second-argument scan balances both brackets and parentheses before
+accepting an outer comma. Both walks are iterative. Source/executable-compiler
+conformance checks cover nested messages inside static calls, and a diagnostic
+fixture verifies an invalid outer second argument is not hidden by an inner
+comma. Direct compiler-artifact checks cover 300 nested brackets, nested call
+commas, missing separators, and repeated scans. This fixes delimiter boundaries;
+it does not establish complete expression parsing or receiver-specific typing.
+The valid nested-argument program is a declared package example, and the invalid
+outer-second-argument fixture is a declared `media/` asset. Their harnesses can
+therefore run from an isolated installed bundle, not only the development tree.
+Call arity scanning now consumes complete dotted field chains as one argument,
+and `self` argument lowering advances past every field it emits rather than
+revisiting trailing fields. A declared package fixture covers chained Number
+and String fields in ordinary function and intrinsic arguments, on both local
+receivers and `self`. Source/native-bytecode/executable-compiler/scalar-runtime
+checks compare results; direct compiler-artifact scanning also covers 300 field
+segments. This does not add receiver-specific field/type validation or admit
+calls on field values as static intrinsics.
 The bootstrap bytecode mode fails closed for constructs that its `.oox`
 lowering does not support yet, including nonliteral field defaults and unknown
 static calls. Static calls are admitted only from the bytecode VM's explicit
@@ -435,7 +491,9 @@ rather than a formatted string. Function and message nodes preserve an
 explicit return type when they declare one, and field nodes preserve their
 declared `valueType`. Class nodes preserve their declared `protocols` list.
 The artifact also includes compiler-owned declaration operations such as
-`declare function main`; host `oox-ir` summaries remain compatibility output.
+`declare function main`. Build reports retain their `build/oox-ir/*.ir` paths
+but use `oox-artifact-summary 1`, containing the source identity and exact
+compiler-produced bytecode. They no longer run a separate Rust compiler pass.
 The artifact is intentionally small while nested ownership, source locations,
 and an Objective Oxide-owned artifact writer are implemented.
 

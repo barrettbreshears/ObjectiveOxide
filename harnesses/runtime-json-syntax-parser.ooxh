@@ -1,0 +1,18 @@
+name "runtime-json-syntax-parser"
+
+check conformance ../runtime/json-syntax-parser-driver.oox
+
+check bootstrap-vm ../runtime/json-syntax-parser-driver.oox
+expect-output "{\"text\":\"a\",\"values\":[null,true,false,-12.5e+2]}"
+expect-output ""
+expect-output ""
+expect-output "JSON container has a trailing comma"
+expect-output "[0,\"ok\"]"
+expect-output ""
+expect-output "[1,2]"
+expect-output ""
+expect-output "JSON syntax item budget exceeded"
+expect-output ""
+expect-output "JSON syntax depth budget exceeded"
+expect-output ""
+expect-output "JSON syntax character budget exceeded"

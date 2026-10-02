@@ -632,7 +632,11 @@ mod tests {
         let source = include_str!("../../../examples/local-llm.oox");
         let mut parser = Parser::new(source).unwrap();
         let program = parser.parse_program().unwrap();
-        assert_eq!(program.items.len(), 11);
+        assert_eq!(program.items.len(), 12);
+        assert!(matches!(
+            &program.items[0],
+            Item::Import(import) if import.path == "operational-routes.oox"
+        ));
     }
 
     #[test]

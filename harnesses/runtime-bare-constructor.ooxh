@@ -1,0 +1,15 @@
+name "runtime-bare-constructor"
+
+check run ../fixtures/runtime-bare-constructor-program.oox
+expect-output "11"
+expect-output "11"
+expect-output "3"
+expect-output "7"
+expect-output "3"
+
+check bootstrap-vm ../fixtures/runtime-bare-constructor-program.oox
+expect-output "11"
+expect-output "11"
+expect-output "3"
+expect-output "7"
+expect-output "3"

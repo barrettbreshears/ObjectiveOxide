@@ -1,0 +1,16 @@
+name "runtime-debug-trace"
+
+check conformance ../runtime/debug-trace-driver.oox
+
+check bootstrap-vm ../runtime/debug-trace-driver.oox
+expect-output "runtime-error\nunsupported scalar instruction: unknown"
+expect-output "at helper pc 0 at src/library.oox:20\nat main pc 0 at src/main.oox:10"
+expect-output "runtime-error\nduplicate scalar debug function"
+expect-output ""
+expect-output "runtime-error\ninvalid scalar debug metadata"
+expect-output "runtime-error\ninvalid scalar debug metadata"
+expect-output "runtime-error\ninvalid scalar debug metadata"
+expect-output "runtime-error\nunsupported scalar instruction: unknown"
+expect-output "at main pc 0"
+expect-output "runtime-error\nunsupported scalar instruction: unknown"
+expect-output "at helper pc 0 at src/library.oox:20\nat main pc 0 at src/main.oox:10"

@@ -1,0 +1,11 @@
+fn text() {
+    let value = "text in another function";
+    println(String.concat(value, ""));
+}
+
+fn main() {
+    let value = 7;
+    if String.isEmpty(value) {
+        println("unreachable");
+    }
+}

@@ -1,0 +1,67 @@
+class StateCounter {
+    var count: Number = 0;
+
+    init seed: Number {
+        self.count = seed;
+    }
+
+    msg bump -> Number {
+        self.count = Number.add(self.count, 1);
+        return self.count;
+    }
+
+    msg getCount -> Number {
+        return self.count;
+    }
+
+    msg echo: Number -> Number {
+        return value;
+    }
+
+    msg nested -> Number {
+        return [self echo: [self bump]];
+    }
+}
+
+class StateHolder {
+    var counter: StateCounter;
+
+    init counter: StateCounter {
+        self.counter = counter;
+    }
+
+    msg storedCounter -> StateCounter {
+        return self.counter;
+    }
+
+    msg storedCount -> Number {
+        return [self.counter getCount];
+    }
+}
+
+fn advance(counter: &mut StateCounter) -> Number {
+    return [counter bump];
+}
+
+fn exercise(counter: &mut StateCounter) {
+    let alias = counter;
+    println([counter nested]);
+    println([counter getCount]);
+    println([alias bump]);
+    println([counter getCount]);
+    println(advance(counter));
+    println([alias getCount]);
+    [counter bump];
+    let owned = StateCounter seed: 3;
+    let holder = StateHolder counter: owned;
+    let stored = [holder storedCounter];
+    println([stored bump]);
+    println([holder storedCount]);
+    println([counter echo: [counter bump]]);
+    println([alias getCount]);
+}
+
+fn main() {
+    let counter = StateCounter seed: 0;
+    exercise(counter);
+}

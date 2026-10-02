@@ -1,0 +1,14 @@
+fn operationalHealth() -> Response {
+    let health = Json.object();
+    [health setString: "status" value: "ok"];
+    [health setString: "service" value: "objective-oxide"];
+    return Response.json([health encode]);
+}
+
+fn operationalJobSummary() -> Response {
+    return Response.json(Job.summary());
+}
+
+fn main() {
+
+}

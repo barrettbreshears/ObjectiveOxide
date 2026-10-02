@@ -1,3 +1,7 @@
 fn importedGreeting() -> String {
     return "Imported Function";
 }
+
+fn main() {
+    println("library main must not run");
+}

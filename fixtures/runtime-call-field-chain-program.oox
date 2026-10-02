@@ -1,0 +1,35 @@
+class CallValue {
+    var number: Number = 7;
+
+    var title: String = "chain";
+}
+
+class CallHolder {
+    var item: CallValue;
+
+    init item: CallValue {
+        self.item = item;
+    }
+
+    msg sum -> Number {
+        return Number.add(self.item.number, 2);
+    }
+
+    msg render -> String {
+        return String.concat(self.item.title, " suffix");
+    }
+}
+
+fn identity(value: Number) -> Number {
+    return value;
+}
+
+fn main() {
+    let value = CallValue;
+    let holder = CallHolder item: value;
+    println(identity(holder.item.number));
+    println(Number.add(holder.item.number, 2));
+    println([holder sum]);
+    println(String.concat(holder.item.title, " argument"));
+    println([holder render]);
+}

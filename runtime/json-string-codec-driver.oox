@@ -1,0 +1,22 @@
+import "json-string-codec.oox";
+
+fn main() {
+    let codec = JsonStringCodec characters: 65536;
+    println([codec quote: String.fromCodepoint(0)]);
+    let nul = [codec decode: "\"\\u0000\""];
+    println(String.codepoint(nul));
+    let emoji = [codec decode: "\"\\uD83D\\uDE00\""];
+    println(String.codepoint(emoji));
+    println([codec decode: "\"\\ud800\""]);
+    println([codec diagnostic]);
+    println([codec quote: "ok"]);
+    println([codec diagnostic]);
+    let cursor = SourceCursor.new("\"one\"tail");
+    println([codec read: cursor]);
+    println([cursor peek]);
+    let small = JsonStringCodec characters: 7;
+    println([small decode: "\"\\u0000\""]);
+    println([small diagnostic]);
+    println([small quote: "ok"]);
+    println([small diagnostic]);
+}

@@ -1,0 +1,313 @@
+class JsonStringCodec {
+    var maxCharacters: Number;
+
+    var characters: Number;
+
+    var error: String;
+
+    init characters: Number {
+        self.maxCharacters = characters;
+        self.characters = 0;
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail text: &String {
+        if String.isEmpty(self.error) {
+            self.error = String.concat(text, "");
+        }
+    }
+
+    msg start -> Bool {
+        self.characters = 0;
+        self.error = "";
+        if [self not: Number.isPositive(self.maxCharacters)] {
+            [self fail: "scalar JSON string character limit must be positive"];
+            return false;
+        }
+        return true;
+    }
+
+    msg takeCharacter cursor: &SourceCursor -> String {
+        if [cursor isEmpty] {
+            [self fail: "unterminated JSON string"];
+            return "";
+        }
+        self.characters = Number.add(self.characters, 1);
+        if Number.isPositive(Number.subtract(self.characters, self.maxCharacters)) {
+            [self fail: "scalar JSON string character budget exceeded"];
+            return "";
+        }
+        return [cursor next];
+    }
+
+    msg emitFragment text: &String buffer buffer: &TokenBuffer {
+        let cursor = SourceCursor.new(text);
+        while [self not: [cursor isEmpty]] {
+            [cursor next];
+            self.characters = Number.add(self.characters, 1);
+            if Number.isPositive(Number.subtract(self.characters, self.maxCharacters)) {
+                [self fail: "scalar JSON string character budget exceeded"];
+                return;
+            }
+        }
+        [buffer append: text];
+    }
+
+    msg hexDigit: Number -> String {
+        let digits = SourceCursor.new("0123456789abcdef");
+        let remaining = value;
+        while Number.isPositive(remaining) {
+            [digits next];
+            remaining = Number.subtract(remaining, 1);
+        }
+        return [digits next];
+    }
+
+    msg quote text: &String -> String {
+        let ready = [self start];
+        if [self not: ready] {
+            return "";
+        }
+        let output = TokenBuffer.new();
+        [self emitFragment: "\"" buffer: output];
+        let input = SourceCursor.new(text);
+        while [self not: [input isEmpty]] {
+            if [self not: String.isEmpty(self.error)] {
+                return "";
+            }
+            let character = [input next];
+            let point = String.codepoint(character);
+            let fragment = String.concat(character, "");
+            if String.equals(character, "\"") {
+                fragment = "\\\"";
+            }
+            if String.equals(character, "\\") {
+                fragment = "\\\\";
+            }
+            if [self not: Number.isPositive(Number.subtract(point, 31))] {
+                let high = 0;
+                let low = point;
+                if Number.isPositive(Number.subtract(low, 15)) {
+                    high = 1;
+                    low = Number.subtract(low, 16);
+                }
+                fragment = String.concat("\\u00", String.concat([self hexDigit: high], [self hexDigit: low]));
+            }
+            if String.equals(Number.toString(point), "8") {
+                fragment = "\\b";
+            }
+            if String.equals(Number.toString(point), "9") {
+                fragment = "\\t";
+            }
+            if String.equals(Number.toString(point), "10") {
+                fragment = "\\n";
+            }
+            if String.equals(Number.toString(point), "12") {
+                fragment = "\\f";
+            }
+            if String.equals(Number.toString(point), "13") {
+                fragment = "\\r";
+            }
+            [self emitFragment: fragment buffer: output];
+        }
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        [self emitFragment: "\"" buffer: output];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        return [output text];
+    }
+
+    msg hexValue character: &String -> Number {
+        let digits = SourceCursor.new("0123456789abcdef");
+        let index = 0;
+        while [self not: [digits isEmpty]] {
+            if String.equals([digits next], character) {
+                return index;
+            }
+            index = Number.add(index, 1);
+        }
+        let capitals = SourceCursor.new("ABCDEF");
+        index = 10;
+        while [self not: [capitals isEmpty]] {
+            if String.equals([capitals next], character) {
+                return index;
+            }
+            index = Number.add(index, 1);
+        }
+        [self fail: "invalid JSON Unicode escape"];
+        return 0;
+    }
+
+    msg hexQuad cursor: &SourceCursor -> Number {
+        let remaining = 4;
+        let value = 0;
+        while Number.isPositive(remaining) {
+            let character = [self takeCharacter: cursor];
+            if [self not: String.isEmpty(self.error)] {
+                return 0;
+            }
+            let digit = [self hexValue: character];
+            if [self not: String.isEmpty(self.error)] {
+                return 0;
+            }
+            let shifts = 4;
+            while Number.isPositive(shifts) {
+                value = Number.add(value, value);
+                shifts = Number.subtract(shifts, 1);
+            }
+            value = Number.add(value, digit);
+            remaining = Number.subtract(remaining, 1);
+        }
+        return value;
+    }
+
+    msg within value: Number minimum minimum: Number maximum maximum: Number -> Bool {
+        if Number.isPositive(Number.subtract(minimum, value)) {
+            return false;
+        }
+        return [self not: Number.isPositive(Number.subtract(value, maximum))];
+    }
+
+    msg unicode cursor: &SourceCursor -> String {
+        let value = [self hexQuad: cursor];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        if [self within: value minimum: 55296 maximum: 56319] {
+            let slash = [self takeCharacter: cursor];
+            if [self not: String.equals(slash, "\\")] {
+                [self fail: "JSON high surrogate requires a low surrogate"];
+                return "";
+            }
+            let marker = [self takeCharacter: cursor];
+            if [self not: String.equals(marker, "u")] {
+                [self fail: "JSON high surrogate requires a low surrogate"];
+                return "";
+            }
+            let low = [self hexQuad: cursor];
+            if [self not: String.isEmpty(self.error)] {
+                return "";
+            }
+            if [self not: [self within: low minimum: 56320 maximum: 57343]] {
+                [self fail: "invalid JSON low surrogate"];
+                return "";
+            }
+            value = Number.subtract(value, 55296);
+            let shifts = 10;
+            while Number.isPositive(shifts) {
+                value = Number.add(value, value);
+                shifts = Number.subtract(shifts, 1);
+            }
+            value = Number.add(65536, Number.add(value, Number.subtract(low, 56320)));
+        } else {
+            if [self within: value minimum: 56320 maximum: 57343] {
+                [self fail: "unexpected JSON low surrogate"];
+                return "";
+            }
+        }
+        return String.fromCodepoint(value);
+    }
+
+    msg read cursor: &SourceCursor -> String {
+        let ready = [self start];
+        if [self not: ready] {
+            return "";
+        }
+        let opening = [self takeCharacter: cursor];
+        if [self not: String.equals(opening, "\"")] {
+            [self fail: "JSON string must start with a quote"];
+            return "";
+        }
+        let output = TokenBuffer.new();
+        while String.isEmpty(self.error) {
+            let character = [self takeCharacter: cursor];
+            if [self not: String.isEmpty(self.error)] {
+                return "";
+            }
+            if String.equals(character, "\"") {
+                return [output text];
+            }
+            if String.equals(character, "\\") {
+                let escaped = [self takeCharacter: cursor];
+                if [self not: String.isEmpty(self.error)] {
+                    return "";
+                }
+                let decoded = "";
+                if String.equals(escaped, "u") {
+                    decoded = [self unicode: cursor];
+                } else {
+                    if String.equals(escaped, "\"") {
+                        decoded = "\"";
+                    }
+                    if String.equals(escaped, "\\") {
+                        decoded = "\\";
+                    }
+                    if String.equals(escaped, "/") {
+                        decoded = "/";
+                    }
+                    if String.equals(escaped, "b") {
+                        decoded = String.fromCodepoint(8);
+                    }
+                    if String.equals(escaped, "f") {
+                        decoded = String.fromCodepoint(12);
+                    }
+                    if String.equals(escaped, "n") {
+                        decoded = String.fromCodepoint(10);
+                    }
+                    if String.equals(escaped, "r") {
+                        decoded = String.fromCodepoint(13);
+                    }
+                    if String.equals(escaped, "t") {
+                        decoded = String.fromCodepoint(9);
+                    }
+                    if String.isEmpty(decoded) {
+                        [self fail: "invalid JSON string escape"];
+                    }
+                }
+                if [self not: String.isEmpty(self.error)] {
+                    return "";
+                }
+                [output append: decoded];
+            } else {
+                if [self not: Number.isPositive(Number.subtract(String.codepoint(character), 31))] {
+                    [self fail: "unescaped JSON control character"];
+                    return "";
+                }
+                [output append: character];
+            }
+        }
+        return "";
+    }
+
+    msg decode text: &String -> String {
+        let input = SourceCursor.new(text);
+        let value = [self read: input];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        if [self not: [input isEmpty]] {
+            [self fail: "trailing content after JSON string"];
+            return "";
+        }
+        return value;
+    }
+}
+
+fn main() -> String {
+    let codec = JsonStringCodec characters: 65536;
+    return [codec quote: "Objective Oxide"];
+}

@@ -1,0 +1,26 @@
+fn main() {
+    println(String.firstChar("\u00e9\ud83d\ude00tail"));
+    println(String.afterFirstChar("\u00e9\ud83d\ude00tail"));
+    println(String.firstLine("one\r\ntwo\r\n"));
+    println(String.afterFirstLine("one\r\ntwo\r\n"));
+    println(String.firstLine("one\r"));
+    println(String.afterFirstLine("one\r"));
+    println(String.isEmpty(""));
+    println(String.isEmpty("\u0000"));
+    println(String.startsWith("\u0000x", "\u0000"));
+    println(String.startsWith("a", "a\u0000"));
+    println(String.startsWith("", ""));
+    println(String.isDigit("7"));
+    println(String.isDigit("77"));
+    println(String.isIdentifierStart("_"));
+    println(String.isIdentifierStart("7"));
+    println(String.isIdentifierContinue("7"));
+    println(String.isIdentifierContinue("\u00e9"));
+    println(String.isWhitespace("\t\n\r\u3000"));
+    println(String.isWhitespace(""));
+    println(String.isWhitespace(" x"));
+    println(Number.parse("+00042"));
+    println(Number.parse("-9223372036854775808"));
+    println(Number.toString(Number.parse("9223372036854775807")));
+    println(Number.toString(Number.parse("-0000")));
+}

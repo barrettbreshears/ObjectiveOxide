@@ -1,0 +1,19 @@
+import "json-syntax-parser.oox";
+
+fn main() {
+    let parser = JsonSyntaxParser characters: 65536 items: 1024 depth: 32;
+    println([parser parse: " {\"text\":\"\\u0061\", \"values\":[null,true,false,-12.5e+2]} "]);
+    println([parser diagnostic]);
+    println([parser parse: "[1,]"]);
+    println([parser diagnostic]);
+    println([parser parse: "[0,\"ok\"]"]);
+    println([parser diagnostic]);
+    let small = JsonSyntaxParser characters: 7 items: 2 depth: 1;
+    println([small parse: "[1,2]"]);
+    println([small parse: "[1,2,3]"]);
+    println([small diagnostic]);
+    println([small parse: "[[]]"]);
+    println([small diagnostic]);
+    println([small parse: "12345678"]);
+    println([small diagnostic]);
+}

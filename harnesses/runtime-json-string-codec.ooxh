@@ -1,0 +1,16 @@
+name "runtime-json-string-codec"
+
+check bootstrap-vm ../runtime/json-string-codec-driver.oox
+expect-output "\"\\u0000\""
+expect-output "0"
+expect-output "128512"
+expect-output ""
+expect-output "JSON high surrogate requires a low surrogate"
+expect-output "\"ok\""
+expect-output ""
+expect-output "one"
+expect-output "t"
+expect-output ""
+expect-output "scalar JSON string character budget exceeded"
+expect-output "\"ok\""
+expect-output ""

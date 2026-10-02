@@ -1,0 +1,27 @@
+fn difference(left: Number, right: Number) -> Number {
+    return Number.subtract(left, right);
+}
+
+fn total(n: Number) -> Number {
+    if Number.isPositive(n) {
+        let remaining = Number.subtract(n, 1);
+        let subtotal = total(remaining);
+        return Number.add(n, subtotal);
+    }
+    return 0;
+}
+
+fn isolated(n: Number) {
+    let shared = n;
+    println(shared);
+}
+
+fn main() -> Number {
+    let shared = 100;
+    println(difference(23, 4));
+    println(Number.add(5, difference(9, 4)));
+    println(total(4));
+    isolated(7);
+    println(shared);
+    return 42;
+}

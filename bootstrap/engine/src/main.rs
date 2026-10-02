@@ -860,6 +860,9 @@ fn import_graph_program_in_boundary(
     path: &str,
     allowed_paths: Option<&[String]>,
 ) -> Result<Program, String> {
+    if allowed_paths.is_none() {
+        return objective_oxide::imports::load_import_program(Path::new(path));
+    }
     let sources = collect_runtime_import_graph_in_boundary(path, allowed_paths)?;
     let entry = fs::canonicalize(path)
         .map_err(|error| format!("{path}: {error}"))?
@@ -901,60 +904,7 @@ fn collect_runtime_import_graph_in_boundary(
         return collect_import_graphs(&[path.to_string()], allowed_paths);
     }
 
-    let entry = fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?;
-    let mut active = HashSet::new();
-    let mut visited = HashSet::new();
-    let mut sources = Vec::new();
-    collect_runtime_import_source(&entry, &mut active, &mut visited, &mut sources)?;
-    Ok(sources)
-}
-
-fn collect_runtime_import_source(
-    path: &Path,
-    active: &mut HashSet<PathBuf>,
-    visited: &mut HashSet<PathBuf>,
-    sources: &mut Vec<(String, String)>,
-) -> Result<(), String> {
-    let path = path.to_path_buf();
-    if visited.contains(&path) {
-        return Ok(());
-    }
-    if !active.insert(path.clone()) {
-        return Err(format!("{}: import cycle", path.display()));
-    }
-    let source =
-        fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut parser = Parser::new(&source).map_err(|error| {
-        format!(
-            "{}:{}:{}: {}",
-            path.display(),
-            error.line,
-            error.column,
-            error.message
-        )
-    })?;
-    let program = parser.parse_program().map_err(|error| {
-        format!(
-            "{}:{}:{}: {}",
-            path.display(),
-            error.line,
-            error.column,
-            error.message
-        )
-    })?;
-    for item in &program.items {
-        let Item::Import(import) = item else {
-            continue;
-        };
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        let imported = fs::canonicalize(parent.join(&import.path))
-            .map_err(|_| format!("{}: missing import `{}`", path.display(), import.path))?;
-        collect_runtime_import_source(&imported, active, visited, sources)?;
-    }
-    active.remove(&path);
-    visited.insert(path.clone());
-    sources.push((path.to_string_lossy().to_string(), source));
-    Ok(())
+    objective_oxide::imports::collect_import_sources(Path::new(path))
 }
 
 fn parse_run_args(args: &[String]) -> Result<(&str, RuntimeOptions), String> {
@@ -1110,7 +1060,7 @@ fn write_new_project_file(path: &Path, body: &str) {
 
 fn new_project_manifest(name: &str) -> String {
     format!(
-        "name {name}\nversion \"0.1.0\"\n\nmain \"src/main.oox\"\nharness \"harnesses/core.ooxh\"\nactive_profile \"local\"\n\nprofile \"local\"\nset server.max_request_bytes \"1048576\"\nset server.read_timeout_ms \"15000\"\nset server.write_timeout_ms \"60000\"\nset server.rate_limit_requests \"120\"\nset server.rate_limit_window_ms \"60000\"\nset server.rate_limit_buckets \"10000\"\nset server.peer_health_ttl_ms \"30000\"\nset runtime.max_output_bytes \"8388608\"\nset media.max_bytes \"1048576\"\nset jobs.max_active \"2\"\nset jobs.recover_on_startup \"true\"\nset jobs.stream_timeout_ms \"30000\"\nset jobs.stream_heartbeat_ms \"5000\"\nset jobs.image_timeout_ms \"300000\"\nset jobs.retention_ms \"86400000\"\nset jobs.progress_retention_ms \"3600000\"\nset network.allowed_hosts \"\"\n\nsource \"src/main.oox\"\n",
+        "name {name}\nversion \"0.1.0\"\n\nmain \"src/main.oox\"\nharness \"harnesses/core.ooxh\"\nactive_profile \"local\"\n\nprofile \"local\"\nset server.max_request_bytes \"1048576\"\nset server.read_timeout_ms \"15000\"\nset server.write_timeout_ms \"60000\"\nset server.rate_limit_requests \"120\"\nset server.rate_limit_window_ms \"60000\"\nset server.rate_limit_buckets \"10000\"\nset server.peer_health_ttl_ms \"30000\"\nset runtime.max_output_bytes \"8388608\"\nset runtime.max_execution_ms \"30000\"\nset media.max_bytes \"1048576\"\nset jobs.max_active \"2\"\nset jobs.recover_on_startup \"true\"\nset jobs.stream_timeout_ms \"30000\"\nset jobs.stream_heartbeat_ms \"5000\"\nset jobs.image_timeout_ms \"300000\"\nset jobs.retention_ms \"86400000\"\nset jobs.progress_retention_ms \"3600000\"\nset network.allowed_hosts \"\"\n\nsource \"src/main.oox\"\n",
         name = format_string_literal(name)
     )
 }
@@ -1503,13 +1453,6 @@ fn build_package(package: &PackageManifest) {
     typecheck_package(package);
 
     for source in &artifact_sources {
-        let ir = compile_summary_or_exit(source);
-        let ir_output = ir_dir.join(ir_output_name(source));
-        if let Err(error) = fs::write(&ir_output, ir) {
-            eprintln!("failed to write {}: {error}", ir_output.display());
-            process::exit(1);
-        }
-
         let bytecode = compile_with_built_compiler_artifact(source).unwrap_or_else(|error| {
             eprintln!("{source}: compiler artifact error: {error}");
             process::exit(1);
@@ -1520,6 +1463,12 @@ fn build_package(package: &PackageManifest) {
         }
         if !bytecode.lines().any(|line| line == "entry main") {
             eprintln!("{source}: compiler artifact bytecode has no main entry");
+            process::exit(1);
+        }
+        let ir_output = ir_dir.join(ir_output_name(source));
+        let ir = format!("oox-artifact-summary 1\nsource={source}\n{bytecode}");
+        if let Err(error) = fs::write(&ir_output, ir) {
+            eprintln!("failed to write {}: {error}", ir_output.display());
             process::exit(1);
         }
         let bytecode_output = bytecode_dir.join(bytecode_output_name(source));
@@ -1650,17 +1599,21 @@ fn bench_package(package: &PackageManifest) {
         let parse_us = started.elapsed().as_micros();
 
         let started = Instant::now();
-        objective_oxide::compiler_typecheck_for_host(&text).unwrap_or_else(|message| {
+        typecheck_import_entry(source, &package.sources).unwrap_or_else(|message| {
             eprintln!("{source}: {message}");
             process::exit(1);
         });
         let typecheck_us = started.elapsed().as_micros();
 
         let started = Instant::now();
-        objective_oxide::compiler_bytecode_for_host(&text).unwrap_or_else(|message| {
+        let bytecode = compile_with_built_compiler_artifact(source).unwrap_or_else(|message| {
             eprintln!("{source}: {message}");
             process::exit(1);
         });
+        if bytecode.starts_with("compiler-error\n") {
+            eprintln!("{source}: {bytecode}");
+            process::exit(1);
+        }
         let bytecode_us = started.elapsed().as_micros();
 
         total_lex += lex_us;
@@ -1897,11 +1850,17 @@ fn security_checks(package: &PackageManifest) -> Vec<SecurityCheck> {
     ));
     checks.push(security_positive_limit(
         &options,
+        "runtime.max_execution_ms",
+        300_000,
+    ));
+    checks.push(security_positive_limit(
+        &options,
         "media.max_bytes",
         64 * 1024 * 1024,
     ));
     checks.push(security_media_within_request_limit(&options));
     checks.push(security_outbound_allowlist(&options));
+    checks.push(security_positive_limit(&options, "model.retry_attempts", 3));
     checks.push(security_positive_limit(&options, "jobs.max_active", 64));
     checks.push(security_positive_limit(
         &options,
@@ -2873,6 +2832,58 @@ const STAGING_EVIDENCE_REQUIREMENTS: [(&str, &str); 5] = [
     ("operations", "operations.evidence"),
 ];
 
+const STAGING_EVIDENCE_GATE_FIELDS: [(&str, &[&str]); 5] = [
+    (
+        "payment_sandbox",
+        &[
+            "provider",
+            "checkout_redirect_origin",
+            "paid_webhook_event_id",
+            "replay_status",
+            "refund_event_id",
+        ],
+    ),
+    (
+        "postgres_commerce",
+        &[
+            "database",
+            "migration_version",
+            "stock_rollback",
+            "concurrent_orders",
+            "final_inventory",
+        ],
+    ),
+    (
+        "recovery",
+        &[
+            "job_id",
+            "restarted_at",
+            "cancellation_status",
+            "reservation_release",
+        ],
+    ),
+    (
+        "load",
+        &[
+            "duration_seconds",
+            "requests_total",
+            "failures_total",
+            "p95_ms",
+            "resource_report",
+        ],
+    ),
+    (
+        "operations",
+        &[
+            "secrets_provider",
+            "tls_termination",
+            "backup_restore",
+            "alert_delivery",
+            "rollback",
+        ],
+    ),
+];
+
 fn staging_audit_package(package: &PackageManifest, evidence_dir: &Path) {
     let package_digest = package_source_digest(package).unwrap_or_else(|message| {
         eprintln!("{message}");
@@ -2951,24 +2962,31 @@ fn staging_evidence_checks(evidence_dir: &Path, package_digest: &str) -> Vec<Rel
                 }
             };
             let fields = parse_key_value_text(&text);
+            let missing_gate_fields = staging_evidence_missing_gate_fields(id, &fields);
             let valid = fields.get("gate").map(String::as_str) == Some(*id)
                 && fields.get("status").map(String::as_str) == Some("passed")
                 && fields
                     .get("target")
-                    .is_some_and(|value| !value.trim().is_empty())
+                    .is_some_and(|value| value.trim().starts_with("https://"))
                 && fields
                     .get("captured_at")
                     .is_some_and(|value| valid_evidence_timestamp(value))
                 && fields
                     .get("evidence")
                     .is_some_and(|value| !value.trim().is_empty())
-                && fields.get("package_sha256").map(String::as_str) == Some(package_digest);
+                && fields.get("package_sha256").map(String::as_str) == Some(package_digest)
+                && missing_gate_fields.is_empty();
             let digest = hex_digest(&source);
+            let missing_detail = if missing_gate_fields.is_empty() {
+                String::new()
+            } else {
+                format!(" missing={}", missing_gate_fields.join(","))
+            };
             release_check(
                 *id,
                 valid,
                 format!(
-                    "{} status={} sha256={digest}",
+                    "{} status={} sha256={digest}{missing_detail}",
                     path.display(),
                     fields
                         .get("status")
@@ -2978,6 +2996,27 @@ fn staging_evidence_checks(evidence_dir: &Path, package_digest: &str) -> Vec<Rel
             )
         })
         .collect()
+}
+
+fn staging_evidence_missing_gate_fields(
+    id: &str,
+    fields: &HashMap<String, String>,
+) -> Vec<&'static str> {
+    STAGING_EVIDENCE_GATE_FIELDS
+        .iter()
+        .find(|(gate, _)| *gate == id)
+        .map(|(_, required)| {
+            required
+                .iter()
+                .copied()
+                .filter(|field| {
+                    !fields
+                        .get(*field)
+                        .is_some_and(|value| !value.trim().is_empty())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn valid_evidence_timestamp(value: &str) -> bool {
@@ -3136,40 +3175,6 @@ fn load_test_get(host: &str, port: u16, path: &str) -> Result<LoadResult, String
         .map(|(_, body)| body.as_bytes().len())
         .unwrap_or(0);
     Ok(LoadResult { status, bytes })
-}
-
-fn compile_summary_or_exit(path: &str) -> String {
-    let source = fs::read_to_string(path).unwrap_or_else(|error| {
-        eprintln!("{path}: {error}");
-        process::exit(1);
-    });
-    let mut parser = Parser::new(&source).unwrap_or_else(|error| {
-        eprintln!("{path}:{}:{}: {}", error.line, error.column, error.message);
-        process::exit(1);
-    });
-    parser.parse_program().unwrap_or_else(|error| {
-        eprintln!("{path}:{}:{}: {}", error.line, error.column, error.message);
-        process::exit(1);
-    });
-
-    let tokens = objective_oxide::compiler_lex_for_host(&source).unwrap_or_else(|message| {
-        eprintln!("{path}: {message}");
-        process::exit(1);
-    });
-    let ast = objective_oxide::compiler_ast_for_host(&source).unwrap_or_else(|message| {
-        eprintln!("{path}: {message}");
-        process::exit(1);
-    });
-    let ir = objective_oxide::compiler_lower_for_host(&tokens);
-    let types = objective_oxide::compiler_typecheck_for_host(&source).unwrap_or_else(|message| {
-        eprintln!("{path}: {message}");
-        process::exit(1);
-    });
-    let bytecode = objective_oxide::compiler_bytecode_for_host(&source).unwrap_or_else(|message| {
-        eprintln!("{path}: {message}");
-        process::exit(1);
-    });
-    format!("{ir}\n{ast}\n{types}\n{bytecode}\nsource={path}\ntokens={tokens}\n")
 }
 
 fn bytecode_summary_or_exit(path: &str) -> String {
@@ -4738,7 +4743,7 @@ fn format_method_selector(selector: &MethodSelector) -> String {
         .pieces
         .iter()
         .map(|piece| match &piece.parameter {
-            Some(param) if param.name == "value" => {
+            Some(param) if param.name == "value" && selector.pieces.len() == 1 => {
                 format!("{}: {}", piece.label, format_type(&param.ty))
             }
             Some(param) => format!("{} {}: {}", piece.label, param.name, format_type(&param.ty)),
@@ -4957,7 +4962,7 @@ fn verify_install_or_exit(package: &PackageManifest) {
     let output = run_installed_launcher_or_exit(&launcher, &isolated_directory, ["host-abi"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !stdout.contains("host ABI: runtime/host-abi-v1.manifest")
-        || !stdout.contains("runtime: phase 2:")
+        || !stdout.contains("runtime: phase 2,")
     {
         eprintln!(
             "{}: installed launcher did not report its bundled host ABI: {stdout:?}",
@@ -5025,20 +5030,22 @@ fn install_package_bundle(package: &PackageManifest, bundle_root: &Path) {
         }
     }
 
-    let artifact = compiler_bytecode_artifact_path();
-    let destination = bundle_root.join(&artifact);
-    if let Some(parent) = destination.parent() {
-        if let Err(error) = fs::create_dir_all(parent) {
-            eprintln!("failed to create {}: {error}", parent.display());
+    for source in &package.sources {
+        let artifact = Path::new("build/bytecode").join(bytecode_output_name(source));
+        let destination = bundle_root.join(&artifact);
+        if let Some(parent) = destination.parent() {
+            if let Err(error) = fs::create_dir_all(parent) {
+                eprintln!("failed to create {}: {error}", parent.display());
+                process::exit(1);
+            }
+        }
+        if let Err(error) = fs::copy(&artifact, &destination) {
+            eprintln!(
+                "failed to bundle bytecode artifact {}: {error}",
+                artifact.display()
+            );
             process::exit(1);
         }
-    }
-    if let Err(error) = fs::copy(&artifact, &destination) {
-        eprintln!(
-            "failed to bundle compiler artifact {}: {error}",
-            artifact.display()
-        );
-        process::exit(1);
     }
 }
 
@@ -5406,6 +5413,16 @@ set media.max_bytes "32"
             format_oox_source("inline.oox", source).unwrap(),
             "fn main() {\n    println(\"hi\");\n}\n"
         );
+    }
+
+    #[test]
+    fn formatter_preserves_value_parameter_names_in_multipart_methods() {
+        let source = "class FormatterFixture { msg first value: Number other suffix: Number -> Number { return value; } msg second prefix: Number other value: Number -> Number { return value; } }";
+        let formatted = format_oox_source("inline.oox", source).unwrap();
+        assert!(formatted.contains("msg first value: Number other suffix: Number"));
+        assert!(formatted.contains("msg second prefix: Number other value: Number"));
+        Parser::new(&formatted).unwrap().parse_program().unwrap();
+        assert_eq!(format_oox_source("inline.oox", &formatted).unwrap(), formatted);
     }
 
     #[test]
@@ -6302,11 +6319,7 @@ fn main() {
         fs::create_dir_all(&root).unwrap();
         let digest = "a".repeat(64);
         for (gate, file_name) in STAGING_EVIDENCE_REQUIREMENTS {
-            fs::write(
-                root.join(file_name),
-                format!("gate={gate}\nstatus=passed\ntarget=https://staging.example.test\ncaptured_at=2026-08-28T00:00:00Z\nevidence=runbook-link-or-command-output\npackage_sha256={digest}\n"),
-            )
-            .unwrap();
+            fs::write(root.join(file_name), staging_evidence_record(gate, &digest)).unwrap();
         }
 
         let checks = staging_evidence_checks(&root, &digest);
@@ -6316,17 +6329,13 @@ fn main() {
 
         fs::write(
             root.join("recovery.evidence"),
-            "gate=recovery\nstatus=passed\ntarget=https://staging.example.test\ncaptured_at=2026-08-28T00:00:00Z\n",
+            "gate=recovery\nstatus=passed\ntarget=https://staging.example.test\ncaptured_at=2026-08-28T00:00:00Z\nevidence=runbook-link-or-command-output\npackage_sha256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\njob_id=job-123\nrestarted_at=2026-08-28T00:00:00Z\ncancellation_status=canceled\n",
         )
         .unwrap();
         let checks = staging_evidence_checks(&root, &digest);
-        assert!(
-            !checks
-                .iter()
-                .find(|check| check.id == "recovery")
-                .unwrap()
-                .ok
-        );
+        let recovery = checks.iter().find(|check| check.id == "recovery").unwrap();
+        assert!(!recovery.ok);
+        assert!(recovery.detail.contains("missing=reservation_release"));
 
         let _ = fs::remove_dir_all(root);
     }
@@ -6337,15 +6346,11 @@ fn main() {
         fs::create_dir_all(&root).unwrap();
         let digest = "b".repeat(64);
         for (gate, file_name) in STAGING_EVIDENCE_REQUIREMENTS {
-            fs::write(
-                root.join(file_name),
-                format!("gate={gate}\nstatus=passed\ntarget=https://staging.example.test\ncaptured_at=2026-08-28T00:00:00Z\nevidence=runbook-link-or-command-output\npackage_sha256={digest}\n"),
-            )
-            .unwrap();
+            fs::write(root.join(file_name), staging_evidence_record(gate, &digest)).unwrap();
         }
         fs::write(
             root.join("load.evidence"),
-            format!("gate=recovery\nstatus=passed\ntarget=https://staging.example.test\ncaptured_at=not-a-time\nevidence=runbook-link-or-command-output\npackage_sha256={digest}\n"),
+            format!("gate=recovery\nstatus=passed\ntarget=http://staging.example.test\ncaptured_at=not-a-time\nevidence=runbook-link-or-command-output\npackage_sha256={digest}\n"),
         )
         .unwrap();
 
@@ -6355,6 +6360,20 @@ fn main() {
         assert!(!valid_evidence_timestamp("2026-08-28 00:00:00"));
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    fn staging_evidence_record(gate: &str, digest: &str) -> String {
+        let mut record = format!(
+            "gate={gate}\nstatus=passed\ntarget=https://staging.example.test\ncaptured_at=2026-08-28T00:00:00Z\nevidence=runbook-link-or-command-output\npackage_sha256={digest}\n"
+        );
+        let (_, fields) = STAGING_EVIDENCE_GATE_FIELDS
+            .iter()
+            .find(|(candidate, _)| *candidate == gate)
+            .unwrap();
+        for field in *fields {
+            record.push_str(&format!("{field}=verified\n"));
+        }
+        record
     }
 
     #[test]
@@ -6412,8 +6431,10 @@ fn main() {
                     "runtime.max_output_bytes".to_string(),
                     "8388608".to_string(),
                 ),
+                ("runtime.max_execution_ms".to_string(), "30000".to_string()),
                 ("media.max_bytes".to_string(), "12582912".to_string()),
                 ("network.allowed_hosts".to_string(), "".to_string()),
+                ("model.retry_attempts".to_string(), "2".to_string()),
                 ("jobs.max_active".to_string(), "2".to_string()),
                 ("jobs.stream_timeout_ms".to_string(), "30000".to_string()),
                 ("jobs.stream_heartbeat_ms".to_string(), "5000".to_string()),

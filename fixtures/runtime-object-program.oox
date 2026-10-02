@@ -1,0 +1,50 @@
+class Counter {
+    var value: Number = 3;
+
+    init value: Number {
+        self.value = value;
+        self.value = [self value];
+    }
+
+    msg value -> Number {
+        return self.value;
+    }
+
+    msg add left: Number right right: Number -> Number {
+        self.value = Number.add(left, right);
+        return [self value];
+    }
+
+    msg copy -> Counter {
+        return Counter value: self.value;
+    }
+}
+
+class DefaultCounter {
+    var value: Number = 3;
+
+    msg value -> Number {
+        return self.value;
+    }
+}
+
+fn change(counter: &mut Counter) -> Number {
+    return [counter add: 19 right: 23];
+}
+
+fn main() -> Number {
+    let first = Counter value: 7;
+    let second = Counter value: 11;
+    println(first);
+    println([first value]);
+    println(change(first));
+    [first add: 19 right: 23];
+    println([first value]);
+    println([second value]);
+    let copied = [first copy];
+    println([copied add: 8 right: 1]);
+    println([first value]);
+    let defaulted = DefaultCounter;
+    println([defaulted value]);
+    return [first value];
+}

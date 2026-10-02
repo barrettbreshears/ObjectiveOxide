@@ -1,3 +1,5 @@
+import "operational-routes.oox";
+
 fn ask(request: Request) -> Response {
     let prompt = [request form: "prompt"];
     let image = [request form: "image"];
@@ -54,6 +56,8 @@ fn askPage() -> Response {
 
 fn main() {
     let app = Api.new();
+    [app get: "/health" use: operationalHealth];
+    [app get: "/jobs/summary" use: operationalJobSummary];
     [app get: "/ask" use: askPage];
     [app get: "/models" use: models];
     [app get: "/image-status" use: imageStatus];

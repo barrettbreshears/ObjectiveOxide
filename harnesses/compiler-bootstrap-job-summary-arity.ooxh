@@ -1,0 +1,7 @@
+name "compiler-bootstrap-job-summary-arity"
+set compiler.input "fixtures/compiler-bootstrap-job-summary-arity.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function Job.summary expects 0 arguments, got 1"

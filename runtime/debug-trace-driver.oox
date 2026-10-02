@@ -1,0 +1,17 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let mapped = "oox-bytecode 1\nmodule debug.oox\ndebug main src/main.oox 10\ndebug helper src/library.oox 20\nentry main\nfn main\ncall helper 0\nend\nfn helper\nunknown\nend";
+    println([vm execute: mapped]);
+    println([vm stackTrace]);
+    println([vm execute: "oox-bytecode 1\nmodule duplicate.oox\ndebug main src/main.oox 1\ndebug main src/other.oox 2\nentry main\nfn main\nend"]);
+    println([vm stackTrace]);
+    println([vm execute: "oox-bytecode 1\nmodule zero.oox\ndebug main src/main.oox 0\nentry main\nfn main\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule missing.oox\ndebug main\nentry main\nfn main\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule malformed.oox\ndebug main src/main.oox 1 extra\nentry main\nfn main\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule plain.oox\nentry main\nfn main\nunknown\nend"]);
+    println([vm stackTrace]);
+    println([vm execute: mapped]);
+    println([vm stackTrace]);
+}

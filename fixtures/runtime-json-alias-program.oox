@@ -1,0 +1,40 @@
+class JsonBox {
+    var values: Json;
+
+    init seed: &String {
+        self.values = Json.array();
+    }
+
+    msg append value: &String {
+        [self.values appendString: value];
+    }
+
+    msg values -> Json {
+        return self.values;
+    }
+}
+
+fn append(value: &mut Json) {
+    [value appendString: "function"];
+}
+
+fn main() {
+    let array = Json.array();
+    [array appendString: "one"];
+    let alias = array;
+    [alias appendString: "alias"];
+    append(array);
+    println([array encode]);
+    let parent = Json.array();
+    [parent appendJson: array];
+    [array appendString: "later"];
+    println([parent encode]);
+    [array appendJson: array];
+    println([array encode]);
+    println([parent encode]);
+    let box = JsonBox seed: "";
+    [box append: "field"];
+    let values = [box values];
+    append(values);
+    println([values encode]);
+}

@@ -1,0 +1,17 @@
+name "runtime-selector-boundary"
+
+check run ../fixtures/runtime-selector-boundary-program.oox
+expect-output "7"
+expect-output "8"
+expect-output "10"
+expect-output "9"
+expect-output "one"
+expect-output "two"
+
+check bootstrap-vm ../fixtures/runtime-selector-boundary-program.oox
+expect-output "7"
+expect-output "8"
+expect-output "10"
+expect-output "9"
+expect-output "one"
+expect-output "two"

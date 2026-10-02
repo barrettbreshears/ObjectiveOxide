@@ -1,0 +1,11 @@
+name "compiler-bootstrap-nested-argument-scan"
+
+check conformance ../fixtures/compiler-bootstrap-nested-argument-scan.oox
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-nested-argument-scan.oox
+expect-output "formatted selector"
+expect-output "deep suffix"
+expect-output "0"
+expect-output "nested message argument"
+expect-output "comma, boundary"
+expect-output "nested arguments"

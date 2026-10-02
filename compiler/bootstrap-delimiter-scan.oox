@@ -1,0 +1,35 @@
+import "ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    println([compiler bytecodeAfterCall: "lparen\nnumber 1\nlparen\nnumber 2\nrparen\nrparen\nsemicolon\nident tail"]);
+    println([compiler bytecodeMessageDiagnostic]);
+    println([compiler bytecodeAfterCall: "lparen\nnumber 1"]);
+    println([compiler bytecodeMessageDiagnostic]);
+    println([compiler bytecodeAfterCall: "number 1\nrparen"]);
+    println([compiler bytecodeMessageDiagnostic]);
+    let missing = OxCompiler target: "oox-ir";
+    println([missing bytecodeAfterCall: ""]);
+    println([missing bytecodeMessageDiagnostic]);
+    let message = OxCompiler target: "oox-ir";
+    println([message bytecodeAfterMessageExpression: "ident self\nident outer\ncolon\nlbracket\nident self\nident inner\nrbracket\nrbracket\nident after"]);
+    println([message bytecodeMessageDiagnostic]);
+    println([message bytecodeAfterMessageExpression: "ident self\nident missing"]);
+    println([message bytecodeMessageDiagnostic]);
+    let nested = TokenBuffer.new();
+    let count = 300;
+    while Number.isPositive(count) {
+        [nested append: "lparen"];
+        count = Number.subtract(count, 1);
+    }
+    count = 300;
+    while Number.isPositive(count) {
+        [nested append: "rparen"];
+        count = Number.subtract(count, 1);
+    }
+    [nested append: "ident final"];
+    println([compiler bytecodeAfterCall: [nested join]]);
+    let result = [compiler bytecode: "fn\nident main\nlparen\nrparen\nlbrace\nrbrace"];
+    println(String.startsWith(result, "entry main\nfn main"));
+    println([compiler bytecodeMessageDiagnostic]);
+}

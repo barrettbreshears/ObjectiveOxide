@@ -1,0 +1,10 @@
+name "compiler-bootstrap-package-plan-mixed"
+set compiler.mode "package-plan"
+set compiler.package "fixtures/compiler-package-plan-mixed.ooxpkg"
+
+check run ../compiler/ooxc.oox
+expect-output "stdlib/core.oox"
+expect-output "src/personal-site.oox"
+expect-output "compiler/ooxc.oox"
+expect-output "examples/hello.oox"
+expect-output "sites/my personal site.oox"

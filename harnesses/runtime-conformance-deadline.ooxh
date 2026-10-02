@@ -1,0 +1,6 @@
+name "runtime-conformance-deadline"
+set runtime.max_execution_ms "1"
+
+check conformance-limit ../fixtures/runtime-bytecode-instruction-budget.oox
+expect-source-error-prefix "runtime execution deadline exceeded (max 1 ms)"
+expect-bytecode-error-prefix "bytecode execution deadline exceeded (max 1 ms)"

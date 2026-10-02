@@ -1,0 +1,21 @@
+name "runtime-stack-trace"
+
+check conformance ../runtime/stack-trace-driver.oox
+
+check bootstrap-vm ../runtime/stack-trace-driver.oox
+expect-output "runtime-error\nunsupported scalar instruction: unknown"
+expect-output "at leaf pc 2\nat helper pc 0\nat main pc 0"
+expect-output "at leaf pc 2\nat helper pc 0\nat main pc 0"
+expect-output ""
+expect-output ""
+expect-output "runtime-error\nunknown scalar label: nowhere"
+expect-output ""
+expect-output "runtime-error\nunsupported scalar instruction: unknown"
+expect-output "at main pc 2"
+expect-output "runtime-error\nscalar call depth exceeded"
+expect-output "33"
+expect-output "..."
+expect-output "runtime-error\nunsupported scalar instruction: unknown"
+expect-output "true"
+expect-output "runtime-error\nscalar instruction budget exceeded"
+expect-output "at main pc 2"

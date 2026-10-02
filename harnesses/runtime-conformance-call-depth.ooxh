@@ -1,0 +1,6 @@
+name "runtime-conformance-call-depth"
+set runtime.max_call_depth "3"
+
+check conformance-limit ../fixtures/runtime-bytecode-call-depth.oox
+expect-source-error-prefix "runtime call depth exceeded (max 3)"
+expect-bytecode-error-prefix "bytecode call depth exceeded (max 3)"

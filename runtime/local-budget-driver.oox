@@ -1,0 +1,37 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    [vm localLimits: 1 characters: 30];
+    let replace = "oox-bytecode 1\nmodule locals.oox\nentry main\nfn main\npush_number 1\nstore_local x\npush_number 2\nstore_local x\nload_local x\ncall println 1\npop\nend";
+    println([vm execute: replace]);
+    println([vm execute: "oox-bytecode 1\nmodule loop.oox\nentry main\nfn main\nlabel again\npush_number 1\nstore_local x\njump again\nend"]);
+    println(vm.localBindings);
+    println(vm.localCharacters);
+    println(vm.totalLocalBindings);
+    println(vm.totalLocalCharacters);
+    println([vm execute: "oox-bytecode 1\nmodule growth.oox\nentry main\nfn main\npush_number 1\nstore_local x\npush_number 22\nstore_local x\nend"]);
+    println(vm.localBindings);
+    println(vm.localCharacters);
+    println([vm local: "x"]);
+    println([vm execute: "oox-bytecode 1\nmodule count.oox\nentry main\nfn main\npush_number 1\nstore_local x\npush_number 2\nstore_local y\nend"]);
+    println(vm.localBindings);
+    println([vm execute: replace]);
+    let suspended = "oox-bytecode 1\nmodule frames.oox\nentry main\nfn main\npush_number 1\nstore_local x\npush_number 2\ncall helper 1\npop\nload_local x\ncall println 1\npop\nend\nfn helper\nparam x\nload_local x\nreturn_value\nend";
+    [vm localLimits: 1 characters: 128];
+    println([vm execute: suspended]);
+    [vm localLimits: 2 characters: 59];
+    println([vm execute: suspended]);
+    [vm localLimits: 2 characters: 60];
+    println([vm execute: suspended]);
+    println(vm.totalLocalBindings);
+    println(vm.totalLocalCharacters);
+    [vm localLimits: 1 characters: 128];
+    println([vm execute: "oox-bytecode 1\nmodule self.oox\nentry main\nclass Empty\nmsg read\npush_number 3\nstore_local x\nreturn_unit\nend_msg\nend_class\nfn main\nconstruct Empty 0\nsend read 0\nend"]);
+    [vm localLimits: 0 characters: 30];
+    println([vm execute: replace]);
+    [vm localLimits: 1 characters: 0];
+    println([vm execute: replace]);
+    [vm localLimits: 1 characters: 30];
+    println([vm execute: replace]);
+}

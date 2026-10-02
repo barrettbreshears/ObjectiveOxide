@@ -1,0 +1,15 @@
+name "compiler-bootstrap-import-budget"
+
+check run ../media/compiler-bootstrap-import-budget.oox
+expect-output "true"
+expect-output "false"
+expect-output "true"
+expect-output "bootstrap bytecode import depth limit exceeded"
+expect-output "true"
+expect-output "bootstrap bytecode import source limit exceeded"
+expect-output "bootstrap bytecode import depth limit must be positive"
+expect-output "bootstrap bytecode import source limit must be positive"
+expect-output "true"
+expect-output "false"
+expect-output "true"
+expect-output "false"

@@ -1,0 +1,3 @@
+fn importedGreeting() -> String {
+    return "Imported Function";
+}

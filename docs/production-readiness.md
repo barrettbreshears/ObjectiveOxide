@@ -1,5 +1,12 @@
 # Production Readiness
 
+The bounded language-owned JSON syntax parser is implemented and packaged.
+It validates structural grammar without native JSON parsing, including nesting,
+number syntax, Unicode strings, aggregate item counts, and recovery. Its driver
+is compiled by the executable `.oox` compiler and exercised in the scalar child
+runtime. Child `Json.parse` integration and typed numeric/heap representation
+remain open gates; this does not remove the Rust bootstrap.
+
 Created by Barrett Breshears.
 
 This file tracks the path from working prototype to production-ready Objective
@@ -47,6 +54,104 @@ references, including request limits, media limits, and local model endpoints.
 Production status: not ready yet. The checks below document verified prototype
 behavior and release-preparation coverage; they are not a production approval.
 
+Compiler call/message delimiter scans now stop at EOF with first-error
+diagnostics. Regression coverage checks nested suffix preservation, 300 levels
+of delimiters, and recovery on a valid compilation in source execution and the
+emitted compiler artifact. This closes a malformed-token loop, not the remaining
+compiler/runtime migration or deployment gates.
+
+The language-owned runtime now supports JSON objects alongside arrays, including
+typed field mutation/access, sorted encoding, detached object getter snapshots,
+and a shared JSON allocation ceiling. General parsing, total memory accounting,
+and native text/metadata utilities remain migration work; this is not a zero-Rust
+runtime or a production deployment approval. JSON string quoting/decoding is
+now language-owned, including surrogate validation and bounded failure recovery;
+general JSON parsing is still open. Native Unicode conversion/metadata helpers
+remain migration work. Ordinary source objects now share field state across
+nested calls, aliases, function arguments, stored fields, and delegate callbacks;
+focused regressions check identity, failure visibility, and bytecode parity.
+The executable compiler now lowers local `self` assignments rather than silently
+dropping them. A declared example checks initializer and method rebinding with
+identifier, message, constructor, and function values across source, native
+bytecode, executable compiler output, and the language-owned interpreter.
+Direct/chained field reads now lower in those same four paths, including field
+receivers and constructor/call arguments. Borrowed scalar copies are accepted
+without allowing borrowed owning fields to escape. Direct/chained writes now
+lower through the existing field opcode, with four-path regressions for shared
+aliases, constructor/function/message values, nested `self` fields, and
+RHS-before-target evaluation. Source target resolution matches bytecode behavior.
+Bare zero-argument constructors now have a declared parity regression covering
+default fields, empty initializers, returns, and class-named local/parameter
+precedence. Native initializer arity checks reject missing and extra arguments.
+Selector-boundary regressions cover exact overload selection, prefix-sharing
+names, and native cursor/buffer calls. Source dispatch now distinguishes argument
+presence and validates delegate arity. Executable-compiler lookup no longer
+accepts arbitrary selector prefixes, but receiver-scoped message typing remains
+an open gate.
+Executable-compiler missing-field/type diagnostics remain a separate hardening
+gate; runtime field checks do not replace complete compiler validation.
+Reference-cycle collection and total memory accounting remain open runtime
+gates, as do the broader zero-Rust and deployment requirements.
+The language-owned runtime now bounds retained operand-stack values and encoded
+characters across active/suspended frames, with pre-insertion checks, pop/return
+reclamation, and failure recovery tests. This does not bound serialized
+frame copies, intermediate strings, or total allocation.
+Local tables now replace stale binding records, with shared binding/encoded-
+character ceilings covering suspended frames, parameters, and implicit `self`.
+Regression tests verify loop storage stays bounded, rejected replacements leave
+old values intact, and returns/re-execution release accounting. These are logical
+storage controls, not a total physical-memory guarantee.
+Source harness checks now load standalone import graphs through the shared CLI
+loader, with dependency deduplication, library-entrypoint filtering, and import
+error diagnostics. Declared stack/local conformance checks exercise imported
+drivers through source and executable-compiler paths. Package-boundary loading
+retains its separate declared-source enforcement; the loader remains native.
+Standalone import input is now bounded to 128 active levels, 4096 canonical
+files, 4 MiB per file, and 64 MiB combined. Reads are capped before UTF-8 decoding
+and parsing, with regular-file checks and exact-boundary/alias regressions.
+These limits do not cover the separate package or language-owned compiler
+collectors; parser allocations and filesystem I/O deadlines remain open.
+The language-owned compiler separately bounds import graphs to 128 active
+levels and 4096 distinct resolved paths, with per-invocation reset and fail-closed
+dependency errors. A declared source harness and executable-compiler artifact tests cover quota
+boundaries and repeated invocations. Canonical identity, pre-read byte quotas,
+and replacement of host-backed file reads remain open on this compiler path.
+Declaration/import name membership now uses a language-owned iterative scan
+with a local cursor, avoiding record-count-dependent call depth. Source tests
+exercise 4097 records under an eight-frame limit, and compiler-artifact tests
+cover large-list lookup and line/exact-match boundaries. General compiler
+throughput and compiler-plus-driver instruction-budget exhaustion remain open.
+The language-owned scalar runtime now exposes bounded, opt-in child call traces
+with active/caller function identities and zero-based instruction offsets.
+Source and compiled checks cover nested failures, return/reset behavior, first
+error preservation, truncation, and instruction-budget exhaustion. Existing
+error/output contracts stay unchanged; source mapping and complete physical
+allocation accounting remain open.
+Scalar traces now consume function-level compiler debug records in `.oox`, with
+duplicate/invalid-record rejection, per-run reset, and bounded metadata/path
+formatting. Exact record/character boundaries and source/compiled mapping checks
+are covered. Locations identify declarations, not exact failing source lines;
+instruction-level source maps and host primitive removal remain open.
+Compiler call-argument scans now balance message brackets for arity and ignore
+nested call/message commas when locating an outer second argument. Regressions
+cover valid nested execution, rejection of an invalid outer argument, and deep
+iterative scans in the executable compiler artifact. Full expression/type coverage
+and compiler-wide performance guarantees remain open.
+Chained field arguments now count once in the `.oox` compiler, and `self` chains
+are consumed fully during argument lowering. A declared, installable fixture
+compares local/self Number and String chains across source/native-bytecode/
+executable-compiler/scalar paths. A 300-segment artifact scan verifies bounded
+call depth. Receiver-specific field/type validation remains incomplete.
+
+The zero-Rust migration now includes an initial language-owned scalar
+interpreter in `runtime/scalar-vm.oox`. Compiler-produced scalar programs run
+through its own stack, local bindings, and instruction dispatch, with paired
+source/compiled regressions. Its restricted profile is not a production
+execution engine: collections, independent memory limits,
+and compiler/site execution remain open. See [the runtime contract](scalar-runtime.md).
+Language-owned object-allocation and captured-output ceilings now supplement
+instruction and call-depth limits, but are not total byte-level memory accounting.
+
 ## Supported Deployment Today
 
 Objective Oxide can currently run a bootstrap-backed internal application or
@@ -70,13 +175,20 @@ or describe a customer-facing deployment as approved until every item in
 External Production Evidence has passed in isolated staging.
 
 `./bin/oox install` now creates a runnable package payload under the install
-root containing the declared `.oox` sources, harnesses, manifest, and the
-self-built compiler bytecode artifact. The installed launcher enters that
+root containing the declared `.oox` sources, harnesses, manifest, and bytecode
+artifacts for every declared package source. The installed launcher enters that
 payload before starting the command. `./bin/oox verify-install` executes the
 installed launcher from an isolated directory and requires the bundled compiler
 artifact to run `examples/hello.oox` and reproduce its own bytecode; `release`
 includes that check. Declared local model assets are not copied: the current
 ONNX model directory is multi-gigabyte operator-provisioned state.
+
+The local-model application explicitly registers `.oox` operational handlers
+from `examples/operational-routes.oox` for `/health` and `/jobs/summary`.
+The health JSON contains `status` and `service`; job summary reports persisted
+counts for all five states through `Job.summary()`. These handlers execute in
+both source and compiled modes. Source route dispatch gives each request a
+fresh execution budget even while the listener keeps `main()` on its stack.
 
 The current server relies on the Rust bootstrap runtime. The self-hosted
 Objective Oxide compiler artifact is still required before a zero-Rust
@@ -89,13 +201,21 @@ replace the Rust VM; broader behavioral and resource-limit conformance remains
 required before that transition. One paired failure harness also asserts the
 same unavailable-tool diagnostic from source and bytecode execution.
 
-Compiled bytecode execution applies default instruction and call-depth budgets.
-A package or harness may set smaller positive `runtime.max_instruction_steps`
-and `runtime.max_call_depth` values to bound a specific execution context; zero
-and invalid values retain the safe defaults. The package suite verifies both
-settings through compiler-artifact bytecode execution with deterministic loop
-and recursion failures. Source and bytecode output capture is also bounded by
-the required `runtime.max_output_bytes` profile setting, which release security
+Direct source execution and compiled bytecode execution apply instruction and
+call-depth budgets. A package or harness may set smaller positive
+`runtime.max_instruction_steps` and `runtime.max_call_depth` values to bound a
+specific execution context. `runtime.max_execution_ms` also bounds wall-clock
+execution; zero and invalid values retain the safe defaults. Compiler
+invocations use a separate bounded five-minute budget so a target package's
+execution limit cannot interrupt compilation.
+
+The source evaluator charges expression and statement evaluation, while the VM
+charges bytecode instructions, so they enforce the same configured boundary
+without claiming identical internal step counts. The package suite verifies
+bytecode loop and recursion failures, while paired conformance harnesses require
+both source and bytecode execution to reject the same programs under the shared
+configured limit. Source and bytecode output capture is also bounded by the
+required `runtime.max_output_bytes` profile setting, which release security
 audit validates before retaining program output in memory.
 
 For a PHP-style application workflow, `./bin/oox serve path/to/app.oox` runs
@@ -136,8 +256,12 @@ production-readiness claim.
    request boundary are implemented. A real provider test account and webhook
    delivery verification remain required. Objective Oxide must not accept raw
    card data.
-3. Finish the AI runtime surface: remote tool routing and executor-native
-   progress streaming for long image jobs.
+3. Finish the AI runtime surface: executor-native progress streaming for long
+   image jobs now reaches durable job state through stdout JSON snapshots, with
+   file snapshots retained as a compatibility fallback. Text and embedding requests now use
+   the bounded `model.retry_attempts` profile setting (default `2`, maximum
+   `3`) for transient transport failures and `408`, `425`, `429`, or `5xx`
+   provider responses; malformed and other `4xx` requests fail immediately.
 4. Expand the multi-server runtime: richer message routing policies and
    persistent peer state.
 5. Add developer tools: expand workspace diagnostic summaries and richer
@@ -180,6 +304,28 @@ Record each staging gate in an isolated evidence directory, then run:
 ./bin/oox staging-audit staging-evidence
 ```
 
+Each `*.evidence` file is UTF-8 `key=value` data tied to the exact package
+source digest. Every record requires `gate`, `status=passed`, an HTTPS
+`target`, UTC `captured_at`, `evidence`, and `package_sha256`. The audit also
+requires gate-specific fields so a generic approval note cannot stand in for
+the scenario being approved:
+
+- `payment-sandbox.evidence`: `provider`, `checkout_redirect_origin`,
+  `paid_webhook_event_id`, `replay_status`, and `refund_event_id`.
+- `postgres-commerce.evidence`: `database`, `migration_version`,
+  `stock_rollback`, `concurrent_orders`, and `final_inventory`.
+- `recovery.evidence`: `job_id`, `restarted_at`, `cancellation_status`, and
+  `reservation_release`.
+- `load.evidence`: `duration_seconds`, `requests_total`, `failures_total`,
+  `p95_ms`, and `resource_report`.
+- `operations.evidence`: `secrets_provider`, `tls_termination`,
+  `backup_restore`, `alert_delivery`, and `rollback`.
+
+Use real identifiers, command outputs, or immutable evidence locations as
+values. The auditor records each evidence-file SHA-256 in the generated
+staging report. Passing local release checks does not replace these deployment
+records.
+
 The audit requires these files:
 
 - `payment-sandbox.evidence`
@@ -188,8 +334,8 @@ The audit requires these files:
 - `load.evidence`
 - `operations.evidence`
 
-Each file is UTF-8 key-value text with its matching `gate` name, non-empty
-`target` and `evidence`, a UTC `captured_at` timestamp in
+Each file is UTF-8 key-value text with its matching `gate` name, an HTTPS
+`target`, non-empty `evidence`, a UTC `captured_at` timestamp in
 `YYYY-MM-DDTHH:MM:SSZ` form, and `status=passed`. Record the package fingerprint
 from `./bin/oox source-digest` in `package_sha256` for every declared package
 file and the versioned host-ABI manifest. The command
@@ -364,7 +510,10 @@ Acceptance check:
 - Embeddings: started with `EmbeddingModel.available`,
   `EmbeddingModel.status`, `EmbeddingModel.require`, and `[model embed:]`.
 - Tool calls: started with local function-backed tools, allowlisted remote tool
-  registration, tool listing, named lookup, and invocation.
+  registration, tool listing, named lookup, and invocation. Compiler-produced
+  bytecode preserves both local and remote handlers; remote dispatch validates
+  `network.allowed_hosts`, sends bounded JSON input, and rejects non-success
+  provider responses.
 - Model fetching and cache: started with local dependency fetches, optional
   SHA-256 model pins, and local resolution caching.
 - Startup model hydration: started with `model.fetch_on_startup` for selected
@@ -375,6 +524,9 @@ Acceptance check:
   `Job.await(id)`.
 - Off-request text jobs: started with `LocalModel.completeJob:`.
 - Off-request embedding jobs: started with `EmbeddingModel.embedJob:`.
+- Compiled text and embedding jobs: started with bytecode worker admission,
+  persisted job state, background execution, registry-backed polling, and
+  cancellation before provider execution.
 - Generated image media output: started with durable `media/generated/` files
   and served `/media/generated/...` URLs in image results.
 - Queue limits and recovery: started with atomic cross-process

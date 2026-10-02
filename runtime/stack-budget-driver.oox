@@ -1,0 +1,32 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    [vm stackLimits: 1 characters: 28];
+    let exact = "oox-bytecode 1\nmodule stack.oox\nentry main\nfn main\npush_number 1\nend";
+    println([vm execute: exact]);
+    println(vm.totalStackValues);
+    println(vm.totalStackCharacters);
+    [vm stackLimits: 1 characters: 27];
+    println([vm execute: exact]);
+    println(vm.totalStackValues);
+    println(vm.totalStackCharacters);
+    [vm stackLimits: 1 characters: 128];
+    println([vm execute: "oox-bytecode 1\nmodule values.oox\nentry main\nfn main\npush_number 1\npush_number 2\nend"]);
+    println(vm.totalStackValues);
+    println([vm execute: exact]);
+    println([vm execute: "oox-bytecode 1\nmodule release.oox\nentry main\nfn main\npush_number 1\npop\npush_number 2\ncall println 1\npop\nend"]);
+    let suspended = "oox-bytecode 1\nmodule frames.oox\nentry main\nfn main\npush_number 1\ncall helper 0\npop\ncall println 1\npop\nend\nfn helper\npush_number 2\nreturn_value\nend";
+    println([vm execute: suspended]);
+    [vm stackLimits: 2 characters: 128];
+    println([vm execute: suspended]);
+    println(vm.totalStackValues);
+    println(vm.totalStackCharacters);
+    println([vm execute: "oox-bytecode 1\nmodule discarded.oox\nentry main\nfn main\npush_number 1\ncall helper 0\npop\ncall println 1\npop\nend\nfn helper\npush_number 2\nreturn_unit\nend"]);
+    [vm stackLimits: 0 characters: 128];
+    println([vm execute: exact]);
+    [vm stackLimits: 1 characters: 0];
+    println([vm execute: exact]);
+    [vm stackLimits: 1 characters: 28];
+    println([vm execute: exact]);
+}

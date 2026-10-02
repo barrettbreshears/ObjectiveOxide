@@ -76,6 +76,11 @@ enum Check {
         path: PathBuf,
         expect_error: Option<String>,
     },
+    ConformanceLimit {
+        path: PathBuf,
+        source_error_prefix: Option<String>,
+        bytecode_error_prefix: Option<String>,
+    },
     Typecheck {
         paths: Vec<PathBuf>,
     },
@@ -192,6 +197,7 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
                     | Check::BootstrapVmError { .. }
                     | Check::Conformance { .. }
                     | Check::ConformanceError { .. }
+                    | Check::ConformanceLimit { .. }
                     | Check::Typecheck { .. } => {
                         return Err(HarnessError::new(format!(
                             "line {}: `expect-output` cannot follow this check",
@@ -263,6 +269,36 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
                     ))
                 })?);
             }
+            "expect-source-error-prefix" | "expect-bytecode-error-prefix" => {
+                let Some(Check::ConformanceLimit {
+                    source_error_prefix,
+                    bytecode_error_prefix,
+                    ..
+                }) = &mut current
+                else {
+                    return Err(HarnessError::new(format!(
+                        "line {}: resource error prefixes must follow a `conformance-limit` check",
+                        line_number + 1
+                    )));
+                };
+                let target = if keyword == "expect-source-error-prefix" {
+                    source_error_prefix
+                } else {
+                    bytecode_error_prefix
+                };
+                if target.is_some() {
+                    return Err(HarnessError::new(format!(
+                        "line {}: `{keyword}` accepts one value",
+                        line_number + 1
+                    )));
+                }
+                *target = Some(unquote(rest).ok_or_else(|| {
+                    HarnessError::new(format!(
+                        "line {}: expected quoted error prefix",
+                        line_number + 1
+                    ))
+                })?);
+            }
             _ => {
                 return Err(HarnessError::new(format!(
                     "line {}: unknown directive `{keyword}`",
@@ -318,6 +354,11 @@ fn parse_check(rest: &str, base_dir: &Path, line_number: usize) -> Result<Check,
             path,
             expect_error: None,
         }),
+        "conformance-limit" => Ok(Check::ConformanceLimit {
+            path,
+            source_error_prefix: None,
+            bytecode_error_prefix: None,
+        }),
         "typecheck" => Ok(Check::Typecheck { paths }),
         _ => Err(HarnessError::new(format!(
             "line {line_number}: unknown check kind `{kind}`"
@@ -335,7 +376,7 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             path,
             expect_output,
         } => {
-            let program = parse_program(path)?;
+            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
             let mut runtime =
                 Runtime::with_options(&program, context.clone().into_runtime_options());
             runtime
@@ -362,7 +403,7 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             if !bytecode.lines().any(|line| line == "entry main") {
                 return Err(HarnessError::new("bytecode has no main entry"));
             }
-            let program = parse_program(path)?;
+            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
             let mut runtime =
                 Runtime::with_options(&program, context.clone().into_runtime_options());
             runtime
@@ -383,7 +424,10 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             expect_output,
         } => {
             let program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context.clone().into_runtime_options();
+            let mut options = context
+                .clone()
+                .into_runtime_options()
+                .for_compiler_invocation();
             options.settings.insert(
                 "compiler.input".to_string(),
                 path.to_string_lossy().to_string(),
@@ -423,7 +467,10 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             expect_error_prefix,
         } => {
             let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context.clone().into_runtime_options();
+            let mut options = context
+                .clone()
+                .into_runtime_options()
+                .for_compiler_invocation();
             options.settings.insert(
                 "compiler.input".to_string(),
                 path.to_string_lossy().to_string(),
@@ -461,16 +508,19 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             Ok(())
         }
         Check::Conformance { path } => {
-            let program = parse_program(path)?;
+            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
             let mut runtime =
                 Runtime::with_options(&program, context.clone().into_runtime_options());
             runtime
                 .run_main()
                 .map_err(|error| HarnessError::new(format!("source runtime error: {error}")))?;
-            let source_output = flatten_output(runtime.take_output());
+            let source_output = runtime.take_output();
 
             let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context.clone().into_runtime_options();
+            let mut options = context
+                .clone()
+                .into_runtime_options()
+                .for_compiler_invocation();
             options.settings.insert(
                 "compiler.input".to_string(),
                 path.to_string_lossy().to_string(),
@@ -505,7 +555,7 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             Ok(())
         }
         Check::ConformanceError { path, expect_error } => {
-            let program = parse_program(path)?;
+            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
             let mut runtime =
                 Runtime::with_options(&program, context.clone().into_runtime_options());
             let source_error = runtime
@@ -515,7 +565,10 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
                 .message;
 
             let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context.clone().into_runtime_options();
+            let mut options = context
+                .clone()
+                .into_runtime_options()
+                .for_compiler_invocation();
             options.settings.insert(
                 "compiler.input".to_string(),
                 path.to_string_lossy().to_string(),
@@ -553,6 +606,69 @@ fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError
             if &source_error != expected {
                 return Err(HarnessError::new(format!(
                     "expected error {expected:?}, got {source_error:?}"
+                )));
+            }
+            Ok(())
+        }
+        Check::ConformanceLimit {
+            path,
+            source_error_prefix,
+            bytecode_error_prefix,
+        } => {
+            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
+            let mut runtime =
+                Runtime::with_options(&program, context.clone().into_runtime_options());
+            let source_error = runtime
+                .run_main()
+                .err()
+                .ok_or_else(|| HarnessError::new("source runtime unexpectedly succeeded"))?
+                .message;
+
+            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
+            let mut options = context
+                .clone()
+                .into_runtime_options()
+                .for_compiler_invocation();
+            options.settings.insert(
+                "compiler.input".to_string(),
+                path.to_string_lossy().to_string(),
+            );
+            options
+                .settings
+                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
+            let mut compiler = Runtime::with_options(&compiler_program, options);
+            let bytecode = match compiler
+                .run_main()
+                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
+            {
+                Value::String(bytecode) => bytecode,
+                _ => {
+                    return Err(HarnessError::new(
+                        "bootstrap compiler returned a non-string result",
+                    ));
+                }
+            };
+            if bytecode.starts_with("compiler-error\n") {
+                return Err(HarnessError::new(bytecode));
+            }
+            let bytecode_error =
+                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
+                    .err()
+                    .ok_or_else(|| HarnessError::new("bootstrap vm unexpectedly succeeded"))?;
+            let source_prefix = source_error_prefix.as_ref().ok_or_else(|| {
+                HarnessError::new("conformance-limit requires `expect-source-error-prefix`")
+            })?;
+            let bytecode_prefix = bytecode_error_prefix.as_ref().ok_or_else(|| {
+                HarnessError::new("conformance-limit requires `expect-bytecode-error-prefix`")
+            })?;
+            if !source_error.starts_with(source_prefix) {
+                return Err(HarnessError::new(format!(
+                    "expected source error prefix {source_prefix:?}, got {source_error:?}"
+                )));
+            }
+            if !bytecode_error.starts_with(bytecode_prefix) {
+                return Err(HarnessError::new(format!(
+                    "expected bytecode error prefix {bytecode_prefix:?}, got {bytecode_error:?}"
                 )));
             }
             Ok(())
@@ -636,6 +752,9 @@ fn check_name(check: &Check) -> String {
         Check::ConformanceError { path, .. } => {
             format!("conformance-error {}", path.display())
         }
+        Check::ConformanceLimit { path, .. } => {
+            format!("conformance-limit {}", path.display())
+        }
         Check::Typecheck { paths } => format!(
             "typecheck {}",
             paths
@@ -648,16 +767,23 @@ fn check_name(check: &Check) -> String {
 }
 
 fn unquote(value: &str) -> Option<String> {
-    let value = value.trim();
-    value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .map(|value| value.replace("\\n", "\n").replace("\\\"", "\""))
+    serde_json::from_str(value.trim()).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quoted_expectations_decode_json_escapes_without_reinterpreting_backslashes() {
+        assert_eq!(unquote(r#""\n""#), Some("\n".into()));
+        assert_eq!(unquote(r#""\\n""#), Some("\\n".into()));
+        assert_eq!(unquote(r#""\"\\u0000\"""#), Some("\"\\u0000\"".into()));
+        assert_eq!(unquote(r#""\u0000\ud83d\ude00""#), Some("\0\u{1f600}".into()));
+        assert!(unquote(r#""\q""#).is_none());
+        assert!(unquote(r#""unterminated"#).is_none());
+        assert!(unquote(r#""one" "two""#).is_none());
+    }
 
     #[test]
     fn parses_harness_checks() {
@@ -732,6 +858,23 @@ mod tests {
             definition.checks[0],
             Check::ConformanceError {
                 expect_error: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn parses_conformance_limit_checks() {
+        let definition = parse_harness(
+            "check conformance-limit ../fixtures/runtime-bytecode-call-depth.oox\nexpect-source-error-prefix \"runtime call depth exceeded\"\nexpect-bytecode-error-prefix \"bytecode call depth exceeded\"",
+            Path::new("harnesses"),
+        )
+        .unwrap();
+        assert!(matches!(
+            definition.checks[0],
+            Check::ConformanceLimit {
+                source_error_prefix: Some(_),
+                bytecode_error_prefix: Some(_),
                 ..
             }
         ));

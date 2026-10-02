@@ -1,0 +1,30 @@
+class SelectorNames {
+    msg nextText: Number -> Number {
+        return value;
+    }
+
+    msg appendText: Number -> Number {
+        return value;
+    }
+
+    msg next: Number -> Number {
+        return value;
+    }
+
+    msg next -> Number {
+        return 9;
+    }
+}
+
+fn main() {
+    let names = SelectorNames;
+    println([names nextText: 7]);
+    println([names appendText: 8]);
+    println([names next: 10]);
+    println([names next]);
+    let buffer = TokenBuffer.new();
+    [buffer append: "one"];
+    println([buffer text]);
+    let cursor = TokenCursor.new("two\nthree");
+    println([cursor next]);
+}

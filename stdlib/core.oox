@@ -65,7 +65,7 @@ protocol IdentifierFactory {
 
 protocol NumberValidator {
     msg isPositive: Number;
-    msg parseOr source: String fallback: Number;
+    msg parseOr source: String fallback value: Number;
 }
 
 protocol Runnable {

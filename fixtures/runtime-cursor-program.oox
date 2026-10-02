@@ -1,0 +1,55 @@
+class CursorMarker {
+}
+
+fn advance(cursor: SourceCursor) -> String {
+    return [cursor next];
+}
+
+fn advanceToken(cursor: TokenCursor) -> String {
+    return [cursor next];
+}
+
+fn main() {
+    let source = SourceCursor.new("A\nB");
+    println(source);
+    println([source peek]);
+    println([source peek]);
+    let alias = source;
+    println(advance(alias));
+    println([source next]);
+    println(source);
+    println([source next]);
+    println([source isEmpty]);
+    println([source next]);
+    println([source peek]);
+    println(source);
+    let tokens = TokenCursor.new("one\n\ntwo\n");
+    println(tokens);
+    println([tokens peek]);
+    println([tokens tokenAt: 1]);
+    println([tokens tokenAt: Number.subtract(0, 2)]);
+    println([tokens next]);
+    let tokenAlias = tokens;
+    println(advanceToken(tokenAlias));
+    println([tokens remaining]);
+    println([tokens peek]);
+    println([tokens tokenAt: 9223372036854775807]);
+    println([tokens next]);
+    println([tokens isEmpty]);
+    println([tokens next]);
+    println([tokens remaining]);
+    println(tokens);
+    let calls = TokenCursor.new("ident call\nlparen\nlparen\nrparen\nrparen\ntail");
+    println([calls callTokensAfter: 1]);
+    println([calls peek]);
+    println([calls next]);
+    println([calls callTokens]);
+    println([calls tokenAt: 1]);
+    println([calls remaining]);
+    let incomplete = TokenCursor.new("lparen\nident value");
+    println([incomplete callTokens]);
+    let notCall = TokenCursor.new("rparen");
+    println([notCall callTokens]);
+    let marker = CursorMarker;
+    println(marker);
+}

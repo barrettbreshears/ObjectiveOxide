@@ -1,0 +1,27 @@
+name "runtime-local-budget"
+
+check conformance ../runtime/local-budget-driver.oox
+
+check bootstrap-vm ../runtime/local-budget-driver.oox
+expect-output "2\n"
+expect-output "runtime-error\nscalar instruction budget exceeded"
+expect-output "1"
+expect-output "30"
+expect-output "1"
+expect-output "30"
+expect-output "runtime-error\nscalar local character budget exceeded"
+expect-output "1"
+expect-output "30"
+expect-output "{\"kind\":\"number\",\"value\":1}"
+expect-output "runtime-error\nscalar local binding budget exceeded"
+expect-output "1"
+expect-output "2\n"
+expect-output "runtime-error\nscalar local binding budget exceeded"
+expect-output "runtime-error\nscalar local character budget exceeded"
+expect-output "1\n"
+expect-output "0"
+expect-output "0"
+expect-output "runtime-error\nscalar local binding budget exceeded"
+expect-output "runtime-error\nscalar local binding limit must be positive"
+expect-output "runtime-error\nscalar local character limit must be positive"
+expect-output "2\n"

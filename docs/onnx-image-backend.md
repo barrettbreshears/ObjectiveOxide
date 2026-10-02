@@ -53,10 +53,11 @@ OOX_ONNX_PYTHON=.venv-onnx/bin/python ./bin/oox doctor
 A native executor can later replace this local worker boundary while preserving
 the same `ImageModelProvider::Onnx` API.
 
-Queued image jobs pass a progress file to the executor. The executor writes
-JSON snapshots with `progress` and `stage`, and the app mirrors those snapshots
-into the durable job registry. The SPA receives them through
-`GET /jobs/<id>/events`.
+Queued image jobs consume line-delimited JSON progress snapshots from the
+executor's stdout. Each snapshot has `progress` and `stage`, and the app
+mirrors it into the durable job registry immediately. The progress file remains
+as a compatibility fallback for an older executor. The SPA receives snapshots
+through `GET /jobs/<id>/events`.
 
 ## Expected Model Layout
 
@@ -97,7 +98,7 @@ The executor should keep improving in these areas:
 - Load tokenizer and scheduler metadata once per model.
 - Keep ONNX sessions warm across requests.
 - Reuse buffers across denoising steps.
-- Stream executor-native progress events. Worker jobs now persist executor
+- Keep executor-native progress events stable. Worker jobs persist executor
   loading, rendering, denoising, saving, and finished stages when the backend
   reports them.
 - Support CPU first, then Apple Silicon acceleration if the ONNX Runtime build

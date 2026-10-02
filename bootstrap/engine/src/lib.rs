@@ -1,5 +1,6 @@
 pub mod ast;
 pub mod harness;
+pub mod imports;
 pub mod lexer;
 pub mod parser;
 pub mod runtime;

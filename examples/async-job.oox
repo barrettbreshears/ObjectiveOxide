@@ -15,7 +15,6 @@ fn notify(job: Job<String>) {
 
 fn main() {
     let job = Job.start("image-generation");
-
     [job onComplete: notify];
     println([job status]);
     [job finish: "done"];

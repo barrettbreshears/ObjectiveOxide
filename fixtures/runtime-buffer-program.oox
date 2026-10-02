@@ -1,0 +1,36 @@
+class Marker {
+}
+
+fn advance(buffer: TokenBuffer) -> String {
+    [buffer append: "tail"];
+    return [buffer next];
+}
+
+fn main() {
+    let buffer = TokenBuffer.new();
+    println([buffer isEmpty]);
+    [buffer append: ""];
+    [buffer append: "line one\nline two"];
+    [buffer append: "quoted \"text\" and \\slash"];
+    println([buffer count]);
+    println(buffer);
+    println([buffer next]);
+    let alias = buffer;
+    println(advance(alias));
+    println([buffer next]);
+    println([buffer next]);
+    println([buffer isEmpty]);
+    println([buffer next]);
+    [buffer append: "last"];
+    println([buffer isEmpty]);
+    println([buffer next]);
+    [buffer reset];
+    println([buffer count]);
+    println([buffer join]);
+    println([buffer text]);
+    println([buffer next]);
+    let separate = TokenBuffer.new();
+    println([separate count]);
+    let marker = Marker;
+    println(marker);
+}

@@ -1,0 +1,65 @@
+class JsonObjectBox {
+    var value: Json;
+
+    init seed: &String {
+        self.value = Json.object();
+    }
+
+    msg change {
+        [self.value setString: "name" value: "field"];
+    }
+
+    msg value -> Json {
+        return self.value;
+    }
+}
+
+fn changeObject(value: &mut Json) {
+    [value setString: "name" value: "function"];
+}
+
+fn main() {
+    let object = Json.object();
+    println([object encode]);
+    [object setNumber: "z" value: 9223372036854775807];
+    [object setBool: "enabled" value: true];
+    [object setString: "name" value: "first"];
+    [object setNumber: "min" value: Number.parse("-9223372036854775808")];
+    let alias = object;
+    [alias setString: "name" value: "alias"];
+    changeObject(object);
+    println([object encode]);
+    println([object string: "name"]);
+    println([object number: "min"]);
+    println([object bool: "enabled"]);
+    let holder = Json.object();
+    [holder setJson: "snapshot" value: object];
+    [object setString: "name" value: "later"];
+    let snapshot = [holder object: "snapshot"];
+    [snapshot setString: "name" value: "detached"];
+    println([holder encode]);
+    println([snapshot string: "name"]);
+    let list = Json.array();
+    [list appendJson: object];
+    [holder setJson: "list" value: list];
+    [list appendString: "later"];
+    println([holder array: "list"]);
+    [object setJson: "self" value: object];
+    println([object encode]);
+    let keys = Json.object();
+    [keys setString: "😀" value: "emoji"];
+    [keys setString: "é" value: "accent"];
+    [keys setString: "z" value: "last ASCII"];
+    [keys setString: "\n\"\\" value: "line\n\"\\"];
+    [keys setString: "" value: "empty"];
+    [keys setString: "a" value: "prefix"];
+    [keys setString: "aa" value: "longer"];
+    println([keys encode]);
+    println([keys string: "\n\"\\"]);
+    let box = JsonObjectBox seed: "";
+    [box change];
+    let boxed = [box value];
+    println([boxed encode]);
+    [holder setString: "snapshot" value: "replaced"];
+    println([holder string: "snapshot"]);
+}

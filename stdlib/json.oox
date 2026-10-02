@@ -13,10 +13,10 @@ protocol JsonReadable {
 }
 
 protocol JsonWritable {
-    msg setString key: String value: String;
-    msg setNumber key: String value: Number;
-    msg setBool key: String value: Bool;
-    msg setJson key: String value: Json;
+    msg setString key: String value value: String;
+    msg setNumber key: String value value: Number;
+    msg setBool key: String value value: Bool;
+    msg setJson key: String value value: Json;
     msg appendString: String;
     msg appendNumber: Number;
     msg appendJson: Json;

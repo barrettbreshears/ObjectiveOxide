@@ -1,0 +1,23 @@
+name "runtime-stack-budget"
+
+check conformance ../runtime/stack-budget-driver.oox
+
+check bootstrap-vm ../runtime/stack-budget-driver.oox
+expect-output ""
+expect-output "0"
+expect-output "0"
+expect-output "runtime-error\nscalar stack character budget exceeded"
+expect-output "0"
+expect-output "0"
+expect-output "runtime-error\nscalar stack value budget exceeded"
+expect-output "1"
+expect-output ""
+expect-output "2\n"
+expect-output "runtime-error\nscalar stack value budget exceeded"
+expect-output "1\n"
+expect-output "0"
+expect-output "0"
+expect-output "1\n"
+expect-output "runtime-error\nscalar stack value limit must be positive"
+expect-output "runtime-error\nscalar stack character limit must be positive"
+expect-output ""

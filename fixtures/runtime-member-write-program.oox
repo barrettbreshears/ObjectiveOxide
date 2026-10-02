@@ -1,0 +1,88 @@
+class WriteNode {
+    var number: Number = 0;
+
+    var title: String = "";
+
+    var enabled: Bool = true;
+
+    init number: Number {
+        self.number = number;
+    }
+
+    msg echo: Number -> Number {
+        return value;
+    }
+}
+
+class WriteOwner {
+    var child: WriteNode;
+
+    init child: WriteNode {
+        self.child = child;
+    }
+
+    msg replace replacement: WriteNode -> Number {
+        self.child = replacement;
+        return 5;
+    }
+
+    msg nestedWrite -> Number {
+        self.child.number = 6;
+        return self.child.number;
+    }
+
+    msg constructorWrite -> Number {
+        self.child = WriteNode number: 31;
+        return self.child.number;
+    }
+
+    msg functionWrite -> Number {
+        self.child = makeNode();
+        return self.child.number;
+    }
+}
+
+fn makeNode() -> WriteNode {
+    return WriteNode number: 40;
+}
+
+fn identity(value: Number) -> Number {
+    return value;
+}
+
+fn exercise(owner: &mut WriteOwner) {
+    let alias = owner.child;
+    owner.child.number = 4;
+    println(alias.number);
+    owner.child = WriteNode number: 20;
+    println(owner.child.number);
+    println(alias.number);
+    let replacement = WriteNode number: 99;
+    owner.child.number = [owner replace: replacement];
+    println(owner.child.number);
+    println(alias.number);
+    println([owner nestedWrite]);
+    println([owner constructorWrite]);
+    println([owner functionWrite]);
+}
+
+fn main() {
+    let value = WriteNode number: 1;
+    value.number = 7;
+    println(value.number);
+    value.number = Number.add(value.number, 2);
+    println(value.number);
+    value.number = identity(10);
+    println(value.number);
+    value.number = [value echo: 11];
+    println(value.number);
+    let other = WriteNode number: 12;
+    value.number = other.number;
+    println(value.number);
+    value.title = "return_value";
+    println(value.title);
+    value.enabled = false;
+    println(value.enabled);
+    let owner = WriteOwner child: value;
+    exercise(owner);
+}

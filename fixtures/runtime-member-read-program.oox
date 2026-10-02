@@ -1,0 +1,70 @@
+class ReadValue {
+    var number: Number = 7;
+
+    var enabled: Bool = true;
+
+    var title: String = "text";
+
+    init number: Number {
+        self.number = number;
+    }
+
+    msg echo: Number -> Number {
+        return value;
+    }
+}
+
+class ReadHolder {
+    var item: ReadValue;
+
+    init item: ReadValue {
+        self.item = item;
+    }
+}
+
+fn readNumber(value: &ReadValue) -> Number {
+    return value.number;
+}
+
+fn identity(value: Number) -> Number {
+    return value;
+}
+
+fn copyValue(value: &ReadValue) -> ReadValue {
+    return ReadValue number: value.number;
+}
+
+fn exercise(value: &mut ReadValue) {
+    println(value.number);
+    println(value.title);
+    let number = value.number;
+    println(number);
+    number = value.number;
+    println(identity(value.number));
+    println(Number.add(value.number, 2));
+    println([value echo: value.number]);
+    println(readNumber(value));
+    if value.enabled {
+        println("enabled");
+    }
+    while value.enabled {
+        println("loop");
+        return;
+    }
+}
+
+fn main() {
+    let value = ReadValue number: 7;
+    exercise(value);
+    let copy = ReadValue number: value.number;
+    println(copy.number);
+    let owned = ReadValue number: 9;
+    let holder = ReadHolder item: owned;
+    println(holder.item.number);
+    let nested = holder.item.number;
+    println(nested);
+    let returned = copyValue(value);
+    println(returned.number);
+    println([holder.item echo: holder.item.number]);
+    [holder.item echo: 1];
+}

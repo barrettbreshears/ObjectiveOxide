@@ -1,0 +1,25 @@
+fn main() {
+    let sum = Number.add(19, 23);
+    println(sum);
+    println(String.concat("Objective", " Oxide"));
+    println(true);
+    println("line one\nline two");
+    println("quoted \"text\" and \\slash");
+    println(false);
+    println(Number.add(9223372036854775807, 1));
+    let countdown = 3;
+    while Number.isPositive(countdown) {
+        println(countdown);
+        countdown = Number.subtract(countdown, 1);
+    }
+    if String.equals("oxide", "oxide") {
+        println("matched");
+    } else {
+        println("wrong branch");
+    }
+    if String.equals("oxide", "rust") {
+        println("wrong branch");
+    } else {
+        println("different");
+    }
+}

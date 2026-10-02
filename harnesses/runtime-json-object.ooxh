@@ -1,0 +1,14 @@
+name "runtime-json-object"
+
+check bootstrap-vm ../runtime/json-object-driver.oox
+expect-output "{\"a\":\"x\"}\n"
+expect-output "{\"a\":\"x\"}\n"
+expect-output "runtime-error\nscalar JSON character budget exceeded"
+expect-output "{}"
+expect-output "{\"a\":\"x\"}\n"
+expect-output "{\"a\":\"\"}\n"
+expect-output "runtime-error\nscalar JSON item budget exceeded"
+expect-output "{\"a\":\"x\"}"
+expect-output "{\"a\":\"x\"}\n"
+expect-output "runtime-error\nscalar JSON allocation budget exceeded"
+expect-output "{\"a\":\"x\"}\n"

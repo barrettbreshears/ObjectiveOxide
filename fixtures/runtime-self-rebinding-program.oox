@@ -1,0 +1,66 @@
+class RedirectCounter {
+    var count: Number = 0;
+
+    init seed: Number {
+        self.count = seed;
+        if Number.isPositive(seed) {
+            let temporary = RedirectCounter seed: 0;
+            self = temporary;
+            self.count = 9;
+        }
+    }
+
+    msg readCount -> Number {
+        return self.count;
+    }
+
+    msg increment -> Number {
+        self.count = Number.add(self.count, 1);
+        return self.count;
+    }
+
+    msg redirect replacement: &mut RedirectCounter -> Number {
+        self = replacement;
+        return [self increment];
+    }
+
+    msg current -> RedirectCounter {
+        return self;
+    }
+
+    msg redirectViaMessage replacement: &mut RedirectCounter -> Number {
+        self = [replacement current];
+        return [self increment];
+    }
+
+    msg redirectViaConstructor -> Number {
+        self = RedirectCounter seed: 20;
+        return [self increment];
+    }
+
+    msg redirectViaFunction -> Number {
+        self = freshCounter();
+        return [self increment];
+    }
+}
+
+fn freshCounter() -> RedirectCounter {
+    return RedirectCounter seed: 30;
+}
+
+fn main() {
+    let first = RedirectCounter seed: 3;
+    let second = RedirectCounter seed: 10;
+    println([first readCount]);
+    println([second readCount]);
+    println([first redirect: second]);
+    println([first readCount]);
+    println([second readCount]);
+    println([first redirectViaMessage: second]);
+    println([first readCount]);
+    println([second readCount]);
+    println([first redirectViaConstructor]);
+    println([first readCount]);
+    println([first redirectViaFunction]);
+    println([first readCount]);
+}

@@ -1,0 +1,15 @@
+name "runtime-json-alias"
+
+check run ../fixtures/runtime-json-alias-program.oox
+expect-output "[\"one\",\"alias\",\"function\"]"
+expect-output "[[\"one\",\"alias\",\"function\"]]"
+expect-output "[\"one\",\"alias\",\"function\",\"later\",[\"one\",\"alias\",\"function\",\"later\"]]"
+expect-output "[[\"one\",\"alias\",\"function\"]]"
+expect-output "[\"field\",\"function\"]"
+
+check bootstrap-vm ../fixtures/runtime-json-alias-program.oox
+expect-output "[\"one\",\"alias\",\"function\"]"
+expect-output "[[\"one\",\"alias\",\"function\"]]"
+expect-output "[\"one\",\"alias\",\"function\",\"later\",[\"one\",\"alias\",\"function\",\"later\"]]"
+expect-output "[[\"one\",\"alias\",\"function\"]]"
+expect-output "[\"field\",\"function\"]"

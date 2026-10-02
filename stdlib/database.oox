@@ -1,7 +1,7 @@
 protocol DatabaseConnection {
     msg locator;
-    msg execute sql: String parameters: String;
-    msg query sql: String parameters: String;
+    msg execute sql: String parameters value: String;
+    msg query sql: String parameters value: String;
     msg migrate id: String sql sql: String;
     msg transaction statements: String;
     msg backup name: String;

@@ -1,0 +1,26 @@
+class Echo {
+    msg echo: &String -> String {
+        return String.concat(value, "");
+    }
+
+    msg join left: &String with right: &String -> String {
+        return String.concat(left, right);
+    }
+}
+
+fn main() {
+    let echo = Echo;
+    println([echo echo: "formatted selector"]);
+    println([echo join: [echo echo: [echo echo: "deep"]] with: [echo echo: " suffix"]]);
+    let counter = 2;
+    while Number.isPositive(counter) {
+        counter = Number.subtract(counter, 1);
+    }
+    println(counter);
+    let same = String.equals(Number.toString(42), Number.toString(42));
+    println(String.concat([echo join: [echo echo: [echo echo: "nested"]] with: [echo echo: " message"]], " argument"));
+    println(String.concat(String.concat("comma", ","), " boundary"));
+    if same {
+        println(String.concat(String.concat("nested", " "), "arguments"));
+    }
+}

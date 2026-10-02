@@ -1,0 +1,22 @@
+class WriteValue {
+    var number: Number = 0;
+
+    init seed: Number {
+        self.number = seed;
+    }
+}
+
+class WriteHolder {
+    var item: WriteValue;
+
+    init item: WriteValue {
+        self.item = item;
+    }
+}
+
+fn main() {
+    let item = WriteValue seed: 0;
+    let holder = WriteHolder item: item;
+    holder.item.number = 7;
+    println(holder.item.number);
+}

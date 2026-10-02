@@ -1,0 +1,40 @@
+class DefaultNumber {
+    var number: Number = 3;
+
+    msg get -> Number {
+        return self.number;
+    }
+}
+
+class EmptyInitializer {
+    var number: Number = 0;
+
+    init  {
+        self.number = 7;
+    }
+}
+
+fn makeDefault() -> DefaultNumber {
+    return DefaultNumber;
+}
+
+fn inspectDefault(value: DefaultNumber) -> Number {
+    return value.number;
+}
+
+fn mutateDefault(DefaultNumber: &mut DefaultNumber) {
+    let alias = DefaultNumber;
+    alias.number = 11;
+    println(DefaultNumber.number);
+}
+
+fn main() {
+    let DefaultNumber = DefaultNumber;
+    mutateDefault(DefaultNumber);
+    println(DefaultNumber.number);
+    let independent = makeDefault();
+    println(independent.number);
+    let initialized = EmptyInitializer;
+    println(initialized.number);
+    println(inspectDefault(makeDefault()));
+}

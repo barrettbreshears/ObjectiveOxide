@@ -4,12 +4,12 @@ use std::env;
 use std::fmt;
 use std::fs;
 use std::fs::{File, OpenOptions, TryLockError};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -45,9 +45,16 @@ const MAX_TOKEN_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 // its explicitly provisioned worker and a separately supplied limit.
 const MAX_BYTECODE_CALL_DEPTH: usize = 16;
 const MAX_BYTECODE_INSTRUCTIONS: usize = 50_000_000;
+const MAX_SOURCE_CALL_DEPTH: usize = 256;
+const MAX_SOURCE_STEPS: usize = 50_000_000;
+const MAX_RUNTIME_EXECUTION_MS: usize = 30_000;
+const MAX_COMPILER_EXECUTION_MS: usize = 300_000;
 const MAX_RUNTIME_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_OUTBOUND_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
 const OUTBOUND_HTTP_TIMEOUT_MS: u64 = 15_000;
+const MODEL_RETRY_ATTEMPTS: usize = 2;
+const MAX_MODEL_RETRY_ATTEMPTS: usize = 3;
+const MODEL_RETRY_BACKOFF_MS: u64 = 25;
 const SERVER_READ_TIMEOUT_MS: usize = 15_000;
 const SERVER_WRITE_TIMEOUT_MS: usize = 60_000;
 const SERVER_RATE_LIMIT_REQUESTS: usize = 120;
@@ -175,6 +182,30 @@ pub struct TokenCursorValue {
     pub cursor: usize,
 }
 
+fn string_order(left: &str, right: &str) -> i64 {
+    match left.cmp(right) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+fn unicode_codepoint(text: &str) -> Result<i64, RuntimeError> {
+    let mut characters = text.chars();
+    match (characters.next(), characters.next()) {
+        (Some(character), None) => Ok(i64::from(u32::from(character))),
+        _ => Err(RuntimeError::new("String.codepoint requires one Unicode scalar")),
+    }
+}
+
+fn unicode_from_codepoint(value: i64) -> Result<String, RuntimeError> {
+    u32::try_from(value)
+        .ok()
+        .and_then(char::from_u32)
+        .map(|character| character.to_string())
+        .ok_or_else(|| RuntimeError::new("String.fromCodepoint requires a Unicode scalar value"))
+}
+
 fn token_cursor_call_tokens_at(cursor: &TokenCursorValue, offset: usize) -> String {
     let start = cursor.cursor.saturating_add(offset);
     if cursor.tokens.get(start).map(String::as_str) != Some("lparen") {
@@ -207,10 +238,24 @@ pub struct ResultValue {
     pub error: Option<Box<Value>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct ObjectValue {
     pub class_name: String,
-    pub fields: HashMap<String, Value>,
+    pub fields: Rc<RefCell<HashMap<String, Value>>>,
+}
+
+impl PartialEq for ObjectValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.class_name == other.class_name && Rc::ptr_eq(&self.fields, &other.fields)
+    }
+}
+
+impl fmt::Debug for ObjectValue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("ObjectValue")
+            .field("class_name", &self.class_name)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -367,6 +412,7 @@ pub enum JobStatus {
 pub struct RuntimeOptions {
     pub harness_name: Option<String>,
     pub settings: HashMap<String, String>,
+    pub compiler_invocation: bool,
 }
 
 impl Default for RuntimeOptions {
@@ -403,7 +449,20 @@ impl Default for RuntimeOptions {
         Self {
             harness_name: None,
             settings,
+            compiler_invocation: false,
         }
+    }
+}
+
+impl RuntimeOptions {
+    /// Compiler execution has independent resource requirements from the target
+    /// program it emits. Target runtime budgets are applied when that program runs.
+    pub fn for_compiler_invocation(mut self) -> Self {
+        self.settings.remove("runtime.max_call_depth");
+        self.settings.remove("runtime.max_instruction_steps");
+        self.settings.remove("runtime.max_execution_ms");
+        self.compiler_invocation = true;
+        self
     }
 }
 
@@ -413,6 +472,13 @@ pub struct Runtime<'a> {
     output: Vec<String>,
     output_bytes: usize,
     options: RuntimeOptions,
+    call_depth: usize,
+    max_call_depth: usize,
+    call_stack: Vec<String>,
+    execution_steps: usize,
+    max_execution_steps: usize,
+    execution_started_at: Instant,
+    max_execution_duration: Duration,
     next_job_id: u64,
     resolved_models: HashSet<String>,
     tools: HashMap<String, ToolHandler>,
@@ -476,12 +542,39 @@ impl<'a> Runtime<'a> {
             }
         }
 
+        let max_call_depth = setting_usize(
+            &options.settings,
+            "runtime.max_call_depth",
+            MAX_SOURCE_CALL_DEPTH,
+        );
+        let max_execution_steps = setting_usize(
+            &options.settings,
+            "runtime.max_instruction_steps",
+            MAX_SOURCE_STEPS,
+        );
+        let max_execution_duration = Duration::from_millis(if options.compiler_invocation {
+            MAX_COMPILER_EXECUTION_MS
+        } else {
+            setting_usize(
+                &options.settings,
+                "runtime.max_execution_ms",
+                MAX_RUNTIME_EXECUTION_MS,
+            )
+        } as u64);
+
         Self {
             functions,
             classes,
             output: Vec::new(),
             output_bytes: 0,
             options,
+            call_depth: 0,
+            max_call_depth,
+            call_stack: Vec::new(),
+            execution_steps: 0,
+            max_execution_steps,
+            execution_started_at: Instant::now(),
+            max_execution_duration,
             next_job_id: next_persisted_job_id(),
             resolved_models: HashSet::new(),
             tools: HashMap::new(),
@@ -714,6 +807,10 @@ impl<'a> Runtime<'a> {
         )
     }
 
+    fn model_retry_attempts(&self) -> usize {
+        model_retry_attempts(&self.options.settings)
+    }
+
     fn job_retention_ms(&self) -> usize {
         setting_usize(
             &self.options.settings,
@@ -803,15 +900,9 @@ impl<'a> Runtime<'a> {
         let worker_job = job.clone();
         let timeout_ms = self.image_job_timeout_ms();
         thread::spawn(move || {
-            if worker_job_is_canceled(worker_job.id) {
+            let Ok(Some(mut running)) = claim_worker_job(worker_job, 25, "generating") else {
                 return;
-            }
-            let mut running = worker_job.clone();
-            running.status = JobStatus::Running;
-            running.progress = 25;
-            running.stage = "generating".to_string();
-            running.updated_at = now_epoch_ms();
-            let _ = save_job(&running);
+            };
 
             let result = generate_image_for_job(&model, &prompt, &mut running, timeout_ms);
             finish_worker_job(running, result);
@@ -829,19 +920,15 @@ impl<'a> Runtime<'a> {
         let job = self.admit_worker_job("text-completion")?;
 
         let worker_job = job.clone();
+        let retry_attempts = self.model_retry_attempts();
         thread::spawn(move || {
-            if worker_job_is_canceled(worker_job.id) {
+            let Ok(Some(running)) = claim_worker_job(worker_job, 50, "completing") else {
                 return;
-            }
-            let mut running = worker_job.clone();
-            running.status = JobStatus::Running;
-            running.progress = 50;
-            running.stage = "completing".to_string();
-            running.updated_at = now_epoch_ms();
-            let _ = save_job(&running);
+            };
 
-            let result = complete_with_model_value(&model, &prompt, image.as_deref())
-                .map(|answer| text_job_result(&model, &answer));
+            let result =
+                complete_with_model_value(&model, &prompt, image.as_deref(), retry_attempts)
+                    .map(|answer| text_job_result(&model, &answer));
             finish_worker_job(running, result);
         });
 
@@ -856,18 +943,13 @@ impl<'a> Runtime<'a> {
         let job = self.admit_worker_job("embedding")?;
 
         let worker_job = job.clone();
+        let retry_attempts = self.model_retry_attempts();
         thread::spawn(move || {
-            if worker_job_is_canceled(worker_job.id) {
+            let Ok(Some(running)) = claim_worker_job(worker_job, 50, "embedding") else {
                 return;
-            }
-            let mut running = worker_job.clone();
-            running.status = JobStatus::Running;
-            running.progress = 50;
-            running.stage = "embedding".to_string();
-            running.updated_at = now_epoch_ms();
-            let _ = save_job(&running);
+            };
 
-            let result = embed_with_model_value(&model, &text)
+            let result = embed_with_model_value(&model, &text, retry_attempts)
                 .map(|embedding| embedding_job_result(&model, &embedding));
             finish_worker_job(running, result);
         });
@@ -921,6 +1003,10 @@ impl<'a> Runtime<'a> {
     }
 
     fn call_function(&mut self, name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        if self.call_depth == 0 {
+            self.execution_steps = 0;
+            self.execution_started_at = Instant::now();
+        }
         if name == "println" {
             return self.builtin_println(args);
         }
@@ -938,16 +1024,37 @@ impl<'a> Runtime<'a> {
             )));
         }
 
+        if self.call_depth >= self.max_call_depth {
+            let mut trace = self
+                .call_stack
+                .iter()
+                .rev()
+                .take(8)
+                .cloned()
+                .collect::<Vec<_>>();
+            trace.reverse();
+            return Err(RuntimeError::new(format!(
+                "runtime call depth exceeded (max {}); recent calls: {}",
+                self.max_call_depth,
+                trace.join(" -> ")
+            )));
+        }
+
         let mut scope = Scope::default();
         for (param, value) in function.params.iter().zip(args) {
             scope.bindings.insert(param.name.clone(), value);
         }
 
-        match self.eval_block(&function.body, &mut scope) {
+        self.call_depth += 1;
+        self.call_stack.push(name.to_string());
+        let result = match self.eval_block(&function.body, &mut scope) {
             Ok(ControlFlow::Continue) => Ok(Value::Unit),
             Ok(ControlFlow::Return(value)) => Ok(value),
             Err(error) => Err(error.with_frame(format!("{name}()"))),
-        }
+        };
+        self.call_stack.pop();
+        self.call_depth -= 1;
+        result
     }
 
     fn builtin_println(&mut self, args: Vec<Value>) -> Result<Value, RuntimeError> {
@@ -955,6 +1062,25 @@ impl<'a> Runtime<'a> {
         self.capture_output(text.clone())?;
         println!("{text}");
         Ok(Value::Unit)
+    }
+
+    fn charge_source_step(&mut self, context: &str) -> Result<(), RuntimeError> {
+        if self.execution_started_at.elapsed() >= self.max_execution_duration {
+            return Err(RuntimeError::new(format!(
+                "runtime execution deadline exceeded (max {} ms) during {context}; calls: {}",
+                self.max_execution_duration.as_millis(),
+                self.call_stack.join(" -> ")
+            )));
+        }
+        if self.execution_steps >= self.max_execution_steps {
+            return Err(RuntimeError::new(format!(
+                "runtime instruction budget exceeded (max {}) during {context}; calls: {}",
+                self.max_execution_steps,
+                self.call_stack.join(" -> ")
+            )));
+        }
+        self.execution_steps += 1;
+        Ok(())
     }
 
     fn eval_block(
@@ -976,6 +1102,7 @@ impl<'a> Runtime<'a> {
         statement: &Stmt,
         scope: &mut Scope,
     ) -> Result<ControlFlow, RuntimeError> {
+        self.charge_source_step("statement")?;
         match statement {
             Stmt::Let { name, value } => {
                 let value = self.eval_expr(value, scope)?;
@@ -1056,19 +1183,22 @@ impl<'a> Runtime<'a> {
     }
 
     fn eval_expr(&mut self, expr: &Expr, scope: &mut Scope) -> Result<Value, RuntimeError> {
+        self.charge_source_step("expression")?;
         match expr {
-            Expr::Ident(name) => scope
-                .bindings
-                .get(name)
-                .cloned()
-                .or_else(|| {
-                    self.functions
-                        .contains_key(name.as_str())
-                        .then(|| Value::FunctionRef(name.clone()))
-                })
-                .ok_or_else(|| RuntimeError::new(format!("unknown binding `{name}`"))),
+            Expr::Ident(name) => {
+                if let Some(value) = scope.bindings.get(name) {
+                    return Ok(value.clone());
+                }
+                if self.functions.contains_key(name.as_str()) {
+                    return Ok(Value::FunctionRef(name.clone()));
+                }
+                if self.classes.contains_key(name.as_str()) {
+                    return self.construct_object(name, vec![]);
+                }
+                Err(RuntimeError::new(format!("unknown binding `{name}`")))
+            }
             Expr::Member { base, field } => match self.eval_expr(base, scope)? {
-                Value::Object(object) => object.fields.get(field).cloned().ok_or_else(|| {
+                Value::Object(object) => object.fields.borrow().get(field).cloned().ok_or_else(|| {
                     RuntimeError::new(format!(
                         "unknown field `{}` on `{}`",
                         field, object.class_name
@@ -1359,6 +1489,23 @@ impl<'a> Runtime<'a> {
                     let left = expect_string(args.next().unwrap(), "String.equals left")?;
                     let right = expect_string(args.next().unwrap(), "String.equals right")?;
                     Ok(Value::Bool(left == right))
+                }
+                Expr::Ident(base) if base == "String" && field == "compare" => {
+                    expect_arity("String.compare", 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let left = expect_string(args.next().unwrap(), "String.compare left")?;
+                    let right = expect_string(args.next().unwrap(), "String.compare right")?;
+                    Ok(Value::Number(string_order(&left, &right)))
+                }
+                Expr::Ident(base) if base == "String" && field == "codepoint" => {
+                    expect_arity("String.codepoint", 1, args.len())?;
+                    let text = expect_string(args.into_iter().next().unwrap(), "String.codepoint")?;
+                    unicode_codepoint(&text).map(Value::Number)
+                }
+                Expr::Ident(base) if base == "String" && field == "fromCodepoint" => {
+                    expect_arity("String.fromCodepoint", 1, args.len())?;
+                    let value = expect_number(args.into_iter().next().unwrap(), "String.fromCodepoint")?;
+                    unicode_from_codepoint(value).map(Value::String)
                 }
                 Expr::Ident(base) if base == "String" && field == "isEmpty" => {
                     expect_arity("String.isEmpty", 1, args.len())?;
@@ -1933,15 +2080,7 @@ impl<'a> Runtime<'a> {
                 Expr::Ident(base) if base == "Job" && field == "cancel" => {
                     expect_arity("Job.cancel", 1, args.len())?;
                     let id = expect_job_id(args.into_iter().next().unwrap(), "Job.cancel")?;
-                    let mut job = self.job_by_id(id)?;
-                    if job_is_terminal(&job.status) {
-                        return Err(RuntimeError::new(format!(
-                            "cannot cancel terminal job `{id}`"
-                        )));
-                    }
-                    job.status = JobStatus::Canceled;
-                    job.stage = "canceled".to_string();
-                    job.updated_at = now_epoch_ms();
+                    let job = cancel_persisted_job(id)?;
                     self.persist_job(&job)?;
                     Ok(Value::String(job_status_name(&job.status).to_string()))
                 }
@@ -2052,6 +2191,15 @@ impl<'a> Runtime<'a> {
             .get(class_name)
             .ok_or_else(|| RuntimeError::new(format!("unknown class `{class_name}`")))?;
 
+        let initializer = class.members.iter().find_map(|member| match member {
+            ClassMember::Init(init) => Some(init),
+            _ => None,
+        });
+        let expected = initializer.map_or(0, |init| init.params.len());
+        if args.len() != expected {
+            return Err(RuntimeError::new(format!("`{class_name}` initializer expected {expected} arguments, got {}", args.len())));
+        }
+
         let mut fields = HashMap::new();
         for member in &class.members {
             if let ClassMember::Field(field) = member {
@@ -2063,24 +2211,20 @@ impl<'a> Runtime<'a> {
             }
         }
 
-        let mut object = Value::Object(ObjectValue {
+        let object = Value::Object(ObjectValue {
             class_name: class.name.clone(),
-            fields,
+            fields: Rc::new(RefCell::new(fields)),
         });
 
-        if let Some(init) = class.members.iter().find_map(|member| match member {
-            ClassMember::Init(init) => Some(init),
-            _ => None,
-        }) {
+        if let Some(init) = initializer {
             let mut scope = Scope::default();
-            scope.bindings.insert("self".to_string(), object);
+            scope.bindings.insert("self".to_string(), object.clone());
 
             for (param, (_, value)) in init.params.iter().zip(args) {
                 scope.bindings.insert(param.name.clone(), value);
             }
 
             self.eval_block(&init.body, &mut scope)?;
-            object = scope.bindings.remove("self").unwrap_or(Value::Unit);
         }
 
         Ok(object)
@@ -2311,7 +2455,7 @@ impl<'a> Runtime<'a> {
     fn send_object_message(
         &mut self,
         object: ObjectValue,
-        receiver_name: Option<&str>,
+        _receiver_name: Option<&str>,
         selector: &Selector,
         scope: &mut Scope,
     ) -> Result<Value, RuntimeError> {
@@ -2353,12 +2497,6 @@ impl<'a> Runtime<'a> {
             ControlFlow::Continue => Value::Unit,
             ControlFlow::Return(value) => value,
         };
-
-        if let Some(receiver_name) = receiver_name {
-            if let Some(updated) = method_scope.bindings.remove("self") {
-                scope.bindings.insert(receiver_name.to_string(), updated);
-            }
-        }
 
         Ok(result)
     }
@@ -2433,6 +2571,13 @@ impl<'a> Runtime<'a> {
                 ))
             })?;
 
+        let expected = method.selector.pieces.iter().filter(|piece| piece.parameter.is_some()).count();
+        if args.len() != expected {
+            return Err(RuntimeError::new(format!(
+                "{delegate_kind} `{}` expected {expected} arguments, got {}",
+                selector_name(selector), args.len()
+            )));
+        }
         let mut method_scope = Scope::default();
         method_scope
             .bindings
@@ -3446,11 +3591,11 @@ impl<'a> Runtime<'a> {
         match model.provider {
             LocalModelProvider::Ollama => {
                 let body = ollama_generate_body(&model.model, prompt, image, false);
-                let response = http_post(
+                let response = ollama_post_with_retry(
                     &model.endpoint,
                     "/api/generate",
-                    "application/json",
                     body.as_bytes(),
+                    self.model_retry_attempts(),
                 )?;
 
                 if response.status != 200 {
@@ -3475,11 +3620,11 @@ impl<'a> Runtime<'a> {
         match model.provider {
             EmbeddingModelProvider::Ollama => {
                 let body = ollama_embedding_body(&model.model, text);
-                let response = http_post(
+                let response = ollama_post_with_retry(
                     &model.endpoint,
                     "/api/embeddings",
-                    "application/json",
                     body.as_bytes(),
+                    self.model_retry_attempts(),
                 )?;
 
                 if response.status != 200 {
@@ -4153,7 +4298,18 @@ impl<'a> Runtime<'a> {
                 params,
             })]
         };
-        normalize_response(self.call_function(handler, args)?)
+        // A listener keeps main() on the stack, but each request has its own budget.
+        let listener_depth = self.call_depth;
+        let listener_stack = std::mem::take(&mut self.call_stack);
+        let listener_steps = self.execution_steps;
+        let listener_started_at = self.execution_started_at;
+        self.call_depth = 0;
+        let result = self.call_function(handler, args);
+        self.call_depth = listener_depth;
+        self.call_stack = listener_stack;
+        self.execution_steps = listener_steps;
+        self.execution_started_at = listener_started_at;
+        normalize_response(result?)
     }
 
     fn assign(
@@ -4171,24 +4327,19 @@ impl<'a> Runtime<'a> {
                 Ok(())
             }
             Expr::Member { base, field } => {
-                let Expr::Ident(base_name) = base.as_ref() else {
-                    return Err(RuntimeError::new(
-                        "only direct field assignment is supported",
-                    ));
+                let Value::Object(object) = self.eval_expr(base, scope)? else {
+                    return Err(RuntimeError::new("field assignment target is not an object"));
                 };
 
-                let Some(Value::Object(object)) = scope.bindings.get_mut(base_name) else {
-                    return Err(RuntimeError::new(format!("`{base_name}` is not an object")));
-                };
-
-                if !object.fields.contains_key(field) {
+                let mut fields = object.fields.borrow_mut();
+                if !fields.contains_key(field) {
                     return Err(RuntimeError::new(format!(
                         "unknown field `{}` on `{}`",
                         field, object.class_name
                     )));
                 }
 
-                object.fields.insert(field.clone(), value);
+                fields.insert(field.clone(), value);
                 Ok(())
             }
             _ => Err(RuntimeError::new("invalid assignment target")),
@@ -4212,7 +4363,10 @@ fn selector_matches(method: &MethodSelector, call: &Selector) -> bool {
             .pieces
             .iter()
             .zip(&call.pieces)
-            .all(|(method, call)| method.label == call.label)
+            .all(|(method, call)| {
+                method.label == call.label
+                    && method.parameter.is_some() == call.argument.is_some()
+            })
 }
 
 fn selector_name(selector: &Selector) -> String {
@@ -4354,7 +4508,7 @@ enum BytecodeValue {
     Bool(bool),
     Number(i64),
     String(String),
-    Json(JsonValue),
+    Json(Rc<RefCell<JsonValue>>),
     Api(Rc<RefCell<BytecodeApiValue>>),
     Request(BytecodeRequestValue),
     Response(BytecodeResponseValue),
@@ -4399,6 +4553,7 @@ struct BytecodeResponseValue {
 struct BytecodeJobValue {
     id: u64,
     name: String,
+    durable: bool,
     status: String,
     progress: i64,
     stage: String,
@@ -4418,18 +4573,6 @@ struct BytecodeLocalModelValue {
 struct BytecodeEmbeddingModelValue {
     model: String,
     endpoint: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum BytecodeModelJobTask {
-    Text {
-        model: BytecodeLocalModelValue,
-        prompt: String,
-    },
-    Embedding {
-        model: BytecodeEmbeddingModelValue,
-        text: String,
-    },
 }
 
 const BYTECODE_REDIRECT_CONTENT_TYPE: &str = "application/x-objective-oxide-redirect";
@@ -4470,6 +4613,12 @@ struct BytecodeObject {
     fields: HashMap<String, BytecodeValue>,
 }
 
+#[derive(Clone)]
+enum BytecodeToolHandler {
+    Local(String),
+    Remote { address: String, path: String },
+}
+
 struct BytecodeVm {
     functions: HashMap<String, BytecodeFunction>,
     classes: HashMap<String, BytecodeClass>,
@@ -4483,14 +4632,15 @@ struct BytecodeVm {
     call_stack: Vec<String>,
     instruction_steps: usize,
     max_instruction_steps: usize,
+    execution_started_at: Instant,
+    max_execution_duration: Duration,
     output: Vec<String>,
     output_bytes: usize,
     max_output_bytes: usize,
-    tools: HashMap<String, String>,
+    tools: HashMap<String, BytecodeToolHandler>,
     apis: Vec<Rc<RefCell<BytecodeApiValue>>>,
     next_job_id: u64,
     jobs: HashMap<u64, Rc<RefCell<BytecodeJobValue>>>,
-    model_job_tasks: HashMap<u64, BytecodeModelJobTask>,
     resolved_models: HashSet<String>,
 }
 
@@ -4810,6 +4960,11 @@ impl BytecodeVm {
             "runtime.max_output_bytes",
             MAX_RUNTIME_OUTPUT_BYTES,
         );
+        let max_execution_duration = Duration::from_millis(setting_usize(
+            &settings,
+            "runtime.max_execution_ms",
+            MAX_RUNTIME_EXECUTION_MS,
+        ) as u64);
         Ok(Self {
             functions,
             classes,
@@ -4823,6 +4978,8 @@ impl BytecodeVm {
             call_stack: Vec::new(),
             instruction_steps: 0,
             max_instruction_steps,
+            execution_started_at: Instant::now(),
+            max_execution_duration,
             output: Vec::new(),
             output_bytes: 0,
             max_output_bytes,
@@ -4830,7 +4987,6 @@ impl BytecodeVm {
             apis: Vec::new(),
             next_job_id: 1,
             jobs: HashMap::new(),
-            model_job_tasks: HashMap::new(),
             resolved_models: HashSet::new(),
         })
     }
@@ -4853,6 +5009,29 @@ impl BytecodeVm {
             .get("model.endpoint")
             .cloned()
             .unwrap_or_else(|| "127.0.0.1:11434".to_string())
+    }
+
+    fn bytecode_require_allowed_outbound_address(&self, address: &str) -> Result<(), String> {
+        if !is_valid_outbound_address(address) {
+            return Err(
+                "outbound address must be an exact host:port without a scheme, path, or credentials"
+                    .to_string(),
+            );
+        }
+        let allowed = self
+            .settings
+            .get("network.allowed_hosts")
+            .map(String::as_str)
+            .unwrap_or_default()
+            .split(',')
+            .filter(|entry| !entry.is_empty());
+        if allowed.into_iter().any(|entry| entry == address) {
+            Ok(())
+        } else {
+            Err(format!(
+                "outbound address `{address}` is not listed in network.allowed_hosts"
+            ))
+        }
     }
 
     fn bytecode_model_dependency(&self, name: &str) -> Result<String, String> {
@@ -4918,6 +5097,7 @@ impl BytecodeVm {
         let job = Rc::new(RefCell::new(BytecodeJobValue {
             id,
             name: name.to_string(),
+            durable: false,
             status: "pending".to_string(),
             progress: 0,
             stage: "queued".to_string(),
@@ -4930,118 +5110,159 @@ impl BytecodeVm {
         BytecodeValue::Job(job)
     }
 
-    fn settle_bytecode_model_job(&mut self, id: i64) -> Result<(), String> {
-        let id = u64::try_from(id).map_err(|_| format!("unknown job `{id}`"))?;
-        let Some(task) = self.model_job_tasks.remove(&id) else {
+    fn max_bytecode_active_jobs(&self) -> usize {
+        setting_usize(&self.settings, "jobs.max_active", MAX_ACTIVE_JOBS)
+    }
+
+    fn model_retry_attempts(&self) -> usize {
+        model_retry_attempts(&self.settings)
+    }
+
+    fn admit_bytecode_model_job(
+        &mut self,
+        name: &str,
+    ) -> Result<(BytecodeValue, JobValue), String> {
+        let _process_guard = job_admission_lock();
+        let _file_guard = acquire_job_admission_file_lock().map_err(|error| error.message)?;
+        let active_jobs = active_job_count(&HashMap::new()).map_err(|error| error.message)?;
+        let max_active_jobs = self.max_bytecode_active_jobs();
+        if active_jobs >= max_active_jobs {
+            return Err(format!(
+                "job queue is full: {active_jobs} active jobs, limit {max_active_jobs}"
+            ));
+        }
+        let id = self.next_job_id.max(next_persisted_job_id());
+        self.next_job_id = id + 1;
+        let now = now_epoch_ms();
+        let persisted = JobValue {
+            id,
+            name: name.to_string(),
+            status: JobStatus::Pending,
+            progress: 0,
+            stage: "queued".to_string(),
+            result: None,
+            on_complete: None,
+            created_at: now,
+            updated_at: now,
+        };
+        save_job(&persisted).map_err(|error| error.message)?;
+        let job = Rc::new(RefCell::new(BytecodeJobValue {
+            id,
+            name: name.to_string(),
+            durable: true,
+            status: "pending".to_string(),
+            progress: 0,
+            stage: "queued".to_string(),
+            result: String::new(),
+            on_complete: None,
+            created_at: now,
+            updated_at: now,
+        }));
+        self.jobs.insert(id, job.clone());
+        Ok((BytecodeValue::Job(job), persisted))
+    }
+
+    fn enqueue_bytecode_text_job(
+        &mut self,
+        model: BytecodeLocalModelValue,
+        prompt: String,
+    ) -> Result<BytecodeValue, String> {
+        let (job, worker_job) = self.admit_bytecode_model_job("text-completion")?;
+        let retry_attempts = self.model_retry_attempts();
+        let model = LocalModelValue {
+            provider: LocalModelProvider::Ollama,
+            model: model.model,
+            endpoint: model.endpoint,
+        };
+        thread::spawn(move || {
+            let Ok(Some(running)) = claim_worker_job(worker_job, 50, "completing") else {
+                return;
+            };
+            let result = complete_with_model_value(&model, &prompt, None, retry_attempts)
+                .map(|text| text_job_result(&model, &text));
+            finish_worker_job(running, result);
+        });
+        Ok(job)
+    }
+
+    fn enqueue_bytecode_embedding_job(
+        &mut self,
+        model: BytecodeEmbeddingModelValue,
+        text: String,
+    ) -> Result<BytecodeValue, String> {
+        let (job, worker_job) = self.admit_bytecode_model_job("embedding")?;
+        let retry_attempts = self.model_retry_attempts();
+        let model = EmbeddingModelValue {
+            provider: EmbeddingModelProvider::Ollama,
+            model: model.model,
+            endpoint: model.endpoint,
+        };
+        thread::spawn(move || {
+            let Ok(Some(running)) = claim_worker_job(worker_job, 50, "embedding") else {
+                return;
+            };
+            let result = embed_with_model_value(&model, &text, retry_attempts)
+                .map(|embedding| embedding_job_result(&model, &embedding));
+            finish_worker_job(running, result);
+        });
+        Ok(job)
+    }
+
+    fn refresh_bytecode_job(&mut self, id: u64) -> Result<(), String> {
+        let Some(value) = self.jobs.get(&id).cloned() else {
             return Ok(());
         };
-        let job = self
-            .jobs
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| format!("unknown job `{id}`"))?;
-        {
-            let mut value = job.borrow_mut();
-            if value.status == "canceled" {
-                return Ok(());
-            }
-            value.status = "running".to_string();
-            value.progress = 50;
-            value.updated_at = now_epoch_ms();
-            value.stage = match &task {
-                BytecodeModelJobTask::Text { .. } => "completing",
-                BytecodeModelJobTask::Embedding { .. } => "embedding",
-            }
-            .to_string();
+        if !value.borrow().durable {
+            return Ok(());
         }
-        let result = match task {
-            BytecodeModelJobTask::Text { model, prompt } => {
-                let body = ollama_generate_body(&model.model, &prompt, None, false);
-                http_post(
-                    &model.endpoint,
-                    "/api/generate",
-                    "application/json",
-                    body.as_bytes(),
-                )
-                .map_err(|error| error.message)
-                .and_then(|response| {
-                    if response.status != 200 {
-                        return Err(format!(
-                            "Ollama returned HTTP {}: {}",
-                            response.status, response.body
-                        ));
-                    }
-                    extract_json_string_field(&response.body, "response")
-                        .map(|text| {
-                            format!(
-                                r#"{{"text":"{}","model":"{}","backend":"ollama-text"}}"#,
-                                escape_json_string(&text),
-                                escape_json_string(&model.model)
-                            )
-                        })
-                        .ok_or_else(|| {
-                            "Ollama response did not include a string `response` field".to_string()
-                        })
-                })
-            }
-            BytecodeModelJobTask::Embedding { model, text } => {
-                let body = ollama_embedding_body(&model.model, &text);
-                http_post(
-                    &model.endpoint,
-                    "/api/embeddings",
-                    "application/json",
-                    body.as_bytes(),
-                )
-                .map_err(|error| error.message)
-                .and_then(|response| {
-                    if response.status != 200 {
-                        return Err(format!(
-                            "Ollama returned HTTP {}: {}",
-                            response.status, response.body
-                        ));
-                    }
-                    extract_json_array_field(&response.body, "embedding")
-                        .map(|embedding| {
-                            format!(
-                                r#"{{"embedding":{},"model":"{}","backend":"ollama-embedding"}}"#,
-                                embedding,
-                                escape_json_string(&model.model)
-                            )
-                        })
-                        .ok_or_else(|| {
-                            "Ollama response did not include an `embedding` array".to_string()
-                        })
-                })
-            }
+        let Some(persisted) = load_job(id).map_err(|error| error.message)? else {
+            return Ok(());
         };
-        let handler = {
-            let mut value = job.borrow_mut();
-            value.progress = 100;
-            value.stage = "finished".to_string();
-            value.updated_at = now_epoch_ms();
-            match result {
-                Ok(result) => {
-                    value.status = "complete".to_string();
-                    value.result = result;
-                }
-                Err(error) => {
-                    value.status = "failed".to_string();
-                    value.result = error;
-                }
-            }
-            value.on_complete.clone()
-        };
-        if let Some(handler) = handler {
-            self.call(&handler, vec![BytecodeValue::Job(job)])?;
-        }
+        let mut job = value.borrow_mut();
+        job.status = job_status_name(&persisted.status).to_string();
+        job.progress = persisted.progress;
+        job.stage = persisted.stage;
+        job.result = persisted.result.unwrap_or_default();
+        job.created_at = persisted.created_at;
+        job.updated_at = persisted.updated_at;
         Ok(())
     }
 
-    fn bytecode_job(&self, id: i64, target: &str) -> Result<Rc<RefCell<BytecodeJobValue>>, String> {
+    fn await_bytecode_job(&mut self, id: i64) -> Result<String, String> {
+        let started = Instant::now();
+        loop {
+            let value = self.bytecode_job(id, "Job.await")?;
+            let (status, handler) = {
+                let mut job = value.borrow_mut();
+                if matches!(job.status.as_str(), "complete" | "failed" | "canceled") {
+                    (Some(job.status.clone()), job.on_complete.take())
+                } else {
+                    (None, None)
+                }
+            };
+            if let Some(status) = status {
+                if let Some(handler) = handler {
+                    self.call(&handler, vec![BytecodeValue::Job(value)])?;
+                }
+                return Ok(status);
+            }
+            if started.elapsed() >= Duration::from_secs(30) {
+                return Ok(self.bytecode_job(id, "Job.await")?.borrow().status.clone());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn bytecode_job(
+        &mut self,
+        id: i64,
+        target: &str,
+    ) -> Result<Rc<RefCell<BytecodeJobValue>>, String> {
         let id = u64::try_from(id)
             .ok()
             .filter(|id| *id > 0)
             .ok_or_else(|| format!("bytecode `{target}` expected a positive job id"))?;
+        self.refresh_bytecode_job(id)?;
         self.jobs
             .get(&id)
             .cloned()
@@ -5049,6 +5270,10 @@ impl BytecodeVm {
     }
 
     fn call(&mut self, name: &str, args: Vec<BytecodeValue>) -> Result<BytecodeValue, String> {
+        if self.call_depth == 0 {
+            self.instruction_steps = 0;
+            self.execution_started_at = Instant::now();
+        }
         let function = self
             .functions
             .get(name)
@@ -5127,6 +5352,13 @@ impl BytecodeVm {
         let mut pc = 0usize;
 
         while pc < instructions.len() {
+            if self.execution_started_at.elapsed() >= self.max_execution_duration {
+                let trace = self.call_stack.join(" -> ");
+                return Err(format!(
+                    "bytecode execution deadline exceeded (max {} ms) in `{name}` at instruction {pc}; calls: {trace}",
+                    self.max_execution_duration.as_millis()
+                ));
+            }
             if self.instruction_steps >= self.max_instruction_steps {
                 let trace = self.call_stack.join(" -> ");
                 return Err(format!(
@@ -5353,6 +5585,9 @@ impl BytecodeVm {
                     BytecodeValue::Database(Rc::new(RefCell::new(
                         database_open(&locator).map_err(|error| error.message)?,
                     )))
+                } else if target == "Job.summary" {
+                    expect_bytecode_arity(target, 0, args.len())?;
+                    BytecodeValue::String(job_summary_json().map_err(|error| error.message)?)
                 } else if target == "Job.start" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let name = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
@@ -5392,8 +5627,7 @@ impl BytecodeVm {
                 } else if target == "Job.await" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
-                    self.settle_bytecode_model_job(id)?;
-                    BytecodeValue::String(self.bytecode_job(id, target)?.borrow().status.clone())
+                    BytecodeValue::String(self.await_bytecode_job(id)?)
                 } else if target == "Job.cancel" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let id = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
@@ -5405,8 +5639,17 @@ impl BytecodeVm {
                     {
                         return Err(format!("cannot cancel terminal job `{}`", job.id));
                     }
+                    if job.durable {
+                        let persisted =
+                            cancel_persisted_job(job.id).map_err(|error| error.message)?;
+                        job.progress = persisted.progress;
+                        job.result = persisted.result.unwrap_or_default();
+                        job.created_at = persisted.created_at;
+                        job.updated_at = persisted.updated_at;
+                    }
                     job.status = "canceled".to_string();
                     job.stage = "canceled".to_string();
+                    job.updated_at = now_epoch_ms();
                     BytecodeValue::String(job.status.clone())
                 } else if target == "String.concat" {
                     expect_bytecode_arity(target, 2, args.len())?;
@@ -5444,6 +5687,20 @@ impl BytecodeVm {
                     let left = expect_bytecode_string(args.next().unwrap(), target)?;
                     let right = expect_bytecode_string(args.next().unwrap(), target)?;
                     BytecodeValue::Bool(left == right)
+                } else if target == "String.compare" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let left = expect_bytecode_string(args.next().unwrap(), target)?;
+                    let right = expect_bytecode_string(args.next().unwrap(), target)?;
+                    BytecodeValue::Number(string_order(&left, &right))
+                } else if target == "String.codepoint" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let text = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Number(unicode_codepoint(&text).map_err(|error| error.message)?)
+                } else if target == "String.fromCodepoint" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let value = expect_bytecode_number(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::String(unicode_from_codepoint(value).map_err(|error| error.message)?)
                 } else if target == "String.isEmpty" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let source = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
@@ -5523,18 +5780,18 @@ impl BytecodeVm {
                     BytecodeValue::Number(left.saturating_sub(right))
                 } else if target == "Json.object" {
                     expect_bytecode_arity(target, 0, args.len())?;
-                    BytecodeValue::Json(JsonValue::Object(JsonMap::new()))
+                    BytecodeValue::Json(Rc::new(RefCell::new(JsonValue::Object(JsonMap::new()))))
                 } else if target == "Json.array" {
                     expect_bytecode_arity(target, 0, args.len())?;
-                    BytecodeValue::Json(JsonValue::Array(Vec::new()))
+                    BytecodeValue::Json(Rc::new(RefCell::new(JsonValue::Array(Vec::new()))))
                 } else if target == "Json.parse" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let source = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
-                    BytecodeValue::Json(
+                    BytecodeValue::Json(Rc::new(RefCell::new(
                         serde_json::from_str(&source).map_err(|error| {
                             format!("bytecode `{target}` invalid JSON: {error}")
                         })?,
-                    )
+                    )))
                 } else if target == "Api.new" {
                     expect_bytecode_arity(target, 0, args.len())?;
                     let api = Rc::new(RefCell::new(BytecodeApiValue::default()));
@@ -5636,7 +5893,26 @@ impl BytecodeVm {
                             "bytecode `Tool.register` expected a function reference".to_string()
                         );
                     };
-                    self.tools.insert(tool_name.clone(), handler);
+                    self.tools
+                        .insert(tool_name.clone(), BytecodeToolHandler::Local(handler));
+                    BytecodeValue::Tool(tool_name)
+                } else if target == "Tool.registerRemote" {
+                    expect_bytecode_arity(target, 3, args.len())?;
+                    let mut args = args.into_iter();
+                    let tool_name =
+                        expect_bytecode_string(args.next().unwrap(), "Tool.registerRemote name")?;
+                    let address = expect_bytecode_string(
+                        args.next().unwrap(),
+                        "Tool.registerRemote address",
+                    )?;
+                    let path =
+                        expect_bytecode_string(args.next().unwrap(), "Tool.registerRemote path")?;
+                    self.bytecode_require_allowed_outbound_address(&address)?;
+                    validate_outbound_http_path(&path).map_err(|error| error.message)?;
+                    self.tools.insert(
+                        tool_name.clone(),
+                        BytecodeToolHandler::Remote { address, path },
+                    );
                     BytecodeValue::Tool(tool_name)
                 } else if target == "Tool.named" {
                     expect_bytecode_arity(target, 1, args.len())?;
@@ -5672,9 +5948,11 @@ impl BytecodeVm {
                     .cloned()
                     .ok_or_else(|| format!("unknown bytecode local `{name}`"))?;
                 let result = match value {
-                    BytecodeValue::Json(mut json) => {
-                        bytecode_mutate_json(&mut json, selector, args)?;
-                        locals.insert(name.to_string(), BytecodeValue::Json(json));
+                    BytecodeValue::Json(json) => {
+                        // Stage first: self-insertion reads a snapshot and errors leave aliases intact.
+                        let mut updated = json.borrow().clone();
+                        bytecode_mutate_json(&mut updated, selector, args)?;
+                        *json.borrow_mut() = updated;
                         BytecodeValue::Unit
                     }
                     receiver => self.send_bytecode_message(receiver, selector, args)?,
@@ -5893,7 +6171,27 @@ impl BytecodeVm {
                         .get(&tool_name)
                         .cloned()
                         .ok_or_else(|| format!("unknown bytecode tool `{tool_name}`"))?;
-                    self.call(&handler, args)
+                    match handler {
+                        BytecodeToolHandler::Local(handler) => self.call(&handler, args),
+                        BytecodeToolHandler::Remote { address, path } => {
+                            let input = expect_bytecode_string(
+                                args.into_iter().next().unwrap(),
+                                "Tool.invoke",
+                            )?;
+                            let body =
+                                remote_tool_request_body(&input).map_err(|error| error.message)?;
+                            let response =
+                                http_post(&address, &path, "application/json", body.as_bytes())
+                                    .map_err(|error| error.message)?;
+                            if !(200..300).contains(&response.status) {
+                                return Err(format!(
+                                    "remote tool `{tool_name}` returned HTTP {}",
+                                    response.status
+                                ));
+                            }
+                            Ok(BytecodeValue::String(response.body))
+                        }
+                    }
                 }
                 _ => Err(format!(
                     "bytecode Tool does not understand message `{selector}`"
@@ -5907,11 +6205,11 @@ impl BytecodeVm {
                     let prompt =
                         expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
                     let body = ollama_generate_body(&model.model, &prompt, None, false);
-                    let response = http_post(
+                    let response = ollama_post_with_retry(
                         &model.endpoint,
                         "/api/generate",
-                        "application/json",
                         body.as_bytes(),
+                        self.model_retry_attempts(),
                     )
                     .map_err(|error| error.message)?;
                     if response.status != 200 {
@@ -5930,15 +6228,7 @@ impl BytecodeVm {
                     expect_bytecode_arity(selector, 1, args.len())?;
                     let prompt =
                         expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
-                    let job = self.start_bytecode_job("text-completion");
-                    let BytecodeValue::Job(value) = &job else {
-                        unreachable!("job value")
-                    };
-                    self.model_job_tasks.insert(
-                        value.borrow().id,
-                        BytecodeModelJobTask::Text { model, prompt },
-                    );
-                    job
+                    self.enqueue_bytecode_text_job(model, prompt)?
                 }
                 _ => {
                     return Err(format!(
@@ -5953,11 +6243,11 @@ impl BytecodeVm {
                     expect_bytecode_arity(selector, 1, args.len())?;
                     let text = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
                     let body = ollama_embedding_body(&model.model, &text);
-                    let response = http_post(
+                    let response = ollama_post_with_retry(
                         &model.endpoint,
                         "/api/embeddings",
-                        "application/json",
                         body.as_bytes(),
+                        self.model_retry_attempts(),
                     )
                     .map_err(|error| error.message)?;
                     if response.status != 200 {
@@ -5975,15 +6265,7 @@ impl BytecodeVm {
                 "embedJob:" => {
                     expect_bytecode_arity(selector, 1, args.len())?;
                     let text = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
-                    let job = self.start_bytecode_job("embedding");
-                    let BytecodeValue::Job(value) = &job else {
-                        unreachable!("job value")
-                    };
-                    self.model_job_tasks.insert(
-                        value.borrow().id,
-                        BytecodeModelJobTask::Embedding { model, text },
-                    );
-                    job
+                    self.enqueue_bytecode_embedding_job(model, text)?
                 }
                 _ => {
                     return Err(format!(
@@ -6820,13 +7102,20 @@ fn bytecode_send(
             expect_bytecode_arity(selector, 0, args.len())?;
             Ok(BytecodeValue::String(buffer.borrow().tokens.concat()))
         }
+        (BytecodeValue::Json(value), selector @ ("setString:value:" | "setNumber:value:" | "setBool:value:" | "setJson:value:" | "appendString:" | "appendNumber:" | "appendJson:")) => {
+            let mut updated = value.borrow().clone();
+            bytecode_mutate_json(&mut updated, selector, args)?;
+            *value.borrow_mut() = updated;
+            Ok(BytecodeValue::Unit)
+        }
         (BytecodeValue::Json(value), "encode") => {
             expect_bytecode_arity(selector, 0, args.len())?;
             Ok(BytecodeValue::String(
-                bounded_json_encode(&value).map_err(|error| error.message)?,
+                bounded_json_encode(&value.borrow()).map_err(|error| error.message)?,
             ))
         }
         (BytecodeValue::Json(value), "string:") => {
+            let value = value.borrow();
             expect_bytecode_arity(selector, 1, args.len())?;
             let key = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
             value
@@ -6836,6 +7125,7 @@ fn bytecode_send(
                 .ok_or_else(|| format!("bytecode Json field `{key}` must be a String"))
         }
         (BytecodeValue::Json(value), "number:") => {
+            let value = value.borrow();
             expect_bytecode_arity(selector, 1, args.len())?;
             let key = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
             value
@@ -6845,6 +7135,7 @@ fn bytecode_send(
                 .ok_or_else(|| format!("bytecode Json field `{key}` must be a Number"))
         }
         (BytecodeValue::Json(value), "bool:") => {
+            let value = value.borrow();
             expect_bytecode_arity(selector, 1, args.len())?;
             let key = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
             value
@@ -6854,16 +7145,18 @@ fn bytecode_send(
                 .ok_or_else(|| format!("bytecode Json field `{key}` must be a Bool"))
         }
         (BytecodeValue::Json(value), "object:") => {
+            let value = value.borrow();
             expect_bytecode_arity(selector, 1, args.len())?;
             let key = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
             value
                 .get(&key)
                 .filter(|field| field.is_object())
                 .cloned()
-                .map(BytecodeValue::Json)
+                .map(|field| BytecodeValue::Json(Rc::new(RefCell::new(field))))
                 .ok_or_else(|| format!("bytecode Json field `{key}` must be an object"))
         }
         (BytecodeValue::Json(value), "array:") => {
+            let value = value.borrow();
             expect_bytecode_arity(selector, 1, args.len())?;
             let key = expect_bytecode_string(args.into_iter().next().unwrap(), selector)?;
             value
@@ -6963,7 +7256,7 @@ fn bytecode_mutate_json(
 
 fn bytecode_json_value(value: BytecodeValue, selector: &str) -> Result<JsonValue, String> {
     match value {
-        BytecodeValue::Json(value) => Ok(value),
+        BytecodeValue::Json(value) => Ok(value.borrow().clone()),
         _ => Err(format!("bytecode `{selector}` expected Json")),
     }
 }
@@ -6974,7 +7267,7 @@ fn format_bytecode_value(value: &BytecodeValue) -> String {
         BytecodeValue::Bool(value) => value.to_string(),
         BytecodeValue::Number(value) => value.to_string(),
         BytecodeValue::String(value) => value.clone(),
-        BytecodeValue::Json(value) => value.to_string(),
+        BytecodeValue::Json(value) => value.borrow().to_string(),
         BytecodeValue::Api(api) => format!("<Api {} routes>", api.borrow().routes.len()),
         BytecodeValue::Request(request) => {
             format!("<Request {} {}>", request.method, request.path)
@@ -7128,6 +7421,10 @@ fn compiler_bytecode_summary(program: &Program) -> String {
             _ => None,
         })
         .collect::<HashSet<_>>();
+    let class_names = program.items.iter().filter_map(|item| match item {
+        Item::Class(class) => Some(class.name.as_str()),
+        _ => None,
+    }).collect::<HashSet<_>>();
 
     for item in &program.items {
         match item {
@@ -7141,7 +7438,9 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                 for parameter in &function.params {
                     lines.push(format!("param {}", parameter.name));
                 }
-                emit_block_bytecode(&function.body, &mut lines, &mut next_label, &function_names);
+                let mut available_classes = class_names.clone();
+                for param in &function.params { available_classes.remove(param.name.as_str()); }
+                emit_block_bytecode(&function.body, &mut lines, &mut next_label, &function_names, &mut available_classes);
                 lines.push("end".to_string());
             }
             Item::Class(class) => {
@@ -7154,7 +7453,7 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                             lines.push(format!("field {}", field.name));
                             if let Some(default) = &field.default {
                                 ops += count_expr_ops(default);
-                                emit_expr_bytecode(default, &mut lines, &function_names);
+                                emit_expr_bytecode(default, &mut lines, &function_names, &class_names);
                                 lines.push(format!("store_field_default {}", field.name));
                             }
                         }
@@ -7164,11 +7463,14 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                             for parameter in &init.params {
                                 lines.push(format!("param {}", parameter.name));
                             }
+                            let mut available_classes = class_names.clone();
+                            for param in &init.params { available_classes.remove(param.name.as_str()); }
                             emit_block_bytecode(
                                 &init.body,
                                 &mut lines,
                                 &mut next_label,
                                 &function_names,
+                                &mut available_classes,
                             );
                             lines.push("end_init".to_string());
                         }
@@ -7180,11 +7482,16 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                                     lines.push(format!("param {}", parameter.name));
                                 }
                             }
+                            let mut available_classes = class_names.clone();
+                            for piece in &method.selector.pieces {
+                                if let Some(param) = &piece.parameter { available_classes.remove(param.name.as_str()); }
+                            }
                             emit_block_bytecode(
                                 &method.body,
                                 &mut lines,
                                 &mut next_label,
                                 &function_names,
+                                &mut available_classes,
                             );
                             lines.push("end_msg".to_string());
                         }
@@ -7264,9 +7571,10 @@ fn emit_block_bytecode(
     lines: &mut Vec<String>,
     next_label: &mut usize,
     function_names: &HashSet<&str>,
+    class_names: &mut HashSet<&str>,
 ) {
     for statement in &block.statements {
-        emit_stmt_bytecode(statement, lines, next_label, function_names);
+        emit_stmt_bytecode(statement, lines, next_label, function_names, class_names);
     }
 }
 
@@ -7275,31 +7583,34 @@ fn emit_stmt_bytecode(
     lines: &mut Vec<String>,
     next_label: &mut usize,
     function_names: &HashSet<&str>,
+    class_names: &mut HashSet<&str>,
 ) {
     match statement {
         Stmt::Let { name, value } => {
-            emit_expr_bytecode(value, lines, function_names);
+            emit_expr_bytecode(value, lines, function_names, class_names);
             lines.push(format!("store_local {name}"));
+            class_names.remove(name.as_str());
         }
         Stmt::TryLet { name, value } => {
-            emit_expr_bytecode(value, lines, function_names);
+            emit_expr_bytecode(value, lines, function_names, class_names);
             lines.push("try_unwrap_or_return".to_string());
             lines.push(format!("store_local {name}"));
+            class_names.remove(name.as_str());
         }
         Stmt::Assign { target, value } => {
-            emit_expr_bytecode(value, lines, function_names);
-            emit_assign_target_bytecode(target, lines, function_names);
+            emit_expr_bytecode(value, lines, function_names, class_names);
+            emit_assign_target_bytecode(target, lines, function_names, class_names);
         }
         Stmt::Return(value) => {
             if let Some(value) = value {
-                emit_expr_bytecode(value, lines, function_names);
+                emit_expr_bytecode(value, lines, function_names, class_names);
                 lines.push("return_value".to_string());
             } else {
                 lines.push("return_unit".to_string());
             }
         }
         Stmt::Expr(expr) => {
-            emit_expr_bytecode(expr, lines, function_names);
+            emit_expr_bytecode(expr, lines, function_names, class_names);
             lines.push("pop".to_string());
         }
         Stmt::If {
@@ -7309,19 +7620,19 @@ fn emit_stmt_bytecode(
         } => {
             let label = *next_label;
             *next_label += 1;
-            emit_expr_bytecode(condition, lines, function_names);
+            emit_expr_bytecode(condition, lines, function_names, class_names);
             match else_block {
                 Some(else_block) => {
                     lines.push(format!("jump_if_false else_if_{label}"));
-                    emit_block_bytecode(then_block, lines, next_label, function_names);
+                    emit_block_bytecode(then_block, lines, next_label, function_names, &mut class_names.clone());
                     lines.push(format!("jump end_if_{label}"));
                     lines.push(format!("label else_if_{label}"));
-                    emit_block_bytecode(else_block, lines, next_label, function_names);
+                    emit_block_bytecode(else_block, lines, next_label, function_names, &mut class_names.clone());
                     lines.push(format!("label end_if_{label}"));
                 }
                 None => {
                     lines.push(format!("jump_if_false end_if_{label}"));
-                    emit_block_bytecode(then_block, lines, next_label, function_names);
+                    emit_block_bytecode(then_block, lines, next_label, function_names, &mut class_names.clone());
                     lines.push(format!("label end_if_{label}"));
                 }
             }
@@ -7330,38 +7641,39 @@ fn emit_stmt_bytecode(
             let label = *next_label;
             *next_label += 1;
             lines.push(format!("label while_{label}"));
-            emit_expr_bytecode(condition, lines, function_names);
+            emit_expr_bytecode(condition, lines, function_names, class_names);
             lines.push(format!("jump_if_false end_while_{label}"));
-            emit_block_bytecode(body, lines, next_label, function_names);
+            emit_block_bytecode(body, lines, next_label, function_names, &mut class_names.clone());
             lines.push(format!("jump while_{label}"));
             lines.push(format!("label end_while_{label}"));
         }
     }
 }
 
-fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>, function_names: &HashSet<&str>) {
+fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>, function_names: &HashSet<&str>, class_names: &HashSet<&str>) {
     match expr {
         Expr::Ident(name) if function_names.contains(name.as_str()) => {
             lines.push(format!("push_function {name}"))
         }
+        Expr::Ident(name) if class_names.contains(name.as_str()) => lines.push(format!("construct {name} 0")),
         Expr::Ident(name) => lines.push(format!("load_local {name}")),
         Expr::Member { base, field } => {
-            emit_expr_bytecode(base, lines, function_names);
+            emit_expr_bytecode(base, lines, function_names, class_names);
             lines.push(format!("load_field {field}"));
         }
-        Expr::String(value) => lines.push(format!("push_string {:?}", value)),
+        Expr::String(value) => lines.push(format!("push_string {}", serde_json::to_string(value).expect("String JSON serialization cannot fail"))),
         Expr::Bool(value) => lines.push(format!("push_bool {value}")),
         Expr::Number(value) => lines.push(format!("push_number {value}")),
         Expr::Call { callee, args } => {
             for arg in args {
-                emit_expr_bytecode(arg, lines, function_names);
+                emit_expr_bytecode(arg, lines, function_names, class_names);
             }
             lines.push(format!("call {} {}", callable_name(callee), args.len()));
         }
         Expr::KeywordConstruct { callee, selector } => {
             for piece in &selector.pieces {
                 if let Some(argument) = &piece.argument {
-                    emit_expr_bytecode(argument, lines, function_names);
+                    emit_expr_bytecode(argument, lines, function_names, class_names);
                 }
             }
             lines.push(format!(
@@ -7377,17 +7689,17 @@ fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>, function_names: &Has
                 if is_mutating_json_selector(&name) {
                     for piece in &selector.pieces {
                         if let Some(argument) = &piece.argument {
-                            emit_expr_bytecode(argument, lines, function_names);
+                            emit_expr_bytecode(argument, lines, function_names, class_names);
                         }
                     }
                     lines.push(format!("send_local {local} {name} {arity}"));
                     return;
                 }
             }
-            emit_expr_bytecode(receiver, lines, function_names);
+            emit_expr_bytecode(receiver, lines, function_names, class_names);
             for piece in &selector.pieces {
                 if let Some(argument) = &piece.argument {
-                    emit_expr_bytecode(argument, lines, function_names);
+                    emit_expr_bytecode(argument, lines, function_names, class_names);
                 }
             }
             lines.push(format!("send {name} {arity}"));
@@ -7412,11 +7724,12 @@ fn emit_assign_target_bytecode(
     target: &Expr,
     lines: &mut Vec<String>,
     function_names: &HashSet<&str>,
+    class_names: &HashSet<&str>,
 ) {
     match target {
         Expr::Ident(name) => lines.push(format!("store_local {name}")),
         Expr::Member { base, field } => {
-            emit_expr_bytecode(base, lines, function_names);
+            emit_expr_bytecode(base, lines, function_names, class_names);
             lines.push(format!("store_field {field}"));
         }
         _ => lines.push("store_invalid".to_string()),
@@ -7866,7 +8179,8 @@ fn infer_expr_type(
                     .contains_key(name.as_str())
                     .then(|| "Function".to_string())
             })
-            .ok_or_else(|| RuntimeError::new(format!("unknown binding `{name}`"))),
+            .map(Ok)
+            .unwrap_or_else(|| bare_constructor_type(name, classes)),
         Expr::Member { base, field } => {
             let base_type = infer_expr_type(base, scope, functions, classes)?;
             if base_type == "Config" {
@@ -8012,6 +8326,9 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         }
         "String.startsWith" => ("Bool", host_borrowed_params(&["String", "String"])),
         "String.equals" => ("Bool", host_borrowed_params(&["String", "String"])),
+        "String.compare" => ("Number", host_borrowed_params(&["String", "String"])),
+        "String.codepoint" => ("Number", host_borrowed_params(&["String"])),
+        "String.fromCodepoint" => ("String", host_params(&["Number"])),
         "String.isEmpty" => ("Bool", host_borrowed_params(&["String"])),
         "String.firstChar" | "String.afterFirstChar" => {
             ("String", host_borrowed_params(&["String"]))
@@ -8581,7 +8898,7 @@ fn ownership_check_stmt(
         Stmt::Let { name, value } => {
             ownership_check_expr(value, ownership, functions, classes)?;
             let ty = infer_ownership_expr_type(value, ownership, functions, classes)?;
-            let borrowed = ownership_expr_is_borrowed(value, ownership);
+            let borrowed = ownership_expr_is_borrowed(value, ownership, functions, classes)?;
             move_value_expr_if_needed(value, ownership)?;
             ownership.insert(
                 name.clone(),
@@ -8612,7 +8929,7 @@ fn ownership_check_stmt(
         }
         Stmt::Assign { target, value } => {
             ownership_check_expr(value, ownership, functions, classes)?;
-            let borrowed = ownership_expr_is_borrowed(value, ownership);
+            let borrowed = ownership_expr_is_borrowed(value, ownership, functions, classes)?;
             if borrowed && matches!(target, Expr::Member { .. }) {
                 let name = root_ident(value).unwrap_or("value");
                 return Err(RuntimeError::new(format!(
@@ -8625,7 +8942,7 @@ fn ownership_check_stmt(
         Stmt::Return(value) => {
             if let Some(value) = value {
                 ownership_check_expr(value, ownership, functions, classes)?;
-                if ownership_expr_is_borrowed(value, ownership) {
+                if ownership_expr_is_borrowed(value, ownership, functions, classes)? {
                     let name = root_ident(value).unwrap_or("value");
                     return Err(RuntimeError::new(format!(
                         "cannot return borrowed value `{name}`"
@@ -8748,10 +9065,20 @@ fn move_value_expr_if_needed(
     Ok(())
 }
 
-fn ownership_expr_is_borrowed(expr: &Expr, ownership: &HashMap<String, OwnershipBinding>) -> bool {
-    root_ident(expr)
+fn ownership_expr_is_borrowed(
+    expr: &Expr,
+    ownership: &HashMap<String, OwnershipBinding>,
+    functions: &HashMap<&str, FunctionSignature>,
+    classes: &HashMap<&str, ClassSignature>,
+) -> Result<bool, RuntimeError> {
+    let borrowed = root_ident(expr)
         .and_then(|name| ownership.get(name))
-        .is_some_and(|binding| binding.borrowed)
+        .is_some_and(|binding| binding.borrowed);
+    if !borrowed {
+        return Ok(false);
+    }
+    let ty = infer_ownership_expr_type(expr, ownership, functions, classes)?;
+    Ok(!matches!(ty.as_str(), "Number" | "Int" | "Bool" | "Unit" | "Function"))
 }
 
 fn ownership_check_arguments(
@@ -8768,7 +9095,7 @@ fn ownership_check_arguments(
         ownership_check_expr(arg, ownership, functions, classes)?;
         if let Some(name) = root_ident(arg) {
             ensure_not_moved(name, ownership)?;
-            let is_borrowed = ownership.get(name).is_some_and(|binding| binding.borrowed);
+            let is_borrowed = ownership_expr_is_borrowed(arg, ownership, functions, classes)?;
             if param.mutable_borrow {
                 if immutable_borrows.contains(name) || mutable_borrows.contains(name) {
                     return Err(RuntimeError::new(format!(
@@ -8909,7 +9236,9 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
             host_borrowed_params(&["String"])
         }
         "String.startsWith" => host_borrowed_params(&["String", "String"]),
-        "String.equals" => host_borrowed_params(&["String", "String"]),
+        "String.equals" | "String.compare" => host_borrowed_params(&["String", "String"]),
+        "String.codepoint" => host_borrowed_params(&["String"]),
+        "String.fromCodepoint" => host_params(&["Number"]),
         "String.firstChar"
         | "String.afterFirstChar"
         | "String.isWhitespace"
@@ -9070,6 +9399,14 @@ fn message_param_signatures(
     Ok(params)
 }
 
+fn bare_constructor_type(name: &str, classes: &HashMap<&str, ClassSignature>) -> Result<String, RuntimeError> {
+    let class = classes.get(name).ok_or_else(|| RuntimeError::new(format!("unknown binding `{name}`")))?;
+    if !class.init_params.is_empty() {
+        return Err(RuntimeError::new(format!("`{name}` initializer expected {} arguments, got 0", class.init_params.len())));
+    }
+    Ok(name.to_string())
+}
+
 fn infer_ownership_expr_type(
     expr: &Expr,
     ownership: &HashMap<String, OwnershipBinding>,
@@ -9085,7 +9422,8 @@ fn infer_ownership_expr_type(
                     .contains_key(name.as_str())
                     .then(|| "Function".to_string())
             })
-            .ok_or_else(|| RuntimeError::new(format!("unknown binding `{name}`"))),
+            .map(Ok)
+            .unwrap_or_else(|| bare_constructor_type(name, classes)),
         Expr::Member { base, field } => {
             let base_type = infer_ownership_expr_type(base, ownership, functions, classes)?;
             let Some(class) = classes.get(base_type.as_str()) else {
@@ -9177,6 +9515,9 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
         "Number.isPositive" => "Bool",
         "Number.add" | "Number.subtract" => "Number",
         "String.concat" => "String",
+        "String.compare" => "Number",
+        "String.codepoint" => "Number",
+        "String.fromCodepoint" => "String",
         "String.firstLine" | "String.afterFirstLine" => "String",
         "String.startsWith" | "String.equals" | "String.isEmpty" => "Bool",
         "String.firstChar" | "String.afterFirstChar" => "String",
@@ -12471,6 +12812,37 @@ fn http_post(
     read_outbound_http_response(&mut stream)
 }
 
+fn model_retry_attempts(settings: &HashMap<String, String>) -> usize {
+    setting_usize(settings, "model.retry_attempts", MODEL_RETRY_ATTEMPTS)
+        .min(MAX_MODEL_RETRY_ATTEMPTS)
+}
+
+fn ollama_post_with_retry(
+    address: &str,
+    path: &str,
+    body: &[u8],
+    retry_attempts: usize,
+) -> Result<HttpClientResponse, RuntimeError> {
+    let attempts = retry_attempts.min(MAX_MODEL_RETRY_ATTEMPTS);
+    for attempt in 0..=attempts {
+        match http_post(address, path, "application/json", body) {
+            Ok(response)
+                if !is_retryable_model_response(response.status) || attempt == attempts =>
+            {
+                return Ok(response);
+            }
+            Ok(_) => thread::sleep(Duration::from_millis(MODEL_RETRY_BACKOFF_MS)),
+            Err(error) if attempt == attempts => return Err(error),
+            Err(_) => thread::sleep(Duration::from_millis(MODEL_RETRY_BACKOFF_MS)),
+        }
+    }
+    unreachable!("model retry attempts always return")
+}
+
+fn is_retryable_model_response(status: u16) -> bool {
+    matches!(status, 408 | 425 | 429 | 500..=599)
+}
+
 fn http_get(address: &str, path: &str) -> Result<HttpClientResponse, RuntimeError> {
     let mut stream = open_outbound_http_stream(address, path)?;
     let request = format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
@@ -13079,6 +13451,28 @@ fn load_image_progress(path: &Path) -> Result<Option<(i64, String)>, RuntimeErro
     Ok(Some((progress.clamp(0, 100), stage)))
 }
 
+fn executor_progress_update(line: &str) -> Option<(i64, String)> {
+    let progress = extract_json_number_field(line, "progress")?;
+    let stage = extract_json_string_field(line, "stage")?;
+    Some((progress.clamp(0, 100), stage))
+}
+
+fn apply_image_job_progress(
+    job: &mut JobValue,
+    progress: i64,
+    stage: String,
+) -> Result<bool, RuntimeError> {
+    if progress <= job.progress && (stage.is_empty() || stage == job.stage) {
+        return Ok(true);
+    }
+    job.progress = progress.max(job.progress);
+    if !stage.is_empty() {
+        job.stage = stage;
+    }
+    job.updated_at = now_epoch_ms();
+    update_worker_job_progress(job)
+}
+
 fn generate_image_for_worker(
     model: &ImageModelValue,
     prompt: &str,
@@ -13095,15 +13489,16 @@ fn complete_with_model_value(
     model: &LocalModelValue,
     prompt: &str,
     image: Option<&str>,
+    retry_attempts: usize,
 ) -> Result<String, RuntimeError> {
     match model.provider {
         LocalModelProvider::Ollama => {
             let body = ollama_generate_body(&model.model, prompt, image, false);
-            let response = http_post(
+            let response = ollama_post_with_retry(
                 &model.endpoint,
                 "/api/generate",
-                "application/json",
                 body.as_bytes(),
+                retry_attempts,
             )?;
 
             if response.status != 200 {
@@ -13120,15 +13515,19 @@ fn complete_with_model_value(
     }
 }
 
-fn embed_with_model_value(model: &EmbeddingModelValue, text: &str) -> Result<String, RuntimeError> {
+fn embed_with_model_value(
+    model: &EmbeddingModelValue,
+    text: &str,
+    retry_attempts: usize,
+) -> Result<String, RuntimeError> {
     match model.provider {
         EmbeddingModelProvider::Ollama => {
             let body = ollama_embedding_body(&model.model, text);
-            let response = http_post(
+            let response = ollama_post_with_retry(
                 &model.endpoint,
                 "/api/embeddings",
-                "application/json",
                 body.as_bytes(),
+                retry_attempts,
             )?;
 
             if response.status != 200 {
@@ -13167,8 +13566,54 @@ fn embedding_job_result(model: &EmbeddingModelValue, embedding: &str) -> String 
     )
 }
 
-fn finish_worker_job(mut running: JobValue, result: Result<String, RuntimeError>) {
-    if worker_job_is_canceled(running.id) {
+fn claim_worker_job(
+    job: JobValue,
+    progress: i64,
+    stage: &str,
+) -> Result<Option<JobValue>, RuntimeError> {
+    let _process_guard = job_admission_lock();
+    let _file_guard = acquire_job_admission_file_lock()?;
+    let Some(mut persisted) = load_job(job.id)? else {
+        return Ok(None);
+    };
+    if persisted.status != JobStatus::Pending {
+        return Ok(None);
+    }
+    persisted.status = JobStatus::Running;
+    persisted.progress = progress;
+    persisted.stage = stage.to_string();
+    persisted.updated_at = now_epoch_ms();
+    save_job(&persisted)?;
+    Ok(Some(persisted))
+}
+
+fn cancel_persisted_job(id: u64) -> Result<JobValue, RuntimeError> {
+    let _process_guard = job_admission_lock();
+    let _file_guard = acquire_job_admission_file_lock()?;
+    let Some(mut job) = load_job(id)? else {
+        return Err(RuntimeError::new(format!("unknown job `{id}`")));
+    };
+    if job_is_terminal(&job.status) {
+        return Err(RuntimeError::new(format!(
+            "cannot cancel terminal job `{id}`"
+        )));
+    }
+    job.status = JobStatus::Canceled;
+    job.stage = "canceled".to_string();
+    job.updated_at = now_epoch_ms();
+    save_job(&job)?;
+    Ok(job)
+}
+
+fn finish_worker_job(running: JobValue, result: Result<String, RuntimeError>) {
+    let _process_guard = job_admission_lock();
+    let Ok(_file_guard) = acquire_job_admission_file_lock() else {
+        return;
+    };
+    let Ok(Some(persisted)) = load_job(running.id) else {
+        return;
+    };
+    if persisted.status != JobStatus::Running {
         return;
     }
     let (status, result) = match result {
@@ -13176,17 +13621,33 @@ fn finish_worker_job(mut running: JobValue, result: Result<String, RuntimeError>
         Err(error) => (JobStatus::Failed, error.message),
     };
     let finished = JobValue {
-        id: running.id,
-        name: running.name,
+        id: persisted.id,
+        name: persisted.name,
         status,
         progress: 100,
         stage: "finished".to_string(),
         result: Some(result),
-        on_complete: running.on_complete.take(),
-        created_at: running.created_at,
+        on_complete: persisted.on_complete,
+        created_at: persisted.created_at,
         updated_at: now_epoch_ms(),
     };
     let _ = save_job(&finished);
+}
+
+fn update_worker_job_progress(job: &JobValue) -> Result<bool, RuntimeError> {
+    let _process_guard = job_admission_lock();
+    let _file_guard = acquire_job_admission_file_lock()?;
+    let Some(mut persisted) = load_job(job.id)? else {
+        return Ok(false);
+    };
+    if persisted.status != JobStatus::Running {
+        return Ok(false);
+    }
+    persisted.progress = job.progress;
+    persisted.stage = job.stage.clone();
+    persisted.updated_at = job.updated_at;
+    save_job(&persisted)?;
+    Ok(true)
 }
 
 fn worker_job_is_canceled(id: u64) -> bool {
@@ -13275,10 +13736,20 @@ fn generate_onnx_image_for_job(
         .arg(model_path)
         .arg(prompt)
         .arg(&output)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| RuntimeError::new(format!("failed to start ONNX executor: {err}")))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| RuntimeError::new("ONNX executor stdout was not captured"))?;
+    let (progress_sender, progress_receiver) = mpsc::channel();
+    let progress_reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let _ = progress_sender.send(line);
+        }
+    });
 
     let started = Instant::now();
     let timeout = Duration::from_millis(timeout_ms as u64);
@@ -13290,14 +13761,23 @@ fn generate_onnx_image_for_job(
             return Err(RuntimeError::new("ONNX image generation canceled"));
         }
 
-        if let Some((progress, stage)) = load_image_progress(&progress_path)? {
-            if progress > job.progress || (!stage.is_empty() && stage != job.stage) {
-                job.progress = progress;
-                if !stage.is_empty() {
-                    job.stage = stage;
+        for line in progress_receiver.try_iter() {
+            if let Some((progress, stage)) = executor_progress_update(&line) {
+                if !apply_image_job_progress(job, progress, stage)? {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = fs::remove_file(&progress_path);
+                    return Err(RuntimeError::new("ONNX image generation canceled"));
                 }
-                job.updated_at = now_epoch_ms();
-                save_job(job)?;
+            }
+        }
+
+        if let Some((progress, stage)) = load_image_progress(&progress_path)? {
+            if !apply_image_job_progress(job, progress, stage)? {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&progress_path);
+                return Err(RuntimeError::new("ONNX image generation canceled"));
             }
         }
 
@@ -13324,6 +13804,7 @@ fn generate_onnx_image_for_job(
     let output_status = child
         .wait_with_output()
         .map_err(|err| RuntimeError::new(format!("failed to read ONNX executor output: {err}")))?;
+    let _ = progress_reader.join();
 
     if !output_status.status.success() {
         let stderr = String::from_utf8_lossy(&output_status.stderr)
@@ -15685,6 +16166,7 @@ end
 
     #[test]
     fn bytecode_vm_runs_compiled_model_jobs_against_a_ready_registry() {
+        let _guard = job_store_test_lock();
         let listener = match TcpListener::bind("127.0.0.1:0") {
             Ok(listener) => listener,
             Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
@@ -15742,6 +16224,7 @@ end
                 let embedJob = [embedModel embedJob: "Objective Oxide"];
                 println(Job.await([embedJob id]));
                 println(Job.result([embedJob id]));
+                println(Job.json([embedJob id]));
             }
         "#,
         )
@@ -15774,7 +16257,7 @@ end
         .collect::<Vec<_>>();
         assert_eq!(output[..7], expected[..7]);
         let job_json = &output[7];
-        assert_eq!(extract_json_number_field(job_json, "id"), Some(1));
+        let text_job_id = extract_json_number_field(job_json, "id").unwrap() as u64;
         assert_eq!(
             extract_json_string_field(job_json, "name"),
             Some("text-completion".to_string())
@@ -15796,7 +16279,151 @@ end
             extract_json_number_field(job_json, "updatedAt").unwrap()
                 >= extract_json_number_field(job_json, "createdAt").unwrap()
         );
+        let embed_job_id = extract_json_number_field(&output[10], "id").unwrap() as u64;
         server.join().unwrap();
+        let _ = fs::remove_file(job_store_path(text_job_id));
+        let _ = fs::remove_file(job_store_path(embed_job_id));
+    }
+
+    #[test]
+    fn bytecode_vm_cancel_removes_queued_model_work() {
+        let _guard = job_store_test_lock();
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("failed to bind mock Ollama registry: {error}"),
+        };
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
+            assert!(request.starts_with("GET /api/tags "));
+            let body = format!(
+                r#"{{"models":[{{"name":"llama3.2:latest","digest":"{}"}}]}}"#,
+                "a".repeat(64)
+            );
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+            stream.flush().unwrap();
+        });
+
+        let bytecode = compiler_bytecode_for_host(
+            r#"
+            fn main() {
+                let model = Model.require("fast");
+                let job = [model completeJob: "hello"];
+                let id = [job id];
+                println(Job.cancel(id));
+                println(Job.await(id));
+                println(Job.json(id));
+            }
+        "#,
+        )
+        .unwrap();
+        let mut settings = HashMap::new();
+        settings.insert("model.endpoint".to_string(), endpoint);
+        settings.insert(
+            "model.fast".to_string(),
+            "ollama://llama3.2:latest".to_string(),
+        );
+
+        let output = execute_bytecode_for_host_with_settings(&bytecode, settings).unwrap();
+
+        assert_eq!(output[0], "canceled");
+        assert_eq!(output[1], "canceled");
+        assert_eq!(
+            extract_json_string_field(&output[2], "status"),
+            Some("canceled".to_string())
+        );
+        assert_eq!(
+            extract_json_string_field(&output[2], "stage"),
+            Some("canceled".to_string())
+        );
+        let job_id = extract_json_number_field(&output[2], "id").unwrap() as u64;
+        server.join().unwrap();
+        let _ = fs::remove_file(job_store_path(job_id));
+    }
+
+    #[test]
+    fn bytecode_vm_persists_and_completes_model_jobs_without_await() {
+        let _guard = job_store_test_lock();
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("failed to bind mock Ollama registry: {error}"),
+        };
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
+                let body = if request.starts_with("GET /api/tags ") {
+                    format!(
+                        r#"{{"models":[{{"name":"llama3.2:latest","digest":"{}"}}]}}"#,
+                        "a".repeat(64)
+                    )
+                } else if request.starts_with("POST /api/generate ") {
+                    r#"{"response":"background"}"#.to_string()
+                } else {
+                    panic!("unexpected mock Ollama request: {request}");
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let bytecode = compiler_bytecode_for_host(
+            r#"
+            fn main() {
+                let model = Model.require("fast");
+                let job = [model completeJob: "hello"];
+                println([job id]);
+            }
+        "#,
+        )
+        .unwrap();
+        let mut settings = HashMap::new();
+        settings.insert("model.endpoint".to_string(), endpoint);
+        settings.insert(
+            "model.fast".to_string(),
+            "ollama://llama3.2:latest".to_string(),
+        );
+        let mut vm = BytecodeVm::parse(&bytecode, settings).unwrap();
+        vm.call("main", Vec::new()).unwrap();
+        let job_id = vm.output[0].parse::<u64>().unwrap();
+
+        let started = Instant::now();
+        let completed = loop {
+            if let Some(job) = load_job(job_id).unwrap() {
+                if job_is_terminal(&job.status) {
+                    break job;
+                }
+            }
+            assert!(started.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(25));
+        };
+
+        assert_eq!(completed.status, JobStatus::Complete);
+        assert_eq!(
+            completed.result,
+            Some(
+                r#"{"text":"background","model":"llama3.2:latest","backend":"ollama-text"}"#
+                    .to_string()
+            )
+        );
+        server.join().unwrap();
+        let _ = fs::remove_file(job_store_path(job_id));
     }
 
     #[test]
@@ -15863,12 +16490,50 @@ end
                     RuntimeOptions {
                         settings: bootstrap_settings,
                         ..RuntimeOptions::default()
-                    },
+                    }
+                    .for_compiler_invocation(),
                 );
                 let compiler_bytecode = match compiler_runtime.run_main().unwrap() {
                     Value::String(bytecode) => bytecode,
                     value => panic!("compiler returned {value:?} instead of bytecode"),
                 };
+
+                let plan_path = env::temp_dir().join(format!(
+                    "objective-oxide-compiler-package-plan-{}.ooxpkg",
+                    now_epoch_ms()
+                ));
+                let manifest = format!(
+                    "{}{}",
+                    "# package metadata\n\n".repeat(512),
+                    include_str!("../../../fixtures/compiler-package-plan-mixed.ooxpkg")
+                );
+                fs::write(&plan_path, manifest).unwrap();
+                let plan_settings = HashMap::from([
+                    ("compiler.mode".to_string(), "package-plan".to_string()),
+                    (
+                        "compiler.package".to_string(),
+                        plan_path.to_string_lossy().to_string(),
+                    ),
+                ]);
+                let mut planner = Runtime::with_options(
+                    &compiler_program,
+                    RuntimeOptions {
+                        settings: plan_settings.clone(),
+                        ..RuntimeOptions::default()
+                    }
+                    .for_compiler_invocation(),
+                );
+                let source_plan = planner.run_main();
+                let mut plan_vm = BytecodeVm::parse(&compiler_bytecode, plan_settings).unwrap();
+                plan_vm.max_call_depth = 256;
+                let artifact_plan = plan_vm.call("main", Vec::new());
+                fs::remove_file(plan_path).unwrap();
+                let expected_plan = "stdlib/core.oox\nsrc/personal-site.oox\ncompiler/ooxc.oox\nexamples/hello.oox\nsites/my personal site.oox";
+                assert_eq!(source_plan.unwrap(), Value::String(expected_plan.to_string()));
+                assert_eq!(
+                    artifact_plan.unwrap(),
+                    BytecodeValue::String(expected_plan.to_string())
+                );
 
                 let mut artifact_settings = HashMap::new();
                 artifact_settings.insert(
@@ -16512,6 +17177,1356 @@ end
     }
 
     #[test]
+    fn oox_scalar_runtime_executes_compiler_output_and_rejects_unsupported_code() {
+        thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+                let compiler_source = include_str!("../../../compiler/ooxc.oox");
+                let compiler_program = Parser::new(compiler_source)
+                    .unwrap()
+                    .parse_program()
+                    .unwrap();
+                let mut seed = Runtime::with_options(
+                    &compiler_program,
+                    RuntimeOptions {
+                        settings: HashMap::from([
+                            ("compiler.mode".into(), "bytecode-value".into()),
+                            ("compiler.input".into(), root.join("compiler/ooxc.oox").to_string_lossy().into_owned()),
+                        ]),
+                        ..RuntimeOptions::default()
+                    }.for_compiler_invocation(),
+                );
+                let compiler_artifact = match seed.run_main().unwrap() {
+                    Value::String(value) => value,
+                    value => panic!("compiler seed returned {value:?}"),
+                };
+                let mut boundary_vm = BytecodeVm::parse(&compiler_artifact, HashMap::new()).unwrap();
+                let lookup_receiver = boundary_vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let long_records = format!("{}last", "other\n".repeat(4096));
+                for (name, records, expected) in [
+                    ("last", long_records.as_str(), true),
+                    ("missing", long_records.as_str(), false),
+                    ("other", long_records.as_str(), true),
+                    ("", "", false),
+                    ("", "\n", true),
+                    ("beta", "alpha\r\nbeta\r\n", true),
+                    ("bet", "alpha\nbeta\n", false),
+                    ("tail", "head\ntail", true),
+                    ("again", "again\nagain\n", true),
+                    ("last", long_records.as_str(), true),
+                ] {
+                    assert_eq!(boundary_vm.send_bytecode_message(lookup_receiver.clone(), "hasDeclaredName:records:", vec![BytecodeValue::String(name.into()), BytecodeValue::String(records.into())]).unwrap(), BytecodeValue::Bool(expected));
+                }
+                let import_receiver = boundary_vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let import_path = root.join("fixtures/compiler-bootstrap-import-function-main.oox").to_string_lossy().into_owned();
+                let duplicate_path = root.join("media/compiler-bootstrap-import-budget-duplicate.oox").to_string_lossy().into_owned();
+                for (path, depth, sources, diagnostic) in [
+                    (import_path.as_str(), 2, 2, ""),
+                    (import_path.as_str(), 1, 2, "bootstrap bytecode import depth limit exceeded"),
+                    (import_path.as_str(), 2, 1, "bootstrap bytecode import source limit exceeded"),
+                    (import_path.as_str(), 0, 2, "bootstrap bytecode import depth limit must be positive"),
+                    (import_path.as_str(), 2, 0, "bootstrap bytecode import source limit must be positive"),
+                    (duplicate_path.as_str(), 2, 2, ""),
+                    (import_path.as_str(), 2, 2, ""),
+                ] {
+                    let tokens = boundary_vm.send_bytecode_message(import_receiver.clone(), "bytecodeLexWithImports:depthLimit:sourceLimit:", vec![BytecodeValue::String(path.into()), BytecodeValue::Number(depth), BytecodeValue::Number(sources)]).unwrap();
+                    assert!(matches!(tokens, BytecodeValue::String(value) if value.is_empty() == !diagnostic.is_empty()));
+                    assert_eq!(boundary_vm.send_bytecode_message(import_receiver.clone(), "bytecodeImportDiagnostic", vec![]).unwrap(), BytecodeValue::String(diagnostic.into()));
+                }
+                let default_tokens = boundary_vm.send_bytecode_message(import_receiver.clone(), "bytecodeLexWithImports:", vec![BytecodeValue::String(import_path)]).unwrap();
+                assert!(matches!(default_tokens, BytecodeValue::String(value) if !value.is_empty()));
+                assert_eq!(boundary_vm.send_bytecode_message(import_receiver, "bytecodeImportDiagnostic", vec![]).unwrap(), BytecodeValue::String("".into()));
+                let boundary_receiver = boundary_vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let nested_argument = format!("{}ident object\nident read\n{}comma\nstring suffix\nrparen", "lbracket\n".repeat(300), "rbracket\n".repeat(300));
+                let static_argument = "ident String\ndot\nident concat\nlparen\nstring left\ncomma\nstring right\nrparen\ncomma\nnumber 7\nrparen";
+                for (tokens, suffix) in [
+                    (nested_argument.as_str(), "string suffix\nrparen"),
+                    (static_argument, "number 7\nrparen"),
+                    ("number 1\ncomma\nnumber 2\nrparen", "number 2\nrparen"),
+                    ("ident f\nlparen\nnumber 1\ncomma\nnumber 2\nrparen\nrparen", ""),
+                    ("", ""),
+                    ("lbracket\nident self\nident next\ncomma\nnumber 1", ""),
+                ] {
+                    assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeAfterFirstArgument:", vec![BytecodeValue::String(tokens.into())]).unwrap(), BytecodeValue::String(suffix.into()));
+                }
+                for tokens in [nested_argument.as_str(), static_argument] {
+                    assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(tokens.into()), BytecodeValue::String("0".into())]).unwrap(), BytecodeValue::String("2".into()));
+                }
+                let field_chain = format!("ident holder\n{}comma\nnumber 2\nrparen", "dot\nident field\n".repeat(300));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(field_chain), BytecodeValue::String("0".into())]).unwrap(), BytecodeValue::String("2".into()));
+                let call_suffix = boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeAfterCall:", vec![BytecodeValue::String("lparen\nlparen\nrparen\nrparen\nident tail".into())]).unwrap();
+                assert_eq!(call_suffix, BytecodeValue::String("ident tail".into()));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeAfterCall:", vec![BytecodeValue::String("lparen\nnumber 1".into())]).unwrap(), BytecodeValue::String("".into()));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeMessageDiagnostic", vec![]).unwrap(), BytecodeValue::String("unterminated bytecode call".into()));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeAfterCall:", vec![BytecodeValue::String("".into())]).unwrap(), BytecodeValue::String("".into()));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeMessageDiagnostic", vec![]).unwrap(), BytecodeValue::String("unterminated bytecode call".into()));
+                let message_receiver = boundary_vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                assert_eq!(boundary_vm.send_bytecode_message(message_receiver.clone(), "bytecodeAfterMessageExpression:", vec![BytecodeValue::String("ident self\nlbracket\nident self\nrbracket\nrbracket\nident after".into())]).unwrap(), BytecodeValue::String("ident after".into()));
+                assert_eq!(boundary_vm.send_bytecode_message(message_receiver.clone(), "bytecodeAfterMessageExpression:", vec![BytecodeValue::String("ident self".into())]).unwrap(), BytecodeValue::String("".into()));
+                assert_eq!(boundary_vm.send_bytecode_message(message_receiver, "bytecodeMessageDiagnostic", vec![]).unwrap(), BytecodeValue::String("unterminated bytecode message".into()));
+                let deep_tokens = format!("{}{}ident final", "lparen\n".repeat(300), "rparen\n".repeat(300));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecodeAfterCall:", vec![BytecodeValue::String(deep_tokens)]).unwrap(), BytecodeValue::String("ident final".into()));
+                let recovered = boundary_vm.send_bytecode_message(boundary_receiver.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+                assert!(matches!(recovered, BytecodeValue::String(value) if value.starts_with("entry main\nfn main")));
+                assert_eq!(boundary_vm.send_bytecode_message(boundary_receiver, "bytecodeMessageDiagnostic", vec![]).unwrap(), BytecodeValue::String("".into()));
+                let compile = |path: &str| {
+                    let mut compiler = BytecodeVm::parse(
+                        &compiler_artifact,
+                        HashMap::from([
+                                ("compiler.mode".into(), "bytecode-value".into()),
+                                ("runtime.max_execution_ms".into(), "120000".into()),
+                                (
+                                    "compiler.input".into(),
+                                    root.join(path).to_string_lossy().into_owned(),
+                                ),
+                            ]),
+                    ).unwrap();
+                    compiler.max_call_depth = 256;
+                    match compiler.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(value) => {
+                            assert!(!value.contains("compiler-error\n"), "{value}");
+                            value
+                        }
+                        value => panic!("compiler returned {value:?}"),
+                    }
+                };
+                let runtime_bytecode = compile("runtime/scalar-vm.oox");
+                assert_eq!(execute_bytecode_for_host(&compile("runtime/stack-budget-driver.oox")).unwrap(), stack_budget_expected());
+                assert_eq!(execute_bytecode_for_host(&compile("runtime/local-budget-driver.oox")).unwrap(), local_budget_expected());
+                assert!(runtime_bytecode.contains("\nfn main\n"), "{runtime_bytecode}");
+                let child_bytecode = compile("fixtures/runtime-scalar-program.oox");
+                let function_bytecode = compile("fixtures/runtime-scalar-functions.oox");
+                let object_bytecode = compile("fixtures/runtime-object-program.oox");
+                let state_bytecode = compile("fixtures/runtime-object-state-program.oox");
+                let state_reference = execute_bytecode_for_host(&state_bytecode).unwrap();
+                assert_eq!(state_reference, object_state_expected());
+                let state_expected = format!("{}\n", state_reference.join("\n"));
+                let rebinding_bytecode = compile("fixtures/runtime-self-rebinding-program.oox");
+                let rebinding_program = Parser::new(include_str!("../../../fixtures/runtime-self-rebinding-program.oox")).unwrap().parse_program().unwrap();
+                let mut rebinding_source = Runtime::new(&rebinding_program);
+                rebinding_source.run_main().unwrap();
+                assert_eq!(rebinding_source.output, vec!["3", "10", "11", "3", "11", "12", "3", "12", "21", "3", "31", "3"]);
+                assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&rebinding_program)).unwrap(), rebinding_source.output);
+                let rebinding_reference = execute_bytecode_for_host(&rebinding_bytecode).unwrap();
+                assert_eq!(rebinding_reference, rebinding_source.output);
+                let rebinding_expected = format!("{}\n", rebinding_reference.join("\n"));
+                let member_bytecode = compile("fixtures/runtime-member-read-program.oox");
+                assert_eq!(execute_bytecode_for_host(&member_bytecode).unwrap(), member_read_expected());
+                let member_expected = format!("{}\n", member_read_expected().join("\n"));
+                let chain_program = Parser::new(include_str!("../../../fixtures/runtime-call-field-chain-program.oox")).unwrap().parse_program().unwrap();
+                typecheck_program(&chain_program).unwrap();
+                let mut chain_source = Runtime::new(&chain_program);
+                chain_source.run_main().unwrap();
+                assert_eq!(chain_source.output, vec!["7", "9", "9", "chain argument", "chain suffix"]);
+                assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&chain_program)).unwrap(), chain_source.output);
+                let chain_bytecode = compile("fixtures/runtime-call-field-chain-program.oox");
+                assert_eq!(execute_bytecode_for_host(&chain_bytecode).unwrap(), chain_source.output);
+                let chain_expected = format!("{}\n", chain_source.output.join("\n"));
+                let syntax_bytecode = compile("runtime/json-syntax-parser-driver.oox");
+                let syntax_output = run_json_syntax_parser_driver(include_str!("../../../runtime/json-syntax-parser-driver.oox"));
+                assert_eq!(execute_bytecode_for_host(&syntax_bytecode).unwrap(), syntax_output);
+                let syntax_expected = format!("{}\n", syntax_output.join("\n"));
+                for write_path in ["fixtures/compiler-nonself-field-write.oox", "fixtures/compiler-chained-field-write.oox"] {
+                    let write_program = Parser::new(&fs::read_to_string(root.join(write_path)).unwrap()).unwrap().parse_program().unwrap();
+                    let mut write_source = Runtime::new(&write_program);
+                    write_source.run_main().unwrap();
+                    assert_eq!(write_source.output, vec!["7"]);
+                    assert_eq!(execute_bytecode_for_host(&compile(write_path)).unwrap(), write_source.output);
+                }
+                let write_bytecode = compile("fixtures/runtime-member-write-program.oox");
+                assert_eq!(execute_bytecode_for_host(&write_bytecode).unwrap(), member_write_expected());
+                let write_expected = format!("{}\n", member_write_expected().join("\n"));
+                let bare_bytecode = compile("fixtures/runtime-bare-constructor-program.oox");
+                assert_eq!(execute_bytecode_for_host(&bare_bytecode).unwrap(), vec!["11", "11", "3", "7", "3"]);
+                let bare_expected = "11\n11\n3\n7\n3\n".to_owned();
+                let selector_bytecode = compile("fixtures/runtime-selector-boundary-program.oox");
+                assert_eq!(execute_bytecode_for_host(&selector_bytecode).unwrap(), vec!["7", "8", "10", "9", "one", "two"]);
+                let selector_expected = "7\n8\n10\n9\none\ntwo\n".to_owned();
+                let buffer_bytecode = compile("fixtures/runtime-buffer-program.oox");
+                let cursor_bytecode = compile("fixtures/runtime-cursor-program.oox");
+                let string_bytecode = compile("fixtures/runtime-string-program.oox");
+                let string_reference = execute_bytecode_for_host(&string_bytecode).unwrap();
+                assert_eq!(string_reference, vec!["\u{e9}", "\u{1f600}tail", "one", "two\r\n", "one\r", "", "true", "false", "true", "false", "true", "true", "false", "true", "false", "true", "false", "true", "false", "false", "42", "-9223372036854775808", "9223372036854775807", "0"]);
+                let string_expected = format!("{}\n", string_reference.join("\n"));
+                let json_array_bytecode = compile("fixtures/runtime-json-array-program.oox");
+                let json_array_reference = execute_bytecode_for_host(&json_array_bytecode).unwrap();
+                assert_eq!(json_array_reference[0], "[]");
+                let original: serde_json::Value = serde_json::from_str(&json_array_reference[1]).unwrap();
+                assert_eq!(original, serde_json::json!(["", "line one\nline two", "quoted \"text\" and \\slash", "\u{e9}\u{1f600}\0", i64::MIN, i64::MAX]));
+                assert_eq!(json_array_reference[2], json_array_reference[3]);
+                assert_eq!(json_array_reference[4], json_array_reference[5]);
+                let modified: serde_json::Value = serde_json::from_str(&json_array_reference[4]).unwrap();
+                assert_eq!(modified.as_array().unwrap().last().unwrap(), "function");
+                assert_eq!(serde_json::from_str::<serde_json::Value>(&json_array_reference[6]).unwrap(), serde_json::json!([modified]));
+                assert_eq!(json_array_reference[7], json_array_reference[8]);
+                let json_array_expected = format!("{}\n", json_array_reference.join("\n"));
+                let json_object_bytecode = compile("fixtures/runtime-json-object-program.oox");
+                let object_program = Parser::new(include_str!("../../../fixtures/runtime-json-object-program.oox")).unwrap().parse_program().unwrap();
+                let mut object_source = Runtime::new(&object_program);
+                object_source.run_main().unwrap();
+                let json_object_reference = execute_bytecode_for_host(&json_object_bytecode).unwrap();
+                assert_eq!(object_source.output, json_object_reference);
+                assert_eq!(json_object_reference[0], "{}");
+                assert_eq!(json_object_reference[2], "function");
+                assert_eq!(json_object_reference[3], i64::MIN.to_string());
+                assert_eq!(json_object_reference[4], "true");
+                assert_eq!(json_object_reference[6], "detached");
+                assert_eq!(json_object_reference[11], r#"{"name":"field"}"#);
+                assert_eq!(json_object_reference[12], "replaced");
+                let json_object_expected = format!("{}\n", json_object_reference.join("\n"));
+                let json_alias_bytecode = compile("fixtures/runtime-json-alias-program.oox");
+                let alias_program = Parser::new(include_str!("../../../fixtures/runtime-json-alias-program.oox")).unwrap().parse_program().unwrap();
+                let mut alias_source = Runtime::new(&alias_program);
+                alias_source.run_main().unwrap();
+                let alias_reference = execute_bytecode_for_host(&json_alias_bytecode).unwrap();
+                assert_eq!(alias_source.output, alias_reference);
+                let alias_expected = format!("{}\n", alias_reference.join("\n"));
+                let cursor_reference = execute_bytecode_for_host(&cursor_bytecode).unwrap();
+                let cursor_expected = format!("{}\n", cursor_reference.join("\n"));
+                assert_eq!(cursor_reference, vec!["<SourceCursor 0>", "A", "A", "A", "\n", "<SourceCursor 2>", "B", "true", "\0", "\0", "<SourceCursor 3>", "<TokenCursor 0>", "one", "", "one", "one", "", "two", "two", "", "two", "true", "", "", "<TokenCursor 3>", "lparen\nlparen\nrparen\nrparen", "ident call", "ident call", "lparen\nlparen\nrparen\nrparen", "lparen", "lparen\nlparen\nrparen\nrparen\ntail", "lparen\nident value", "", "<Object #1>"]);
+                let buffer_reference = execute_bytecode_for_host(&buffer_bytecode).unwrap();
+                let buffer_expected = format!("{}\n", buffer_reference.join("\n"));
+                assert_eq!(buffer_reference, vec!["true", "3", "<TokenBuffer 3>", "", "line one\nline two", "quoted \"text\" and \\slash", "tail", "true", "", "false", "last", "5", "\nline one\nline two\nquoted \"text\" and \\slash\ntail\nlast", "line one\nline twoquoted \"text\" and \\slashtaillast", "", "0", "<Object #1>"]);
+                let mut object_reference = BytecodeVm::parse(&object_bytecode, HashMap::new()).unwrap();
+                assert_eq!(object_reference.call("main", Vec::new()).unwrap(), BytecodeValue::Number(42));
+                assert_eq!(object_reference.output, vec!["<Object #1>", "7", "42", "42", "11", "9", "42", "3"]);
+                let mut function_reference = BytecodeVm::parse(&function_bytecode, HashMap::new()).unwrap();
+                assert_eq!(function_reference.call("main", Vec::new()).unwrap(), BytecodeValue::Number(42));
+                assert_eq!(function_reference.output, vec!["19", "10", "10", "7", "100"]);
+                let reference = execute_bytecode_for_host(&child_bytecode).unwrap();
+                let expected = format!("{}\n", reference.join("\n"));
+                assert_eq!(expected, "42\nObjective Oxide\ntrue\nline one\nline two\nquoted \"text\" and \\slash\nfalse\n9223372036854775807\n3\n2\n1\nmatched\ndifferent\n");
+                let mut runtime_program = Parser::new(include_str!("../../../runtime/scalar-vm.oox"))
+                    .unwrap()
+                    .parse_program()
+                    .unwrap();
+                let mut codec_program = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
+                codec_program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+                runtime_program.items.extend(codec_program.items);
+                let path = env::temp_dir().join(format!(
+                    "objective-oxide-scalar-vm-{}-{}.ooxbc",
+                    std::process::id(),
+                    now_epoch_ms()
+                ));
+                let base = "oox-bytecode 1\nmodule test.oox\nentry main\nfn main\n";
+                let cases = [
+                    (write_bytecode, "10000", write_expected),
+                    (bare_bytecode, "10000", bare_expected),
+                    (selector_bytecode, "10000", selector_expected),
+                    (member_bytecode, "10000", member_expected),
+                    (chain_bytecode, "10000", chain_expected),
+                    (syntax_bytecode, "100000", syntax_expected),
+                    (rebinding_bytecode, "10000", rebinding_expected),
+                    (state_bytecode, "10000", state_expected),
+                    (json_object_bytecode, "10000", json_object_expected),
+                    (json_alias_bytecode, "10000", alias_expected),
+                    (json_array_bytecode, "10000", json_array_expected),
+                    (string_bytecode, "10000", string_expected),
+                    (cursor_bytecode, "10000", cursor_expected),
+                    (buffer_bytecode, "10000", buffer_expected),
+                    (child_bytecode.clone(), "10000", expected),
+                    (
+                        child_bytecode,
+                        "1",
+                        "runtime-error\nscalar instruction budget exceeded".into(),
+                    ),
+                    (
+                        format!("{base}pop\nend"),
+                        "10000",
+                        "runtime-error\nscalar stack underflow".into(),
+                    ),
+                    (
+                        format!("{base}load_const 9\nend"),
+                        "10000",
+                        "runtime-error\nunknown scalar constant".into(),
+                    ),
+                    (
+                        format!("{base}jump nowhere\nend"),
+                        "10000",
+                        "runtime-error\nunknown scalar label: nowhere".into(),
+                    ),
+                    (
+                        format!("{base}call File.read 1\nend"),
+                        "10000",
+                        "runtime-error\nunsupported scalar call: File.read 1".into(),
+                    ),
+                    (
+                        format!("{base}end\ntrailer"),
+                        "10000",
+                        "runtime-error\nunexpected scalar module trailer".into(),
+                    ),
+                    (
+                        format!("{base}end"),
+                        "0",
+                        "runtime-error\nscalar instruction limit must be positive".into(),
+                    ),
+                ];
+                let additional_cases = [
+                    ("oox-bytecode 1\nmodule test.oox\nimport library.oox\nentry main\nfn main\nend".into(), "10000", "".into()),
+                    ("oox-bytecode 1\nmodule test.oox\nimport \nentry main\nfn main\nend".into(), "10000", "runtime-error\ninvalid scalar import metadata".into()),
+                    ("oox-bytecode 1\nmodule test.oox\nimport x\nimport x\nentry main\nfn main\nend".into(), "10000", "runtime-error\nduplicate scalar import metadata".into()),
+                    ("oox-bytecode 1\nmodule test.oox\nconstant number 0\nimport x\nentry main\nfn main\nend".into(), "10000", "runtime-error\nmisplaced scalar import metadata".into()),
+                    (format!("{base}load_const -1\nend"), "10000", "runtime-error\nunknown scalar constant".into()),
+                    (format!("{base}load_local missing\nend"), "10000", "runtime-error\nunknown scalar local".into()),
+                    (format!("{base}push_bool true\npush_number 1\ncall Number.add 2\nend"), "10000", "runtime-error\nscalar Number.add expected Number arguments".into()),
+                    ("oox-bytecode 2\nmodule test.oox".into(), "10000", "runtime-error\nunsupported scalar module format".into()),
+                    ("oox-bytecode 1\nmodule \nentry main\nfn main\nend".into(), "10000", "runtime-error\nmissing scalar module identity".into()),
+                    ("oox-bytecode 1\nmodule test.oox\ncapability filesystem\nentry main\nfn main\nend".into(), "10000", "runtime-error\nunsupported scalar metadata: capability filesystem".into()),
+                    (format!("{base}label spin\njump spin\nend"), "7", "runtime-error\nscalar instruction budget exceeded".into()),
+                    (format!("{base}label same\nlabel same\nend"), "10000", "runtime-error\nduplicate scalar label: same".into()),
+                    (format!("{base}label \nend"), "10000", "runtime-error\nempty scalar label".into()),
+                    (format!("{base}push_number 1\njump_if_false target\nlabel target\nend"), "10000", "runtime-error\nscalar jump_if_false expected Bool".into()),
+                    (format!("{base}push_bool true\njump_if_false absent\nend"), "10000", "runtime-error\nunknown scalar label: absent".into()),
+                    (format!("{base}construct Widget 0\nend"), "10000", "runtime-error\nunknown scalar class: Widget".into()),
+                    (object_bytecode.clone(), "10000", "<Object #1>\n7\n42\n42\n11\n9\n42\n3\n".into()),
+                    (object_bytecode, "8", "runtime-error\nscalar instruction budget exceeded".into()),
+                    (format!("{base}push_number 1\nload_field value\nend"), "10000", "runtime-error\nscalar operation expected object".into()),
+                    (format!("{base}construct Empty 0\nload_field missing\nend\nclass Empty\nend_class"), "10000", "runtime-error\nunknown scalar field".into()),
+                    (format!("{base}construct Empty 0\nsend absent 0\nend\nclass Empty\nend_class"), "10000", "runtime-error\nunknown scalar selector: absent".into()),
+                    (format!("{base}construct Empty 1\nend\nclass Empty\nend_class"), "10000", "runtime-error\nscalar class has no initializer for arguments".into()),
+                    (format!("{base}construct Empty 0\nend\nclass Empty\nend_class\nclass Empty\nend_class"), "10000", "runtime-error\nduplicate scalar class".into()),
+                    (format!("{base}end\nclass Empty\nfield x\nfield x\nend_class"), "10000", "runtime-error\nduplicate scalar field".into()),
+                    (format!("{base}end\nclass Empty\nmsg value\nreturn_unit\nend_msg\nmsg value\nend_msg\nend_class"), "10000", "runtime-error\nduplicate scalar function: Empty::msg::value".into()),
+                    (format!("{base}end\nclass Empty\nfield x"), "10000", "runtime-error\nunterminated scalar class".into()),
+                    (format!("{base}end\nclass Empty\nmsg value\nend_class"), "10000", "runtime-error\nunterminated scalar function".into()),
+                    (format!("{base}construct Empty 0\nsend value nope\nend\nclass Empty\nend_class"), "10000", "runtime-error\ninvalid scalar message arity".into()),
+                    (format!("{base}push_number 8\nconstruct Empty 0\nstore_field missing\nend\nclass Empty\nend_class"), "10000", "runtime-error\nunknown scalar field".into()),
+                    (format!("{base}construct Empty 0\nsend value 0\nend\nclass Empty\nmsg value\nparam x\nreturn_unit\nend_msg\nend_class"), "10000", "runtime-error\nscalar function arity mismatch".into()),
+                    (format!("{base}construct Empty 0\nend\nclass Empty\ninit\nparam x\nend_init\nend_class"), "10000", "runtime-error\nscalar function arity mismatch".into()),
+                    (format!("{base}construct Empty 0\nsend value 0\nend\nclass Empty\nmsg value\nload_local self\nsend value 0\nreturn_value\nend_msg\nend_class"), "10000", "runtime-error\nscalar call depth exceeded".into()),
+                    (function_bytecode.clone(), "10000", "19\n10\n10\n7\n100\n".into()),
+                    (function_bytecode, "8", "runtime-error\nscalar instruction budget exceeded".into()),
+                    (format!("{base}call main 0\nend"), "10000", "runtime-error\nscalar call depth exceeded".into()),
+                    (format!("{base}call helper 0\nend\nfn helper\nparam x\nreturn_unit\nend"), "10000", "runtime-error\nscalar function arity mismatch".into()),
+                    (format!("{base}call helper 1\nend\nfn helper\nparam x\nreturn_unit\nend"), "10000", "runtime-error\nscalar stack underflow".into()),
+                    (format!("{base}end\nfn main\nend"), "10000", "runtime-error\nduplicate scalar function: main".into()),
+                    (format!("{base}param x\nparam x\nend"), "10000", "runtime-error\nduplicate scalar parameter".into()),
+                    (format!("{base}push_bool true\nparam x\nend"), "10000", "runtime-error\nscalar parameter after instruction".into()),
+                    (format!("{base}param \nend"), "10000", "runtime-error\nempty scalar parameter".into()),
+                    ("oox-bytecode 1\nmodule test.oox\nentry main\nfn other\nend".into(), "10000", "runtime-error\nmissing scalar main function".into()),
+                    (format!("{base}param x\nend"), "10000", "runtime-error\nscalar function arity mismatch".into()),
+                    (format!("{base}call helper 0\nend\nfn helper\nend"), "1", "".into()),
+                    (format!("{base}jump secret\nend\nfn helper\nlabel secret\nend"), "10000", "runtime-error\nunknown scalar label: secret".into()),
+                    (format!("{base}label shared\ncall helper 0\npush_number 2\ncall Number.add 2\ncall println 1\npop\nend\nfn helper\nlabel shared\npush_number 9\nreturn_value\nend"), "10000", "11\n".into()),
+                    (base.into(), "10000", "runtime-error\nunterminated scalar function".into()),
+                ];
+                let resource_cases = [
+                    (format!("{base}construct Empty 0\npop\nconstruct Empty 0\nend\nclass Empty\nend_class"), "10000", "1", "65536", "runtime-error\nscalar object allocation budget exceeded".into()),
+                    (format!("{base}label allocate\nconstruct Empty 0\npop\njump allocate\nend\nclass Empty\nend_class"), "10000", "2", "65536", "runtime-error\nscalar object allocation budget exceeded".into()),
+                    (format!("{base}construct Empty 0\npop\nend\nclass Empty\nend_class"), "10000", "1", "65536", "".into()),
+                    (format!("{base}construct Empty 0\nstore_local object\npush_number 1\nload_local object\nstore_field value\npush_number 2\nload_local object\nstore_field value\nend\nclass Empty\nfield value\nend_class"), "10000", "1", "65536", "".into()),
+                    (format!("{base}end"), "10000", "0", "65536", "runtime-error\nscalar object limit must be positive".into()),
+                    (format!("{base}end"), "10000", "-1", "65536", "runtime-error\nscalar object limit must be positive".into()),
+                    (format!("{base}end"), "10000", "1", "0", "runtime-error\nscalar output character limit must be positive".into()),
+                    (format!("{base}end"), "10000", "1", "-1", "runtime-error\nscalar output character limit must be positive".into()),
+                    (format!("{base}push_string \"ab\"\ncall println 1\npop\nend"), "10000", "1", "3", "ab\n".into()),
+                    (format!("{base}push_string \"ab\"\ncall println 1\npop\nend"), "10000", "1", "2", "runtime-error\nscalar output character budget exceeded".into()),
+                    (format!("{base}push_string \"\"\ncall println 1\npop\nend"), "10000", "1", "1", "\n".into()),
+                    (format!("{base}push_string \"\\u00e9\\ud83d\\ude00\"\ncall println 1\npop\nend"), "10000", "1", "3", "\u{e9}\u{1f600}\n".into()),
+                    (format!("{base}push_string \"x\"\ncall println 1\npop\ncall helper 0\nend\nfn helper\npush_string \"x\"\ncall println 1\npop\nend"), "10000", "1", "3", "runtime-error\nscalar output character budget exceeded".into()),
+                ];
+                let mut string_cases = Vec::new();
+                for target in ["String.firstChar", "String.afterFirstChar", "String.firstLine", "String.afterFirstLine", "String.isEmpty", "String.isDigit", "String.isIdentifierStart", "String.isIdentifierContinue", "String.isWhitespace"] {
+                    for input in ["", "a", "\u{e9}\u{1f600}", "\0x", "\n", "\r\n", "a\r", "a\r\nb\r\n", "a\n\nb", "\r\r\nlast", "quoted \"text\"\\tail"] {
+                        let module = format!("{base}push_string {}\ncall {target} 1\ncall println 1\npop\nend", serde_json::to_string(input).unwrap());
+                        let expected = format!("{}\n", execute_bytecode_for_host(&module).unwrap().join("\n"));
+                        string_cases.push((module, "10000", expected));
+                    }
+                    string_cases.push((format!("{base}push_bool true\ncall {target} 1\nend"), "10000", format!("runtime-error\nscalar {target} expected String argument")));
+                    string_cases.push((format!("{base}call {target} 1\nend"), "10000", "runtime-error\nscalar stack underflow".into()));
+                    string_cases.push((format!("{base}call {target} 0\nend"), "10000", format!("runtime-error\nunsupported scalar call: {target} 0")));
+                }
+                for (input, prefix) in [("", ""), ("abc", ""), ("", "a"), ("abc", "ab"), ("abc", "abcd"), ("abc", "ac"), ("\u{e9}\u{1f600}", "\u{e9}"), ("\0x", "\0"), ("a", "a\0")] {
+                    let module = format!("{base}push_string {}\npush_string {}\ncall String.startsWith 2\ncall println 1\npop\nend", serde_json::to_string(input).unwrap(), serde_json::to_string(prefix).unwrap());
+                    let expected = format!("{}\n", execute_bytecode_for_host(&module).unwrap().join("\n"));
+                    string_cases.push((module, "10000", expected));
+                }
+                for arguments in ["push_bool true\npush_string \"a\"", "push_string \"a\"\npush_number 1"] {
+                    string_cases.push((format!("{base}{arguments}\ncall String.startsWith 2\nend"), "10000", "runtime-error\nscalar String.startsWith expected String arguments".into()));
+                }
+                string_cases.push((format!("{base}call String.startsWith 2\nend"), "10000", "runtime-error\nscalar stack underflow".into()));
+                string_cases.push((format!("{base}call String.startsWith 1\nend"), "10000", "runtime-error\nunsupported scalar call: String.startsWith 1".into()));
+                // Derive all whitespace scalars from the native contract, not from the .oox table.
+                let whitespace: Vec<char> = (0..=0x10ffff).filter_map(char::from_u32)
+                    .filter(|character| character.is_whitespace()).collect();
+                assert_eq!(whitespace.len(), 25);
+                let mut classification_inputs: Vec<String> = (0..128).map(|value| char::from_u32(value).unwrap().to_string()).collect();
+                for character in &whitespace {
+                    classification_inputs.push(character.to_string());
+                    classification_inputs.push(char::from_u32(*character as u32 - 1).unwrap().to_string());
+                    classification_inputs.push(char::from_u32(*character as u32 + 1).unwrap().to_string());
+                }
+                classification_inputs.extend([whitespace.iter().collect(), "\u{200b}".into(), "\u{feff}".into(), "\u{0667}".into(), "\u{ff17}".into(), "\u{e9}".into(), "\u{1f600}".into(), "ab".into(), "_x".into(), "12".into(), "\t x".into()]);
+                let mut classification_module = base.to_string();
+                for target in ["String.isDigit", "String.isIdentifierStart", "String.isIdentifierContinue", "String.isWhitespace"] {
+                    for input in &classification_inputs {
+                        classification_module.push_str(&format!("push_string {}\ncall {target} 1\ncall println 1\npop\n", serde_json::to_string(input).unwrap()));
+                    }
+                }
+                classification_module.push_str("end");
+                let classification_expected = format!("{}\n", execute_bytecode_for_host(&classification_module).unwrap().join("\n"));
+                string_cases.push((classification_module, "10000", classification_expected));
+                for input in ["0", "-0", "+0", "0000000000000000000000000", "42", "+00042", "-00042", "9223372036854775807", "-9223372036854775808", "9223372036854775806", "-9223372036854775807", "1000000000000000000", "-1000000000000000000", "0009223372036854775807", "-0009223372036854775808", "9223372036854775808", "-9223372036854775809", "10000000000000000000", "-10000000000000000000", "", "+", "-", " 42", "42 ", "4.2", "1e2", "0x2a", "--1", "+-1", "\u{0667}", "\u{ff17}", "1\0", "1\n", "99999999999999999999999999999"] {
+                    let module = format!("{base}push_string {}\ncall Number.parse 1\ncall println 1\npop\nend", serde_json::to_string(input).unwrap());
+                    let expected = match execute_bytecode_for_host(&module) {
+                        Ok(output) => format!("{}\n", output.join("\n")),
+                        Err(_) => "runtime-error\nscalar Number.parse requires an integer string".into(),
+                    };
+                    string_cases.push((module, "10000", expected));
+                }
+                let mut number_values = vec![i64::MIN, i64::MIN + 1, i64::MAX, i64::MAX - 1, 0, -1, 1, 10, -10, 100, -100, 42, -42];
+                for exponent in 0..=18 {
+                    let power = 10_i64.pow(exponent);
+                    number_values.extend([power - 1, power, -power, -power + 1]);
+                }
+                number_values.sort_unstable();
+                number_values.dedup();
+                for number in number_values {
+                    let module = format!("{base}push_number {number}\ncall Number.toString 1\ncall println 1\npop\nend");
+                    let expected = format!("{}\n", execute_bytecode_for_host(&module).unwrap().join("\n"));
+                    string_cases.push((module, "10000", expected));
+                }
+                for (target, argument, expected_type) in [("Number.parse", "push_number 42", "String"), ("Number.toString", "push_string \"42\"", "Number")] {
+                    string_cases.push((format!("{base}{argument}\ncall {target} 1\nend"), "10000", format!("runtime-error\nscalar {target} expected {expected_type} argument")));
+                    string_cases.push((format!("{base}call {target} 1\nend"), "10000", "runtime-error\nscalar stack underflow".into()));
+                    string_cases.push((format!("{base}call {target} 0\nend"), "10000", format!("runtime-error\nunsupported scalar call: {target} 0")));
+                }
+                let standard_cases = cases.into_iter().chain(additional_cases).chain(string_cases)
+                    .map(|(module, limit, expected)| (module, limit, "1024", "65536", expected));
+                let buffer_cases = [
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\npush_string \"\\u00e9\\ud83d\\ude00\"\nsend_local buffer append: 1\npop\npush_string \"\"\nsend_local buffer append: 1\npop\nload_local buffer\nsend join 0\ncall println 1\npop\nend"), "1", "3", "\u{e9}\u{1f600}\n\n".into()),
+                    (format!("{base}call TokenBuffer.new 0\npop\ncall TokenBuffer.new 0\nend"), "1", "65536", "runtime-error\nscalar buffer allocation budget exceeded".into()),
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\npush_string \"a\"\nsend_local buffer append: 1\npop\npush_string \"b\"\nsend_local buffer append: 1\npop\nload_local buffer\nsend join 0\ncall println 1\npop\nend"), "1", "3", "a\nb\n".into()),
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\npush_string \"a\"\nsend_local buffer append: 1\npop\npush_string \"b\"\nsend_local buffer append: 1\nend"), "1", "2", "runtime-error\nscalar buffer character budget exceeded".into()),
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\nlabel append\npush_string \"\"\nsend_local buffer append: 1\npop\njump append\nend"), "1", "2", "runtime-error\nscalar buffer character budget exceeded".into()),
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\npush_bool false\nsend_local buffer append: 1\nend"), "1", "3", "runtime-error\nscalar buffer append expected String".into()),
+                    (format!("{base}call TokenBuffer.new 0\nsend absent 0\nend"), "1", "3", "runtime-error\nunsupported scalar buffer selector: absent".into()),
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\npush_string \"a\"\nsend_local buffer reset 1\nend"), "1", "3", "runtime-error\nscalar buffer message arity mismatch".into()),
+                    (format!("{base}call TokenBuffer.new 0\nstore_local buffer\nsend_local buffer append: 1\nend"), "1", "3", "runtime-error\nscalar stack underflow".into()),
+                    (format!("{base}end"), "0", "3", "runtime-error\nscalar buffer limit must be positive".into()),
+                    (format!("{base}end"), "-1", "3", "runtime-error\nscalar buffer limit must be positive".into()),
+                    (format!("{base}end"), "1", "0", "runtime-error\nscalar buffer character limit must be positive".into()),
+                    (format!("{base}end"), "1", "-1", "runtime-error\nscalar buffer character limit must be positive".into()),
+                ];
+                let standard_resources = standard_cases.chain(resource_cases)
+                    .map(|(module, limit, objects, output, expected)| (module, limit, objects, output, "1024", "65536", expected));
+                let buffer_resources = buffer_cases.into_iter()
+                    .map(|(module, buffers, characters, expected)| (module, "10000", "1024", "65536", buffers, characters, expected));
+                let cursor_cases = [
+                    (format!("{base}push_string \"\\u00e9\\ud83d\\ude00\"\ncall SourceCursor.new 1\nstore_local cursor\nload_local cursor\nsend next 0\ncall println 1\npop\nload_local cursor\nsend next 0\ncall println 1\npop\nload_local cursor\nsend next 0\ncall println 1\npop\nend"), "1", "2", "\u{e9}\n\u{1f600}\n\0\n".into()),
+                    (format!("{base}push_string \"a\\r\\n\\r\\nb\\r\"\ncall TokenCursor.new 1\nsend remaining 0\ncall println 1\npop\nend"), "1", "7", "a\n\nb\r\n".into()),
+                    (format!("{base}push_string \"\\n\"\ncall TokenCursor.new 1\nstore_local cursor\nload_local cursor\nsend isEmpty 0\ncall println 1\npop\nload_local cursor\nsend next 0\ncall println 1\npop\nload_local cursor\nsend isEmpty 0\ncall println 1\npop\nend"), "1", "1", "false\n\ntrue\n".into()),
+                    (format!("{base}push_string \"\"\ncall SourceCursor.new 1\npop\npush_string \"\"\ncall TokenCursor.new 1\nend"), "1", "3", "runtime-error\nscalar cursor allocation budget exceeded".into()),
+                    (format!("{base}push_string \"abc\"\ncall SourceCursor.new 1\nend"), "1", "2", "runtime-error\nscalar cursor character budget exceeded".into()),
+                    (format!("{base}push_string \"abc\"\ncall TokenCursor.new 1\nend"), "1", "2", "runtime-error\nscalar cursor character budget exceeded".into()),
+                    (format!("{base}push_bool false\ncall TokenCursor.new 1\nend"), "1", "3", "runtime-error\nscalar cursor constructor expected String".into()),
+                    (format!("{base}call SourceCursor.new 1\nend"), "1", "3", "runtime-error\nscalar stack underflow".into()),
+                    (format!("{base}push_string \"abc\"\ncall SourceCursor.new 1\nsend remaining 0\nend"), "1", "3", "runtime-error\nunsupported scalar cursor selector: remaining".into()),
+                    (format!("{base}push_string \"abc\"\ncall TokenCursor.new 1\npush_bool false\nsend tokenAt: 1\nend"), "1", "3", "runtime-error\nscalar cursor offset expected Number".into()),
+                    (format!("{base}push_string \"abc\"\ncall TokenCursor.new 1\nsend tokenAt: 0\nend"), "1", "3", "runtime-error\nscalar cursor message arity mismatch".into()),
+                    (format!("{base}end"), "0", "3", "runtime-error\nscalar cursor limit must be positive".into()),
+                    (format!("{base}end"), "-1", "3", "runtime-error\nscalar cursor limit must be positive".into()),
+                    (format!("{base}end"), "1", "0", "runtime-error\nscalar cursor character limit must be positive".into()),
+                    (format!("{base}end"), "1", "-1", "runtime-error\nscalar cursor character limit must be positive".into()),
+                ];
+                let standard_cursor_resources = standard_resources.chain(buffer_resources)
+                    .map(|(module, limit, objects, output, buffers, characters, expected)| (module, limit, objects, output, buffers, characters, "1024", "65536", expected));
+                let cursor_resources = cursor_cases.into_iter()
+                    .map(|(module, cursors, cursor_characters, expected)| (module, "10000", "1024", "65536", "1024", "65536", cursors, cursor_characters, expected));
+                let empty_array = format!("{base}call Json.array 0\ncall println 1\npop\nend");
+                let append_empty = format!("{base}call Json.array 0\nstore_local array\npush_string \"\"\nsend_local array appendString: 1\npop\nload_local array\nsend encode 0\ncall println 1\npop\nend");
+                let mut json_cases = vec![
+                    (empty_array.clone(), "1", "2", "1", "[]\n".into()),
+                    (empty_array.clone(), "1", "1", "1", "runtime-error\nscalar JSON character budget exceeded".into()),
+                    (append_empty.clone(), "1", "4", "1", "[\"\"]\n".into()),
+                    (append_empty.clone(), "1", "3", "1", "runtime-error\nscalar JSON character budget exceeded".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_string \"\"\nsend_local array appendString: 1\npop\npush_string \"\"\nsend_local array appendString: 1\nend"), "1", "7", "1", "runtime-error\nscalar JSON item budget exceeded".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_string \"\"\nsend_local array appendString: 1\npop\npush_string \"\"\nsend_local array appendString: 1\npop\nload_local array\ncall println 1\npop\nend"), "2", "7", "1", "[\"\",\"\"]\n".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_string \"\\u00e9\\ud83d\\ude00\"\nsend_local array appendString: 1\npop\nload_local array\ncall println 1\npop\nend"), "1", "6", "1", "[\"\u{e9}\u{1f600}\"]\n".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_string \"\\n\"\nsend_local array appendString: 1\nend"), "1", "5", "1", "runtime-error\nscalar JSON character budget exceeded".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\nload_local array\nsend_local array appendJson: 1\npop\nload_local array\ncall println 1\npop\nend"), "1", "4", "2", "[[]]\n".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\nload_local array\nsend_local array appendJson: 1\nend"), "1", "4", "1", "runtime-error\nscalar JSON depth budget exceeded".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_number 1\nsend_local array appendString: 1\nend"), "1", "4", "1", "runtime-error\nscalar JSON append expected string".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_bool true\nsend_local array appendNumber: 1\nend"), "1", "4", "1", "runtime-error\nscalar JSON append expected number".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_string \"[]\"\nsend_local array appendJson: 1\nend"), "1", "4", "1", "runtime-error\nscalar JSON append expected json".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\nsend_local array appendString: 1\nend"), "1", "4", "1", "runtime-error\nscalar stack underflow".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\nsend_local array appendString: 0\nend"), "1", "4", "1", "runtime-error\nscalar JSON append arity mismatch".into()),
+                    (format!("{base}call Json.array 0\npush_number 1\nsend encode 1\nend"), "1", "4", "1", "runtime-error\nscalar JSON encode arity mismatch".into()),
+                    (format!("{base}call Json.array 0\nsend missing 0\nend"), "1", "4", "1", "runtime-error\nunsupported scalar JSON selector: missing".into()),
+                    (format!("{base}call Json.array 0\nstore_local array\npush_string \"x\"\nsend_local array absent: 1\nend"), "1", "4", "1", "runtime-error\nunsupported scalar JSON selector: absent:".into()),
+                    (empty_array.clone(), "0", "2", "1", "runtime-error\nscalar JSON item limit must be positive".into()),
+                    (empty_array.clone(), "1", "0", "1", "runtime-error\nscalar JSON character limit must be positive".into()),
+                    (empty_array.clone(), "1", "2", "0", "runtime-error\nscalar JSON depth limit must be positive".into()),
+                    (empty_array, "1", "2", "-1", "runtime-error\nscalar JSON depth limit must be positive".into()),
+                ];
+                let empty_object = format!("{base}call Json.object 0\ncall println 1\npop\nend");
+                let object_set = format!("{base}call Json.object 0\nstore_local value\npush_string \"a\"\npush_string \"x\"\nsend_local value setString:value: 2\npop\n");
+                json_cases.extend([
+                    (empty_object.clone(), "1", "2", "1", "{}\n".into()),
+                    (empty_object, "1", "1", "1", "runtime-error\nscalar JSON character budget exceeded".into()),
+                    (format!("{object_set}load_local value\nsend encode 0\ncall println 1\npop\nend"), "1", "9", "1", "{\"a\":\"x\"}\n".into()),
+                    (format!("{object_set}end"), "1", "8", "1", "runtime-error\nscalar JSON character budget exceeded".into()),
+                    (format!("{object_set}push_string \"a\"\npush_string \"\"\nsend_local value setString:value: 2\npop\nload_local value\ncall println 1\npop\nend"), "1", "9", "1", "{\"a\":\"\"}\n".into()),
+                    (format!("{object_set}push_string \"b\"\npush_string \"\"\nsend_local value setString:value: 2\nend"), "1", "64", "1", "runtime-error\nscalar JSON item budget exceeded".into()),
+                    (format!("{object_set}load_local value\npush_string \"missing\"\nsend string: 1\nend"), "1", "64", "1", "runtime-error\nscalar JSON field missing".into()),
+                    (format!("{object_set}load_local value\npush_string \"a\"\nsend number: 1\nend"), "1", "64", "1", "runtime-error\nscalar JSON field expected number".into()),
+                    (format!("{object_set}load_local value\nsend string: 0\nend"), "1", "64", "1", "runtime-error\nscalar JSON get arity mismatch".into()),
+                    (format!("{object_set}push_string \"a\"\nsend_local value setString:value: 1\nend"), "1", "64", "1", "runtime-error\nscalar JSON set arity mismatch".into()),
+                    (format!("{object_set}push_number 7\npush_string \"x\"\nsend_local value setString:value: 2\nend"), "1", "64", "1", "runtime-error\nscalar JSON key expected string".into()),
+                    (format!("{object_set}push_string \"a\"\npush_bool false\nsend_local value setNumber:value: 2\nend"), "1", "64", "1", "runtime-error\nscalar JSON set expected number".into()),
+                    (format!("{base}call Json.object 0\nstore_local value\npush_string \"x\"\nload_local value\nsend_local value setJson:value: 2\npop\nload_local value\ncall println 1\npop\nend"), "1", "8", "2", "{\"x\":{}}\n".into()),
+                    (format!("{base}call Json.object 0\nstore_local value\npush_string \"x\"\nload_local value\nsend_local value setJson:value: 2\nend"), "1", "8", "1", "runtime-error\nscalar JSON depth budget exceeded".into()),
+                    (format!("{base}call Json.object 0\nstore_local value\npush_string \"x\"\nload_local value\nsend_local value setJson:value: 2\npop\npush_string \"x\"\npush_string \"\"\nsend_local value setString:value: 2\npop\npush_string \"x\"\nload_local value\nsend_local value setJson:value: 2\npop\nload_local value\ncall println 1\npop\nend"), "1", "14", "2", "{\"x\":{\"x\":\"\"}}\n".into()),
+                    (format!("{base}call Json.array 0\nstore_local value\ncall Json.object 0\nsend_local value appendJson: 1\npop\nload_local value\ncall println 1\npop\nend"), "1", "4", "2", "[{}]\n".into()),
+                    (format!("{base}call Json.object 0\nstore_local value\npush_string \"\\u0000\\u00e9\\ud83d\\ude00\"\npush_string \"\\u0000\\n\"\nsend_local value setString:value: 2\npop\nload_local value\ncall println 1\npop\nend"), "1", "23", "1", "{\"\\u0000\u{e9}\u{1f600}\":\"\\u0000\\n\"}\n".into()),
+                ]);
+                let standard_json_resources = standard_cursor_resources.chain(cursor_resources)
+                    .map(|(module, limit, objects, output, buffers, characters, cursors, cursor_characters, expected)| (module, limit, objects, output, buffers, characters, cursors, cursor_characters, "1024", "65536", "32", expected));
+                let json_resources = json_cases.into_iter()
+                    .map(|(module, items, json_characters, json_depth, expected)| (module, "10000", "1024", "65536", "1024", "65536", "1024", "65536", items, json_characters, json_depth, expected));
+                let standard_allocation_resources = standard_json_resources.chain(json_resources)
+                    .map(|(module, limit, objects, output, buffers, characters, cursors, cursor_characters, json_items, json_characters, json_depth, expected)| (module, limit, objects, output, buffers, characters, cursors, cursor_characters, json_items, json_characters, json_depth, "1024", expected));
+                let allocation_cases = [
+                    (format!("{base}call Json.object 0\npop\ncall Json.array 0\nend"), "1", "runtime-error\nscalar JSON allocation budget exceeded".into()),
+                    (format!("{base}call Json.object 0\nstore_local value\npush_string \"x\"\nload_local value\nsend_local value setJson:value: 2\npop\nload_local value\npush_string \"x\"\nsend object: 1\nend"), "1", "runtime-error\nscalar JSON allocation budget exceeded".into()),
+                    (format!("{base}call Json.array 0\npop\ncall Json.array 0\nend"), "1", "runtime-error\nscalar JSON allocation budget exceeded".into()),
+                    (format!("{base}call Json.array 0\ncall println 1\npop\nend"), "1", "[]\n".into()),
+                    (format!("{base}label allocate\ncall Json.array 0\npop\njump allocate\nend"), "2", "runtime-error\nscalar JSON allocation budget exceeded".into()),
+                    (format!("{base}end"), "0", "runtime-error\nscalar JSON allocation limit must be positive".into()),
+                    (format!("{base}end"), "-1", "runtime-error\nscalar JSON allocation limit must be positive".into()),
+                    (format!("{base}call Json.array 0\npop\nconstruct Empty 0\ncall println 1\npop\nend\nclass Empty\nend_class"), "1", "<Object #1>\n".into()),
+                ];
+                let allocation_resources = allocation_cases.into_iter()
+                    .map(|(module, allocations, expected)| (module, "10000", "1024", "65536", "1024", "65536", "1024", "65536", "1024", "65536", "32", allocations, expected));
+                for (module, limit, objects, output, buffers, characters, cursors, cursor_characters, json_items, json_characters, json_depth, json_allocations, expected) in standard_allocation_resources.chain(allocation_resources) {
+                    fs::write(&path, module).unwrap();
+                    let settings = HashMap::from([
+                        ("scalar.input".into(), path.to_string_lossy().into_owned()),
+                        ("scalar.max_instruction_steps".into(), limit.into()),
+                        ("scalar.max_stack_values".into(), "1024".into()),
+                        ("scalar.max_stack_characters".into(), "262144".into()),
+                        ("scalar.max_local_bindings".into(), "1024".into()),
+                        ("scalar.max_local_characters".into(), "262144".into()),
+                        ("scalar.max_call_depth".into(), "64".into()),
+                        ("scalar.max_objects".into(), objects.into()),
+                        ("scalar.max_output_characters".into(), output.into()),
+                        ("scalar.max_buffers".into(), buffers.into()),
+                        ("scalar.max_buffer_characters".into(), characters.into()),
+                        ("scalar.max_cursors".into(), cursors.into()),
+                        ("scalar.max_cursor_characters".into(), cursor_characters.into()),
+                        ("scalar.max_json_items".into(), json_items.into()),
+                        ("scalar.max_json_characters".into(), json_characters.into()),
+                        ("scalar.max_json_depth".into(), json_depth.into()),
+                        ("scalar.max_json_allocations".into(), json_allocations.into()),
+                    ]);
+                    let mut source_runtime = Runtime::with_options(
+                        &runtime_program,
+                        RuntimeOptions {
+                            settings: settings.clone(),
+                            ..RuntimeOptions::default()
+                        },
+                    );
+                    match source_runtime.run_main().unwrap() {
+                        Value::String(value) => assert_eq!(value, expected),
+                        value => panic!("runtime returned {value:?}"),
+                    }
+                    let mut vm = BytecodeVm::parse(&runtime_bytecode, settings).unwrap();
+                    assert_eq!(
+                        vm.call("main", Vec::new()).unwrap(),
+                        BytecodeValue::String(expected)
+                    );
+                }
+                let stack_cases = [
+                    (format!("{base}push_number 1\nend"), "1", "28", ""),
+                    (format!("{base}push_number 1\nend"), "1", "27", "runtime-error\nscalar stack character budget exceeded"),
+                    (format!("{base}push_string \"\\u00e9\"\ncall println 1\npop\nend"), "1", "30", "\u{e9}\n"),
+                    (format!("{base}push_string \"\\u00e9\"\nend"), "1", "29", "runtime-error\nscalar stack character budget exceeded"),
+                    (format!("{base}push_number 1\ncall helper 0\nend\nfn helper\npush_number 2\nreturn_value\nend"), "2", "55", "runtime-error\nscalar stack character budget exceeded"),
+                    (format!("{base}end"), "0", "28", "runtime-error\nscalar stack value limit must be positive"),
+                    (format!("{base}end"), "-1", "28", "runtime-error\nscalar stack value limit must be positive"),
+                    (format!("{base}end"), "1", "0", "runtime-error\nscalar stack character limit must be positive"),
+                    (format!("{base}end"), "1", "-1", "runtime-error\nscalar stack character limit must be positive"),
+                ];
+                let local_cases = [
+                    (format!("{base}push_number 22\nstore_local x\npush_number 1\nstore_local x\npush_number 2\nstore_local y\nload_local x\ncall println 1\npop\nload_local y\ncall println 1\npop\nend"), "2", "60", "1\n2\n"),
+                    (format!("{base}push_number 1\nstore_local x\nend"), "1", "30", ""),
+                    (format!("{base}push_string \"\\u00e9\"\nstore_local x\nload_local x\ncall println 1\npop\nend"), "1", "32", "\u{e9}\n"),
+                    (format!("{base}push_string \"\\u00e9\"\nstore_local x\nend"), "1", "31", "runtime-error\nscalar local character budget exceeded"),
+                    (format!("{base}end"), "0", "30", "runtime-error\nscalar local binding limit must be positive"),
+                    (format!("{base}end"), "-1", "30", "runtime-error\nscalar local binding limit must be positive"),
+                    (format!("{base}end"), "1", "0", "runtime-error\nscalar local character limit must be positive"),
+                    (format!("{base}end"), "1", "-1", "runtime-error\nscalar local character limit must be positive"),
+                ];
+                let storage_cases = stack_cases.into_iter().map(|(module, values, characters, expected)| (module, values, characters, "1024", "262144", expected))
+                    .chain(local_cases.into_iter().map(|(module, bindings, characters, expected)| (module, "1024", "262144", bindings, characters, expected)));
+                for (module, values, characters, bindings, local_characters, expected) in storage_cases {
+                    fs::write(&path, module).unwrap();
+                    let settings = HashMap::from([
+                        ("scalar.input".into(), path.to_string_lossy().into_owned()),
+                        ("scalar.max_stack_values".into(), values.into()),
+                        ("scalar.max_stack_characters".into(), characters.into()),
+                        ("scalar.max_local_bindings".into(), bindings.into()),
+                        ("scalar.max_local_characters".into(), local_characters.into()),
+                        ("scalar.max_instruction_steps".into(), "10000".into()),
+                        ("scalar.max_call_depth".into(), "64".into()),
+                        ("scalar.max_objects".into(), "1024".into()),
+                        ("scalar.max_output_characters".into(), "65536".into()),
+                        ("scalar.max_buffers".into(), "1024".into()),
+                        ("scalar.max_buffer_characters".into(), "65536".into()),
+                        ("scalar.max_cursors".into(), "1024".into()),
+                        ("scalar.max_cursor_characters".into(), "65536".into()),
+                        ("scalar.max_json_items".into(), "1024".into()),
+                        ("scalar.max_json_characters".into(), "65536".into()),
+                        ("scalar.max_json_depth".into(), "32".into()),
+                        ("scalar.max_json_allocations".into(), "1024".into()),
+                    ]);
+                    let mut source = Runtime::with_options(&runtime_program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+                    assert_eq!(source.run_main().unwrap(), Value::String(expected.into()));
+                    let mut vm = BytecodeVm::parse(&runtime_bytecode, settings).unwrap();
+                    assert_eq!(vm.call("main", Vec::new()).unwrap(), BytecodeValue::String(expected.into()));
+                }
+                fs::remove_file(path).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn unicode_codepoint_primitives_validate_scalar_boundaries_in_both_runtimes() {
+        for point in [0, 1, 31, 32, 127, 128, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff] {
+            let source = format!("fn main() {{ println(String.codepoint(String.fromCodepoint({point}))); }}");
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            let mut runtime = Runtime::new(&program);
+            runtime.run_main().unwrap();
+            assert_eq!(runtime.output, vec![point.to_string()]);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_for_host(&source).unwrap()).unwrap(), runtime.output);
+        }
+        for source in [
+            "fn main() { String.codepoint(\"\"); }",
+            "fn main() { String.codepoint(\"ab\"); }",
+            "fn main() { String.codepoint(1); }",
+            "fn main() { String.codepoint(); }",
+            "fn main() { String.fromCodepoint(\"x\"); }",
+            "fn main() { String.fromCodepoint(); }",
+            "fn main() { String.fromCodepoint(55296); }",
+            "fn main() { String.fromCodepoint(56319); }",
+            "fn main() { String.fromCodepoint(56320); }",
+            "fn main() { String.fromCodepoint(57343); }",
+            "fn main() { String.fromCodepoint(1114112); }",
+            "fn main() { String.fromCodepoint(9223372036854775807); }",
+            "fn main() { String.fromCodepoint(Number.subtract(0, 1)); }",
+        ] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            assert!(Runtime::new(&program).run_main().is_err(), "{source}");
+            assert!(execute_bytecode_for_host(&compiler_bytecode_for_host(source).unwrap()).is_err(), "{source}");
+        }
+    }
+
+    fn object_state_expected() -> Vec<String> {
+        ["1", "1", "2", "2", "3", "3", "4", "4", "5", "5"]
+            .into_iter().map(str::to_owned).collect()
+    }
+
+    fn member_read_expected() -> Vec<String> {
+        ["7", "text", "7", "7", "9", "7", "7", "enabled", "loop", "7", "9", "9", "7", "9"]
+            .into_iter().map(str::to_owned).collect()
+    }
+
+    fn member_write_expected() -> Vec<String> {
+        ["7", "9", "10", "11", "12", "return_value", "false", "4", "20", "4", "5", "4", "6", "31", "40"]
+            .into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn scalar_number_formatting_preserves_signed_integer_boundaries() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new("fn main() { let vm = ScalarVm limit: 1000; println([vm execute: Config.get(\"test.module\")]); }").unwrap().parse_program().unwrap().items);
+        let artifact = compiler_bytecode_summary(&program);
+        let mut values = vec![i64::MIN, i64::MIN + 1, -1000000000000000000, -100, -10, -1, 0, 1, 9, 10, 99, 100, 1000000000000000000, i64::MAX - 1, i64::MAX];
+        let mut state = 42u64;
+        for _ in 0..32 {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            values.push(state as i64);
+        }
+        let body: String = values.iter().map(|value| format!("push_number {value}\ncall Number.toString 1\ncall println 1\npop\n")).collect();
+        let expected: String = values.iter().map(|value| format!("{value}\n")).collect();
+        let settings = HashMap::from([("test.module".into(), format!("oox-bytecode 1\nmodule numbers.oox\nentry main\nfn main\n{body}end"))]);
+        let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+        source.run_main().unwrap();
+        assert_eq!(source.output, vec![expected.clone()]);
+        let mut vm = BytecodeVm::parse(&artifact, settings).unwrap();
+        vm.call("main", vec![]).unwrap();
+        assert_eq!(vm.output, vec![expected]);
+        let optimized_steps = vm.instruction_steps;
+        assert!(optimized_steps < 500000, "formatter parent instruction cost: {optimized_steps}");
+        let old_powers = "let place = Number.subtract(0, 1); let exponent = power; while Number.isPositive(exponent) { let product = 0; let copies = 10; while Number.isPositive(copies) { product = Number.add(product, place); copies = Number.subtract(copies, 1); } place = product; exponent = Number.subtract(exponent, 1); }";
+        let baseline_source = include_str!("../../../runtime/scalar-vm.oox").replace("let place = Number.parse([places next]);", old_powers);
+        let baseline = Parser::new(&baseline_source).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Class(class) if class.name == "ScalarVm"));
+        program.items.extend(baseline.items.into_iter().filter(|item| matches!(item, Item::Class(class) if class.name == "ScalarVm")));
+        let mut baseline_vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), vm.settings.clone()).unwrap();
+        baseline_vm.call("main", vec![]).unwrap();
+        assert_eq!(baseline_vm.output, vm.output);
+        assert!(optimized_steps * 3 < baseline_vm.instruction_steps);
+        eprintln!("formatter steps: optimized={optimized_steps}, previous={}", baseline_vm.instruction_steps);
+    }
+
+    #[test]
+    fn scalar_unicode_primitives_validate_types_and_scalar_boundaries() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new("fn main() { let vm = ScalarVm limit: 100; println([vm execute: Config.get(\"test.module\")]); }").unwrap().parse_program().unwrap().items);
+        let artifact = compiler_bytecode_summary(&program);
+        let mut cases = Vec::new();
+        for point in [0, 65, 55295, 57344, 128512, 1114111] {
+            cases.push((format!("push_number {point}\ncall String.fromCodepoint 1\ncall String.codepoint 1\ncall println 1\npop"), format!("{point}\n")));
+        }
+        for point in [i64::MIN, -1, 55296, 56320, 57343, 1114112, i64::MAX] {
+            cases.push((format!("push_number {point}\ncall String.fromCodepoint 1"), "runtime-error\nscalar String.fromCodepoint requires a Unicode scalar".into()));
+        }
+        for (instructions, expected) in [
+            ("push_string \"\"\ncall String.codepoint 1", "scalar String.codepoint requires one Unicode scalar"),
+            ("push_string \"ab\"\ncall String.codepoint 1", "scalar String.codepoint requires one Unicode scalar"),
+            ("push_number 1\ncall String.codepoint 1", "scalar String.codepoint expected String argument"),
+            ("push_string \"a\"\ncall String.fromCodepoint 1", "scalar String.fromCodepoint expected Number argument"),
+        ] {
+            cases.push((instructions.into(), format!("runtime-error\n{expected}")));
+        }
+        for (instructions, expected) in cases {
+            let settings = HashMap::from([("test.module".into(), format!("oox-bytecode 1\nmodule unicode.oox\nentry main\nfn main\n{instructions}\nend"))]);
+            let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+            source.run_main().unwrap();
+            assert_eq!(source.output, vec![expected.clone()]);
+            let mut vm = BytecodeVm::parse(&artifact, settings).unwrap();
+            vm.call("main", vec![]).unwrap();
+            assert_eq!(vm.output, vec![expected]);
+        }
+    }
+
+    #[test]
+    fn scalar_import_metadata_is_bounded_informational_and_resets() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(r#"fn main() {
+            let vm = ScalarVm limit: 100;
+            println([vm execute: Config.get("test.module")]);
+            println(vm.importRecords);
+            println(vm.importCharacters);
+            println([vm execute: "oox-bytecode 1\nmodule recovery.oox\nentry main\nfn main\nend"]);
+            println(vm.importRecords);
+            println(vm.importCharacters);
+        }"#).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        for (record, expected, count, characters) in [
+            ("import /does/not/exist.oox\n".to_string(), "", "1", "19"),
+            ("import \n".to_string(), "runtime-error\ninvalid scalar import metadata", "0", "0"),
+            ("import x\nimport x\n".to_string(), "runtime-error\nduplicate scalar import metadata", "1", "1"),
+            ("import x\ry\n".to_string(), "runtime-error\ninvalid scalar import metadata", "0", "0"),
+            (format!("import {}\n", "x".repeat(4096)), "", "1", "4096"),
+            (format!("import {}\n", "x".repeat(4097)), "runtime-error\nscalar import record character budget exceeded", "0", "0"),
+        ] {
+            let settings = HashMap::from([("test.module".into(), format!("oox-bytecode 1\nmodule import.oox\n{record}entry main\nfn main\nend"))]);
+            let expected: Vec<String> = [expected, count, characters, "", "0", "0"].into_iter().map(str::to_owned).collect();
+            let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+            source.run_main().unwrap();
+            assert_eq!(source.output, expected);
+            let mut vm = BytecodeVm::parse(&artifact, settings).unwrap();
+            vm.call("main", Vec::new()).unwrap();
+            assert_eq!(vm.output, expected);
+        }
+    }
+
+    #[test]
+    fn scalar_debug_traces_validate_locations_and_reset() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/debug-trace-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let expected: Vec<String> = [
+            "runtime-error\nunsupported scalar instruction: unknown",
+            "at helper pc 0 at src/library.oox:20\nat main pc 0 at src/main.oox:10",
+            "runtime-error\nduplicate scalar debug function", "",
+            "runtime-error\ninvalid scalar debug metadata",
+            "runtime-error\ninvalid scalar debug metadata",
+            "runtime-error\ninvalid scalar debug metadata",
+            "runtime-error\nunsupported scalar instruction: unknown", "at main pc 0",
+            "runtime-error\nunsupported scalar instruction: unknown",
+            "at helper pc 0 at src/library.oox:20\nat main pc 0 at src/main.oox:10",
+        ].into_iter().map(str::to_owned).collect();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_debug_metadata_budgets_accept_exact_boundaries() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(r#"fn main() {
+            let vm = ScalarVm limit: 100;
+            println([vm execute: Config.get("test.module")]);
+            println(vm.debugRecords);
+            println(vm.debugCharacters);
+            println([vm stackTrace]);
+        }"#).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        let header = "oox-bytecode 1\nmodule budget.oox\n";
+        let trailer = "entry main\nfn main\nunknown\nend";
+        let records: String = (0..1024).map(|index| format!("debug f{index} p 1\n")).collect();
+        let record_characters: usize = (0..1024).map(|index| format!("f{index} p 1").len()).sum();
+        let path = "x".repeat(4090);
+        let locations: String = (0..16).map(|index| format!("debug f{index:02} {path} 1\n")).collect();
+        let trace_path = "x".repeat(300);
+        let cases = [
+            (format!("{header}{records}{trailer}"), vec!["runtime-error\nunsupported scalar instruction: unknown".into(), "1024".into(), record_characters.to_string(), "at main pc 0".into()]),
+            (format!("{header}{records}debug extra p 1\n{trailer}"), vec!["runtime-error\nscalar debug record limit exceeded".into(), "1024".into(), record_characters.to_string(), "".into()]),
+            (format!("{header}{locations}{trailer}"), vec!["runtime-error\nunsupported scalar instruction: unknown".into(), "16".into(), "65536".into(), "at main pc 0".into()]),
+            (format!("{header}{locations}debug extra p 1\n{trailer}"), vec!["runtime-error\nscalar debug character limit exceeded".into(), "16".into(), "65536".into(), "".into()]),
+            (format!("{header}debug main {path} 1\n{trailer}"), vec!["runtime-error\nscalar debug record character limit exceeded".into(), "0".into(), "0".into(), "".into()]),
+            (format!("{header}debug main {trace_path} 1\n{trailer}"), vec!["runtime-error\nunsupported scalar instruction: unknown".into(), "1".into(), "307".into(), format!("at main pc 0 at {}...:1", "x".repeat(256))]),
+        ];
+        for (module, expected) in cases {
+            let settings = HashMap::from([("test.module".to_owned(), module)]);
+            let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+            source.run_main().unwrap();
+            assert_eq!(source.output, expected);
+            assert_eq!(execute_bytecode_for_host_with_settings(&artifact, settings).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn scalar_stack_traces_preserve_callers_bound_output_and_reset() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/stack-trace-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let expected: Vec<String> = [
+            "runtime-error\nunsupported scalar instruction: unknown",
+            "at leaf pc 2\nat helper pc 0\nat main pc 0",
+            "at leaf pc 2\nat helper pc 0\nat main pc 0",
+            "", "", "runtime-error\nunknown scalar label: nowhere", "",
+            "runtime-error\nunsupported scalar instruction: unknown", "at main pc 2",
+            "runtime-error\nscalar call depth exceeded", "33", "...",
+            "runtime-error\nunsupported scalar instruction: unknown", "true",
+            "runtime-error\nscalar instruction budget exceeded", "at main pc 2",
+        ].into_iter().map(str::to_owned).collect();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_local_updates_and_budgets_release_across_frames() {
+        let mut program = Parser::new(include_str!("../../../runtime/scalar-vm.oox")).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut codec = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
+        codec.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(codec.items);
+        program.items.extend(Parser::new(include_str!("../../../runtime/local-budget-driver.oox")).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(source.output, local_budget_expected());
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+    }
+
+    fn local_budget_expected() -> Vec<String> {
+        ["2\n", "runtime-error\nscalar instruction budget exceeded", "1", "30", "1", "30",
+         "runtime-error\nscalar local character budget exceeded", "1", "30", "{\"kind\":\"number\",\"value\":1}",
+         "runtime-error\nscalar local binding budget exceeded", "1", "2\n",
+         "runtime-error\nscalar local binding budget exceeded", "runtime-error\nscalar local character budget exceeded",
+         "1\n", "0", "0", "runtime-error\nscalar local binding budget exceeded",
+         "runtime-error\nscalar local binding limit must be positive", "runtime-error\nscalar local character limit must be positive", "2\n"]
+            .into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn scalar_stack_budgets_release_and_reset_across_frames() {
+        let mut program = Parser::new(include_str!("../../../runtime/scalar-vm.oox")).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut codec = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
+        codec.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(codec.items);
+        program.items.extend(Parser::new(include_str!("../../../runtime/stack-budget-driver.oox")).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(source.output, stack_budget_expected());
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+    }
+
+    fn stack_budget_expected() -> Vec<String> {
+        ["", "0", "0", "runtime-error\nscalar stack character budget exceeded", "0", "0",
+         "runtime-error\nscalar stack value budget exceeded", "1", "", "2\n",
+         "runtime-error\nscalar stack value budget exceeded", "1\n", "0", "0", "1\n",
+         "runtime-error\nscalar stack value limit must be positive",
+         "runtime-error\nscalar stack character limit must be positive", ""]
+            .into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn selector_argument_presence_and_prefixes_preserve_dispatch() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-selector-boundary-program.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["7", "8", "10", "9", "one", "two"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        let receiver = runtime.construct_object("SelectorNames", vec![]).unwrap();
+        assert!(runtime.notify_object_delegate("test", &receiver, "next:", vec![]).unwrap_err().to_string().contains("expected 1 arguments, got 0"));
+        assert!(runtime.notify_object_delegate("test", &receiver, "next", vec![("value", Value::Number(1))]).unwrap_err().to_string().contains("expected 0 arguments, got 1"));
+        assert!(runtime.notify_object_delegate("test", &receiver, "nextText", vec![]).is_err());
+    }
+
+    #[test]
+    fn bare_constructors_respect_local_and_parameter_bindings() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-bare-constructor-program.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["11", "11", "3", "7", "3"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn constructors_reject_missing_and_extra_initializer_arguments() {
+        let program = Parser::new("class Needs { init seed: Number {} } fn main() { let value = Needs; }").unwrap().parse_program().unwrap();
+        assert!(typecheck_program(&program).unwrap_err().to_string().contains("expected 1 arguments, got 0"));
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().to_string().contains("expected 1 arguments, got 0"));
+        assert!(runtime.construct_object("Needs", vec![("seed".to_owned(), Value::Number(1)), ("extra".to_owned(), Value::Number(2))]).unwrap_err().to_string().contains("expected 1 arguments, got 2"));
+        assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).is_err());
+    }
+
+    #[test]
+    fn member_writes_preserve_aliases_and_rhs_before_target_order() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-member-write-program.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, member_write_expected());
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn field_assignment_errors_do_not_insert_missing_fields() {
+        let program = Parser::new(r#"
+            class Checked {
+                var number: Number = 0;
+                msg fail { self.missing = 7; }
+                msg nonobject { self.number.missing = 7; }
+            }
+            fn main() {}
+        "#).unwrap().parse_program().unwrap();
+        let mut source = Runtime::new(&program);
+        let receiver = source.construct_object("Checked", vec![]).unwrap();
+        assert!(source.notify_object_delegate("test", &receiver, "fail", vec![]).is_err());
+        assert!(source.notify_object_delegate("test", &receiver, "nonobject", vec![]).is_err());
+        let Value::Object(object) = receiver else { panic!("expected object"); };
+        assert_eq!(object.fields.borrow().get("number"), Some(&Value::Number(0)));
+        assert!(!object.fields.borrow().contains_key("missing"));
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("Checked", vec![]).unwrap();
+        assert!(vm.send_bytecode_message(receiver.clone(), "fail", vec![]).is_err());
+        assert!(vm.send_bytecode_message(receiver.clone(), "nonobject", vec![]).is_err());
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "number").unwrap(), BytecodeValue::Number(0));
+        assert!(vm.bytecode_object_field(receiver, "missing").is_err());
+    }
+
+    #[test]
+    fn member_reads_match_native_bytecode_and_typecheck() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-member-read-program.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, member_read_expected());
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn borrowed_scalars_can_be_copied_returned_and_stored() {
+        compiler_typecheck_for_host(r#"
+            class ScalarBox {
+                var number: Number = 0;
+                var enabled: Bool = false;
+                init number: &Number enabled: &Bool {
+                    self.number = number;
+                    self.enabled = enabled;
+                }
+            }
+            fn copyNumber(value: &Number) -> Number { return value; }
+            fn copyBool(value: &Bool) -> Bool { let alias = value; return alias; }
+            fn consume(number: Number, enabled: Bool) {}
+            fn forward(value: &ScalarBox) {
+                consume(value.number, value.enabled);
+                let alias = value.number;
+                consume(alias, value.enabled);
+            }
+            fn main() {}
+        "#).unwrap();
+    }
+
+    #[test]
+    fn borrowed_owning_fields_cannot_escape_through_reads() {
+        for (field, ty) in [("title", "String"), ("child", "Child")] {
+            let source = format!("class Child {{}} class Holder {{ var {field}: {ty}; }} fn escape(value: &Holder) -> {ty} {{ return value.{field}; }} fn main() {{}}");
+            assert_eq!(compiler_typecheck_for_host(&source).unwrap_err(), "cannot return borrowed value `value`");
+        }
+    }
+
+    #[test]
+    fn source_object_state_matches_bytecode_across_nested_calls_and_aliases() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-object-state-program.oox")).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, object_state_expected());
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn source_delegate_callbacks_preserve_state_and_object_identity() {
+        let program = Parser::new(r#"
+            class Observer {
+                var count: Number = 0;
+                msg changed value: Number {
+                    self.count = Number.add(self.count, value);
+                }
+            }
+        "#).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        let observer = runtime.construct_object("Observer", vec![]).unwrap();
+        let alias = observer.clone();
+        let separate = runtime.construct_object("Observer", vec![]).unwrap();
+        assert_eq!(observer, alias);
+        assert_ne!(observer, separate);
+        for value in [2, 3] {
+            runtime.notify_object_delegate("test delegate", &observer, "changed:", vec![("value", Value::Number(value))]).unwrap();
+        }
+        let Value::Object(object) = alias else { panic!("expected object"); };
+        assert_eq!(object.fields.borrow().get("count"), Some(&Value::Number(5)));
+        object.fields.borrow_mut().insert("cycle".into(), observer.clone());
+        assert_eq!(observer, Value::Object(object.clone()));
+        assert!(format!("{observer:?}").contains("Observer"));
+        object.fields.borrow_mut().remove("cycle");
+    }
+
+    #[test]
+    fn source_local_self_rebinding_does_not_replace_the_callers_receiver() {
+        let program = Parser::new(r#"
+            class RedirectCounter {
+                var count: Number = 0;
+                init seed: Number { self.count = seed; }
+                msg redirect replacement: RedirectCounter -> Number {
+                    self = replacement;
+                    self.count = Number.add(self.count, 1);
+                    return self.count;
+                }
+            }
+            fn main() {
+                let first = RedirectCounter seed: 0;
+                let second = RedirectCounter seed: 10;
+                println([first redirect: second]);
+                println(first.count);
+                println(second.count);
+            }
+        "#).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["11", "0", "11"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn self_rebinding_initializer_and_rhs_forms_preserve_receiver_identity() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-self-rebinding-program.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["3", "10", "11", "3", "11", "12", "3", "12", "21", "3", "31", "3"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn source_object_mutation_before_method_failure_is_visible_to_aliases() {
+        let program = Parser::new(r#"
+            class FailingCounter {
+                var count: Number = 0;
+                msg fail -> Number {
+                    self.count = 7;
+                    return Number.parse("invalid");
+                }
+            }
+            fn main() {}
+        "#).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        let value = runtime.construct_object("FailingCounter", vec![]).unwrap();
+        assert!(runtime.notify_object_delegate("test", &value, "fail", vec![]).is_err());
+        let Value::Object(object) = value else { panic!("expected object"); };
+        assert_eq!(object.fields.borrow().get("count"), Some(&Value::Number(7)));
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("FailingCounter", vec![]).unwrap();
+        assert!(vm.send_bytecode_message(receiver.clone(), "fail", vec![]).is_err());
+        assert_eq!(vm.bytecode_object_field(receiver, "count").unwrap(), BytecodeValue::Number(7));
+    }
+
+    #[test]
+    fn oox_json_syntax_parser_runs_as_compiler_produced_scalar_child() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let mut compiler_vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::from([
+                ("compiler.mode".into(), "bytecode-value".into()),
+                ("compiler.input".into(), root.join("runtime/json-syntax-parser-driver.oox").to_string_lossy().into_owned()),
+                ("runtime.max_instruction_steps".into(), "50000000".into()),
+            ])).unwrap();
+            compiler_vm.max_call_depth = 256;
+            let BytecodeValue::String(child) = compiler_vm.call("main", vec![]).unwrap() else { panic!("compiler did not return bytecode"); };
+            assert!(!child.contains("compiler-error\n"), "{child}");
+            assert_eq!(child.lines().filter(|line| *line == "fn main").count(), 1);
+            let expected = format!("{}\n", run_json_syntax_parser_driver(include_str!("../../../runtime/json-syntax-parser-driver.oox")).join("\n"));
+            let mut runtime = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+            runtime.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+            runtime.items.extend(Parser::new("fn main() { let vm = ScalarVm limit: 100000; println([vm execute: Config.get(\"test.module\")]); }").unwrap().parse_program().unwrap().items);
+            let settings = HashMap::from([
+                ("test.module".into(), child),
+                ("runtime.max_instruction_steps".into(), "50000000".into()),
+            ]);
+            let mut source = Runtime::with_options(&runtime, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+            source.run_main().unwrap();
+            assert_eq!(source.output, vec![expected.clone()]);
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&runtime), settings).unwrap();
+            vm.call("main", vec![]).unwrap();
+            assert_eq!(vm.output, vec![expected]);
+        }).unwrap().join().unwrap();
+    }
+
+    fn run_json_syntax_parser_driver(driver: &str) -> Vec<String> {
+        let mut program = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
+        program.items.extend(Parser::new(include_str!("../../../runtime/json-syntax-parser.oox")).unwrap().parse_program().unwrap().items);
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        runtime.output
+    }
+
+    fn json_syntax_input_setup(input: &str) -> String {
+        let mut setup = "let input = \"\";".to_string();
+        for character in input.chars() {
+            setup.push_str(&format!("input = String.concat(input, String.fromCodepoint({}));", u32::from(character)));
+        }
+        setup
+    }
+
+    #[test]
+    fn oox_json_syntax_parser_accepts_complete_json_grammar() {
+        for input in ["null", "true", "false", "0", "-0", "123", "-123", "1.25", "-0.2e+12", "9E-3", r#""\uD83D\uDE00""#, "[]", "{}", r#" [null,true,false,1.5,{"a":"\u0061"}] "#, r#"{"z":1,"a":2,"z":3}"#, "\t\r\n [ 1 , 2 ] \n"] {
+            let driver = format!("fn main() {{ let parser = JsonSyntaxParser characters: 65536 items: 1024 depth: 32; {} println([parser parse: input]); println([parser diagnostic]); }}", json_syntax_input_setup(input));
+            let output = run_json_syntax_parser_driver(&driver);
+            assert_eq!(output[1], "", "{input:?}");
+            assert_eq!(serde_json::from_str::<JsonValue>(&output[0]).unwrap(), serde_json::from_str::<JsonValue>(input).unwrap(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn oox_json_syntax_parser_rejects_invalid_grammar_and_recovers() {
+        for input in ["", " ", "nul", "True", "falsex", "+1", "01", "-01", "-", ".1", "1.", "1e", "1e+", "1e--2", "NaN", "Infinity", "[]x", "{}{}", "[1,]", "[,1]", "[1 2]", "[", "{", "{a:1}", "{\"a\" 1}", "{\"a\":}", "{\"a\":1,}", "[}", "{]", "\u{a0}null", "\"\\q\"", "\"\\ud800\""] {
+            let driver = format!("fn main() {{ let parser = JsonSyntaxParser characters: 65536 items: 1024 depth: 32; {} println([parser parse: input]); println([parser diagnostic]); println([parser parse: \"[true]\"]); println([parser diagnostic]); }}", json_syntax_input_setup(input));
+            let output = run_json_syntax_parser_driver(&driver);
+            assert_eq!(output[0], "", "{input:?}");
+            assert!(!output[1].is_empty(), "{input:?}");
+            assert_eq!(output[2..], ["[true]", ""], "{input:?}");
+        }
+    }
+
+    #[test]
+    fn oox_json_syntax_parser_enforces_exact_resource_limits() {
+        for (characters, items, depth, input, succeeds) in [
+            (5, 2, 1, "[1,2]", true), (4, 2, 1, "[1,2]", false),
+            (20, 1, 1, "[1,2]", false), (20, 2, 2, "[[1]]", true),
+            (20, 1, 2, "[[1]]", false), (20, 2, 1, "[[1]]", false),
+            (2, 1, 1, "[]", true), (2, 1, 1, "{}", true),
+            (7, 1, 1, "{\"a\":1}", true), (20, 1, 1, "{\"a\":1,\"a\":2}", false),
+            (0, 1, 1, "0", false), (1, 0, 1, "0", false),
+            (1, 1, 0, "0", false), (1, 1, 65, "0", false),
+        ] {
+            let driver = format!("fn main() {{ let parser = JsonSyntaxParser characters: {characters} items: {items} depth: {depth}; println([parser parse: {}]); println([parser diagnostic]); }}", serde_json::to_string(input).unwrap());
+            let output = run_json_syntax_parser_driver(&driver);
+            assert_eq!(!output[0].is_empty(), succeeds, "{input:?}: {output:?}");
+            assert_eq!(output[1].is_empty(), succeeds, "{input:?}: {output:?}");
+        }
+        let driver = "fn main() { let parser = JsonSyntaxParser characters: 3 items: 1 depth: 1; println([parser parse: String.concat(\"\\\"\", String.concat(String.fromCodepoint(128512), \"\\\"\"))]); println([parser diagnostic]); }";
+        let output = run_json_syntax_parser_driver(driver);
+        assert_eq!(output, vec!["\"\u{1f600}\"", ""]);
+    }
+
+    fn run_json_string_codec_driver(driver: &str) -> Vec<String> {
+        let mut program = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        let bytecode = compiler_bytecode_summary(&program);
+        assert_eq!(execute_bytecode_for_host(&bytecode).unwrap(), runtime.output);
+        runtime.output
+    }
+
+    #[test]
+    fn oox_json_string_codec_matches_json_encoding_and_decoding() {
+        let mut inputs = vec![String::new(), "quote \" slash / backslash \\".into(), "\u{e9}\u{1f600}\u{2028}\u{2029}\u{10ffff}".into()];
+        inputs.extend((0..=31).map(|point| char::from_u32(point).unwrap().to_string()));
+        for input in inputs {
+            let mut setup = "let text = \"\";".to_string();
+            for character in input.chars() {
+                setup.push_str(&format!("text = String.concat(text, String.fromCodepoint({}));", u32::from(character)));
+            }
+            let encoded = serde_json::to_string(&input).unwrap();
+            let driver = format!("fn main() {{ let codec = JsonStringCodec characters: 65536; {setup} println([codec quote: text]); println([codec diagnostic]); println([codec decode: {}]); println([codec diagnostic]); }}", serde_json::to_string(&encoded).unwrap());
+            assert_eq!(run_json_string_codec_driver(&driver), vec![encoded, "".into(), input, "".into()]);
+        }
+        for literal in [r#""\/\"\\\b\f\n\r\t""#, r#""\u0000\u001f\u00E9\uFFFF""#, r#""\uD800\uDC00""#, r#""\uDBFF\uDFFF""#, r#""\ud83d\ude00""#, r#""\ud7ff\ue000""#] {
+            let expected: String = serde_json::from_str(literal).unwrap();
+            let driver = format!("fn main() {{ let codec = JsonStringCodec characters: 65536; println([codec decode: {}]); println([codec diagnostic]); }}", serde_json::to_string(literal).unwrap());
+            assert_eq!(run_json_string_codec_driver(&driver), vec![expected, "".into()]);
+        }
+    }
+
+    #[test]
+    fn oox_json_string_codec_rejects_malformed_strings_and_recovers() {
+        let mut literals = vec!["".to_string(), "null".into(), "\"".into(), "\"x".into(), "\"x\\".into(), "\"\\q\"".into(), "\"\\U0000\"".into(), "\"\\u0\"".into(), "\"\\u00xz\"".into(), "\"\\ud800\"".into(), "\"\\ud800x\"".into(), "\"\\ud800\\n\"".into(), "\"\\ud800\\u0000\"".into(), "\"\\ud800\\ud800\"".into(), "\"\\udc00\"".into(), "\"\\udfff\"".into(), "\"x\"tail".into(), "\"x\" \"y\"".into()];
+        literals.extend((0..=31).map(|point| format!("\"{}\"", char::from_u32(point).unwrap())));
+        for literal in literals {
+            assert!(serde_json::from_str::<String>(&literal).is_err());
+            let mut setup = "let text = \"\";".to_string();
+            for character in literal.chars() {
+                setup.push_str(&format!("text = String.concat(text, String.fromCodepoint({}));", u32::from(character)));
+            }
+            let driver = format!("fn main() {{ let codec = JsonStringCodec characters: 65536; {setup} println([codec decode: text]); println([codec diagnostic]); println([codec quote: \"ok\"]); println([codec diagnostic]); }}");
+            let output = run_json_string_codec_driver(&driver);
+            assert_eq!(output[0], "", "{literal:?}");
+            assert!(!output[1].is_empty(), "{literal:?}");
+            assert_eq!(output[2..], ["\"ok\"", ""], "{literal:?}");
+        }
+    }
+
+    #[test]
+    fn oox_json_string_codec_enforces_exact_character_limits() {
+        for (limit, expression, expected) in [
+            (2, "[codec quote: \"\"]", "\"\""),
+            (3, "[codec quote: \"x\"]", "\"x\""),
+            (2, "[codec quote: \"x\"]", ""),
+            (8, "[codec quote: String.fromCodepoint(0)]", "\"\\u0000\""),
+            (7, "[codec quote: String.fromCodepoint(0)]", ""),
+            (8, "[codec decode: \"\\\"\\\\u0061\\\"\"]", "a"),
+            (7, "[codec decode: \"\\\"\\\\u0061\\\"\"]", ""),
+            (14, "[codec decode: \"\\\"\\\\ud83d\\\\ude00\\\"\"]", "\u{1f600}"),
+            (13, "[codec decode: \"\\\"\\\\ud83d\\\\ude00\\\"\"]", ""),
+            (0, "[codec quote: \"\"]", ""),
+        ] {
+            let driver = format!("fn main() {{ let codec = JsonStringCodec characters: {limit}; println({expression}); println([codec diagnostic]); }}");
+            let output = run_json_string_codec_driver(&driver);
+            assert_eq!(output[0], expected);
+            assert_eq!(output[1].is_empty(), !expected.is_empty());
+        }
+    }
+
+    #[test]
+    fn string_order_matches_unicode_scalar_lexicographic_order_in_both_runtimes() {
+        for (left, right, expected) in [
+            ("", "", 0), ("", "a", -1), ("a", "", 1),
+            ("a", "aa", -1), ("z", "a", 1),
+            ("z", "\u{e9}", -1), ("\u{e9}", "\u{1f600}", -1),
+            ("\u{1f600}", "\u{1f600}", 0),
+        ] {
+            let source = format!("fn main() {{ println(String.compare({}, {})); }}", serde_json::to_string(left).unwrap(), serde_json::to_string(right).unwrap());
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            let mut runtime = Runtime::new(&program);
+            runtime.run_main().unwrap();
+            assert_eq!(runtime.output, vec![expected.to_string()]);
+            let bytecode = compiler_bytecode_for_host(&source).unwrap();
+            assert_eq!(execute_bytecode_for_host(&bytecode).unwrap(), runtime.output);
+        }
+        let bytecode = "oox-bytecode 1\nmodule order.oox\nentry main\nfn main\npush_string \"\\u0000\"\npush_string \"\\n\"\ncall String.compare 2\ncall println 1\npop\nend";
+        assert_eq!(execute_bytecode_for_host(bytecode).unwrap(), vec!["-1"]);
+        for source in ["fn main() { String.compare(1, \"a\"); }", "fn main() { String.compare(\"a\"); }"] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            assert!(Runtime::new(&program).run_main().is_err());
+            let bytecode = compiler_bytecode_for_host(source).unwrap();
+            assert!(execute_bytecode_for_host(&bytecode).is_err());
+        }
+    }
+
+    #[test]
+    fn compiler_delimiter_scans_terminate_and_recover_in_source_execution() {
+        let mut program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = Parser::new(include_str!("../../../compiler/bootstrap-delimiter-scan.oox")).unwrap().parse_program().unwrap();
+        program.items.extend(driver.items);
+        let mut runtime = Runtime::with_options(&program, RuntimeOptions {
+            settings: HashMap::from([
+                ("runtime.max_instruction_steps".into(), "200000".into()),
+                ("runtime.max_execution_ms".into(), "3000".into()),
+            ]),
+            ..RuntimeOptions::default()
+        });
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["semicolon\nident tail", "", "", "unterminated bytecode call", "", "unterminated bytecode call", "", "expected opening parenthesis for bytecode call", "ident after", "", "", "unterminated bytecode message", "ident final", "true", ""]);
+    }
+
+    #[test]
+    fn json_alias_mutation_and_nested_snapshots_match_source_and_bytecode() {
+        let source = r#"
+            fn change(payload: &mut Json) {
+                [payload setString: "name" value: "function"];
+            }
+            fn main() {
+                let payload = Json.object();
+                [payload setString: "name" value: "before"];
+                let alias = payload;
+                [alias setNumber: "n" value: 7];
+                change(payload);
+                let holder = Json.object();
+                [holder setJson: "snapshot" value: payload];
+                [payload setString: "name" value: "after"];
+                println([holder encode]);
+                [payload setJson: "self" value: payload];
+                println([payload encode]);
+                let array = Json.array();
+                [array appendJson: payload];
+                [payload setString: "name" value: "again"];
+                println([array encode]);
+                let parsed = Json.parse("{\"count\":1}");
+                let parsedAlias = parsed;
+                [parsedAlias setNumber: "count" value: 2];
+                println([parsed encode]);
+            }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        let bytecode = compiler_bytecode_for_host(source).unwrap();
+        let output = execute_bytecode_for_host(&bytecode).unwrap();
+        assert_eq!(runtime.output, output);
+        assert_eq!(output, vec![
+            r#"{"snapshot":{"n":7,"name":"function"}}"#,
+            r#"{"n":7,"name":"after","self":{"n":7,"name":"after"}}"#,
+            r#"[{"n":7,"name":"after","self":{"n":7,"name":"after"}}]"#,
+            r#"{"count":2}"#,
+        ]);
+    }
+
+    #[test]
     fn bytecode_vm_rejects_unsupported_instructions() {
         let bytecode = "bytecode ops=1\nentry main\nfn main\nconstruct Widget 0\nend";
 
@@ -16563,6 +18578,102 @@ end
             .unwrap_err(),
             "runtime output budget exceeded (max 1 bytes)"
         );
+    }
+
+    #[test]
+    fn source_runtime_honors_configured_execution_limits() {
+        let recursive_source = r#"
+            fn loop() {
+                loop();
+            }
+
+            fn main() {
+                loop();
+            }
+        "#;
+        let mut parser = Parser::new(recursive_source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut runtime = Runtime::with_options(
+            &program,
+            RuntimeOptions {
+                settings: HashMap::from([("runtime.max_call_depth".to_string(), "3".to_string())]),
+                ..RuntimeOptions::default()
+            },
+        );
+        assert!(
+            runtime
+                .run_main()
+                .unwrap_err()
+                .message
+                .starts_with("runtime call depth exceeded (max 3)")
+        );
+
+        let looping_source = r#"
+            fn main() {
+                while true { }
+            }
+        "#;
+        let mut parser = Parser::new(looping_source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut runtime = Runtime::with_options(
+            &program,
+            RuntimeOptions {
+                settings: HashMap::from([(
+                    "runtime.max_instruction_steps".to_string(),
+                    "3".to_string(),
+                )]),
+                ..RuntimeOptions::default()
+            },
+        );
+        assert!(
+            runtime
+                .run_main()
+                .unwrap_err()
+                .message
+                .starts_with("runtime instruction budget exceeded (max 3)")
+        );
+    }
+
+    #[test]
+    fn source_and_bytecode_execution_honor_deadlines() {
+        let source = "fn main() { println(\"ready\"); }";
+        let mut parser = Parser::new(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.max_execution_duration = Duration::ZERO;
+        assert!(
+            runtime
+                .run_main()
+                .unwrap_err()
+                .message
+                .starts_with("runtime execution deadline exceeded (max 0 ms)")
+        );
+
+        let bytecode = "entry main\nfn main\npush_string \"ready\"\ncall println 1\nend";
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        vm.max_execution_duration = Duration::ZERO;
+        assert!(
+            vm.call("main", Vec::new())
+                .unwrap_err()
+                .starts_with("bytecode execution deadline exceeded (max 0 ms)")
+        );
+    }
+
+    #[test]
+    fn top_level_executions_reset_runtime_budgets() {
+        let source = "fn main() { println(\"ready\"); }";
+        let mut parser = Parser::new(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.execution_steps = runtime.max_execution_steps;
+        runtime.execution_started_at = Instant::now() - Duration::from_secs(60);
+        assert!(runtime.run_main().is_ok());
+
+        let bytecode = "entry main\nfn main\npush_string \"ready\"\ncall println 1\nend";
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        vm.instruction_steps = vm.max_instruction_steps;
+        vm.execution_started_at = Instant::now() - Duration::from_secs(60);
+        assert!(vm.call("main", Vec::new()).is_ok());
     }
 
     #[test]
@@ -18230,6 +20341,20 @@ end
     }
 
     #[test]
+    fn executor_progress_streams_parse_bounded_stage_updates() {
+        assert_eq!(
+            executor_progress_update(r#"{"progress":72,"stage":"denoising"}"#),
+            Some((72, "denoising".to_string()))
+        );
+        assert_eq!(
+            executor_progress_update(r#"{"progress":125,"stage":"saving"}"#),
+            Some((100, "saving".to_string()))
+        );
+        assert!(executor_progress_update(r#"{"progress":20}"#).is_none());
+        assert!(executor_progress_update("not-json").is_none());
+    }
+
+    #[test]
     fn image_job_timeout_uses_profile_setting() {
         let mut parser = Parser::new("fn main() {}").unwrap();
         let program = parser.parse_program().unwrap();
@@ -18267,6 +20392,35 @@ end
         };
         finish_worker_job(running, Ok("generated-image".to_string()));
 
+        assert_eq!(load_job(id).unwrap().unwrap(), canceled);
+        let _ = fs::remove_file(job_store_path(id));
+    }
+
+    #[test]
+    fn canceled_pending_jobs_cannot_be_claimed_by_workers() {
+        let _guard = job_store_test_lock();
+        let id = 1_703;
+        let _ = fs::remove_file(job_store_path(id));
+        let pending = JobValue {
+            id,
+            name: "text-completion".to_string(),
+            status: JobStatus::Pending,
+            progress: 0,
+            stage: "queued".to_string(),
+            result: None,
+            on_complete: None,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        save_job(&pending).unwrap();
+
+        let canceled = cancel_persisted_job(id).unwrap();
+        assert_eq!(canceled.status, JobStatus::Canceled);
+        assert!(
+            claim_worker_job(pending, 10, "contacting provider")
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(load_job(id).unwrap().unwrap(), canceled);
         let _ = fs::remove_file(job_store_path(id));
     }
@@ -18649,6 +20803,75 @@ end
     }
 
     #[test]
+    fn bytecode_vm_routes_allowlisted_remote_tools() {
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("failed to bind remote tool mock: {error}"),
+        };
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
+            assert!(request.starts_with("POST /tool HTTP/1.1"));
+            assert!(request.ends_with("{\"input\":\"find \\\"oxide\\\"\"}"));
+            let body = "remote-result";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            stream.flush().unwrap();
+        });
+        let source = format!(
+            r#"
+            fn main() {{
+                let tool = Tool.registerRemote("catalog", "{endpoint}", "/tool");
+                println([tool name]);
+                println([tool invoke: "find \"oxide\""]);
+                println(Tool.available());
+                let named = Tool.named("catalog");
+                println([named name]);
+            }}
+        "#
+        );
+        let bytecode = compiler_bytecode_for_host(&source).unwrap();
+        let output = execute_bytecode_for_host_with_settings(
+            &bytecode,
+            HashMap::from([("network.allowed_hosts".to_string(), endpoint)]),
+        )
+        .unwrap();
+
+        assert_eq!(
+            output,
+            vec![
+                "catalog".to_string(),
+                "remote-result".to_string(),
+                "catalog".to_string(),
+                "catalog".to_string(),
+            ]
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn bytecode_vm_rejects_remote_tools_outside_the_allowlist() {
+        let bytecode = compiler_bytecode_for_host(
+            r#"
+            fn main() {
+                Tool.registerRemote("catalog", "catalog.internal:8080", "/tool");
+            }
+        "#,
+        )
+        .unwrap();
+
+        let error = execute_bytecode_for_host(&bytecode).unwrap_err();
+
+        assert!(error.contains("network.allowed_hosts"));
+    }
+
+    #[test]
     fn runs_async_job_notification_example() {
         let source = include_str!("../../../examples/async-job.oox");
         let mut parser = Parser::new(source).unwrap();
@@ -18713,6 +20936,68 @@ end
             extract_json_string_field(json, "response"),
             Some("hello\nthere".to_string())
         );
+    }
+
+    #[test]
+    fn ollama_requests_retry_transient_responses_with_a_bounded_budget() {
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("failed to bind mock Ollama provider: {error}"),
+        };
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            for (status, body) in [
+                ("503 Service Unavailable", "temporary"),
+                ("200 OK", "ready"),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
+                assert!(request.starts_with("POST /api/generate HTTP/1.1"));
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                stream.flush().unwrap();
+            }
+        });
+
+        let response = ollama_post_with_retry(&endpoint, "/api/generate", b"{}", 1).unwrap();
+
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "ready");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn ollama_requests_do_not_retry_non_transient_responses() {
+        let listener = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+            Err(error) => panic!("failed to bind mock Ollama provider: {error}"),
+        };
+        let endpoint = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
+            assert!(request.starts_with("POST /api/generate HTTP/1.1"));
+            let body = "invalid request";
+            write!(
+                stream,
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            stream.flush().unwrap();
+        });
+
+        let response = ollama_post_with_retry(&endpoint, "/api/generate", b"{}", 3).unwrap();
+
+        assert_eq!(response.status, 400);
+        assert_eq!(response.body, "invalid request");
+        server.join().unwrap();
     }
 
     #[test]
@@ -19557,6 +21842,44 @@ end
         assert!(extract_json_number_field(&summary, "failed").unwrap() >= 1);
         assert!(extract_json_number_field(&summary, "canceled").unwrap() >= 1);
         assert!(extract_json_number_field(&summary, "total").unwrap() >= 5);
+
+        let source = include_str!("../../../examples/operational-routes.oox");
+        let mut parser = Parser::new(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut source_runtime = Runtime::new(&program);
+        source_runtime.call_depth = 1;
+        source_runtime.call_stack.push("main".to_string());
+        source_runtime.execution_steps = source_runtime.max_execution_steps;
+        source_runtime.execution_started_at = Instant::now() - Duration::from_secs(60);
+        let bytecode = compiler_bytecode_for_host(source).unwrap();
+        let mut vm = BytecodeVm::parse(&bytecode, HashMap::new()).unwrap();
+        for handler in ["operationalHealth", "operationalJobSummary"] {
+            let response = source_runtime
+                .route_response(
+                    handler,
+                    "GET".to_string(),
+                    "/".to_string(),
+                    String::new(),
+                    HashMap::new(),
+                )
+                .unwrap();
+            let BytecodeValue::Response(compiled) = vm.call(handler, Vec::new()).unwrap() else {
+                panic!("operational route did not return Response");
+            };
+            assert_eq!(compiled.status, response.status);
+            assert_eq!(compiled.content_type, response.content_type);
+            let body = response_text(&response).unwrap();
+            assert_eq!(source_runtime.call_depth, 1);
+            assert_eq!(source_runtime.call_stack, vec!["main"]);
+            assert_eq!(compiled.body, body);
+            if handler == "operationalJobSummary" {
+                assert_eq!(body, summary);
+            } else {
+                let health: JsonValue = serde_json::from_str(&body).unwrap();
+                assert_eq!(health["status"], "ok");
+                assert_eq!(health["service"], "objective-oxide");
+            }
+        }
         for id in 9_000_000_101..=9_000_000_105 {
             let _ = fs::remove_file(job_store_path(id));
         }
@@ -20062,6 +22385,13 @@ end
             output: Vec::new(),
             output_bytes: 0,
             options: RuntimeOptions::default(),
+            call_depth: 0,
+            max_call_depth: MAX_SOURCE_CALL_DEPTH,
+            call_stack: Vec::new(),
+            execution_steps: 0,
+            max_execution_steps: MAX_SOURCE_STEPS,
+            execution_started_at: Instant::now(),
+            max_execution_duration: Duration::from_millis(MAX_RUNTIME_EXECUTION_MS as u64),
             next_job_id: 1,
             resolved_models: HashSet::new(),
             tools: HashMap::new(),
@@ -20115,6 +22445,13 @@ end
             output: Vec::new(),
             output_bytes: 0,
             options: RuntimeOptions::default(),
+            call_depth: 0,
+            max_call_depth: MAX_SOURCE_CALL_DEPTH,
+            call_stack: Vec::new(),
+            execution_steps: 0,
+            max_execution_steps: MAX_SOURCE_STEPS,
+            execution_started_at: Instant::now(),
+            max_execution_duration: Duration::from_millis(MAX_RUNTIME_EXECUTION_MS as u64),
             next_job_id: 1,
             resolved_models: HashSet::new(),
             tools: HashMap::new(),

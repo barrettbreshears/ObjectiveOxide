@@ -1,0 +1,13 @@
+class WriteValue {
+    var number: Number = 0;
+
+    init seed: Number {
+        self.number = seed;
+    }
+}
+
+fn main() {
+    let value = WriteValue seed: 0;
+    value.number = 7;
+    println(value.number);
+}

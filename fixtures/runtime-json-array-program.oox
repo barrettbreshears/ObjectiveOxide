@@ -1,0 +1,30 @@
+fn changed(value: Json) -> Json {
+    [value appendString: "function"];
+    return value;
+}
+
+fn main() {
+    let array = Json.array();
+    println([array encode]);
+    [array appendString: ""];
+    [array appendString: "line one\nline two"];
+    [array appendString: "quoted \"text\" and \\slash"];
+    [array appendString: "\u00e9\ud83d\ude00\u0000"];
+    [array appendNumber: Number.parse("-9223372036854775808")];
+    [array appendNumber: 9223372036854775807];
+    println([array encode]);
+    let copy = array;
+    [copy appendString: "copy"];
+    println([array encode]);
+    println([copy encode]);
+    let returned = changed(array);
+    println([returned encode]);
+    println([array encode]);
+    let parent = Json.array();
+    [parent appendJson: array];
+    [array appendString: "later"];
+    println([parent encode]);
+    [parent appendJson: parent];
+    println([parent encode]);
+    println(parent);
+}

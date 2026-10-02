@@ -1,0 +1,23 @@
+import "../compiler/ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let records = TokenBuffer.new();
+    let remaining = 4096;
+    while Number.isPositive(remaining) {
+        [records append: "other"];
+        remaining = Number.subtract(remaining, 1);
+    }
+    [records append: "last"];
+    let names = [records join];
+    println([compiler hasDeclaredName: "last" records: names]);
+    println([compiler hasDeclaredName: "missing" records: names]);
+    println([compiler hasDeclaredName: "other" records: names]);
+    println([compiler hasDeclaredName: "" records: ""]);
+    println([compiler hasDeclaredName: "" records: "\n"]);
+    println([compiler hasDeclaredName: "beta" records: "alpha\n\nbeta\n"]);
+    println([compiler hasDeclaredName: "bet" records: "alpha\nbeta\n"]);
+    println([compiler hasDeclaredName: "tail" records: "head\ntail"]);
+    println([compiler hasDeclaredName: "again" records: "again\nagain\n"]);
+    println([compiler hasDeclaredName: "last" records: names]);
+}

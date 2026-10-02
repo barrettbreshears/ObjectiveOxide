@@ -1,0 +1,295 @@
+import "json-string-codec.oox";
+
+class JsonSyntaxParser {
+    var maxCharacters: Number;
+
+    var maxItems: Number;
+
+    var maxDepth: Number;
+
+    var items: Number;
+
+    var error: String;
+
+    init characters: Number, items: Number, depth: Number {
+        self.maxCharacters = characters;
+        self.maxItems = items;
+        self.maxDepth = depth;
+        self.items = 0;
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail text: &String {
+        if String.isEmpty(self.error) {
+            self.error = String.concat(text, "");
+        }
+    }
+
+    msg whitespace input: &SourceCursor {
+        let carriageReturn = String.fromCodepoint(13);
+        while [self not: [input isEmpty]] {
+            let character = [input peek];
+            let white = false;
+            if String.equals(character, " ") {
+                white = true;
+            }
+            if String.equals(character, "\t") {
+                white = true;
+            }
+            if String.equals(character, "\n") {
+                white = true;
+            }
+            if String.equals(character, carriageReturn) {
+                white = true;
+            }
+            if [self not: white] {
+                return;
+            }
+            [input next];
+        }
+    }
+
+    msg digit character: &String -> Bool {
+        if String.isEmpty(character) {
+            return false;
+        }
+        let point = String.codepoint(character);
+        if Number.isPositive(Number.subtract(48, point)) {
+            return false;
+        }
+        return [self not: Number.isPositive(Number.subtract(point, 57))];
+    }
+
+    msg digits input: &SourceCursor output output: &TokenBuffer -> Bool {
+        let found = false;
+        while [self digit: [input peek]] {
+            found = true;
+            [output append: [input next]];
+        }
+        return found;
+    }
+
+    msg number input: &SourceCursor -> String {
+        let output = TokenBuffer.new();
+        if String.equals([input peek], "-") {
+            [output append: [input next]];
+        }
+        if String.equals([input peek], "0") {
+            [output append: [input next]];
+            if [self digit: [input peek]] {
+                [self fail: "JSON number has a leading zero"];
+                return "";
+            }
+        } else {
+            if [self not: [self digits: input output: output]] {
+                [self fail: "JSON number requires an integer part"];
+                return "";
+            }
+        }
+        if String.equals([input peek], ".") {
+            [output append: [input next]];
+            if [self not: [self digits: input output: output]] {
+                [self fail: "JSON number requires fraction digits"];
+                return "";
+            }
+        }
+        let exponent = String.equals([input peek], "e");
+        if String.equals([input peek], "E") {
+            exponent = true;
+        }
+        if exponent {
+            [output append: [input next]];
+            let sign = String.equals([input peek], "+");
+            if String.equals([input peek], "-") {
+                sign = true;
+            }
+            if sign {
+                [output append: [input next]];
+            }
+            if [self not: [self digits: input output: output]] {
+                [self fail: "JSON number requires exponent digits"];
+                return "";
+            }
+        }
+        return [output text];
+    }
+
+    msg literal input: &SourceCursor text text: &String -> String {
+        let expected = SourceCursor.new(text);
+        while [self not: [expected isEmpty]] {
+            if [self not: String.equals([expected next], [input next])] {
+                [self fail: "invalid JSON literal"];
+                return "";
+            }
+        }
+        return String.concat(text, "");
+    }
+
+    msg string input: &SourceCursor -> String {
+        let codec = JsonStringCodec characters: self.maxCharacters;
+        let decoded = [codec read: input];
+        let diagnostic = [codec diagnostic];
+        if [self not: String.isEmpty(diagnostic)] {
+            [self fail: diagnostic];
+            return "";
+        }
+        let quoted = [codec quote: decoded];
+        diagnostic = [codec diagnostic];
+        if [self not: String.isEmpty(diagnostic)] {
+            [self fail: diagnostic];
+            return "";
+        }
+        return quoted;
+    }
+
+    msg container input: &SourceCursor depth depth: Number object object: Bool -> String {
+        if Number.isPositive(Number.subtract(depth, self.maxDepth)) {
+            [self fail: "JSON syntax depth budget exceeded"];
+            return "";
+        }
+        let output = TokenBuffer.new();
+        [output append: [input next]];
+        let closing = "]";
+        if object {
+            closing = "}";
+        }
+        [self whitespace: input];
+        if String.equals([input peek], closing) {
+            [output append: [input next]];
+            return [output text];
+        }
+        while String.isEmpty(self.error) {
+            self.items = Number.add(self.items, 1);
+            if Number.isPositive(Number.subtract(self.items, self.maxItems)) {
+                [self fail: "JSON syntax item budget exceeded"];
+                return "";
+            }
+            if object {
+                if [self not: String.equals([input peek], "\"")] {
+                    [self fail: "JSON object requires a quoted key"];
+                    return "";
+                }
+                [output append: [self string: input]];
+                if [self not: String.isEmpty(self.error)] {
+                    return "";
+                }
+                [self whitespace: input];
+                if [self not: String.equals([input next], ":")] {
+                    [self fail: "JSON object requires a colon"];
+                    return "";
+                }
+                [output append: ":"];
+            }
+            [output append: [self value: input depth: depth]];
+            if [self not: String.isEmpty(self.error)] {
+                return "";
+            }
+            [self whitespace: input];
+            let separator = [input next];
+            if String.equals(separator, closing) {
+                [output append: closing];
+                return [output text];
+            }
+            if [self not: String.equals(separator, ",")] {
+                [self fail: "JSON container requires a comma or closing delimiter"];
+                return "";
+            }
+            [output append: ","];
+            [self whitespace: input];
+            if String.equals([input peek], closing) {
+                [self fail: "JSON container has a trailing comma"];
+                return "";
+            }
+        }
+        return "";
+    }
+
+    msg value input: &SourceCursor depth depth: Number -> String {
+        [self whitespace: input];
+        let character = [input peek];
+        if String.equals(character, "{") {
+            return [self container: input depth: Number.add(depth, 1) object: true];
+        }
+        if String.equals(character, "[") {
+            return [self container: input depth: Number.add(depth, 1) object: false];
+        }
+        if String.equals(character, "\"") {
+            return [self string: input];
+        }
+        if String.equals(character, "t") {
+            return [self literal: input text: "true"];
+        }
+        if String.equals(character, "f") {
+            return [self literal: input text: "false"];
+        }
+        if String.equals(character, "n") {
+            return [self literal: input text: "null"];
+        }
+        if String.equals(character, "-") {
+            return [self number: input];
+        }
+        if [self digit: character] {
+            return [self number: input];
+        }
+        [self fail: "expected JSON value"];
+        return "";
+    }
+
+    msg parse text: &String -> String {
+        self.error = "";
+        self.items = 0;
+        if [self not: Number.isPositive(self.maxCharacters)] {
+            [self fail: "JSON syntax character limit must be positive"];
+            return "";
+        }
+        if [self not: Number.isPositive(self.maxItems)] {
+            [self fail: "JSON syntax item limit must be positive"];
+            return "";
+        }
+        if [self not: Number.isPositive(self.maxDepth)] {
+            [self fail: "JSON syntax depth limit must be positive"];
+            return "";
+        }
+        if Number.isPositive(Number.subtract(self.maxDepth, 64)) {
+            [self fail: "JSON syntax depth limit exceeds 64"];
+            return "";
+        }
+        let budget = SourceCursor.new(text);
+        let characters = 0;
+        while [self not: [budget isEmpty]] {
+            [budget next];
+            characters = Number.add(characters, 1);
+            if Number.isPositive(Number.subtract(characters, self.maxCharacters)) {
+                [self fail: "JSON syntax character budget exceeded"];
+                return "";
+            }
+        }
+        let input = SourceCursor.new(text);
+        let result = [self value: input depth: 0];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        [self whitespace: input];
+        if [self not: [input isEmpty]] {
+            [self fail: "trailing content after JSON value"];
+            return "";
+        }
+        return result;
+    }
+}
+
+fn main() -> String {
+    let parser = JsonSyntaxParser characters: 65536 items: 1024 depth: 32;
+    return [parser parse: "{}"];
+}

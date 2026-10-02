@@ -1,0 +1,10 @@
+name "runtime-call-field-chain"
+
+check conformance ../fixtures/runtime-call-field-chain-program.oox
+
+check bootstrap-vm ../fixtures/runtime-call-field-chain-program.oox
+expect-output "7"
+expect-output "9"
+expect-output "9"
+expect-output "chain argument"
+expect-output "chain suffix"

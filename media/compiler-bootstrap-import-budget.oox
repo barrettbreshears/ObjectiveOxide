@@ -1,0 +1,25 @@
+import "../compiler/ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let path = "media/compiler-bootstrap-import-budget-main.oox";
+    let tokens = [compiler bytecodeLexWithImports: path depthLimit: 2 sourceLimit: 2];
+    println(String.isEmpty([compiler bytecodeImportDiagnostic]));
+    println(String.isEmpty(tokens));
+    tokens = [compiler bytecodeLexWithImports: path depthLimit: 1 sourceLimit: 2];
+    println(String.isEmpty(tokens));
+    println([compiler bytecodeImportDiagnostic]);
+    tokens = [compiler bytecodeLexWithImports: path depthLimit: 2 sourceLimit: 1];
+    println(String.isEmpty(tokens));
+    println([compiler bytecodeImportDiagnostic]);
+    tokens = [compiler bytecodeLexWithImports: path depthLimit: 0 sourceLimit: 2];
+    println([compiler bytecodeImportDiagnostic]);
+    tokens = [compiler bytecodeLexWithImports: path depthLimit: 2 sourceLimit: 0];
+    println([compiler bytecodeImportDiagnostic]);
+    tokens = [compiler bytecodeLexWithImports: "media/compiler-bootstrap-import-budget-duplicate.oox" depthLimit: 2 sourceLimit: 2];
+    println(String.isEmpty([compiler bytecodeImportDiagnostic]));
+    println(String.isEmpty(tokens));
+    tokens = [compiler bytecodeLexWithImports: path];
+    println(String.isEmpty([compiler bytecodeImportDiagnostic]));
+    println(String.isEmpty(tokens));
+}

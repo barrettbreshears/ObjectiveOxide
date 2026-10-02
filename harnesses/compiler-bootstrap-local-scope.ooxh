@@ -1,0 +1,12 @@
+name "compiler-bootstrap-local-scope"
+
+check bootstrap-vm ../fixtures/compiler-bootstrap-local-scope.oox
+expect-output "true"
+expect-output "module local ok"
+
+set compiler.input "fixtures/compiler-bootstrap-local-scope-invalid.oox"
+set compiler.mode "bytecode"
+
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function String.isEmpty argument expects String but got Number"

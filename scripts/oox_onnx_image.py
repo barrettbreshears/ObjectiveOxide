@@ -6,13 +6,13 @@ from pathlib import Path
 
 
 def write_progress(path, progress, stage):
+    snapshot = {"progress": progress, "stage": stage}
+    print(json.dumps(snapshot, separators=(",", ":")), flush=True)
     if not path:
         return
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(
-        json.dumps({"progress": progress, "stage": stage}, separators=(",", ":")) + "\n"
-    )
+    target.write_text(json.dumps(snapshot, separators=(",", ":")) + "\n")
 
 
 def load_pipeline(model_dir):

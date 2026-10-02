@@ -1,0 +1,12 @@
+# Non-source directives and source-like names must not enter the plan.
+name "mixed-plan"
+source_set "ignored.oox"
+  library    "stdlib/core.oox"
+
+source "src/personal-site.oox"
+compiler	"compiler/ooxc.oox"
+ example examples/hello.oox
+application "sites/my personal site.oox"
+source "src/personal-site.oox"
+asset "media/source.oox"
+harness "harnesses/core.ooxh"

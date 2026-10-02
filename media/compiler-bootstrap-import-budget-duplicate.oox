@@ -1,0 +1,6 @@
+import "compiler-bootstrap-import-budget-library.oox";
+import "compiler-bootstrap-import-budget-library.oox";
+
+fn main() {
+    println(importedGreeting());
+}

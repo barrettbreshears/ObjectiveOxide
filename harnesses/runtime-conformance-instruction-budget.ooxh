@@ -1,0 +1,6 @@
+name "runtime-conformance-instruction-budget"
+set runtime.max_instruction_steps "3"
+
+check conformance-limit ../fixtures/runtime-bytecode-instruction-budget.oox
+expect-source-error-prefix "runtime instruction budget exceeded (max 3)"
+expect-bytecode-error-prefix "bytecode instruction budget exceeded (max 3)"

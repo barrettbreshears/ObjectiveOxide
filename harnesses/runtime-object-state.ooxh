@@ -1,0 +1,25 @@
+name "runtime-object-state"
+
+check run ../fixtures/runtime-object-state-program.oox
+expect-output "1"
+expect-output "1"
+expect-output "2"
+expect-output "2"
+expect-output "3"
+expect-output "3"
+expect-output "4"
+expect-output "4"
+expect-output "5"
+expect-output "5"
+
+check bootstrap-vm ../fixtures/runtime-object-state-program.oox
+expect-output "1"
+expect-output "1"
+expect-output "2"
+expect-output "2"
+expect-output "3"
+expect-output "3"
+expect-output "4"
+expect-output "4"
+expect-output "5"
+expect-output "5"

@@ -60,6 +60,12 @@ immediately, and lets a worker update the persisted state.
 `[model completeJob: prompt]` writes a pending text completion job.
 `[embeddingModel embedJob: text]` writes a pending embedding job.
 
+Compiled bytecode uses the same persisted worker-job contract for model jobs:
+the call returns after admission, the model request runs in the background, and
+`Job.status`, `Job.result`, `Job.progress`, `Job.stage`, `Job.json`, and
+`Job.await` refresh durable worker state. Canceling a queued bytecode model job
+prevents provider execution.
+
 Current compiler enforcement:
 
 - `Job<T>` must declare one result type argument.

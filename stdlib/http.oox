@@ -12,10 +12,10 @@ protocol ResponseFactory {
     msg text body: String;
     msg html body: String;
     msg json body: String;
-    msg status code: Number body: String;
+    msg status code: Number body value: String;
     msg file path: String;
     msg redirect target: String;
-    msg withCookie name: String value: String;
+    msg withCookie name: String value value: String;
 }
 
 protocol OutboundHttp {

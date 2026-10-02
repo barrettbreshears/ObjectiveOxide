@@ -1,0 +1,23 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 10000;
+    [vm jsonLimits: 1 characters: 9 depth: 2];
+    let valid = "oox-bytecode 1\nmodule object.oox\nentry main\nfn main\ncall Json.object 0\nstore_local value\npush_string \"a\"\npush_string \"x\"\nsend_local value setString:value: 2\npop\nload_local value\nsend encode 0\ncall println 1\npop\nend";
+    println([vm execute: valid]);
+    println([vm execute: valid]);
+    [vm jsonLimits: 1 characters: 8 depth: 2];
+    println([vm execute: valid]);
+    println([vm display: "{\"id\":1,\"kind\":\"json_object\"}"]);
+    [vm jsonLimits: 1 characters: 9 depth: 2];
+    println([vm execute: valid]);
+    let overwrite = "oox-bytecode 1\nmodule overwrite.oox\nentry main\nfn main\ncall Json.object 0\nstore_local value\npush_string \"a\"\npush_string \"x\"\nsend_local value setString:value: 2\npop\npush_string \"a\"\npush_string \"\"\nsend_local value setString:value: 2\npop\nload_local value\ncall println 1\npop\nend";
+    println([vm execute: overwrite]);
+    [vm jsonLimits: 1 characters: 64 depth: 2];
+    println([vm execute: "oox-bytecode 1\nmodule item.oox\nentry main\nfn main\ncall Json.object 0\nstore_local value\npush_string \"a\"\npush_string \"x\"\nsend_local value setString:value: 2\npop\npush_string \"b\"\npush_string \"y\"\nsend_local value setString:value: 2\nend"]);
+    println([vm display: "{\"id\":1,\"kind\":\"json_object\"}"]);
+    println([vm execute: valid]);
+    [vm jsonAllocationLimit: 1];
+    println([vm execute: "oox-bytecode 1\nmodule shared.oox\nentry main\nfn main\ncall Json.object 0\npop\ncall Json.array 0\nend"]);
+    println([vm execute: valid]);
+}

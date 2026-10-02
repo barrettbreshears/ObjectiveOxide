@@ -1,0 +1,26 @@
+class Scoped {
+    msg json {
+        let value = Json.object();
+        [value setString: "name" value: "scoped"];
+    }
+
+    msg text -> Bool {
+        let value = "";
+        if String.isEmpty(value) {
+            return true;
+        }
+        return false;
+    }
+}
+
+fn json() {
+    let value = Json.object();
+    [value setString: "name" value: "separate"];
+}
+
+fn main() {
+    let scoped = Scoped;
+    println([scoped text]);
+    let value = "module local";
+    println(String.concat(value, " ok"));
+}
