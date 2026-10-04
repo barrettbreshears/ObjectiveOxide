@@ -1,0 +1,16 @@
+import "native-c.oox";
+
+fn main() {
+    let backend = NativeC;
+    let module = "oox-bytecode 1\nmodule test\nconstant number 7\nentry main\nfn main\nload_const 0\ncall println 1\npop\nend\n";
+    let generated = [backend lower: module];
+    println(String.startsWith(generated, "#define _POSIX_C_SOURCE"));
+    println(String.equals(generated, [backend lower: module]));
+    println(String.startsWith([backend lower: "oox-bytecode 1\nmodule test\nconstant string \"hello\"\nentry main\nfn main\nend\n"], "#define _POSIX_C_SOURCE"));
+    println([backend lower: "oox-bytecode 1\nmodule test\nentry main\nfn main\njump absent\nend\n"]);
+    println(String.equals(generated, [backend lower: module]));
+    let functions = "oox-bytecode 1\nmodule callbacks\nentry main\nfn main\npush_function later\npop\nend\nfn later\nend\n";
+    println(String.startsWith([backend lower: functions], "#define _POSIX_C_SOURCE"));
+    println([backend lower: String.concat(functions, "fn bad\npush_function absent\nend\n")]);
+    println(String.equals(generated, [backend lower: module]));
+}

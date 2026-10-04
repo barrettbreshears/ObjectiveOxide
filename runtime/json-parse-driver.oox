@@ -1,0 +1,13 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 1000;
+    [vm jsonAllocationLimit: 1];
+    let valid = "oox-bytecode 1\nmodule parsed\nentry main\nfn main\npush_string \"{\\\"n\\\":7,\\\"s\\\":\\\"ok\\\"}\"\ncall Json.parse 1\nstore_local value\npush_string \"n\"\nsend_local value number: 1\ncall println 1\npop\npush_string \"s\"\nsend_local value string: 1\ncall println 1\npop\nend";
+    println([vm execute: valid]);
+    println(vm.nextJsonArray);
+    println([vm execute: "oox-bytecode 1\nmodule invalid\nentry main\nfn main\npush_string \"[1,]\"\ncall Json.parse 1\nend"]);
+    println(vm.nextJsonArray);
+    println([vm execute: valid]);
+    println(vm.nextJsonArray);
+}

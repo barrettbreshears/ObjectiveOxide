@@ -1,0 +1,11 @@
+name "native-buffers"
+check conformance ../examples/native-buffers.oox
+check bootstrap-vm ../examples/native-buffers.oox
+expect-output "true"
+expect-output "2"
+expect-output "first"
+expect-output "second"
+expect-output "true"
+expect-output "third"
+expect-output "firstsecondthird"
+expect-output "first"

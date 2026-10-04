@@ -1,0 +1,324 @@
+import "http-body-framing.oox";
+
+import "http-host.oox";
+
+class HttpRequestFraming {
+    var framing: HttpBodyFraming;
+
+    var hostParser: HttpHost;
+
+    var host: String;
+
+    var hasHost: Bool;
+
+    var maxHead: Number;
+
+    var maxLine: Number;
+
+    var headBytes: Number;
+
+    var bodyBytes: Number;
+
+    var lineBytes: Number;
+
+    var line: String;
+
+    var fields: String;
+
+    var method: String;
+
+    var target: String;
+
+    var version: String;
+
+    var requestLine: Bool;
+
+    var carriage: Bool;
+
+    var headersComplete: Bool;
+
+    var complete: Bool;
+
+    var error: String;
+
+    init body: Number, headers: Number, head: Number, line: Number {
+        self.framing = HttpBodyFraming body: body headers: headers bytes: head;
+        self.hostParser = HttpHost characters: line;
+        self.host = "";
+        self.hasHost = false;
+        self.maxHead = head;
+        self.maxLine = line;
+        self.headBytes = 0;
+        self.bodyBytes = 0;
+        self.lineBytes = 0;
+        self.line = "";
+        self.fields = "";
+        self.method = "";
+        self.target = "";
+        self.version = "";
+        self.requestLine = false;
+        self.carriage = false;
+        self.headersComplete = false;
+        self.complete = false;
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg equal left: Number right right: Number -> Bool {
+        return String.equals(Number.toString(left), Number.toString(right));
+    }
+
+    msg parseRequestLine {
+        let cursor = SourceCursor.new(self.line);
+        let method = "";
+        let target = "";
+        let version = "";
+        let part = 0;
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, " ") {
+                part = Number.add(part, 1);
+            } else {
+                if [self equal: part right: 0] {
+                    if [self not: [self.framing contains: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" character: character]] {
+                        self.error = "malformed request line";
+                        return;
+                    }
+                    method = String.concat(method, character);
+                } else {
+                    if [self equal: part right: 1] {
+                        target = String.concat(target, character);
+                    } else {
+                        version = String.concat(version, character);
+                    }
+                }
+            }
+        }
+        if [self not: [self equal: part right: 2]] {
+            self.error = "malformed request line";
+            return;
+        }
+        if String.isEmpty(method) {
+            self.error = "malformed request line";
+            return;
+        }
+        if String.isEmpty(target) {
+            self.error = "malformed request line";
+            return;
+        }
+        if [self not: String.equals(version, "HTTP/1.1")] {
+            self.error = "unsupported HTTP version";
+            return;
+        }
+        self.method = method;
+        self.target = target;
+        self.version = version;
+        self.requestLine = true;
+    }
+
+    msg parseField {
+        let cursor = SourceCursor.new(self.line);
+        let name = "";
+        let value = "";
+        let colon = false;
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if colon {
+                value = String.concat(value, character);
+            } else {
+                if String.equals(character, ":") {
+                    colon = true;
+                } else {
+                    name = String.concat(name, character);
+                }
+            }
+        }
+        if [self not: colon] {
+            self.error = "malformed request header";
+            return;
+        }
+        let folded = "";
+        let names = SourceCursor.new(name);
+        while [self not: [names isEmpty]] {
+            let character = [names next];
+            let point = String.codepoint(character);
+            if Number.isPositive(Number.subtract(point, 64)) {
+                if Number.isPositive(Number.subtract(91, point)) {
+                    character = String.fromCodepoint(Number.add(point, 32));
+                }
+            }
+            folded = String.concat(folded, character);
+        }
+        let host = String.equals(folded, "host");
+        if host {
+            if self.hasHost {
+                self.error = "duplicate Host header";
+                return;
+            }
+            self.error = [self.hostParser parse: value];
+            if [self not: String.isEmpty(self.error)] {
+                return;
+            }
+        }
+        self.error = [self.framing field: name value: value];
+        if String.isEmpty(self.error) {
+            self.fields = String.concat(self.fields, String.concat(self.line, "\r\n"));
+            if host {
+                self.host = self.hostParser.value;
+                self.hasHost = true;
+            }
+        }
+    }
+
+    msg endLine {
+        if [self not: self.requestLine] {
+            [self parseRequestLine];
+        } else {
+            if String.isEmpty(self.line) {
+                if [self not: self.hasHost] {
+                    self.error = "missing Host header";
+                    return;
+                }
+                self.headersComplete = true;
+                if [self equal: self.framing.length right: 0] {
+                    self.complete = true;
+                }
+            } else {
+                [self parseField];
+            }
+        }
+        if String.isEmpty(self.error) {
+            self.line = "";
+            self.lineBytes = 0;
+            self.carriage = false;
+        }
+    }
+
+    msg byte: Number -> String {
+        if [self not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(0, value)) {
+            self.error = "invalid HTTP byte";
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(value, 255)) {
+            self.error = "invalid HTTP byte";
+            return self.error;
+        }
+        if self.complete {
+            self.error = "unexpected bytes after request";
+            return self.error;
+        }
+        if self.headersComplete {
+            self.bodyBytes = Number.add(self.bodyBytes, 1);
+            if [self equal: self.bodyBytes right: self.framing.length] {
+                self.complete = true;
+            }
+            return "";
+        }
+        if [self not: Number.isPositive(self.maxHead)] {
+            self.error = "invalid HTTP parser profile";
+            return self.error;
+        }
+        if [self not: Number.isPositive(self.maxLine)] {
+            self.error = "invalid HTTP parser profile";
+            return self.error;
+        }
+        if [self not: Number.isPositive(self.framing.maxHeaders)] {
+            self.error = "invalid HTTP parser profile";
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(0, self.framing.maxBody)) {
+            self.error = "invalid HTTP parser profile";
+            return self.error;
+        }
+        if [self not: Number.isPositive(Number.subtract(self.maxHead, self.headBytes))] {
+            self.error = "request headers too large";
+            return self.error;
+        }
+        if self.carriage {
+            if [self not: [self equal: value right: 10]] {
+                self.error = "invalid HTTP line ending";
+                return self.error;
+            }
+            self.headBytes = Number.add(self.headBytes, 1);
+            [self endLine];
+            return self.error;
+        }
+        if [self equal: value right: 13] {
+            self.headBytes = Number.add(self.headBytes, 1);
+            self.carriage = true;
+            return "";
+        }
+        if [self equal: value right: 10] {
+            self.error = "invalid HTTP line ending";
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(value, 126)) {
+            self.error = "unsupported HTTP header byte";
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(32, value)) {
+            if [self not: [self equal: value right: 9]] {
+                self.error = "invalid HTTP header byte";
+                return self.error;
+            }
+            if [self not: self.requestLine] {
+                self.error = "malformed request line";
+                return self.error;
+            }
+        }
+        if [self not: Number.isPositive(Number.subtract(self.maxLine, self.lineBytes))] {
+            self.error = "request line budget exceeded";
+            return self.error;
+        }
+        self.line = String.concat(self.line, String.fromCodepoint(value));
+        self.lineBytes = Number.add(self.lineBytes, 1);
+        self.headBytes = Number.add(self.headBytes, 1);
+        return "";
+    }
+
+    msg feed bytes: &String -> String {
+        if [self not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        let cursor = SourceCursor.new(bytes);
+        while [self not: [cursor isEmpty]] {
+            [self byte: String.codepoint([cursor next])];
+            if [self not: String.isEmpty(self.error)] {
+                return self.error;
+            }
+        }
+        return "";
+    }
+
+    msg finish -> String {
+        if [self not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        if self.complete {
+            return "";
+        }
+        if self.headersComplete {
+            self.error = "incomplete request body";
+        } else {
+            self.error = "incomplete request headers";
+        }
+        return self.error;
+    }
+}
+
+fn main() {
+
+}

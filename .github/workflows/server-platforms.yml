@@ -15,6 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Build native release bootstrap
         working-directory: bootstrap/engine
         run: cargo build --locked --release
@@ -29,6 +32,84 @@ jobs:
           ./bin/oox test
           ./bin/oox build
           ./bin/oox release
+      - name: Verify generated native execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc --version
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-numbers-emit.ooxh > build/native-numbers.c
+          cc -std=c11 -O2 build/native-numbers.c -o build/native-numbers
+          actual="$(env -i ./build/native-numbers)"
+          expected=$'55\n9223372036854775807\nfalse'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-strings-emit.ooxh > build/native-strings.c
+          cc -std=c11 -O2 build/native-strings.c -o build/native-strings
+          actual="$(env -i ./build/native-strings)"
+          expected=$'<h1>Objective Oxide</h1>\n128512\n site\nalpha\ntrue\n-9223372036854775808\n73'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-storage-emit.ooxh > build/native-storage.c
+          cc -std=c11 -O2 build/native-storage.c -o build/native-storage
+          actual="$(env -i ./build/native-storage)"
+          expected=$'A\nA\nreclaimed'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-objects-emit.ooxh > build/native-objects.c
+          cc -std=c11 -O2 build/native-objects.c -o build/native-objects
+          actual="$(env -i ./build/native-objects)"
+          expected=$'changed!\nsecond\n2\n2\n1'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-buffers-emit.ooxh > build/native-buffers.c
+          cc -std=c11 -O2 build/native-buffers.c -o build/native-buffers
+          actual="$(env -i ./build/native-buffers)"
+          expected=$'true\n2\nfirst\nsecond\ntrue\nthird\nfirstsecondthird\nfirst'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-cursors-emit.ooxh > build/native-cursors.c
+          cc -std=c11 -O2 build/native-cursors.c -o build/native-cursors
+          actual="$(env -i ./build/native-cursors)"
+          expected=$'65\n65\n128512\ntrue\n0\nprefix\nrparen\ntrue\nlparen\nlparen\nfalse'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-json-emit.ooxh > build/native-json.c
+          cc -std=c11 -O2 build/native-json.c -o build/native-json
+          actual="$(env -i ./build/native-json)"
+          expected=$'after\nindependent\ntrue\n{"child":{"name":"before"},"values":[7,{"name":"after"}]}'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-program-tables-emit.ooxh > build/native-program-tables.c
+          cc -std=c11 -O2 build/native-program-tables.c -o build/native-program-tables
+          actual="$(env -i ./build/native-program-tables)"
+          expected=$'309\n1'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-capabilities-emit.ooxh > build/native-capabilities.c
+          cc -std=c11 -O2 build/native-capabilities.c -o build/native-capabilities
+          actual="$(env -i ./build/native-capabilities --config native.mode native --source examples/hello.oox examples/hello.oox)"
+          expected=$'native\ntrue\nfalse\ntrue'
+          test "$actual" = "$expected"
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-compiler-emit.ooxh > build/native-compiler.c
+          cc -std=c11 -O2 build/native-compiler.c -o build/native-compiler
+          actual="$(env -i ./build/native-compiler --config compiler.mode bytecode --config compiler.input examples/hello.oox --source examples/hello.oox examples/hello.oox)"
+          expected="$(cat build/bytecode/examples__hello.oox.ooxbc)"
+          test "$actual" = "$expected"
+      - name: Verify full native bootstrap regeneration
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-driver-emit.ooxh > build/native-driver.c
+          node --test scripts/native-self-profile.test.mjs scripts/native-bootstrap-verify.test.mjs scripts/native-resource-probe.test.mjs scripts/native-compiler-image.test.mjs scripts/native-compiler-launcher.test.mjs scripts/native-http-framing-smoke.test.mjs scripts/native-tcp-smoke.test.mjs
+          node scripts/native-bootstrap-verify.mjs --export build/native-compiler-image > build/native-bootstrap-verification.json
+          node scripts/native-compiler-image.mjs verify build/native-compiler-image
+          node scripts/native-compiler-image-smoke.mjs build/native-compiler-image > build/native-image-verification.json
+          node scripts/native-http-framing-smoke.mjs build/native-compiler-image > build/native-http-framing-verification.json
+          node scripts/native-tcp-smoke.mjs build/native-compiler-image > build/native-tcp-verification.json
+          cat build/native-bootstrap-verification.json
+      - name: Save native bootstrap evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-bootstrap-${{ matrix.os }}
+          path: |
+            build/native-bootstrap-verification.json
+            build/native-image-verification.json
+            build/native-http-framing-verification.json
+            build/native-tcp-verification.json
+            build/native-compiler-image/manifest.json
+          if-no-files-found: error
       - name: Verify release evidence
         shell: bash
         run: |

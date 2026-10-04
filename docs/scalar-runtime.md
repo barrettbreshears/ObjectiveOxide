@@ -39,10 +39,17 @@ Supported calls are `println 1`, `Number.add 2`, `Number.subtract 2`,
 `String.concat 2`, `String.equals 2`,
 `String.isEmpty 1`, `String.firstChar 1`, `String.afterFirstChar 1`,
 `String.firstLine 1`, `String.afterFirstLine 1`, `String.startsWith 2`,
+`String.contains 2`,
 `String.isDigit 1`, `String.isIdentifierStart 1`,
 `String.isIdentifierContinue 1`, and `String.isWhitespace 1`.
 Traversal and prefix logic run in `.oox` using host cursor/buffer utilities,
 without dispatching the child's operation to the matching native String call.
+Substring search is a core primitive: scalar dispatch validates both String
+operands and delegates `String.contains` to that primitive. It tests exact UTF-8
+substring presence, returns true for an empty needle, supports embedded NUL,
+and performs no Unicode normalization. The native C provider implements it
+without Rust, allocation or NUL-terminated string assumptions; candidate and
+byte comparisons charge the unchanged native instruction/deadline budget.
 Characters are Unicode scalar values, including embedded NUL. Empty first-char
 results are empty strings (unlike SourceCursor EOF). First-line strips CR only
 before LF; a lone trailing CR is preserved. After-first-line preserves the
@@ -84,11 +91,30 @@ checks both limits before insertion; pop releases accounting. Return discards
 remaining callee values before restoring the caller and inserting the result.
 Execution resets accounting after success or failure. Invalid nonpositive limits
 and exhausted budgets fail with explicit stack diagnostics.
+
+`String.concat` transfers checked operand charges when both encoded operands
+match the canonical string record produced by `stringValue:`. JSON escaping
+is additive across the two string contents, so the output charge is the sum
+of the input charges minus 29 (one empty string record and its separator).
+Canonical checks preserve fallback measurement for alternate field ordering,
+whitespace, extra fields, escaped Unicode, and other valid noncanonical records.
+Both operands are popped through the existing metadata checks before size
+arithmetic; a rejected result does not leave an output stack value. Canonical
+charges smaller than the empty-record charge fail as invalid metadata.
+
+`runtime-string-concat` checks exact admission, one-character-short rejection,
+Unicode/escape spelling, noncanonical fallback, and reuse after failure in
+source and compiled modes. Engine differential cases cover all codepoints
+0..255 plus Unicode boundary/supplementary scalars, empty strings, alternative
+escapes, operand order, and signed-minimum stack metadata. A cold-cache concat
+of two 5,000-character strings drops from 241,285 to 584 host-VM instructions,
+guarded below 1,000. Canonical encoding/comparison and native string copying
+still cost work: this is not end-to-end timing or total memory acceptance.
 `runtime-stack-budget` checks exact encoded-number boundaries, rejected pushes,
 pop/return reclamation, suspended frames, and reuse after failure. Engine tests
 also check Unicode scalar counting and configuration in source and artifact
 execution. This is not total memory accounting: heaps, module metadata,
-serialized frame copies, intermediate strings, and byte-level storage remain
+native frame-field copies, intermediate strings, and byte-level storage remain
 separate limits to implement.
 
 ## Local Budgets
@@ -107,7 +133,80 @@ accounting after success or failure. `runtime-local-budget` covers repeated loop
 assignments, replacement, rejected growth, suspended parameters, implicit `self`,
 return reclamation, and recovery. Engine cases cover configuration, Unicode
 boundaries, and shrinking replacements. These logical storage budgets do not
-bound serialized frame copies, temporary table rebuilds, or total heap bytes.
+bound native object storage, temporary strings, or total heap bytes.
+
+`ScalarLocalScope` retains mutable `ScalarLocalEntry` objects rather than a
+serialized local table. Replacements update only the matching entry. A per-scope
+most-recent-entry cache accelerates repeated access; other name lookups remain
+linear. Suspended scopes are linked to their callees rather than copied into
+serialized frames, and remain charged until their own return. Execution creates
+a fresh scope, so old aliases cannot change subsequent executions.
+
+Stack-to-local stores, local loads, and parameter admission carry already checked
+Unicode size metadata instead of rescanning encoded values. Entry metadata is
+validated before admission arithmetic or stack insertion; invalid metadata and
+failed budget checks leave existing values and counters unchanged. Lowering the
+character ceiling below an existing entry's charge still rejects replacement,
+including a smaller candidate. Generic `storeLocal:value:` measures new values.
+`runtime-local-records` checks nested scope isolation, metadata rejection,
+lowered-limit compatibility, and reset. A cold-cache engine fixture with 64
+bindings and a 5,000-character replacement dropped from 246,110 to 1,689 native
+VM instructions; loading it takes 1,569, with both guarded below 2,200. These are
+narrow instruction-count checks, not peak-memory or production timing acceptance.
+
+## Caller Frames
+
+`ScalarCallFrame` owns suspended caller state as a typed, linked `.oox` record.
+Calls retain the original code cursor, saved program counter, labels, operand
+stack and its size metadata, current local counters, return override, and
+diagnostic function/PC. Return restores the same code cursor and removes the
+top frame. Returned frames clear their payloads and enter a reusable pool;
+sequential calls do not allocate new frame objects after warm-up. Locals remain
+in their separately linked scopes. Call depth bounds the active frame chain and
+its per-execution pool high-water mark; stack/local limits include suspended callers.
+No JSON encoding/parsing or cumulative serialized frame-list rebuilding is
+required to suspend, resume, or traverse callers for a stack trace.
+
+A missing caller frame is rejected before return releases callee accounting.
+Execution clears abandoned frame payloads and resets the frame chain and pool
+after success or failure. The packaged
+`runtime-call-frames` harness covers restoration, caller accounting, missing
+frame rejection, and reset in source and compiled modes. An engine test checks
+pointer identity for a retained 30,000-character code cursor, frame-object reuse
+across 100 sequential calls, and payload clearing on recycle/error reset; existing nested
+calls, constructor/method returns, depth limits, stack limits, and bounded
+diagnostic traces remain in the regression suite. Strings and objects still
+use native storage. The host VM retains language-object identities across
+executions; frame pooling does not establish process-lifetime memory reclamation
+or total physical-memory acceptance.
+
+## Return Value Admission
+
+Bytecode `return_value` captures the checked top-of-stack charge, pops through
+the existing metadata guards, and hands that charge to `finishSized:characters:`.
+Explicit Unit and fall-through returns use the known 16-character Unit/separator
+charge. Successful return releases leftover callee stack/local charges, restores
+the caller, and admits the result under the caller's shared limits without
+remeasuring its encoded text. Raw/noncanonical returned records keep their
+exact spelling and charge. A rejected result leaves the restored caller values
+and accounting intact, with no inserted return value.
+
+Underflow or corrupt pop metadata now stops before unwinding, preserving the
+callee function/PC, frame, and counters for diagnostics and subsequent reset.
+The sized helper rejects nonpositive charges before releasing state. Generic
+`finish:` still measures its caller-provided value on admission. Constructor
+return overrides deliberately use generic measurement of the override instead
+of the discarded initializer value's size; nested caller overrides are restored
+independently.
+
+`runtime-return-values` checks Unicode/escaped returns, suspended caller state,
+underflow trace preservation, and reset in source and compiled modes. Engine
+cases cover exact and one-short limits, raw noncanonical spelling, explicit
+Unit/fall-through returns, override replacement/restoration, leftover callee
+reclamation, and invalid/signed-minimum metadata. A cold-cache 10,000-character
+Unicode return drops from 241,295 to 546 host-VM instructions, guarded below
+1,000. Native string copying/storage and generic override/direct-call
+measurement remain; this is not total memory or end-to-end timing acceptance.
 
 ## Objects
 
@@ -136,6 +235,36 @@ unsupported. Objects display as `<Object #id>` in `println`; `result` exposes
 their typed reference, not a serialized heap snapshot.
 
 ## Token Buffers
+
+Buffer records use mutable language-owned `ScalarBufferEntry` objects. Each identity
+resolves to one mutable encoded record; updating it no longer serializes or
+copies every unrelated buffer. Aliases retain the same identity and see shared
+updates. A fresh index and sentinel reset storage on execution. Missing identities and
+empty stored records preserve the unknown-buffer diagnostic. Internal writes
+to missing identities remain no-ops, matching the previous record replacer.
+Lookup uses a skew-binary forest of complete trees. Sequential allocation
+prepends a leaf, or combines the first two equally weighted trees beneath the
+new entry. Tree roots hold the newest identity; left then right subtrees cover
+successively older contiguous ranges. Lookup skips whole ranges and descends
+one balanced tree. Appends perform at most one merge; lookup traverses
+logarithmically many forest/tree nodes. The newest entry retains a direct path.
+Only trusted sequential VM allocation appends entries to this internal index.
+Each record still uses JSON encoding/materialization. Native object storage and total temporary-memory
+acceptance are not removed or established by this change.
+
+An indexed-lookup regression checks every identity at allocation counts around
+merge boundaries through 1,024 buffers. Its maximum measured lookup cost is
+470 host-VM instructions, with a 600-instruction ceiling. It also checks signed
+integer endpoint identities, missing entries, old/middle/new record updates,
+and execution reset. The packaged index driver verifies all 128 identities,
+shared mutation, and invalid identities in source and bootstrap-VM modes.
+
+A compiled-VM regression measures updating the newest of 64 buffers at 54
+instructions, down from 2,083, with a ceiling of 80. It checks oldest-entry
+updates, unrelated records, absent/empty records, reset, and an exact Unicode
+content boundary. The packaged buffer-record driver checks shared aliases,
+independent buffers, cursor reset, exact content/allocation ceilings, failure
+recovery, and re-execution in source/conformance and bootstrap-VM modes.
 
 `TokenBuffer.new 0` now allocates a language-owned buffer reference, not a child
 native provider value. Supported messages are `append:`, `next`, `reset`,
@@ -261,11 +390,15 @@ source/compiled `.oox` interpreters for these paths.
 selectors support `setString:value:`, `setNumber:value:`, `setBool:value:`,
 `setJson:value:`, `string:`, `number:`, `bool:`, `object:`, `array:`, and `encode`.
 Fields are stored as escaped-key/typed-record pairs. Language-owned insertion
-and replacement preserve lexicographic key order; `String.compare` is an explicit
-native text-ordering primitive returning -1, 0, or 1 for Unicode scalar
-lexicographic order (not locale or normalization order). It is admitted by the
-compiler and both native execution paths; it is not a migrated child string
-algorithm. Object framing, typed access, field replacement, snapshot capture,
+and replacement preserve lexicographic key order through the shared language-owned
+`compareUnicodeStrings` function in `runtime/string-order.oox`. The child
+`String.compare 2` operation uses that same algorithm, returning -1, 0, or 1 for
+Unicode scalar lexicographic order (not locale or normalization order). Empty
+strings, prefixes, embedded NUL, and supplementary scalars retain native ordering
+semantics. Operand types, stack underflow, and unsupported arities fail explicitly.
+Source cursors and scalar/codepoint conversion remain native storage primitives;
+the ordering algorithm no longer calls native `String.compare`. Object framing,
+typed access, field replacement, snapshot capture,
 and limit checks live in `.oox`.
 
 Object aliases and mutable parameters share updates. Nested values are captured
@@ -289,8 +422,9 @@ execution ends; dropping an alias does not reclaim budget. JSON identities are
 independent of object/buffer/cursor sequences. Limits persist across runs;
 the heap, identities, and failure state reset, including after errors. These
 limits do not bound total bytes or all temporary native metadata allocations.
-General `Json.parse` remains an unsupported child operation. Text ordering and
-internal record serialization still depend on native helpers.
+Child `Json.parse` now materializes validated values through the language-owned
+`JsonTreeParser`. Ordering is language-owned; cursor/codepoint storage and internal
+record serialization still depend on native helpers.
 
 ## JSON String Codec
 
@@ -312,12 +446,47 @@ diagnostics. These are logical limits, not a total allocation budget.
 
 The packaged driver and engine corpus compare source and native bytecode
 execution. The executable compiler also compiles the driver for execution
-inside the source and compiled `.oox` scalar interpreter. This does not yet
-implement child `Json.parse`: materialization into the existing typed JSON heap,
-numeric range/representation policy, and transactional allocation remain open.
+inside the source and compiled `.oox` scalar interpreter.
 Native internal record serialization and bootstrap execution remain dependencies.
-The host-seeded differential test again uses the normal 30-second parent
-execution deadline. Decimal formatting uses a fixed negative power table rather
+The host-seeded differential test retains a bounded 120-second parent execution
+deadline: although a full-suite run passed at 30 seconds after these optimizations,
+a repeated concurrent run still exceeded that deadline. Production defaults are
+unchanged, and stable 30-second comparative execution remains an open gate.
+
+`runtime/json-tree-parser.oox` performs a second, validated pass into internal
+typed records. Objects sort decoded keys and retain the last duplicate, including
+escape-equivalent keys. Nested objects are detached snapshots when retrieved;
+array getters return encoded text, matching the existing API. Parsed objects and
+arrays support existing setters and append operations. Root strings, Booleans,
+null, and numbers use a JSON scalar heap reference supporting `encode` and JSON
+insertion, not object/array mutation.
+
+Number lexemes are retained exactly, including negative zero, exponent spelling,
+and numbers outside machine range. `number:` getters accept only integer-form
+signed-64-bit values through the existing language-owned checked parser; fractions,
+exponents, and overflow fail rather than round or saturate. This lexical policy
+deliberately differs from the native floating-point JSON backend: even `1e9999`
+is retained, not converted to a float. Floating-point canonicalization and native
+numeric parity remain open gates, not implied by the integer conformance fixture.
+
+Input and compact/materialized text are bounded in Unicode scalars, and the
+syntax pass counts aggregate item occurrences (including overwritten duplicates)
+and container depth, with a ceiling of 64. Parsing builds temporary records
+before committing one root heap identity. Syntax, representation-character, or
+allocation failures cannot consume a JSON identity or modify existing heap
+records. Nested snapshots do not allocate identities until explicitly retrieved.
+Each materialized descriptor, field, and framed field list additionally has a
+65,536-scalar representation ceiling. Escaping nested snapshots can reach this
+limit before the input/depth ceilings; failure leaves the root unallocated.
+Parent call-depth, execution, and instruction limits still apply; these logical
+limits do not bound total temporary memory. The self-hosted engine test uses a
+256-frame parent test profile, without changing production defaults.
+
+The packaged `runtime-json-parse` harness checks getters, failed-parse allocation
+state, and recovery on the same VM. Engine regressions also cover nested mutation,
+detached snapshots, Unicode keys, lexical numbers, exact resource boundaries,
+wrong operand types, heap exhaustion, and executable-compiler child execution.
+Decimal formatting uses a fixed negative power table rather
 than recomputing powers with repeated addition. A 47-value regression, including
 both signed integer extremes and deterministic varied values, compares exact
 source/native-bytecode output with the prior algorithm and requires at least
@@ -564,9 +733,355 @@ The driver is also a declared example source, so builds and installed bundles
 include its executable artifact and import dependency rather than leaving the
 example available only in the development checkout.
 
-Remaining Phase 2 work includes general JSON parsing, typed failures, source
+Remaining Phase 2 work includes JSON numeric parity, typed failures, source
 traces, total allocation
 budgets, cancellation, and provider isolation. The compiler and representative
 site must eventually run through the language-owned runtime before the Rust VM
 can be removed. Linux evidence is still required in addition to local macOS
 checks.
+
+## Scoped Configuration
+
+Child `Config.get` and `Config.set` use the language-owned `StringSettings`
+store. Embedders seed it with `[vm setting: key value: value]` and must check
+the returned diagnostic. Each execution clones that seed; child writes never
+change the seed or inherit the parent host configuration. Missing child keys
+fail explicitly, while existing empty values and empty keys are valid.
+The store's internal `get:` returns an empty string for missing keys; child
+dispatch checks `has:` first to preserve the native missing-key failure.
+
+Defaults are 1,024 bindings and 65,536 encoded Unicode scalars, adjustable with
+`configurationLimits:characters:`. Both limits must be positive. Accounting
+includes escaped key/value strings and two newline delimiters per pair.
+Escaping preserves NUL, newlines, quotes, and Unicode. Rejected writes leave
+bindings unchanged; execution after success or failure starts from the seed.
+Tests cover exact limits, replacements, clone independence, invalid operand
+types/arities, missing keys, and parent-secret isolation. The packaged driver
+also covers executable compiler lowering of nested message arguments on field
+receivers.
+
+This bounds the stored representation, not total temporary host memory.
+Native cursor/string storage and outer host configuration remain dependencies.
+These settings grant no file capability: compiler file access and complete
+compiler execution inside the child runtime remain open gates.
+
+## Read-Only Source Provider
+
+`SourceFiles` supplies child `File.read` and `File.exists` from an explicit
+snapshot, not the host filesystem. Embedders grant each relative path and its
+content with `[vm source: path content: content]`, checking the returned
+diagnostic. No grant is created by filesystem capability metadata. A module
+declaring that capability fails if the provider has no grants. Missing valid
+paths return false from `File.exists`; reads fail with `source file not granted`.
+`File.write` and all other file operations remain unsupported.
+
+Paths are portable slash-separated relative names, limited to 4,096 Unicode
+scalars. Empty names/components, absolute paths, dot/traversal components,
+backslashes, colons, control characters, and DEL are rejected. There is no host
+path resolution or symlink traversal: names identify only snapshot entries.
+Content can contain any supported Unicode string, including empty strings,
+NUL, and newlines. No bytecode or `.oox` interpretation occurs in the provider.
+
+Defaults are 64 files and 1,048,576 encoded scalars across the escaped framed
+path/content pairs. `sourceLimits:characters:` sets positive ceilings. Exact
+accounting uses the same two-delimiter representation as `StringSettings`.
+Rejected grants/replacements are transactional; shrinking limits below the
+existing snapshot makes execution fail before any child instruction. Child
+execution cannot mutate these grants, which persist across executions.
+The packaged isolation/recovery driver runs through the executable compiler.
+The self-seeded compiler test also executes a compiler-produced file-reading
+program inside its compiler-produced runtime with explicit source grants.
+
+This is the first read-only provider contract, not live filesystem support or
+a Rust-free deployment. Embedding acquisition of real files, source cursor and
+string storage, total temporary-memory accounting, broader I/O, and complete
+compiler-in-child execution remain unfinished.
+
+The large self-seeded runtime corpus uses an explicit 120-second parent-VM
+deadline per execution, including deep JSON cases that exceeded the default
+30-second deadline locally. This is a bounded test profile, not a production
+timing result or a change to runtime defaults.
+
+The larger provider import graph also exposed the compiler artifact's existing
+50-million-instruction ceiling during message-arity validation. The compiler
+now memoizes exact and missing-selector lookups in token records, invalidating
+the cache on every declaration addition and compilation reset. A focused test
+checks warm-lookup instruction reduction, unary and parameterized declaration
+invalidation, missing-argument diagnostics, and reuse across compilations.
+The compiler's instruction ceiling is unchanged.
+
+## Compiler In The Child Runtime
+
+`harnesses/runtime-compiler-child.ooxh` runs the actual compiler bytecode inside
+`ScalarVm`, using explicit `compiler.mode`/`compiler.input` settings and two
+read-only source grants. The compiler resolves a relative import and emits a
+program with a class, constructor, field, selector, and cross-module function.
+The same VM then executes that emitted bytecode and checks the expected output;
+the imported library's independent `main` must not execute. The artifact is
+loaded by the trusted embedder, not acquired through child filesystem access.
+
+The harness compares source execution with executable-compiler-produced parent
+bytecode. Its explicit parent profile is 200 million instructions, 120 seconds,
+and 256 call frames; the child has 250,000 instructions, 128 frames, and explicit
+stack/local/cursor/buffer/output ceilings. Production defaults are unchanged.
+The engine regression seeds a fresh artifact with the `.oox` compiler using
+the existing compiler invocation profile and a 64 MiB compiler worker stack;
+it does not require a previous build artifact.
+
+Runtime dispatch now keeps at most 16 immutable function records in a cache.
+Misses are not cached; declaration additions and every execution clear it.
+Cached records are a subset of the current function table, but their retained
+copies are not a substitute for total-memory accounting. Constant lookup uses
+the cursor provider's indexed read instead of walking and repeatedly formatting
+every preceding index. Regressions cover cache bounds/eviction/reload, warm
+lookup work, and negative, exact, and extreme constant indexes.
+
+This establishes a real imported-program compiler/runtime round trip, not the
+entire compiler migration. Full compiler self-reproduction inside the child,
+all compiler modes, production timing/memory limits, native storage replacement,
+portable provider binding, and a Rust-free launcher remain open gates.
+
+## Program Admission Limits
+
+`ScalarVm` defaults to 1,048,576 Unicode scalar values of module input, 8,192
+retained program records, and 2,097,152 Unicode scalar values in the retained
+program tables. The embedding selector `programLimits:input:characters:` sets
+these positive ceilings; execution resets accounting but preserves the profile.
+Input is checked before tokenization. Record and character admission is
+transactional before appending to constants, functions, classes, imports, or
+debug locations. Function bodies with invalid branches are not admitted.
+
+Each constant descriptor plus its newline is one record. Each function, class,
+and debug key plus newline, encoded JSON descriptor, and final newline is one
+record. Imports count both retained path copies and their two newlines as one
+record. Class methods and constructors count independently as functions. Existing
+per-import and per-debug limits still apply. Failed admission never runs child
+instructions; a later execution starts with empty tables and counters.
+
+The packaged `runtime-program-limits` harness checks rejection and recovery in
+source and executable-compiler-produced execution. Engine coverage checks exact
+input and aggregate framed-table boundaries, Unicode input, all five table kinds,
+invalid profiles, transactional counters, and reuse in both native execution paths.
+
+These are input and retained-representation limits, not total-memory accounting.
+The embedder already owns the input string; creating a native source cursor may
+allocate before the size check. Candidate record encoding, loader buffers, active
+code/label snapshots, function-cache copies, and frames are not included in the
+aggregate table counter. Peak-memory and production timing acceptance remain open.
+
+The larger runtime initially exceeded the executable compiler's existing
+50-million-instruction ceiling. Its block scanner now keeps cursor/depth state
+locally rather than repeatedly accessing shared fields and calling a per-token
+helper. Nested, unterminated, empty, and trailing-token cases plus a bounded
+large-block regression cover the change. The compiler ceiling is unchanged.
+The same local-cursor pattern also removes shared-field/helper overhead in field
+registry and declared-name lookup. Top-level function emission skips completed
+class bodies. Debug metadata walks a line cursor rather than copying successive
+source suffixes; regressions preserve line offsets, blank lines, trailing lines,
+and omission of imported entry points. Formatter work is measured independently
+of loader admission overhead while retaining end-to-end output comparisons.
+Successful self-field validation retains only the last class/field pair. Exact
+pair matches avoid a repeat registry scan; failed lookups are never cached, and
+each compilation clears it. The registry only grows within a compilation.
+Coverage checks warm work, class isolation, failure non-caching, and reuse after
+the registry is reset.
+
+## Compiler-Sized Source Cursors
+
+The self-compilation probe exposed an 8 MiB host token-buffer failure: source
+cursors expanded every input scalar into a separate JSON string descriptor.
+`runtime/source-cursors.oox` now owns a linked handle store for source cursors,
+reusing the existing primitive cursor provider without adding a native API.
+The VM retains only count/position metadata in its cursor table. Peek and next
+operate on the same stored cursor identity; aliases share advancement, distinct
+cursors remain independent, exhaustion preserves NUL behavior, and execution
+reset drops the old handle chain. Input-character and allocation ceilings are
+unchanged and rejected input never inserts a handle.
+
+`runtime-compact-source-cursor` admits the actual compiler source (over 262,144
+scalars) without per-character JSON expansion, across source and compiler-produced
+bytecode execution. Focused engine tests also cover Unicode, embedded NUL,
+aliases, independent cursors, exact limits, failed admission, and reset.
+
+`runtime/value-sizes.oox` caches exact Unicode-scalar lengths for at most two
+large encoded values. Only values of 4,097 through 1,048,576 scalars enter the
+cache. Stack admission and local updates still check their current ceilings;
+failed measurements never enter the cache, and execution resets it. Framing
+characters are charged separately. Retained cache snapshots, native cursor
+storage, transient copies, and total peak-memory acceptance remain open bounds.
+
+The enlarged runtime exposed the compiler's existing 50-million-instruction
+ceiling during function emission. Class emission now retains the non-class token
+stream for the function pass, avoiding a second scan of every class body. Block
+skipping advances the existing cursor rather than copying/reparsing its suffix.
+Function/class/message name scans use local cursors instead of per-token helper
+dispatch through shared compiler fields. The compact cursor and size-cache
+libraries include no-op standalone entry points for per-source artifact
+generation; linked import graphs omit those library entry points.
+Focused tests check nesting, trailing cursor position, function ordering around
+classes, and per-compilation reset. The compiler/runtime round trip passes with
+the original compiler instruction limit; this does not establish child
+self-reproduction or production timing acceptance.
+
+Run `./bin/oox harness harnesses/runtime-compiler-self-probe.ooxh` after building
+to attempt complete compiler self-reproduction inside the child. This diagnostic
+probe is deliberately not a passing release gate: it requires exact equality
+with the loaded compiler artifact, not merely a completed invocation. Its
+explicit test profile is 50 million child instructions and a 500-million-step,
+180-second parent limit. Current attempts get beyond the cursor expansion
+failure but exceed the parent instruction budget. Full self-reproduction,
+production resource acceptance, and removal of native storage are unfinished.
+
+Final compact-cursor verification on 2026-10-02: 312 engine tests, 64 CLI tests,
+and 234 package harness checks passed across 73 sources. Release verification
+reproduced the compiler and package artifacts exactly; isolated installation,
+the installed cursor harness (two checks), compiled HTTP smoke testing (six
+requests, zero failures), and release audit passed. The strict child
+self-reproduction probe was rerun with the reproduced compiler artifact and
+still exceeded 500 million parent instructions in `measure:ceiling:` called
+from `pop`. Retained stack-value size metadata is the next performance target;
+the two-entry size cache does not prove full compiler resource acceptance.
+
+## Retained Stack Sizes
+
+The operand stack retains a parallel decimal size list. Each successfully
+admitted value records its exact Unicode-scalar charge including the value's
+newline framing. Pop releases that recorded charge without scanning the value
+again or consulting the two-entry size cache. Calls suspend and restore the size
+list alongside the value stack; frame completion and execution reset discard
+both. Lowering a configured ceiling after admission does not prevent releasing
+an already retained value. Rejected pushes insert neither a value nor a size.
+
+Size entries are internal bookkeeping, not guest-provided declarations. Their
+count follows the existing aggregate stack-value ceiling. A positive signed
+64-bit size uses at most 19 decimal digits plus a newline, so retained size-list
+text adds at most 20 scalars per admitted stack value before frame JSON encoding.
+This overhead is separate from the existing encoded-value character charge;
+frame encoding, copies, and total peak memory are still not globally bounded.
+Missing, nonpositive, unparsable, or frame-charge-exceeding metadata fails before
+mutating the stack. Trusted embedders must not forge otherwise plausible sizes
+or modify the internal value/size lists independently.
+
+Focused tests clear the size cache before popping three large Unicode values,
+require fewer than 500 parent instructions for all three pops, verify exact
+counter release, reject invalid metadata transactionally, and recover on reset.
+Existing source/bytecode frame-budget tests exercise suspension, restoration,
+discarded frame values, errors, and reuse. This removes a measured rescan cost;
+it does not prove full compiler self-reproduction or zero-Rust execution.
+
+With retained sizes, the strict self-compilation probe still exceeds the same
+500-million-instruction parent profile, now in `measure:ceiling:` reached from
+`cursorMessage:arity:receiver:arguments:` through `push:` rather than from `pop`.
+Push-time measurement and descriptor construction remain performance work. This
+is evidence that the pop rescan was removed, not that the overall resource gate
+passed.
+
+Retained-size verification on 2026-10-02: 313 engine tests and 64 CLI tests
+passed. Release verification built 73 sources, passed 234 package checks,
+reproduced all compiler/package artifacts exactly, and passed benchmarks and
+isolated installation verification. The installed stack-budget harness passed
+both source and compiler-produced bytecode checks; compiled HTTP smoke testing
+completed six requests with zero failures, and release audit passed. The strict
+child self-compilation probe remains a verified failure under its unchanged
+parent instruction profile.
+
+## Derived Scalar Admission Sizes
+
+Source-cursor peek/next now admit their single-scalar results without rescanning
+the encoded descriptor. The path verifies one Unicode scalar, preserves native
+string descriptor encoding, and derives the exact charge from JSON escaping:
+30 scalars for an ordinary character, 31 for quote/backslash or a short control
+escape, and 35 for a six-character control escape, including stack framing.
+NUL exhaustion follows the six-character escape rule. Source cursor advancement
+and failed-push behavior remain unchanged; token cursor results still use
+measured admission.
+
+Internally constructed booleans use language-owned canonical descriptors with
+charges of 29 (`true`) or 30 (`false`) including framing. Arbitrary bytecode
+literal operands still follow existing parsing and measured admission. A shared
+`pushSized:characters:` helper checks existing errors, aggregate value limits,
+positive charges, and available character budget before committing the value
+and its size record. Derived sizes are trusted implementation metadata, never
+guest-supplied allowances; embedders must not pass forged size arguments.
+
+Differential tests cover all scalars from U+0000 through U+00FF plus line and
+paragraph separators, both sides of the surrogate range, supplementary Unicode,
+and U+10FFFF. They compare actual descriptor encoding, exact-limit admission,
+one-under rejection, empty/multi-scalar failures, counter release, and error
+precedence. Character and boolean specialized admission each use less than half
+the parent instruction work of measured admission in the tested corpus; this
+is not a wall-clock or total-memory bound.
+
+The strict compiler self-reproduction probe remains a failure under its
+unchanged 500-million-instruction parent profile, in generic `push:` measurement.
+Eliminating these validated scalar rescans does not establish complete child
+self-hosting, native storage removal, or production acceptance.
+
+The enlarged runtime initially crossed the compiler's unchanged 50-million-step
+artifact-compilation ceiling. Compiler bytecode emission now collects function,
+class, and message names in one pass with independent name-consumption state,
+then resolves `main` by exact membership rather than rescanning every token.
+Differential tests compare the combined pass against the public independent
+scanners across 1,555 short streams, including adjacent keywords, malformed
+names, EOF, and reset; a large-stream test requires reduced instruction work.
+Entry lookup tests preserve duplicate-name, prefix, and malformed-token behavior.
+
+Derived-size verification on 2026-10-02: 316 engine tests and 64 CLI tests passed.
+Release verification built 73 sources, passed 234 package checks, reproduced all
+compiler/package bytecode exactly, and passed benchmarks plus isolated launcher,
+self-reproduction, and host-ABI checks. The installed compiler-sized cursor
+harness passed both checks; compiled HTTP smoke testing completed six requests
+with zero failures, and release audit passed. A fresh strict child
+self-compilation probe with the reproduced compiler artifact still exceeded
+500 million parent instructions in generic `push:` measurement.
+
+## Typed Number And Unit Admission
+
+Internally constructed signed integer results now use `pushNumber:`. It builds
+the canonical number descriptor directly instead of round-tripping through
+native JSON parsing/encoding, measures only the existing primitive's decimal
+text within a 20-scalar ceiling, and admits that length plus 27 scalars for the
+descriptor wrapper and stack framing. Zero, negative values, and both signed
+64-bit endpoints retain their exact representation. Primitive decimal formatting
+and string/cursor storage remain native providers; guest `Number.toString` keeps
+its existing language-owned algorithm. Arbitrary numeric bytecode literal text
+still uses the original parsing and measured admission path.
+
+Internal unit results use their canonical descriptor and a fixed framed charge
+of 16 scalars. Both paths use the shared admission guard, retained size metadata,
+frame accounting, and reset behavior. Typed arithmetic results, integer parsing,
+Unicode codepoints, string comparison results, buffer counts, and unit-returning
+primitives now use these paths without changing operand validation.
+
+Differential tests compare actual encodings and charges around every decimal
+digit transition and the signed 64-bit endpoints. They check exact and
+one-under character ceilings, value-limit error precedence, transactional
+rejection, counter release, and reduced parent instruction work for every
+tested number/unit case. Existing source/bytecode integer-formatting regressions
+remain passing. These are descriptor-construction and admission improvements,
+not evidence of complete self-hosting, total peak-memory acceptance, or Rust
+removal.
+
+Typed number/unit verification on 2026-10-02: 317 engine tests and 64 CLI tests
+passed. Release verification built 73 sources, passed 234 package checks,
+reproduced all compiler/package bytecode exactly, and passed benchmarks plus
+isolated launcher/self-reproduction/host-ABI checks. The installed scalar harness
+passed both compiled checks, including integer parsing/formatting cases; compiled
+HTTP smoke testing completed six requests with zero failures, and release audit
+passed. The strict child compiler self-reproduction probe still exceeds its
+unchanged 500-million-instruction parent profile in generic `push:` measurement.
+
+### Opcode Operand Extraction
+
+Instruction dispatch now skips the fixed ASCII prefix after validating the
+complete opcode and its space separator. It no longer calls the generic
+`tail:` scanner to rediscover that same separator. Generic `head:` and `tail:`
+remain unchanged for other parsing paths, including message targets.
+Operand whitespace, empty strings, quoted text, newlines, and Unicode are
+preserved exactly. Unsupported opcode diagnostics and execution limits remain
+unchanged; no cache or native provider was added.
+
+A differential regression covers all 14 affected opcode prefixes against
+`tail:`. One hundred jump dispatches use 8,700 host-VM instructions instead of
+18,700, with a 9,500-instruction ceiling. This measures that dispatch fixture,
+not whole-runtime throughput, retained memory, or child self-reproduction.

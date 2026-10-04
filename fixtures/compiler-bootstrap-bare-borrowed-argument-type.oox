@@ -1,0 +1,6 @@
+fn identity text: &String -> String {
+    return String.concat(text, "");
+}
+fn main() {
+    identity(7);
+}

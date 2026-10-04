@@ -1,0 +1,52 @@
+class ScalarCallFrame {
+    var function: String;
+
+    var instructionPc: Number;
+
+    var code: TokenCursor;
+
+    var labels: String;
+
+    var localBindings: Number;
+
+    var localCharacters: Number;
+
+    var stack: String;
+
+    var stackSizes: String;
+
+    var stackValues: Number;
+
+    var stackCharacters: Number;
+
+    var pc: Number;
+
+    var size: Number;
+
+    var override: String;
+
+    var previous: ScalarCallFrame;
+
+    var linked: Bool = false;
+
+    msg clear {
+        self.function = "";
+        self.instructionPc = 0;
+        self.code = TokenCursor.new("");
+        self.labels = "";
+        self.localBindings = 0;
+        self.localCharacters = 0;
+        self.stack = "";
+        self.stackSizes = "";
+        self.stackValues = 0;
+        self.stackCharacters = 0;
+        self.pc = 0;
+        self.size = 0;
+        self.override = "";
+        self.linked = false;
+    }
+}
+
+fn main() {
+
+}

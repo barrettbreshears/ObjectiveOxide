@@ -1,0 +1,7 @@
+fn identity(text: &mut String) -> String {
+    return String.concat(text, "");
+}
+fn main() {
+    let number = 7;
+    identity(number);
+}

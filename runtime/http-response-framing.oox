@@ -1,0 +1,186 @@
+import "http-body-framing.oox";
+
+class HttpResponseFraming {
+    var maxBody: Number;
+
+    var maxHeaders: Number;
+
+    var maxHead: Number;
+
+    var headers: Number;
+
+    var fields: String;
+
+    var error: String;
+
+    var sizes: HttpBodyFraming;
+
+    init body: Number, headers: Number, head: Number {
+        self.maxBody = body;
+        self.maxHeaders = headers;
+        self.maxHead = head;
+        self.headers = 0;
+        self.fields = "";
+        self.error = "";
+        self.sizes = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+        if Number.isPositive(Number.subtract(0, body)) {
+            self.error = "invalid HTTP response profile";
+        }
+        if Number.isPositive(Number.subtract(0, headers)) {
+            self.error = "invalid HTTP response profile";
+        }
+        if [self.sizes not: Number.isPositive(head)] {
+            self.error = "invalid HTTP response profile";
+        }
+    }
+
+    msg field name: &String value value: &String -> String {
+        if [self.sizes not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        if [self.sizes not: Number.isPositive(Number.subtract(self.maxHeaders, self.headers))] {
+            self.error = "response header count exceeded";
+            return self.error;
+        }
+        let available = Number.subtract(self.maxHead, [self.sizes byteSize: self.fields ceiling: self.maxHead]);
+        let nameSize = [self.sizes byteSize: name ceiling: available];
+        if Number.isPositive(Number.subtract(0, nameSize)) {
+            self.error = "response headers too large";
+            return self.error;
+        }
+        available = Number.subtract(available, nameSize);
+        let valueSize = [self.sizes byteSize: value ceiling: available];
+        if Number.isPositive(Number.subtract(0, valueSize)) {
+            self.error = "response headers too large";
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(4, Number.subtract(available, valueSize))) {
+            self.error = "response headers too large";
+            return self.error;
+        }
+        let key = "";
+        let names = SourceCursor.new(name);
+        while [self.sizes not: [names isEmpty]] {
+            let character = [names next];
+            if [self.sizes not: [self.sizes contains: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" character: character]] {
+                self.error = "invalid response header";
+                return self.error;
+            }
+            let point = String.codepoint(character);
+            if Number.isPositive(Number.subtract(point, 64)) {
+                if Number.isPositive(Number.subtract(91, point)) {
+                    character = String.fromCodepoint(Number.add(point, 32));
+                }
+            }
+            key = String.concat(key, character);
+        }
+        if String.isEmpty(key) {
+            self.error = "invalid response header";
+            return self.error;
+        }
+        if String.equals(key, "content-length") {
+            self.error = "response framing header is reserved";
+        }
+        if String.equals(key, "transfer-encoding") {
+            self.error = "response framing header is reserved";
+        }
+        if String.equals(key, "connection") {
+            self.error = "response framing header is reserved";
+        }
+        if String.equals(key, "trailer") {
+            self.error = "response framing header is reserved";
+        }
+        if String.equals(key, "upgrade") {
+            self.error = "response framing header is reserved";
+        }
+        if [self.sizes not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        let values = SourceCursor.new(value);
+        while [self.sizes not: [values isEmpty]] {
+            let character = [values next];
+            let point = String.codepoint(character);
+            if Number.isPositive(Number.subtract(32, point)) {
+                if [self.sizes not: String.equals(character, "\t")] {
+                    self.error = "invalid response header";
+                    return self.error;
+                }
+            }
+            if Number.isPositive(Number.subtract(point, 126)) {
+                self.error = "invalid response header";
+                return self.error;
+            }
+        }
+        self.fields = String.concat(self.fields, String.concat(name, String.concat(": ", String.concat(value, "\r\n"))));
+        self.headers = Number.add(self.headers, 1);
+        return "";
+    }
+
+    msg encode status: Number body body: &String head head: Bool -> String {
+        if [self.sizes not: String.isEmpty(self.error)] {
+            return "";
+        }
+        let code = Number.toString(status);
+        let reason = "";
+        if String.equals(code, "200") {
+            reason = "OK";
+        }
+        if String.equals(code, "201") {
+            reason = "Created";
+        }
+        if String.equals(code, "204") {
+            reason = "No Content";
+        }
+        if String.equals(code, "400") {
+            reason = "Bad Request";
+        }
+        if String.equals(code, "404") {
+            reason = "Not Found";
+        }
+        if String.equals(code, "405") {
+            reason = "Method Not Allowed";
+        }
+        if String.equals(code, "413") {
+            reason = "Content Too Large";
+        }
+        if String.equals(code, "500") {
+            reason = "Internal Server Error";
+        }
+        if String.equals(code, "501") {
+            reason = "Not Implemented";
+        }
+        if String.isEmpty(reason) {
+            self.error = "unsupported response status";
+            return "";
+        }
+        let size = [self.sizes byteSize: body ceiling: self.maxBody];
+        if Number.isPositive(Number.subtract(0, size)) {
+            self.error = "response body too large";
+            return "";
+        }
+        let length = String.concat("Content-Length: ", String.concat(Number.toString(size), "\r\n"));
+        if String.equals(code, "204") {
+            if [self.sizes not: String.isEmpty(body)] {
+                self.error = "204 response must be empty";
+                return "";
+            }
+            length = "";
+        }
+        let prefix = String.concat("HTTP/1.1 ", String.concat(code, String.concat(" ", String.concat(reason, "\r\n"))));
+        let fixed = String.concat(prefix, String.concat(length, "Connection: close\r\n\r\n"));
+        let available = Number.subtract(self.maxHead, [self.sizes byteSize: self.fields ceiling: self.maxHead]);
+        if Number.isPositive(Number.subtract(0, [self.sizes byteSize: fixed ceiling: available])) {
+            self.error = "response headers too large";
+            return "";
+        }
+        let encoded = String.concat(prefix, String.concat(length, String.concat(self.fields, "Connection: close\r\n\r\n")));
+        if [self.sizes not: head] {
+            encoded = String.concat(encoded, body);
+        }
+        return encoded;
+    }
+}
+
+fn main() {
+
+}

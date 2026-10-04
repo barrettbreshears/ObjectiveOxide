@@ -5,7 +5,7 @@ fn main() {
     let module = "oox-bytecode 1\nmodule scalar.oox\nconstant number 19\nconstant number 23\nentry main\nfn main\nload_const 0\nload_const 1\ncall Number.add 2\nstore_local sum\nload_local sum\ncall println 1\npop\nend";
     println([vm execute: module]);
     println([vm execute: module]);
-    println([vm execute: "oox-bytecode 1\nmodule denied.oox\nentry main\nfn main\ncall File.read 1\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule denied.oox\nentry main\nfn main\npush_string \"compiler/ooxc.oox\"\ncall File.read 1\nend"]);
     println([vm execute: "oox-bytecode 1\nmodule loop.oox\nentry main\nfn main\nlabel spin\njump spin\nend"]);
     println([vm execute: "oox-bytecode 1\nmodule return.oox\nentry main\nfn main\npush_number 42\nreturn_value\nend"]);
     println([vm result]);

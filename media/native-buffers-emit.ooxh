@@ -1,0 +1,2 @@
+name "native-buffers-emit"
+set native.input "build/bytecode/examples__native-buffers.oox.ooxbc"

@@ -1,0 +1,6 @@
+name "compiler-bootstrap-selector-member-chain"
+check conformance ../fixtures/compiler-bootstrap-selector-member-chain.oox
+check bootstrap-vm ../fixtures/compiler-bootstrap-selector-member-chain.oox
+expect-output "true"
+expect-output "true"
+expect-output "13"

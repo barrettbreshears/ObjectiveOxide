@@ -1,0 +1,326 @@
+fn hostContains(text: &String, character: &String) -> Bool {
+    let remaining = String.concat(text, "");
+    while true {
+        if String.isEmpty(remaining) {
+            return false;
+        }
+        if String.equals(String.firstChar(remaining), character) {
+            return true;
+        }
+        remaining = String.afterFirstChar(remaining);
+    }
+    return false;
+}
+
+fn hostEqual(left: Number, right: Number) -> Bool {
+    return String.equals(Number.toString(left), Number.toString(right));
+}
+
+class HttpHost {
+    var maxCharacters: Number;
+
+    var value: String;
+
+    var error: String;
+
+    init characters: Number {
+        self.maxCharacters = characters;
+        self.value = "";
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg ipv4 text: &String -> Bool {
+        let cursor = SourceCursor.new(text);
+        let parts = 0;
+        let digits = 0;
+        let number = 0;
+        let leadingZero = false;
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, ".") {
+                if hostEqual(digits, 0) {
+                    return false;
+                }
+                parts = Number.add(parts, 1);
+                digits = 0;
+                number = 0;
+                leadingZero = false;
+            } else {
+                if [self not: hostContains("0123456789", character)] {
+                    return false;
+                }
+                if leadingZero {
+                    return false;
+                }
+                if hostEqual(digits, 0) {
+                    leadingZero = String.equals(character, "0");
+                }
+                digits = Number.add(digits, 1);
+                if Number.isPositive(Number.subtract(digits, 3)) {
+                    return false;
+                }
+                let twice = Number.add(number, number);
+                let four = Number.add(twice, twice);
+                number = Number.add(Number.add(Number.add(four, four), twice), Number.subtract(String.codepoint(character), 48));
+                if Number.isPositive(Number.subtract(number, 255)) {
+                    return false;
+                }
+            }
+        }
+        if hostEqual(digits, 0) {
+            return false;
+        }
+        return hostEqual(parts, 3);
+    }
+
+    msg ipv6 text: &String -> Bool {
+        let cursor = SourceCursor.new(text);
+        let groups = 0;
+        let digits = 0;
+        let segment = "";
+        let compressed = false;
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, ":") {
+                let hadDigits = Number.isPositive(digits);
+                if hadDigits {
+                    groups = Number.add(groups, 1);
+                } else {
+                    if Number.isPositive(groups) {
+                        return false;
+                    }
+                    if compressed {
+                        return false;
+                    }
+                }
+                digits = 0;
+                segment = "";
+                if String.equals([cursor peek], ":") {
+                    if compressed {
+                        return false;
+                    }
+                    [cursor next];
+                    compressed = true;
+                } else {
+                    if [self not: hadDigits] {
+                        return false;
+                    }
+                    if [cursor isEmpty] {
+                        return false;
+                    }
+                }
+            } else {
+                if String.equals(character, ".") {
+                    let tail = String.concat(segment, ".");
+                    while [self not: [cursor isEmpty]] {
+                        tail = String.concat(tail, [cursor next]);
+                    }
+                    if [self not: [self ipv4: tail]] {
+                        return false;
+                    }
+                    groups = Number.add(groups, 2);
+                    if compressed {
+                        return Number.isPositive(Number.subtract(8, groups));
+                    }
+                    return hostEqual(groups, 8);
+                }
+                if [self not: hostContains("0123456789abcdefABCDEF", character)] {
+                    return false;
+                }
+                digits = Number.add(digits, 1);
+                if Number.isPositive(Number.subtract(digits, 4)) {
+                    return false;
+                }
+                segment = String.concat(segment, character);
+            }
+            if Number.isPositive(Number.subtract(groups, 8)) {
+                return false;
+            }
+        }
+        if Number.isPositive(digits) {
+            groups = Number.add(groups, 1);
+        }
+        if compressed {
+            return Number.isPositive(Number.subtract(8, groups));
+        }
+        return hostEqual(groups, 8);
+    }
+
+    msg literal text: &String -> Bool {
+        if hostContains("vV", String.firstChar(text)) {
+            let cursor = SourceCursor.new(String.afterFirstChar(text));
+            let version = 0;
+            let period = false;
+            let scanning = true;
+            while scanning {
+                if [cursor isEmpty] {
+                    scanning = false;
+                } else {
+                    let character = [cursor next];
+                    if String.equals(character, ".") {
+                        period = true;
+                        scanning = false;
+                    } else {
+                        if [self not: hostContains("0123456789abcdefABCDEF", character)] {
+                            return false;
+                        }
+                        version = Number.add(version, 1);
+                    }
+                }
+            }
+            if [self not: period] {
+                return false;
+            }
+            if [self not: Number.isPositive(version)] {
+                return false;
+            }
+            if [cursor isEmpty] {
+                return false;
+            }
+            while [self not: [cursor isEmpty]] {
+                if [self not: hostContains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:", [cursor next])] {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return [self ipv6: text];
+    }
+
+    msg registered text: &String -> Bool {
+        let cursor = SourceCursor.new(text);
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, "%") {
+                if [self not: hostContains("0123456789abcdefABCDEF", [cursor next])] {
+                    return false;
+                }
+                if [self not: hostContains("0123456789abcdefABCDEF", [cursor next])] {
+                    return false;
+                }
+            } else {
+                if [self not: hostContains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=", character)] {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    msg parse input: &String -> String {
+        self.value = "";
+        self.error = "";
+        if [self not: Number.isPositive(self.maxCharacters)] {
+            self.error = "invalid Host profile";
+            return self.error;
+        }
+        let cursor = SourceCursor.new(input);
+        let count = 0;
+        let text = "";
+        let started = false;
+        let trailing = false;
+        while [self not: [cursor isEmpty]] {
+            if [self not: Number.isPositive(Number.subtract(self.maxCharacters, count))] {
+                self.error = "Host character budget exceeded";
+                return self.error;
+            }
+            let character = [cursor next];
+            count = Number.add(count, 1);
+            if hostContains(" \t", character) {
+                if started {
+                    trailing = true;
+                }
+            } else {
+                if trailing {
+                    self.error = "invalid Host header";
+                    return self.error;
+                }
+                let point = String.codepoint(character);
+                if Number.isPositive(Number.subtract(33, point)) {
+                    self.error = "invalid Host header";
+                    return self.error;
+                }
+                if Number.isPositive(Number.subtract(point, 126)) {
+                    self.error = "invalid Host header";
+                    return self.error;
+                }
+                text = String.concat(text, character);
+                started = true;
+            }
+        }
+        let authority = SourceCursor.new(text);
+        let host = "";
+        let port = false;
+        if String.equals([authority peek], "[") {
+            [authority next];
+            let closed = false;
+            while [self not: closed] {
+                if [authority isEmpty] {
+                    self.error = "invalid Host header";
+                    return self.error;
+                }
+                let character = [authority next];
+                if String.equals(character, "]") {
+                    closed = true;
+                } else {
+                    host = String.concat(host, character);
+                }
+            }
+            if [self not: closed] {
+                self.error = "invalid Host header";
+                return self.error;
+            }
+            if [self not: [self literal: host]] {
+                self.error = "invalid Host header";
+                return self.error;
+            }
+            if [self not: [authority isEmpty]] {
+                if [self not: String.equals([authority next], ":")] {
+                    self.error = "invalid Host header";
+                    return self.error;
+                }
+                port = true;
+            }
+        } else {
+            let scanning = true;
+            while scanning {
+                if [authority isEmpty] {
+                    scanning = false;
+                } else {
+                    let character = [authority next];
+                    if String.equals(character, ":") {
+                        port = true;
+                        scanning = false;
+                    } else {
+                        host = String.concat(host, character);
+                    }
+                }
+            }
+            if [self not: [self registered: host]] {
+                self.error = "invalid Host header";
+                return self.error;
+            }
+        }
+        if port {
+            while [self not: [authority isEmpty]] {
+                if [self not: hostContains("0123456789", [authority next])] {
+                    self.error = "invalid Host header";
+                    return self.error;
+                }
+            }
+        }
+        self.value = text;
+        return "";
+    }
+}
+
+fn main() {
+
+}

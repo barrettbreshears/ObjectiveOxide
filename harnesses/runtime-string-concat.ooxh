@@ -1,0 +1,12 @@
+name "runtime-string-concat"
+check conformance ../runtime/string-concat-driver.oox
+check bootstrap-vm ../runtime/string-concat-driver.oox
+expect-output ""
+expect-output "true"
+expect-output "true"
+expect-output "scalar stack character budget exceeded"
+expect-output "0"
+expect-output "0"
+expect-output ""
+expect-output ""
+expect-output "true"

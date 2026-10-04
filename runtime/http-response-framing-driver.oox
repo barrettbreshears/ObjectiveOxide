@@ -1,0 +1,11 @@
+import "http-response-framing.oox";
+
+fn main() {
+    let response = HttpResponseFraming body: 8 headers: 1 head: 128;
+    println([response field: "Content-Type" value: "text/plain"]);
+    println([response encode: 200 body: "ok" head: true]);
+    let invalid = HttpResponseFraming body: 8 headers: 1 head: 128;
+    println([invalid field: "cOnTeNt-LeNgTh" value: "0"]);
+    println([invalid encode: 200 body: "ok" head: false]);
+    println(invalid.headers);
+}

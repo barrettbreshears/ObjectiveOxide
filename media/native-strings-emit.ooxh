@@ -1,0 +1,2 @@
+name "native-strings-emit"
+set native.input "build/bytecode/examples__native-strings.oox.ooxbc"

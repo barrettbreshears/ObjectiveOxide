@@ -1,0 +1,7 @@
+fn importedValue() -> String {
+    return "nested import";
+}
+
+fn main() {
+    println("library main must not run");
+}

@@ -3,10 +3,5 @@ set compiler.input "fixtures/compiler-bootstrap-if-self-field-type.oox"
 set compiler.mode "bytecode"
 
 check run ../compiler/ooxc.oox
-expect-output "oox-bytecode 1"
-expect-output "module fixtures/compiler-bootstrap-if-self-field-type.oox"
-expect-output "constant string \"not a boolean\""
-expect-output "constant string \"unreachable\""
-expect-output "debug main fixtures/compiler-bootstrap-if-self-field-type.oox 11"
 expect-output "compiler-error"
 expect-output "class Worker field title must be Bool in if condition"

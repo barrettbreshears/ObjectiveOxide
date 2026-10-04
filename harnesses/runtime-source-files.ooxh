@@ -1,0 +1,14 @@
+name "runtime-source-files"
+check conformance ../runtime/source-files-driver.oox
+check bootstrap-vm ../runtime/source-files-driver.oox
+expect-output ""
+expect-output "true\nhello\nfalse\n"
+expect-output "runtime-error\nscalar File: source file not granted"
+expect-output "runtime-error\nscalar File: unsafe source path"
+expect-output "true\nhello\nfalse\n"
+expect-output "settings binding budget exceeded"
+expect-output "settings character budget exceeded"
+expect-output "true\nhello\nfalse\n"
+expect-output ""
+expect-output "true\n\nfalse\n"
+expect-output "runtime-error\nscalar filesystem capability requires source grants"

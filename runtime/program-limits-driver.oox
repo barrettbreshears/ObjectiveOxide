@@ -1,0 +1,18 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let module = "oox-bytecode 1\nmodule limits\nconstant number 7\nentry main\nfn main\nend";
+    [vm programLimits: 1 input: 1024 characters: 1024];
+    println([vm execute: module]);
+    println(Number.toString(vm.programRecords));
+    [vm programLimits: 2 input: 1 characters: 1024];
+    println([vm execute: module]);
+    println(Number.toString(vm.programRecords));
+    [vm programLimits: 2 input: 1024 characters: 1];
+    println([vm execute: module]);
+    println(Number.toString(vm.programRecords));
+    [vm programLimits: 2 input: 1024 characters: 1024];
+    println([vm execute: module]);
+    println(Number.toString(vm.programRecords));
+}

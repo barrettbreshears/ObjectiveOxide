@@ -1,0 +1,58 @@
+class ValueSizes {
+    var first: String = "";
+
+    var firstSize: Number = 0;
+
+    var second: String = "";
+
+    var secondSize: Number = 0;
+
+    msg measure text: &String ceiling ceiling: Number -> Number {
+        if Number.isPositive(Number.subtract(0, ceiling)) {
+            return Number.subtract(0, 1);
+        }
+        let count = 0;
+        let cached = false;
+        if String.equals(text, self.first) {
+            count = self.firstSize;
+            cached = true;
+        } else {
+            if String.equals(text, self.second) {
+                count = self.secondSize;
+                cached = true;
+            }
+        }
+        if cached {
+            if Number.isPositive(Number.subtract(count, ceiling)) {
+                return Number.subtract(0, 1);
+            }
+            return count;
+        }
+        let input = SourceCursor.new(text);
+        let scanning = true;
+        while scanning {
+            if [input isEmpty] {
+                scanning = false;
+            } else {
+                if Number.isPositive(Number.subtract(1, Number.subtract(ceiling, count))) {
+                    return Number.subtract(0, 1);
+                }
+                [input next];
+                count = Number.add(count, 1);
+            }
+        }
+        if Number.isPositive(Number.subtract(count, 4096)) {
+            if Number.isPositive(Number.subtract(1048577, count)) {
+                self.second = String.concat(self.first, "");
+                self.secondSize = self.firstSize;
+                self.first = String.concat(text, "");
+                self.firstSize = count;
+            }
+        }
+        return count;
+    }
+}
+
+fn main() {
+
+}

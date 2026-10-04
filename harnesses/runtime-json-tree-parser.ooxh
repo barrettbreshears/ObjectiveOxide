@@ -1,0 +1,13 @@
+name "runtime-json-tree-parser"
+
+check conformance ../runtime/json-tree-parser-driver.oox
+
+check bootstrap-vm ../runtime/json-tree-parser-driver.oox
+expect-output "{\"a\":{\"b\":true,\"s\":\"hello\"},\"v\":[null,1.5e2],\"z\":2}"
+expect-output "3"
+expect-output "2"
+expect-output ""
+expect-output ""
+expect-output "JSON container has a trailing comma"
+expect-output "null"
+expect-output ""

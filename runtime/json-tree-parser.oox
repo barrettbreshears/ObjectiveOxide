@@ -1,0 +1,275 @@
+import "json-syntax-parser.oox";
+
+import "string-order.oox";
+
+class JsonTreeParser {
+    var characters: Number;
+
+    var items: Number;
+
+    var depth: Number;
+
+    var error: String;
+
+    init characters: Number, items: Number, depth: Number {
+        self.characters = characters;
+        self.items = items;
+        self.depth = depth;
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg bounded text: &String -> String {
+        let cursor = SourceCursor.new(text);
+        let size = 0;
+        while [self not: [cursor isEmpty]] {
+            [cursor next];
+            size = Number.add(size, 1);
+            if Number.isPositive(Number.subtract(size, 65536)) {
+                self.error = "JSON materialization record budget exceeded";
+                return "";
+            }
+        }
+        return String.concat(text, "");
+    }
+
+    msg encode record: &Json -> String {
+        return [self bounded: [record encode]];
+    }
+
+    msg fields existing: &String key key: &String field field: &String -> String {
+        let codec = JsonStringCodec characters: self.characters;
+        let quotedKey = [codec quote: key];
+        let old = TokenCursor.new(existing);
+        let result = TokenBuffer.new();
+        let inserted = false;
+        while [self not: [old isEmpty]] {
+            let name = [old next];
+            let value = [old next];
+            let entry = Json.parse(value);
+            if [self not: inserted] {
+                if [self not: Number.isPositive(compareUnicodeStrings(key, [entry string: "key"]))] {
+                    [result append: quotedKey];
+                    [result append: field];
+                    inserted = true;
+                }
+            }
+            if [self not: String.equals(quotedKey, name)] {
+                [result append: name];
+                [result append: value];
+            }
+        }
+        if [self not: inserted] {
+            [result append: quotedKey];
+            [result append: field];
+        }
+        return [self bounded: [result join]];
+    }
+
+    msg value input: &SourceCursor -> String {
+        let result = Json.object();
+        [result setNumber: "depth" value: 0];
+        let character = [input peek];
+        let object = String.equals(character, "{");
+        let container = object;
+        if String.equals(character, "[") {
+            container = true;
+        }
+        if container {
+            [input next];
+            let closing = "]";
+            let kind = "json_array";
+            if object {
+                closing = "}";
+                kind = "json_object";
+            }
+            let fields = "";
+            let content = TokenBuffer.new();
+            let count = 0;
+            let depth = 1;
+            while [self not: String.equals([input peek], closing)] {
+                let key = "";
+                if object {
+                    let codec = JsonStringCodec characters: self.characters;
+                    key = [codec read: input];
+                    [input next];
+                }
+                let childText = [self value: input];
+                if [self not: String.isEmpty(self.error)] {
+                    return "";
+                }
+                let child = Json.parse(childText);
+                let childDepth = Number.add([child number: "depth"], 1);
+                if Number.isPositive(Number.subtract(childDepth, depth)) {
+                    depth = childDepth;
+                }
+                if object {
+                    let field = Json.object();
+                    [field setString: "key" value: key];
+                    [field setString: "kind" value: [child string: "kind"]];
+                    let typed = Json.object();
+                    [typed setString: "kind" value: [child string: "kind"]];
+                    if String.equals([child string: "kind"], "bool") {
+                        [typed setBool: "value" value: String.equals([child string: "value"], "true")];
+                    } else {
+                        [typed setString: "value" value: [child string: "value"]];
+                    }
+                    let fieldValue = [typed encode];
+                    if String.equals([child string: "kind"], "json_number") {
+                        fieldValue = [child string: "value"];
+                    }
+                    [field setString: "value" value: fieldValue];
+                    [field setString: "fragment" value: [child string: "fragment"]];
+                    [field setNumber: "depth" value: [child number: "depth"]];
+                    [field setString: "snapshot" value: [child encode]];
+                    let fieldText = [self encode: field];
+                    if [self not: String.isEmpty(self.error)] {
+                        return "";
+                    }
+                    fields = [self fields: fields key: key field: fieldText];
+                    if [self not: String.isEmpty(self.error)] {
+                        return "";
+                    }
+                } else {
+                    if Number.isPositive(count) {
+                        [content append: ","];
+                    }
+                    [content append: [child string: "fragment"]];
+                }
+                count = Number.add(count, 1);
+                if String.equals([input peek], ",") {
+                    [input next];
+                }
+            }
+            [input next];
+            if object {
+                let sorted = TokenCursor.new(fields);
+                let encodedFields = TokenBuffer.new();
+                count = 0;
+                depth = 1;
+                while [self not: [sorted isEmpty]] {
+                    [sorted next];
+                    let fieldText = [sorted next];
+                    let field = Json.parse(fieldText);
+                    let key = [field string: "key"];
+                    let codec = JsonStringCodec characters: self.characters;
+                    let quoted = [codec quote: key];
+                    [encodedFields append: quoted];
+                    [encodedFields append: fieldText];
+                    if Number.isPositive(count) {
+                        [content append: ","];
+                    }
+                    [content append: quoted];
+                    [content append: ":"];
+                    [content append: [field string: "fragment"]];
+                    count = Number.add(count, 1);
+                    let childDepth = Number.add([field number: "depth"], 1);
+                    if Number.isPositive(Number.subtract(childDepth, depth)) {
+                        depth = childDepth;
+                    }
+                }
+                fields = [encodedFields join];
+            }
+            let fragment = String.concat("[", String.concat([content text], "]"));
+            if object {
+                fragment = String.concat("{", String.concat([content text], "}"));
+            }
+            [result setString: "kind" value: kind];
+            [result setString: "value" value: ""];
+            [result setString: "fields" value: fields];
+            [result setString: "content" value: [content text]];
+            [result setString: "fragment" value: fragment];
+            [result setNumber: "count" value: count];
+            [result setNumber: "depth" value: depth];
+        } else {
+            let kind = "json_number";
+            let value = "";
+            let fragment = "";
+            if String.equals(character, "\"") {
+                let codec = JsonStringCodec characters: self.characters;
+                value = [codec read: input];
+                fragment = [codec quote: value];
+                kind = "string";
+            } else {
+                let token = TokenBuffer.new();
+                let done = false;
+                while [self not: done] {
+                    if [input isEmpty] {
+                        done = true;
+                    }
+                    let next = [input peek];
+                    if String.equals(next, ",") {
+                        done = true;
+                    }
+                    if String.equals(next, "]") {
+                        done = true;
+                    }
+                    if String.equals(next, "}") {
+                        done = true;
+                    }
+                    if [self not: done] {
+                        [token append: [input next]];
+                    }
+                }
+                fragment = [token text];
+                value = String.concat(fragment, "");
+                if String.equals(fragment, "true") {
+                    kind = "bool";
+                }
+                if String.equals(fragment, "false") {
+                    kind = "bool";
+                }
+                if String.equals(fragment, "null") {
+                    kind = "null";
+                }
+            }
+            [result setString: "kind" value: kind];
+            [result setString: "value" value: value];
+            [result setString: "fragment" value: fragment];
+            [result setString: "content" value: fragment];
+            [result setNumber: "count" value: 0];
+        }
+        let cursor = SourceCursor.new([result string: "fragment"]);
+        let characters = 0;
+        while [self not: [cursor isEmpty]] {
+            [cursor next];
+            characters = Number.add(characters, 1);
+        }
+        if Number.isPositive(Number.subtract(characters, self.characters)) {
+            self.error = "JSON materialized character budget exceeded";
+        }
+        [result setNumber: "characters" value: characters];
+        return [self encode: result];
+    }
+
+    msg parse text: &String -> String {
+        self.error = "";
+        let syntax = JsonSyntaxParser characters: self.characters items: self.items depth: self.depth;
+        let compact = [syntax parse: text];
+        self.error = [syntax diagnostic];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        let input = SourceCursor.new(compact);
+        let tree = [self value: input];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        return tree;
+    }
+}
+
+fn main() -> String {
+    let parser = JsonTreeParser characters: 65536 items: 1024 depth: 32;
+    return [parser parse: "{}"];
+}

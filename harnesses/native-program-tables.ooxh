@@ -1,0 +1,5 @@
+name "native-program-tables"
+check conformance ../examples/native-program-tables.oox
+check bootstrap-vm ../examples/native-program-tables.oox
+expect-output "309"
+expect-output "1"

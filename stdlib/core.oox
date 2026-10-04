@@ -7,6 +7,7 @@ protocol StringFactory {
     msg firstLine source: String;
     msg afterFirstLine source: String;
     msg startsWith source: String prefix prefix: String;
+    msg contains source: &String needle needle: &String;
     msg equals left: String right right: String;
     msg isEmpty source: &String;
     msg firstChar source: String;

@@ -1,0 +1,4 @@
+fn main() -> Result<String, String> {
+    Number.isPositive("wrong");
+    return Result.ok("ok");
+}

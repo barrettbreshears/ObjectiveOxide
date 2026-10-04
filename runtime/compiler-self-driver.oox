@@ -1,0 +1,25 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 50000000;
+    [vm stackLimits: 1024 characters: 2097152];
+    [vm localLimits: 1024 characters: 4194304];
+    [vm cursorLimits: 1024 characters: 2097152];
+    [vm bufferLimits: 1024 characters: 2097152];
+    [vm depthLimit: 128];
+    [vm outputLimit: 2097152];
+    let source = File.read(Config.get("compiler.child.source"));
+    println([vm source: "compiler/ooxc.oox" content: source]);
+    println([vm setting: "compiler.input" value: "compiler/ooxc.oox"]);
+    println([vm setting: "compiler.mode" value: "bytecode-value"]);
+    let artifact = File.read(Config.get("compiler.child.artifact"));
+    let diagnostic = [vm execute: artifact];
+    println(diagnostic);
+    if String.isEmpty(diagnostic) {
+        let result = Json.parse([vm result]);
+        println(String.equals([result string: "value"], artifact));
+    } else {
+        println([vm stackTrace]);
+        println(Number.toString(vm.steps));
+    }
+}

@@ -1,0 +1,6 @@
+name "compiler-bootstrap-generic-argument-type"
+set compiler.input "fixtures/compiler-bootstrap-generic-argument-type.oox"
+set compiler.mode "bytecode"
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function Number.isPositive argument expects Number but got String"

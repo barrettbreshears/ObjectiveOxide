@@ -1,0 +1,29 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 1000000;
+    [vm stackLimits: 1024 characters: 2097152];
+    [vm localLimits: 1024 characters: 4194304];
+    [vm cursorLimits: 1024 characters: 2097152];
+    [vm bufferLimits: 2 characters: 65536];
+    [vm depthLimit: 128];
+    let source = "";
+    let expected = "";
+    let count = 0;
+    while Number.isPositive(Number.subtract(350, count)) {
+        source = String.concat(source, "a 1 \"\" ");
+        if Number.isPositive(count) {
+            expected = String.concat(expected, "\n");
+        }
+        expected = String.concat(expected, "ident a\nnumber 1\nstring ");
+        count = Number.add(count, 1);
+    }
+    [vm source: "lexer/input.oox" content: source];
+    [vm setting: "compiler.input" value: "lexer/input.oox"];
+    [vm setting: "compiler.mode" value: "lex-value"];
+    let artifact = File.read(Config.get("compiler.lexer.artifact"));
+    println([vm execute: artifact]);
+    let result = Json.parse([vm result]);
+    println(String.equals([result string: "value"], expected));
+    println(Number.toString(Number.subtract(vm.nextBuffer, 1)));
+}

@@ -1,0 +1,33 @@
+fn view(text: &String) -> String {
+    return String.afterFirstChar(text);
+}
+
+fn main() {
+    let held = "A";
+    let remaining = 16;
+    while Number.isPositive(remaining) {
+        held = String.concat(held, held);
+        remaining = Number.subtract(remaining, 1);
+    }
+    let alias = String.afterFirstChar(held);
+    let returned = view(String.concat(alias, ""));
+    held = "B";
+    remaining = 16;
+    while Number.isPositive(remaining) {
+        held = String.concat(held, held);
+        remaining = Number.subtract(remaining, 1);
+    }
+    remaining = 1200;
+    while Number.isPositive(remaining) {
+        String.concat(String.concat(held, ""), "");
+        remaining = Number.subtract(remaining, 1);
+    }
+    println(String.firstChar(alias));
+    println(String.firstChar(returned));
+    remaining = 70000;
+    while Number.isPositive(remaining) {
+        Number.toString(remaining);
+        remaining = Number.subtract(remaining, 1);
+    }
+    println("reclaimed");
+}

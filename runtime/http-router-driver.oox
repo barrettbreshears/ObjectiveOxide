@@ -1,0 +1,22 @@
+import "http-router.oox";
+
+fn main() {
+    let router = HttpRouter routes: 4 target: 128 handler: 32 bytes: 256;
+    println([router add: "GET" path: "/items/:id" handler: "item"]);
+    let get = [router lookup: "GET" target: "/items/hello%20world?q=one?two"];
+    println(get.status);
+    println(get.handler);
+    println(get.path);
+    println(get.query);
+    println([get.params string: "id"]);
+    let denied = [router lookup: "POST" target: "/items/x"];
+    println(denied.status);
+    println(denied.allow);
+    let options = [router lookup: "OPTIONS" target: "/items/x"];
+    println(options.status);
+    let head = [router lookup: "HEAD" target: "/items/x"];
+    println(head.handler);
+    let malformed = [router lookup: "GET" target: "/items/%xx"];
+    println(malformed.error);
+    println(router.error);
+}

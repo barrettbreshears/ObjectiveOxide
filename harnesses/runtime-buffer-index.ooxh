@@ -1,0 +1,8 @@
+name "runtime-buffer-index"
+check conformance ../runtime/buffer-index-driver.oox
+check bootstrap-vm ../runtime/buffer-index-driver.oox
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"

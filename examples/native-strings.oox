@@ -1,0 +1,15 @@
+fn headline(name: &String) -> String {
+    return String.concat("<h1>", String.concat(name, "</h1>"));
+}
+
+fn main() {
+    println(headline("Objective Oxide"));
+    let marker = String.fromCodepoint(128512);
+    let text = String.concat(marker, " site");
+    println(String.codepoint(String.firstChar(text)));
+    println(String.afterFirstChar(text));
+    println(String.firstLine("alpha\r\nbeta"));
+    println(String.equals(Number.toString(7), "7"));
+    println(Number.parse("-0009223372036854775808"));
+    println(Number.parseOr("9223372036854775808", 73));
+}

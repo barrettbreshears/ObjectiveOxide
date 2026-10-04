@@ -1,0 +1,14 @@
+name "native-cursors"
+check conformance ../examples/native-cursors.oox
+check bootstrap-vm ../examples/native-cursors.oox
+expect-output "65"
+expect-output "65"
+expect-output "128512"
+expect-output "true"
+expect-output "0"
+expect-output "prefix"
+expect-output "rparen"
+expect-output "true"
+expect-output "lparen"
+expect-output "lparen"
+expect-output "false"

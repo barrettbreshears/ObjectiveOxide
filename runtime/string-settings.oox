@@ -1,0 +1,181 @@
+import "json-string-codec.oox";
+
+class StringSettings {
+    var records: String;
+
+    var count: Number;
+
+    var characters: Number;
+
+    var maxBindings: Number;
+
+    var maxCharacters: Number;
+
+    var error: String;
+
+    init bindings: Number, characters: Number {
+        self.records = "";
+        self.count = 0;
+        self.characters = 0;
+        self.maxBindings = bindings;
+        self.maxCharacters = characters;
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg limits bindings: Number characters characters: Number {
+        self.maxBindings = bindings;
+        self.maxCharacters = characters;
+    }
+
+    msg size text: &String -> Number {
+        let input = SourceCursor.new(text);
+        let count = 0;
+        while [self not: [input isEmpty]] {
+            [input next];
+            count = Number.add(count, 1);
+        }
+        return count;
+    }
+
+    msg set name: &String value value: &String -> String {
+        self.error = "";
+        if [self not: Number.isPositive(self.maxBindings)] {
+            self.error = "settings binding limit must be positive";
+            return self.error;
+        }
+        if [self not: Number.isPositive(self.maxCharacters)] {
+            self.error = "settings character limit must be positive";
+            return self.error;
+        }
+        let codec = JsonStringCodec characters: self.maxCharacters;
+        let key = [codec quote: name];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            self.error = "settings character budget exceeded";
+            return self.error;
+        }
+        let encoded = [codec quote: value];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            self.error = "settings character budget exceeded";
+            return self.error;
+        }
+        let old = TokenCursor.new(self.records);
+        let oldSize = 0;
+        let found = false;
+        while [self not: [old isEmpty]] {
+            let oldKey = [old next];
+            let oldValue = [old next];
+            if String.equals(oldKey, key) {
+                found = true;
+                oldSize = Number.add(Number.add([self size: oldKey], [self size: oldValue]), 2);
+            }
+        }
+        let count = self.count;
+        if [self not: found] {
+            count = Number.add(count, 1);
+        }
+        if Number.isPositive(Number.subtract(count, self.maxBindings)) {
+            self.error = "settings binding budget exceeded";
+            return self.error;
+        }
+        let size = Number.add(Number.add([self size: key], [self size: encoded]), 2);
+        let characters = Number.add(Number.subtract(self.characters, oldSize), size);
+        if Number.isPositive(Number.subtract(characters, self.maxCharacters)) {
+            self.error = "settings character budget exceeded";
+            return self.error;
+        }
+        let entries = TokenCursor.new(self.records);
+        let output = TokenBuffer.new();
+        while [self not: [entries isEmpty]] {
+            let oldKey = [entries next];
+            let oldValue = [entries next];
+            [output append: oldKey];
+            if String.equals(oldKey, key) {
+                [output append: encoded];
+            } else {
+                [output append: oldValue];
+            }
+        }
+        if [self not: found] {
+            [output append: key];
+            [output append: encoded];
+        }
+        self.records = String.concat([output join], "\n");
+        self.count = count;
+        self.characters = characters;
+        return "";
+    }
+
+    msg get name: &String -> String {
+        let codec = JsonStringCodec characters: self.maxCharacters;
+        let key = [codec quote: name];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            return "";
+        }
+        let entries = TokenCursor.new(self.records);
+        while [self not: [entries isEmpty]] {
+            let candidate = [entries next];
+            let value = [entries next];
+            if String.equals(candidate, key) {
+                return [codec decode: value];
+            }
+        }
+        return "";
+    }
+
+    msg has name: &String -> Bool {
+        let codec = JsonStringCodec characters: self.maxCharacters;
+        let key = [codec quote: name];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            return false;
+        }
+        let entries = TokenCursor.new(self.records);
+        while [self not: [entries isEmpty]] {
+            let candidate = [entries next];
+            [entries next];
+            if String.equals(candidate, key) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    msg clone -> StringSettings {
+        let result = StringSettings bindings: self.maxBindings characters: self.maxCharacters;
+        let entries = TokenCursor.new(self.records);
+        let codec = JsonStringCodec characters: self.maxCharacters;
+        while [self not: [entries isEmpty]] {
+            let keyText = [entries next];
+            let valueText = [entries next];
+            if String.isEmpty([result diagnostic]) {
+                let key = [codec decode: keyText];
+                let diagnostic = [codec diagnostic];
+                let value = [codec decode: valueText];
+                if String.isEmpty(diagnostic) {
+                    diagnostic = [codec diagnostic];
+                }
+                if String.isEmpty(diagnostic) {
+                    [result set: key value: value];
+                } else {
+                    result.error = "settings character budget exceeded";
+                }
+            }
+        }
+        return result;
+    }
+}
+
+fn main() -> String {
+    let settings = StringSettings bindings: 1024 characters: 65536;
+    return [settings get: "missing"];
+}

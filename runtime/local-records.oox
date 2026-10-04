@@ -1,0 +1,97 @@
+class ScalarLocalEntry {
+    var name: String;
+
+    var value: String;
+
+    var nameCharacters: Number;
+
+    var valueCharacters: Number;
+
+    var characters: Number;
+
+    var previous: ScalarLocalEntry;
+
+    var linked: Bool;
+
+    init name: &String, value: &String, nameCharacters: Number, valueCharacters: Number {
+        self.name = String.concat(name, "");
+        self.value = String.concat(value, "");
+        self.nameCharacters = nameCharacters;
+        self.valueCharacters = valueCharacters;
+        self.characters = Number.add(Number.add(nameCharacters, valueCharacters), 2);
+        if String.isEmpty(name) {
+            self.linked = false;
+        } else {
+            self.linked = true;
+        }
+    }
+
+    msg link previous: ScalarLocalEntry {
+        self.previous = previous;
+    }
+}
+
+class ScalarLocalScope {
+    var first: ScalarLocalEntry;
+
+    var recent: ScalarLocalEntry;
+
+    var previous: ScalarLocalScope;
+
+    var linked: Bool = false;
+
+    init  {
+        self.first = ScalarLocalEntry name: "" value: "" nameCharacters: 0 valueCharacters: 0;
+        self.recent = [self head];
+    }
+
+    msg head -> ScalarLocalEntry {
+        return self.first;
+    }
+
+    msg recentEntry -> ScalarLocalEntry {
+        return self.recent;
+    }
+
+    msg link previous: ScalarLocalScope {
+        self.previous = previous;
+        self.linked = true;
+    }
+
+    msg lookup name: &String -> ScalarLocalEntry {
+        let entry = [self recentEntry];
+        let searching = true;
+        if entry.linked {
+            if String.equals(entry.name, name) {
+                searching = false;
+            }
+        }
+        if searching {
+            entry = [self head];
+        }
+        while searching {
+            if entry.linked {
+                if String.equals(entry.name, name) {
+                    searching = false;
+                } else {
+                    entry = entry.previous;
+                }
+            } else {
+                searching = false;
+            }
+        }
+        self.recent = entry;
+        return [self recentEntry];
+    }
+
+    msg insert name: &String value value: &String nameCharacters nameCharacters: Number valueCharacters valueCharacters: Number {
+        let entry = ScalarLocalEntry name: name value: value nameCharacters: nameCharacters valueCharacters: valueCharacters;
+        [entry link: [self head]];
+        self.first = entry;
+        self.recent = [self head];
+    }
+}
+
+fn main() {
+
+}

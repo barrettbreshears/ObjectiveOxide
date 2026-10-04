@@ -1,0 +1,11 @@
+name "runtime-json-parse"
+
+check conformance ../runtime/json-parse-driver.oox
+
+check bootstrap-vm ../runtime/json-parse-driver.oox
+expect-output "7\nok\n"
+expect-output "2"
+expect-output "runtime-error\nscalar Json.parse: JSON container has a trailing comma"
+expect-output "1"
+expect-output "7\nok\n"
+expect-output "2"

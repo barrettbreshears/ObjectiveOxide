@@ -1,0 +1,15 @@
+import "json-tree-parser.oox";
+
+fn main() {
+    let parser = JsonTreeParser characters: 65536 items: 1024 depth: 32;
+    let tree = Json.parse([parser parse: " {\"z\":0,\"a\":{\"s\":\"hello\",\"b\":true},\"z\":2,\"v\":[null,1.5e2]} "]);
+    println([tree string: "fragment"]);
+    println([tree number: "count"]);
+    println([tree number: "depth"]);
+    println([parser diagnostic]);
+    println([parser parse: "[1,]"]);
+    println([parser diagnostic]);
+    let scalar = Json.parse([parser parse: "null"]);
+    println([scalar string: "fragment"]);
+    println([parser diagnostic]);
+}

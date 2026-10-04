@@ -1,0 +1,17 @@
+name "runtime-http-body-framing"
+
+check conformance ../runtime/http-body-framing-driver.oox
+
+check bootstrap-vm ../runtime/http-body-framing-driver.oox
+expect-output ""
+expect-output "5"
+expect-output ""
+expect-output "conflicting content-length headers"
+expect-output "5"
+expect-output "2"
+expect-output "transfer-encoding is not supported"
+expect-output "request body too large"
+expect-output "invalid content-length"
+expect-output ""
+expect-output "6"
+expect-output "request header count exceeded"

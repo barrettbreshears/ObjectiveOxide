@@ -1,0 +1,6 @@
+name "compiler-bootstrap-generic-field-error"
+set compiler.input "fixtures/compiler-bootstrap-generic-field-error.oox"
+set compiler.mode "bytecode"
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "class Worker field enabled expects Bool but got String"

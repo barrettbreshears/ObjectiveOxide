@@ -1,0 +1,15 @@
+name "runtime-http-host"
+check conformance ../runtime/http-host-driver.oox
+check bootstrap-vm ../runtime/http-host-driver.oox
+expect-output ""
+expect-output "Example.com:443"
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output "invalid Host header"
+expect-output ""
+expect-output "missing Host header"
+expect-output "false"
+expect-output "duplicate Host header"
+expect-output "example.com"
+expect-output "1"

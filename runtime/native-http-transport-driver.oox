@@ -1,0 +1,97 @@
+import "http-request-framing.oox";
+
+import "http-response-framing.oox";
+
+import "http-router.oox";
+
+fn main() {
+    let router = HttpRouter routes: 4 target: 128 handler: 32 bytes: 256;
+    [router add: "GET" path: "/" handler: "health"];
+    [router add: "POST" path: "/" handler: "health"];
+    [router add: "GET" path: "/items/:id" handler: "item"];
+    println(Tcp.port());
+    let connection = Tcp.accept();
+    if Number.isPositive(connection) {
+        let request = HttpRequestFraming body: 1024 headers: 4 head: 256 line: 128;
+        let reading = true;
+        let timedOut = false;
+        let peerFailed = false;
+        let byteLimited = false;
+        while reading {
+            let byte = Tcp.readByte(connection);
+            if String.equals(Number.toString(byte), "-4") {
+                byteLimited = true;
+                reading = false;
+            } else {
+                if String.equals(Number.toString(byte), "-3") {
+                    peerFailed = true;
+                    reading = false;
+                } else {
+                    if String.equals(Number.toString(byte), "-2") {
+                        timedOut = true;
+                        reading = false;
+                    } else {
+                        if String.equals(Number.toString(byte), "-1") {
+                            [request finish];
+                            reading = false;
+                        } else {
+                            [request byte: byte];
+                            if request.complete {
+                                reading = false;
+                            }
+                            if String.isEmpty(request.error) {
+
+                            } else {
+                                reading = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if byteLimited {
+            println("connection byte limit");
+        } else {
+            if peerFailed {
+                println("peer failed");
+            } else {
+                if timedOut {
+                    println("read timeout");
+                } else {
+                    let response = HttpResponseFraming body: 1024 headers: 1 head: 256;
+                    let status = 400;
+                    let body = "";
+                    if String.isEmpty(request.error) {
+                        let route = [router lookup: request.method target: request.target];
+                        status = route.status;
+                        if String.equals(Number.toString(status), "200") {
+                            if String.equals(route.handler, "health") {
+                                body = "ok";
+                            }
+                            if String.equals(route.handler, "item") {
+                                body = [route.params string: "id"];
+                            }
+                        }
+                        if String.equals(Number.toString(status), "405") {
+                            [response field: "Allow" value: route.allow];
+                        }
+                        if String.equals(Number.toString(status), "204") {
+                            [response field: "Allow" value: route.allow];
+                        }
+                    }
+                    let encoded = [response encode: status body: body head: String.equals(request.method, "HEAD")];
+                    if String.isEmpty(response.error) {
+                        println(Tcp.write(connection, encoded));
+                    } else {
+                        println(response.error);
+                    }
+                }
+            }
+        }
+        Tcp.close(connection);
+        println(request.bodyBytes);
+        println("closed");
+    } else {
+        println("accept timeout");
+    }
+}

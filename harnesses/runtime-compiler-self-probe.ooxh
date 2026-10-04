@@ -1,0 +1,12 @@
+name "runtime-compiler-self-probe"
+set compiler.child.artifact "build/bytecode/ooxc.oox.ooxbc"
+set compiler.child.source "compiler/ooxc.oox"
+set runtime.max_instruction_steps "500000000"
+set runtime.max_execution_ms "180000"
+set runtime.max_call_depth "256"
+check bootstrap-vm ../runtime/compiler-self-driver.oox
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output "true"

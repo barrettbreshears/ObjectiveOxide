@@ -1,0 +1,6 @@
+name "native-storage"
+check conformance ../examples/native-storage.oox
+check bootstrap-vm ../examples/native-storage.oox
+expect-output "A"
+expect-output "A"
+expect-output "reclaimed"

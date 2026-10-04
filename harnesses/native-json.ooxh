@@ -1,0 +1,7 @@
+name "native-json"
+check conformance ../examples/native-json.oox
+check bootstrap-vm ../examples/native-json.oox
+expect-output "after"
+expect-output "independent"
+expect-output "true"
+expect-output "{\"child\":{\"name\":\"before\"},\"values\":[7,{\"name\":\"after\"}]}"

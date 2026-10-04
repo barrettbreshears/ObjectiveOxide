@@ -1,0 +1,26 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let nested = "oox-bytecode 1\nmodule scopes\nentry main\nfn main\npush_string \"caller\"\nstore_local x\npush_string \"child\"\ncall helper 1\ncall println 1\npop\nload_local x\ncall println 1\npop\nend\nfn helper\nparam x\npush_string \"updated\"\nstore_local x\ncall nested 0\npop\nload_local x\nreturn_value\nend\nfn nested\npush_string \"nested\"\nstore_local x\nload_local x\ncall println 1\npop\nreturn_unit\nend";
+    println([vm execute: nested]);
+    println(vm.totalLocalBindings);
+    println(vm.totalLocalCharacters);
+    [vm storeLocal: "x" value: "{\"kind\":\"number\",\"value\":1}"];
+    let scope = [vm localScope];
+    let entry = [scope lookup: "x"];
+    entry.valueCharacters = 0;
+    [vm instruction: "load_local x"];
+    println(vm.error);
+    println([vm local: "x"]);
+    entry.valueCharacters = 27;
+    vm.error = "";
+    [vm localLimits: 1 characters: 29];
+    [vm storeLocal: "x" value: "{\"kind\":\"unit\"}"];
+    println(vm.error);
+    println(entry.value);
+    [vm localLimits: 100 characters: 65536];
+    println([vm execute: nested]);
+    entry.value = "old scope changed";
+    println([vm execute: nested]);
+}

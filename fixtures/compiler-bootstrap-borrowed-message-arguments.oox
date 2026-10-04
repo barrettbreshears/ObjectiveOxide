@@ -1,0 +1,52 @@
+fn identity(text: &String) -> String {
+    return String.concat(text, "");
+}
+
+fn positive(number: &mut Number) -> Bool {
+    return Number.isPositive(number);
+}
+
+class ArgumentLeaf {
+    var text: String;
+
+    init text: String {
+        self.text = text;
+    }
+
+    msg echo: String -> String {
+        return value;
+    }
+}
+
+class ArgumentOwner {
+    var leaf: ArgumentLeaf;
+
+    var text: String;
+
+    init  {
+        self.leaf = ArgumentLeaf text: "nested";
+        self.text = "";
+    }
+
+    msg echo: String -> String {
+        return value;
+    }
+
+    msg check {
+        self.text = self.leaf.text;
+        println(self.text);
+        println([self echo: identity("value")]);
+        println([self.leaf echo: identity("field")]);
+        [self echo: identity("statement")];
+        [self.leaf echo: identity("statement")];
+    }
+}
+
+fn main() {
+    let number = 1;
+    println(positive(number));
+    let owner = ArgumentOwner;
+    [owner check];
+    println([owner echo: identity("local")]);
+    [owner echo: identity("statement")];
+}

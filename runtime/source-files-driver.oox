@@ -1,0 +1,19 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 1000;
+    [vm sourceLimits: 1 characters: 20];
+    println([vm source: "src/a" content: "hello"]);
+    let module = "oox-bytecode 1\nmodule files\ncapability filesystem\nentry main\nfn main\npush_string \"src/a\"\ncall File.exists 1\ncall println 1\npop\npush_string \"src/a\"\ncall File.read 1\ncall println 1\npop\npush_string \"compiler/ooxc.oox\"\ncall File.exists 1\ncall println 1\npop\nend";
+    println([vm execute: module]);
+    println([vm execute: "oox-bytecode 1\nmodule denied\nentry main\nfn main\npush_string \"compiler/ooxc.oox\"\ncall File.read 1\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule unsafe\nentry main\nfn main\npush_string \"../secret\"\ncall File.exists 1\nend"]);
+    println([vm execute: module]);
+    println([vm source: "other" content: "x"]);
+    println([vm source: "src/a" content: "this content exceeds the budget"]);
+    println([vm execute: module]);
+    println([vm source: "src/a" content: ""]);
+    println([vm execute: module]);
+    let empty = ScalarVm limit: 1000;
+    println([empty execute: module]);
+}

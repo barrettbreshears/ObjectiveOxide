@@ -1,0 +1,23 @@
+class SourceCursorEntry {
+    var id: Number;
+
+    var cursor: SourceCursor;
+
+    var previous: SourceCursorEntry;
+
+    var linked: Bool = false;
+
+    init id: Number, source: &String {
+        self.id = id;
+        self.cursor = SourceCursor.new(source);
+    }
+
+    msg link previous: SourceCursorEntry {
+        self.previous = previous;
+        self.linked = true;
+    }
+}
+
+fn main() {
+
+}

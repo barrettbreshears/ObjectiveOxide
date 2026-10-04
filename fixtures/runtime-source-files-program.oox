@@ -1,0 +1,5 @@
+fn main() {
+    println(File.exists("src/input.oox"));
+    println(File.read("src/input.oox"));
+    println(File.exists("src/missing.oox"));
+}

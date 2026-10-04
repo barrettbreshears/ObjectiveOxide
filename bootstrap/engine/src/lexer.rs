@@ -229,6 +229,7 @@ impl Lexer {
                     })?;
                     value.push(match escaped {
                         'n' => '\n',
+                        'r' => '\r',
                         't' => '\t',
                         '"' => '"',
                         '\\' => '\\',
@@ -285,4 +286,16 @@ fn is_ident_start(ch: char) -> bool {
 
 fn is_ident_continue(ch: char) -> bool {
     ch == '_' || ch.is_ascii_alphanumeric()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn carriage_return_escape_is_preserved_with_existing_escapes() {
+        let tokens = lex(r#""\r\n\t\"\\""#).unwrap();
+        assert_eq!(tokens[0].kind, TokenKind::String("\r\n\t\"\\".into()));
+        assert_eq!(tokens[0].line, 1);
+    }
 }

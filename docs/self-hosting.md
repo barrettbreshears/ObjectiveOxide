@@ -2,6 +2,201 @@
 
 Created by Barrett Breshears.
 
+The compiler-owned [generated C backend](native-c-backend.md) emits native scalar
+functions, classes and bounded runtime operations. The strict 20-stage bootstrap
+verifier proves exact compiler/driver regeneration, two combined compiler
+generations and nested source compilation/execution without invoking Rust.
+Compiler self-regeneration uses the explicit compiler resource profile in
+separate frontend/lowering executions; it does not reset a budget midway through
+a combined compilation. Initial C seeds remain explicit dependencies.
+
+A compiler-only standalone image can now be exported after that fresh proof.
+The relocated-image verifier reproduces bundled IR/C and compiles and runs hello
+outside the checkout in an empty environment with explicit grants. Its native
+executable requires neither Rust nor Node, while export/verification uses Node
+and a host C compiler. See the image commands in the backend guide. This does
+include version-2 compiler-only bytecode/compile/lower/build/run commands, using
+temporary POSIX platform orchestration with no Rust fallback. It does
+not replace installed `bin/oox` package/server/AI commands. Native server/AI
+execution, physical resource acceptance, broader installation lifecycle and
+Linux/staging acceptance remain open. The normal package path still uses Rust.
+
+## Static Validation Headroom
+
+Static-call validation now captures declaration-local scope only at the first
+recognized static call, reusing it for later calls in that declaration. It
+records each `fn`/`msg`/`init` boundary and uses the existing non-consuming
+secondary cursor to recover the scope when needed. Declarations with no
+recognized calls leave local initializer caches untouched. This does not skip
+static arity/type checks, merge adjacent scopes, or alter diagnostic ordering.
+
+The eager reference and lazy pass agree across functions, messages, initializers,
+nested/repeated calls, reused local names, malformed arity and Tool diagnostics.
+A 300-declaration workload falls from 488,729 to 282,635 validation instructions.
+Full combined-entry admission falls from 49,922,425 to 49,732,107 instructions
+under the unchanged 50,000,000 limit, leaving 267,893 instructions of headroom.
+That margin is still tight. Diagnostic profiles are not release acceptance;
+the fixed-budget gate and exact native bootstrap/release checks remain required.
+
+## Development History
+
+The chronological measurements below describe earlier implementation states;
+the current bootstrap and image evidence above supersedes earlier failures.
+Native classes now support field defaults, constructors, shared fields, and
+selector dispatch with cycle-aware collection. Native `TokenBuffer` now has
+bounded, reclaimable entry storage and string rooting. Native source/token
+cursors now support Unicode traversal, lookahead and balanced call capture with
+rooted input spans. Constructed JSON containers now support compiler lookup/AST
+data, snapshot semantics, typed access and encoding with bounded storage.
+Program function/selector tables now admit 512 entries; local and label tables
+remain bounded at 256. The real compiler now emits compilable C with enforced
+capability declarations and explicit config/source grants. Native execution
+compiles a small input with bytecode parity; self-compilation still exceeds
+the unchanged native instruction budget. Non-consuming field lookahead moves
+the self-compilation probe beyond syntax diagnostics. Forward declaration-scope
+capture in static-call validation advances the probe to function-call validation;
+function-call declaration capture is now lazy and bounded for ordinary scopes.
+Deferring static lookahead and replacing tokenized cache membership with exact
+record search place function-validation entry at 43607334 charged steps.
+Reusing the current function-name list advances the probe past returned-call
+validation to condition validation. Overlapping scopes now restart a separate
+cursor over the original stream instead of copying the remaining suffix, including
+lazy function lookup at its saved declaration position. Condition capture is now
+lazy too, retaining final cache state for unused trailing declarations. The latest
+probe previously completed condition validation and reached emission name
+collection. `bytecodeText` now shares one explicit combined name scan with
+emission, while direct `bytecode` calls still scan fresh input. Declaration
+lookahead now reduces collector work while retaining malformed-token parity.
+Native buffer joins now reuse exact contiguous owned spans with collection-safe
+rooting and copy fallbacks. Direct scope exhaustion checks now avoid per-token
+wrapper calls. Direct condition exhaustion checks preserve final cache capture
+and save more than 50000 instructions in a same-input differential test. Current
+condition entry is 40634233 steps (previously 40898101). Native normalized cursor
+views previously saved 436117 instructions on unchanged input. Shared exact-line
+name lookup reached emission at 47763751 (preceding 48458732), with slightly
+changed compiler source, so this comparison is phase evidence. Class fields
+complete. The bounded native character-search cache reached emission at
+47757009 (6742 earlier on unchanged compiler input). Its non-owning keys are
+cleared before collection recycles storage. Per-cursor line bounds reuse
+reached emission at 47347533 (409476 earlier on unchanged input) and initializer
+scanning at 48430645. Cold byte-scan charges remain exact; repeated reads charge
+one hit tick. Cursor slot reuse resets metadata without adding string roots.
+Direct static/function validation EOF checks now reach emission at 47030498,
+saving 343423 versus the prior binary's 47373921 on identical current input;
+initializer scanning starts at 48113942. Differential tests retain final cleanup,
+previous-token state, diagnostics and cursor exhaustion, with no budget changes.
+Conservative native CR-free string metadata now avoids redundant normalization
+and CR-presence scans without changing compiler input or resource ceilings.
+Emission entry advances to 46574800 (455698 earlier) and initializer entry to
+46879411 (1234531 earlier). The sole class initializer completes; its captured
+6563-byte constructor bytecode matches the persisted host artifact exactly.
+Class-message emission starts at 48976961. The unchanged budget still exhausts
+at 50000001 in message-body call-argument emission (`bytecodeCallPushes:`).
+Native empty-concat identity now removes snapshot allocations while preserving
+owners and guards. Paired identical-input probes reach emission at 46455884
+(118916 earlier), initializer scanning at 46760473 and class messages at 48857384.
+At the unchanged 50000001-step failure, cumulative string allocation requests
+fall by 40469 and requested bytes by 2013653; collections remain 14. These are
+partial-workload totals, not peak-memory acceptance. That failure was in
+message-body block scanning (`bytecodeNextBlockStatement:buffer:`).
+Balanced first-character keyword dispatch now preserves all exact spellings and
+halves host classification cost over 28672 differential inputs. Matched native
+probes against identical current compiler input reach emission at 46617934
+before and 45648991 after (968943 earlier), initializer scanning at 45953580 and
+class messages at 48056498. The unchanged 50000001-step failure is now within
+nested if/else emission, in `bytecodeNextSemicolonStatement:buffer:`.
+Compiler source changed, so preceding phase samples are not the paired baseline.
+Two-entry native lookahead offset reuse then saves 339097 emission-entry steps
+on unchanged compiler input (45648991 to 45309894). Cold traversal retains its
+charges, metadata stays with the rooted immutable cursor source, and slot reuse
+resets it. Initializer scanning starts at 45614483 and class messages at 47717401.
+At the unchanged 50000001-step failure, the named frame is `bytecodeNextStatement:`
+within nested if/else/body emission. Full workload memory acceptance remains open.
+Adjacent immutable concatenation now reuses bounded arena or explicitly granted
+source spans, retaining grammar in `.oox`. On identical compiler input, emission
+starts at 42421236 instead of 45309894 (2888658 instructions earlier). At that
+matched phase, 168057 nonempty allocation requests and 1153388 requested bytes
+are avoided. Snapshot membership scans remain charged, and cross-grant or
+unregistered spans copy. Class messages begin at 44828743. The uninstrumented
+native self-probe still rejects at the unchanged instruction limit; partial
+allocation savings do not establish production timing or peak-memory acceptance.
+Transient arity records are now partitioned into dependency-safe selector
+buckets, with colon boundaries normalized and the existing invalidation filter
+retained. Exact hits, declaration precedence and reset semantics are unchanged.
+On the same modified compiler input, emission entry costs 181 more instructions,
+but matched `lexCursor:buffer:` publication begins 334427 instructions earlier.
+The unchanged budget admits 90 publication entries instead of 83; these are not
+completed messages. The optimized native failure is now uncached message-arity
+lookup within value-message/return emission. The executable compiler artifact,
+package bytecode and installed launcher reproduce under the host release gates;
+this is still not complete Rust-free self-reproduction.
+Cold arity lookup now lazily indexes ordered declaration records, preserving
+first-exact and first-prefix precedence. Matching publications extend the index;
+changed tables rebuild it and CR-bearing records retain linear lookup. This adds
+five fields/four helper messages and storage; it is not peak-memory acceptance.
+Matched probes on identical modified input save 87109 instructions at
+`bytecodeAllowedDatabaseSelector:` publication and enter 83 publications instead
+of 78. Initial emission costs 588 more instructions. Source growth means these
+counts cannot be compared directly with the preceding revision's 90 entries.
+The uninstrumented self probe still rejects at the unchanged instruction ceiling;
+the current diagnostic leaf is nested else/if statement emission.
+Native artifact emission and exact self-reproduction are now verified in an
+uninstrumented binary with explicit `--resource-profile compiler`, admitting
+80 million charged instructions and 2 MiB stdout in the unchanged 16 MiB arena. Large
+requests split from the trailing edge, preventing the measured mixed-size
+fragmentation failure without moving owners/views or increasing storage limits.
+The full current artifact is 560122 bytes and requires about 66.2 million charged
+instructions to reproduce, so default 50-million instruction and 64 KiB output admission still
+fail. The explicit compiler profile now admits this workload; physical resource
+acceptance, native backend re-emission and a complete Rust-free toolchain remain
+open. Further emission cost reduction is still useful.
+JSON parsing, full compiler resource
+acceptance, and
+source/bytecode object-display parity remain open.
+
+The native compiler now builds the C-emission driver and its explicitly granted
+imports, exactly matching the persisted package bytecode. Flattened native
+instruction dispatch avoids the observed 1024-local compiler failure without
+raising limits or changing emitted compiler C. A seeded native driver emits
+working hello C without Rust VM execution. Ordered name buckets, single-pass
+parameter/constant initialization and buffered C assembly now admit full compiler
+and driver C re-emission under the unchanged compiler profile. Regenerated native
+binaries reproduce their bytecode and C exactly. Run
+`node scripts/native-bootstrap-verify.mjs` after generating the two C seeds and
+fresh package artifacts. This checks native regeneration, not elimination of
+initial seeds, installed CLI/provider migration, physical resource acceptance,
+or Linux/staging readiness.
+
+The native frontend now accepts canonical relative subdirectory imports under
+explicit source grants. The nested-module package example proves deduplication
+and imported-library `main` exclusion through regenerated native compile,
+C lowering and execution. The current compiler artifact is 560147 bytes and
+still reproduces exactly under the unchanged compiler profile. Combining the
+frontend/backend into one entrypoint passes source-to-bytecode admission at
+76186830 diagnostic steps, versus the unchanged 80-million profile.
+Self-compilation measures 59619517 native steps.
+The root `oox-native.oox` entrypoint now joins both stages. Guarded JSON name
+indices reduced combined C lowering below the unchanged native ceiling. Two
+native generations reproduce its 693233-byte persisted IR and 1739767-byte C
+transport exactly, with empty environments and isolated working directories.
+Current diagnostic counts are 76186830 frontend steps and 66403814 lowering
+steps; uninstrumented executions independently pass the native compiler profile.
+Use explicit `compiler.mode=bytecode` and `compiler.mode=lower` for its separate
+self-bootstrap stages, or `compiler.mode=compile` for ordinary source-to-C.
+The latter runs both stages in one budget and does not reset resource counters.
+Native configuration keys and source files require explicit grants.
+
+The root example now builds through the current host VM's unchanged 50000000-step
+budget. A self-hosted regression test measures 49762015 steps for the absolute
+source path, with a separately bounded seed-to-compiler bootstrap stage. Lexical
+whitespace batching, exact keyword membership, syntax/import prefilters, and
+local cursor/previous-token state remove the earlier package admission failure.
+The strict native verifier matches fresh package artifacts, regenerates compiler,
+driver and combined C/IR exactly, and executes nested source across 20 measured
+stages without the Rust launcher. The modest remaining host-budget margin is
+enforced by the regression test, not a larger limit. Installed native CLI/provider
+migration and production platform/resource gates remain separate requirements.
+
 Objective Oxide should become self-hosted. The compiler entrypoint lives at:
 
 ```text
@@ -549,6 +744,27 @@ artifact when present, allowing editors and build tools to inspect the same
 selector contract the compiler enforces.
 The core harness type-checks `fixtures/compiler-protocol-selector-match.oox` to
 verify that a matching multi-part selector remains accepted.
+
+## Raw Lexer Contract
+
+The executable compiler accepts `compiler.mode=lex-value` and reads
+`compiler.input` through the existing filesystem boundary. Its String return
+is the raw newline-delimited token stream; it does not print, validate a
+program, resolve imports, or emit bytecode in this mode. Lexical failures remain
+tokens such as `unterminated_string` and `unexpected <character>`, rather than
+successful program compilation. Filesystem denial remains a runtime failure.
+
+Cursor lexing accumulates individual identifiers, numbers, and strings in local
+strings, allocating only the final token-stream TokenBuffer. It preserves
+escape spelling and cursor boundaries. Temporary strings use VM value limits;
+the token-stream buffer checks its content limit when a complete token is
+appended, rather than limiting a separate scratch buffer character by character.
+The `runtime-compiler-lexer.ooxh`
+regression runs the persisted compiler artifact inside ScalarVm, lexes 1,050
+mixed tokens with a one-buffer ceiling, compares the exact stream, and verifies
+the allocation count. This is lexer-stage evidence, not complete compiler
+self-reproduction. Long-token concatenation and encoded-value measurement
+costs still need resource acceptance.
 
 ## Project Rule
 

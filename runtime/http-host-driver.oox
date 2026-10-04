@@ -1,0 +1,21 @@
+import "http-host.oox";
+
+import "http-request-framing.oox";
+
+fn main() {
+    let host = HttpHost characters: 128;
+    println([host parse: "\tExample.com:443 \t"]);
+    println(host.value);
+    println([host parse: "[2001:db8::1]:80"]);
+    println([host parse: "[::ffff:192.0.2.1]"]);
+    println([host parse: "[v1.a:b]"]);
+    println([host parse: "[1::2::3]"]);
+    println(host.value);
+    let missing = HttpRequestFraming body: 0 headers: 2 head: 128 line: 64;
+    println([missing feed: "GET / HTTP/1.1\r\n\r\n"]);
+    println(missing.complete);
+    let duplicate = HttpRequestFraming body: 0 headers: 2 head: 128 line: 64;
+    println([duplicate feed: "GET / HTTP/1.1\r\nHost: example.com\r\nhOsT: example.com\r\n\r\n"]);
+    println(duplicate.host);
+    println(duplicate.framing.headers);
+}

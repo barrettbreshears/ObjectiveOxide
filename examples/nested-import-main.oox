@@ -1,0 +1,7 @@
+import "nested/library.oox";
+
+import "nested/library.oox";
+
+fn main() {
+    println(importedValue());
+}

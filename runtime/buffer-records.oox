@@ -1,0 +1,137 @@
+class ScalarBufferEntry {
+    var id: Number;
+
+    var record: String;
+
+    var linked: Bool = false;
+
+    init id: Number, record: &String {
+        self.id = id;
+        self.record = String.concat(record, "");
+        self.linked = Number.isPositive(id);
+    }
+}
+
+class ScalarBufferTree {
+    var entry: ScalarBufferEntry;
+
+    var weight: Number = 1;
+
+    var left: ScalarBufferTree;
+
+    var right: ScalarBufferTree;
+
+    init entry: ScalarBufferEntry {
+        self.entry = entry;
+    }
+
+    msg branch left: ScalarBufferTree right right: ScalarBufferTree {
+        self.weight = Number.add(1, Number.add(left.weight, right.weight));
+        self.left = left;
+        self.right = right;
+    }
+}
+
+class ScalarBufferForest {
+    var tree: ScalarBufferTree;
+
+    var next: ScalarBufferForest;
+
+    var linked: Bool = false;
+
+    init tree: ScalarBufferTree {
+        self.tree = tree;
+    }
+
+    msg link next: ScalarBufferForest {
+        self.next = next;
+        self.linked = true;
+    }
+}
+
+class ScalarBufferIndex {
+    var first: ScalarBufferForest;
+
+    init  {
+        let empty = ScalarBufferEntry id: 0 record: "";
+        let leaf = ScalarBufferTree entry: empty;
+        self.first = ScalarBufferForest tree: leaf;
+    }
+
+    msg front -> ScalarBufferForest {
+        return self.first;
+    }
+
+    msg firstTree -> ScalarBufferTree {
+        return self.first.tree;
+    }
+
+    msg secondTree -> ScalarBufferTree {
+        return self.first.next.tree;
+    }
+
+    msg afterSecond -> ScalarBufferForest {
+        return self.first.next.next;
+    }
+
+    msg append entry: ScalarBufferEntry {
+        let tree = ScalarBufferTree entry: entry;
+        let remaining = [self front];
+        if remaining.linked {
+            let following = remaining.next;
+            if following.linked {
+                if String.equals(Number.toString(remaining.tree.weight), Number.toString(following.tree.weight)) {
+                    [tree branch: [self firstTree] right: [self secondTree]];
+                    remaining = [self afterSecond];
+                }
+            }
+        }
+        let front = ScalarBufferForest tree: tree;
+        [front link: remaining];
+        self.first = front;
+    }
+
+    msg lookup id: Number -> ScalarBufferEntry {
+        let forest = [self front];
+        let searching = true;
+        while searching {
+            if forest.linked {
+                if Number.isPositive(id) {
+                    if Number.isPositive(Number.subtract(id, forest.tree.entry.id)) {
+                        forest = forest.next;
+                    } else {
+                        let lower = Number.add(Number.subtract(forest.tree.entry.id, forest.tree.weight), 1);
+                        if Number.isPositive(Number.subtract(lower, id)) {
+                            forest = forest.next;
+                        } else {
+                            searching = false;
+                        }
+                    }
+                } else {
+                    forest = forest.next;
+                }
+            } else {
+                searching = false;
+            }
+        }
+        let tree = forest.tree;
+        let descending = forest.linked;
+        while descending {
+            if Number.isPositive(Number.subtract(tree.entry.id, id)) {
+                let lower = Number.add(Number.subtract(tree.left.entry.id, tree.left.weight), 1);
+                if Number.isPositive(Number.subtract(lower, id)) {
+                    tree = tree.right;
+                } else {
+                    tree = tree.left;
+                }
+            } else {
+                descending = false;
+            }
+        }
+        return tree.entry;
+    }
+}
+
+fn main() {
+
+}

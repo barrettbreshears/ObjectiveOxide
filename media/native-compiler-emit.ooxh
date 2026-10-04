@@ -1,0 +1,2 @@
+name "native-compiler-emit"
+set native.input "build/bytecode/ooxc.oox.ooxbc"

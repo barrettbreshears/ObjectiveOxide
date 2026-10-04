@@ -1,0 +1,2 @@
+name "native-nested-import-emit"
+set native.input "build/bytecode/examples__nested-import-main.oox.ooxbc"

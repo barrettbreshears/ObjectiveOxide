@@ -1,0 +1,14 @@
+name "runtime-configuration"
+
+check conformance ../runtime/configuration-driver.oox
+
+check bootstrap-vm ../runtime/configuration-driver.oox
+expect-output ""
+expect-output "seed\nchild\n"
+expect-output "seed\nchild\n"
+expect-output "runtime-error\nscalar Config unknown key: host.secret"
+expect-output "runtime-error\nscalar Config: settings binding budget exceeded"
+expect-output "seed"
+expect-output "seed\nchild\n"
+expect-output "settings character budget exceeded"
+expect-output "seed\nchild\n"

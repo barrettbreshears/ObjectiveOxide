@@ -1,0 +1,4 @@
+name "compiler-nested-import"
+check conformance ../examples/nested-import-main.oox
+check bootstrap-vm ../examples/nested-import-main.oox
+expect-output "nested import"

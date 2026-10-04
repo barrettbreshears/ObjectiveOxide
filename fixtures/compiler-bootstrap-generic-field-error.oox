@@ -1,0 +1,11 @@
+class Worker {
+    var enabled: Bool = false;
+    msg enable {
+        self.enabled = "wrong";
+    }
+}
+fn main() -> Result<String, String> {
+    let worker = Worker;
+    [worker enable];
+    return Result.ok("ok");
+}

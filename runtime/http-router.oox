@@ -1,0 +1,409 @@
+import "http-body-framing.oox";
+
+class HttpRouteMatch {
+    var status: Number = 404;
+
+    var handler: String = "";
+
+    var path: String = "";
+
+    var query: String = "";
+
+    var hasQuery: Bool = false;
+
+    var allow: String = "";
+
+    var error: String = "";
+
+    var matched: Bool = false;
+
+    var params: Json;
+
+    init  {
+        self.params = Json.object();
+    }
+}
+
+class HttpRouteEntry {
+    var method: String;
+
+    var path: String;
+
+    var handler: String;
+
+    var segments: TokenBuffer;
+
+    var next: HttpRouteEntry;
+
+    var linked: Bool = false;
+
+    init method: &String, path: &String, handler: &String, segments: TokenBuffer {
+        self.method = String.concat(method, "");
+        self.path = String.concat(path, "");
+        self.handler = String.concat(handler, "");
+        self.segments = segments;
+    }
+
+    msg link next: HttpRouteEntry {
+        self.next = next;
+        self.linked = true;
+    }
+}
+
+class HttpRouter {
+    var maxRoutes: Number;
+
+    var maxTarget: Number;
+
+    var maxHandler: Number;
+
+    var maxBytes: Number;
+
+    var count: Number = 0;
+
+    var bytes: Number = 0;
+
+    var error: String = "";
+
+    var first: HttpRouteEntry;
+
+    var sizes: HttpBodyFraming;
+
+    init routes: Number, target: Number, handler: Number, bytes: Number {
+        self.maxRoutes = routes;
+        self.maxTarget = target;
+        self.maxHandler = handler;
+        self.maxBytes = bytes;
+        self.sizes = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+        self.first = HttpRouteEntry method: "" path: "" handler: "" segments: TokenBuffer.new();
+        if [self.sizes not: Number.isPositive(routes)] {
+            self.error = "invalid HTTP router profile";
+        }
+        if [self.sizes not: Number.isPositive(target)] {
+            self.error = "invalid HTTP router profile";
+        }
+        if [self.sizes not: Number.isPositive(handler)] {
+            self.error = "invalid HTTP router profile";
+        }
+        if [self.sizes not: Number.isPositive(bytes)] {
+            self.error = "invalid HTTP router profile";
+        }
+    }
+
+    msg supported method: &String -> Bool {
+        if String.equals(method, "GET") {
+            return true;
+        }
+        if String.equals(method, "HEAD") {
+            return true;
+        }
+        if String.equals(method, "POST") {
+            return true;
+        }
+        if String.equals(method, "PUT") {
+            return true;
+        }
+        if String.equals(method, "PATCH") {
+            return true;
+        }
+        if String.equals(method, "DELETE") {
+            return true;
+        }
+        if String.equals(method, "OPTIONS") {
+            return true;
+        }
+        return false;
+    }
+
+    msg front -> HttpRouteEntry {
+        return self.first;
+    }
+
+    msg failure error: &String status status: Number -> HttpRouteMatch {
+        let result = HttpRouteMatch;
+        result.error = String.concat(error, "");
+        result.status = status;
+        return result;
+    }
+
+    msg target: &String -> HttpRouteMatch {
+        if Number.isPositive(Number.subtract(0, [self.sizes byteSize: value ceiling: self.maxTarget])) {
+            return [self failure: "request target too large" status: 400];
+        }
+        if [self.sizes not: String.equals(String.firstChar(value), "/")] {
+            return [self failure: "unsupported request target form" status: 400];
+        }
+        let cursor = SourceCursor.new(value);
+        let path = "";
+        let query = "";
+        let inQuery = false;
+        while [self.sizes not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, "?") {
+                if [self.sizes not: inQuery] {
+                    inQuery = true;
+                    character = "";
+                }
+            } else {
+                if String.equals(character, "%") {
+                    let high = [cursor next];
+                    let low = [cursor next];
+                    if String.isEmpty(high) {
+                        return [self failure: "invalid request target" status: 400];
+                    }
+                    if String.isEmpty(low) {
+                        return [self failure: "invalid request target" status: 400];
+                    }
+                    if [self.sizes not: [self.sizes contains: "0123456789abcdefABCDEF" character: high]] {
+                        return [self failure: "invalid request target" status: 400];
+                    }
+                    if [self.sizes not: [self.sizes contains: "0123456789abcdefABCDEF" character: low]] {
+                        return [self failure: "invalid request target" status: 400];
+                    }
+                    character = String.concat(character, String.concat(high, low));
+                } else {
+                    if [self.sizes not: [self.sizes contains: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~!$&'()*+,;=:@/" character: character]] {
+                        return [self failure: "invalid request target" status: 400];
+                    }
+                }
+            }
+            if inQuery {
+                query = String.concat(query, character);
+            } else {
+                path = String.concat(path, character);
+            }
+        }
+        let result = HttpRouteMatch;
+        result.path = path;
+        result.query = query;
+        result.hasQuery = inQuery;
+        result.status = 404;
+        return result;
+    }
+
+    msg segments path: &String -> TokenBuffer {
+        let segments = TokenBuffer.new();
+        let cursor = SourceCursor.new(String.afterFirstChar(path));
+        let segment = "";
+        while [self.sizes not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, "/") {
+                [segments append: segment];
+                segment = "";
+            } else {
+                segment = String.concat(segment, character);
+            }
+        }
+        [segments append: segment];
+        return segments;
+    }
+
+    msg add method: &String path path: &String handler handler: &String -> String {
+        if [self.sizes not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        if [self.sizes not: Number.isPositive(Number.subtract(self.maxRoutes, self.count))] {
+            self.error = "route count exceeded";
+            return self.error;
+        }
+        if [self.sizes not: [self supported: method]] {
+            self.error = "unsupported route method";
+            return self.error;
+        }
+        let parsed = [self target: path];
+        if [self.sizes not: String.isEmpty(parsed.error)] {
+            self.error = parsed.error;
+            return self.error;
+        }
+        if parsed.hasQuery {
+            self.error = "route pattern must not contain query";
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(0, [self.sizes byteSize: handler ceiling: self.maxHandler])) {
+            self.error = "route handler too large";
+            return self.error;
+        }
+        if [self.sizes not: [self.sizes contains: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_" character: String.firstChar(handler)]] {
+            self.error = "invalid route handler";
+            return self.error;
+        }
+        if String.isEmpty(handler) {
+            self.error = "invalid route handler";
+            return self.error;
+        }
+        let names = SourceCursor.new(handler);
+        while [self.sizes not: [names isEmpty]] {
+            if [self.sizes not: [self.sizes contains: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789" character: [names next]]] {
+                self.error = "invalid route handler";
+                return self.error;
+            }
+        }
+        let segments = [self segments: path];
+        let remaining = [segments count];
+        let seen = "|";
+        while Number.isPositive(remaining) {
+            let segment = [segments next];
+            if String.equals(String.firstChar(segment), ":") {
+                let name = String.afterFirstChar(segment);
+                if String.isEmpty(name) {
+                    self.error = "invalid route parameter";
+                    return self.error;
+                }
+                if String.contains(seen, String.concat("|", String.concat(name, "|"))) {
+                    self.error = "duplicate route parameter";
+                    return self.error;
+                }
+                let cursor = SourceCursor.new(name);
+                while [self.sizes not: [cursor isEmpty]] {
+                    if [self.sizes not: [self.sizes contains: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789" character: [cursor next]]] {
+                        self.error = "invalid route parameter";
+                        return self.error;
+                    }
+                }
+                seen = String.concat(seen, String.concat(name, "|"));
+            }
+            remaining = Number.subtract(remaining, 1);
+        }
+        let existing = [self front];
+        while existing.linked {
+            if String.equals(existing.method, method) {
+                if String.equals(existing.path, path) {
+                    self.error = "duplicate route";
+                    return self.error;
+                }
+            }
+            existing = existing.next;
+        }
+        let required = Number.add([self.sizes byteSize: path ceiling: self.maxTarget], Number.add([self.sizes byteSize: handler ceiling: self.maxHandler], [self.sizes byteSize: method ceiling: 7]));
+        if Number.isPositive(Number.subtract(required, Number.subtract(self.maxBytes, self.bytes))) {
+            self.error = "route byte budget exceeded";
+            return self.error;
+        }
+        [segments reset];
+        let entry = HttpRouteEntry method: method path: path handler: handler segments: segments;
+        [entry link: [self front]];
+        self.first = entry;
+        self.count = Number.add(self.count, 1);
+        self.bytes = Number.add(self.bytes, required);
+        return "";
+    }
+
+    msg match segments: &TokenBuffer path path: &TokenBuffer -> HttpRouteMatch {
+        let result = HttpRouteMatch;
+        if [self.sizes not: String.equals(Number.toString([segments count]), Number.toString([path count]))] {
+            return HttpRouteMatch;
+        }
+        [segments reset];
+        [path reset];
+        let remaining = [segments count];
+        while Number.isPositive(remaining) {
+            let expected = [segments next];
+            let actual = [path next];
+            if String.equals(String.firstChar(expected), ":") {
+                if String.isEmpty(actual) {
+                    return HttpRouteMatch;
+                }
+                [result.params setString: String.afterFirstChar(expected) value: actual];
+            } else {
+                if [self.sizes not: String.equals(expected, actual)] {
+                    return HttpRouteMatch;
+                }
+            }
+            remaining = Number.subtract(remaining, 1);
+        }
+        result.matched = true;
+        return result;
+    }
+
+    msg allow methods: &String -> String {
+        let order = TokenCursor.new("GET\nHEAD\nPOST\nPUT\nPATCH\nDELETE\nOPTIONS");
+        let allow = "";
+        while [self.sizes not: [order isEmpty]] {
+            let method = [order next];
+            if String.contains(methods, String.concat("|", String.concat(method, "|"))) {
+                if [self.sizes not: String.isEmpty(allow)] {
+                    allow = String.concat(allow, ", ");
+                }
+                allow = String.concat(allow, method);
+            }
+        }
+        return allow;
+    }
+
+    msg lookup method: &String target target: &String -> HttpRouteMatch {
+        if [self.sizes not: String.isEmpty(self.error)] {
+            return [self failure: self.error status: 500];
+        }
+        let result = [self target: target];
+        if String.isEmpty(result.error) {
+            result = [self dispatch: method result: result];
+        }
+        return result;
+    }
+
+    msg dispatch method: &String result result: HttpRouteMatch -> HttpRouteMatch {
+        if [self.sizes not: [self supported: method]] {
+            result.status = 501;
+        } else {
+            result = [self select: method result: result];
+        }
+        return result;
+    }
+
+    msg select method: &String result result: HttpRouteMatch -> HttpRouteMatch {
+        let path = [self segments: result.path];
+        let methods = "|";
+        let entry = [self front];
+        let priority = 0;
+        while entry.linked {
+            let candidate = [self match: entry.segments path: path];
+            if candidate.matched {
+                result.matched = true;
+                if [self.sizes not: String.contains(methods, String.concat("|", String.concat(entry.method, "|")))] {
+                    methods = String.concat(methods, String.concat(entry.method, "|"));
+                }
+                if String.equals(entry.method, "GET") {
+                    if [self.sizes not: String.contains(methods, "|HEAD|")] {
+                        methods = String.concat(methods, "HEAD|");
+                    }
+                }
+                if [self.sizes not: String.contains(methods, "|OPTIONS|")] {
+                    methods = String.concat(methods, "OPTIONS|");
+                }
+                let rank = 0;
+                if String.equals(method, entry.method) {
+                    rank = 2;
+                }
+                if String.equals(method, "HEAD") {
+                    if String.equals(entry.method, "GET") {
+                        rank = 1;
+                    }
+                }
+                if Number.isPositive(rank) {
+                    if [self.sizes not: Number.isPositive(Number.subtract(priority, rank))] {
+                        priority = rank;
+                        result.handler = entry.handler;
+                        result.params = candidate.params;
+                    }
+                }
+            }
+            entry = entry.next;
+        }
+        if result.matched {
+            result.allow = [self allow: methods];
+            result.status = 405;
+            if Number.isPositive(priority) {
+                result.status = 200;
+            } else {
+                if String.equals(method, "OPTIONS") {
+                    result.status = 204;
+                }
+            }
+        }
+        return result;
+    }
+}
+
+fn main() {
+
+}

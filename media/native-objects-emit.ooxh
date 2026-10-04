@@ -1,0 +1,2 @@
+name "native-objects-emit"
+set native.input "build/bytecode/examples__native-objects.oox.ooxbc"

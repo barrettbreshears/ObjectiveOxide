@@ -1,0 +1,27 @@
+fn compareUnicodeStrings(left: &String, right: &String) -> Number {
+    let first = SourceCursor.new(left);
+    let second = SourceCursor.new(right);
+    while true {
+        if [first isEmpty] {
+            if [second isEmpty] {
+                return 0;
+            }
+            return Number.subtract(0, 1);
+        }
+        if [second isEmpty] {
+            return 1;
+        }
+        let difference = Number.subtract(String.codepoint([first next]), String.codepoint([second next]));
+        if Number.isPositive(difference) {
+            return 1;
+        }
+        if Number.isPositive(Number.subtract(0, difference)) {
+            return Number.subtract(0, 1);
+        }
+    }
+    return 0;
+}
+
+fn main() -> Number {
+    return compareUnicodeStrings("a", "b");
+}

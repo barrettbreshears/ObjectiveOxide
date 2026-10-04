@@ -1,0 +1,37 @@
+class LengthBox {
+    var length: Number;
+
+    init length: Number {
+        self.length = length;
+    }
+}
+
+class LengthOwner {
+    var box: LengthBox;
+
+    var done: Bool;
+
+    init  {
+        self.box = LengthBox length: 3;
+        self.done = false;
+    }
+
+    msg equal left: Number right right: Number -> Bool {
+        return String.equals(Number.toString(left), Number.toString(right));
+    }
+
+    msg check {
+        if [self equal: 3 right: self.box.length] {
+            self.done = true;
+        }
+        println([self equal: self.box.length right: 3]);
+        [self equal: 3 right: self.box.length];
+    }
+}
+
+fn main() {
+    let owner = LengthOwner;
+    [owner check];
+    println(owner.done);
+    println(String.codepoint("\r"));
+}

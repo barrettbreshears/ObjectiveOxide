@@ -1,0 +1,102 @@
+import "string-settings.oox";
+
+class SourceFiles {
+    var entries: StringSettings;
+
+    var error: String;
+
+    init files: Number, characters: Number {
+        self.entries = StringSettings bindings: files characters: characters;
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg componentInvalid: &String -> Bool {
+        if String.isEmpty(value) {
+            return true;
+        }
+        if String.equals(value, ".") {
+            return true;
+        }
+        return String.equals(value, "..");
+    }
+
+    msg validate path: &String -> String {
+        let input = SourceCursor.new(path);
+        let component = "";
+        let count = 0;
+        while [self not: [input isEmpty]] {
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 4096)) {
+                return "source path character budget exceeded";
+            }
+            let character = [input next];
+            if String.equals(character, "\\") {
+                return "unsafe source path";
+            }
+            if String.equals(character, ":") {
+                return "unsafe source path";
+            }
+            let codepoint = String.codepoint(character);
+            if Number.isPositive(Number.subtract(32, codepoint)) {
+                return "unsafe source path";
+            }
+            if String.equals(character, String.fromCodepoint(127)) {
+                return "unsafe source path";
+            }
+            if String.equals(character, "/") {
+                if [self componentInvalid: component] {
+                    return "unsafe source path";
+                }
+                component = "";
+            } else {
+                component = String.concat(component, character);
+            }
+        }
+        if [self componentInvalid: component] {
+            return "unsafe source path";
+        }
+        return "";
+    }
+
+    msg grant path: &String content content: &String -> String {
+        self.error = [self validate: path];
+        if String.isEmpty(self.error) {
+            self.error = [self.entries set: path value: content];
+        }
+        return self.error;
+    }
+
+    msg exists path: &String -> Bool {
+        self.error = [self validate: path];
+        if [self not: String.isEmpty(self.error)] {
+            return false;
+        }
+        return [self.entries has: path];
+    }
+
+    msg read path: &String -> String {
+        if [self exists: path] {
+            return [self.entries get: path];
+        }
+        if String.isEmpty(self.error) {
+            self.error = "source file not granted";
+        }
+        return "";
+    }
+}
+
+fn main() -> String {
+    let files = SourceFiles files: 64 characters: 1048576;
+    return [files diagnostic];
+}

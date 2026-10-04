@@ -1,0 +1,17 @@
+name "runtime-call-frames"
+check conformance ../runtime/call-frames-driver.oox
+check bootstrap-vm ../runtime/call-frames-driver.oox
+expect-output ""
+expect-output "true"
+expect-output "true"
+expect-output "1"
+expect-output "true"
+expect-output "1"
+expect-output "{\"kind\":\"number\",\"value\":1}"
+expect-output "2"
+expect-output "false"
+expect-output "scalar call frame metadata invalid"
+expect-output "2"
+expect-output "1"
+expect-output ""
+expect-output "false"

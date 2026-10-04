@@ -1,0 +1,33 @@
+import "buffer-records.oox";
+
+fn main() {
+    let index = ScalarBufferIndex;
+    let id = 1;
+    while Number.isPositive(Number.subtract(129, id)) {
+        let entry = ScalarBufferEntry id: id record: Number.toString(id);
+        [index append: entry];
+        id = Number.add(id, 1);
+    }
+    let valid = true;
+    id = 1;
+    while Number.isPositive(Number.subtract(129, id)) {
+        let found = [index lookup: id];
+        if String.equals(found.record, Number.toString(id)) {
+
+        } else {
+            valid = false;
+        }
+        id = Number.add(id, 1);
+    }
+    println(valid);
+    let shared = [index lookup: 1];
+    shared.record = "updated";
+    let alias = [index lookup: 1];
+    println(String.equals(alias.record, "updated"));
+    let missing = [index lookup: 129];
+    println(String.isEmpty(missing.record));
+    let zero = [index lookup: 0];
+    println(String.isEmpty(zero.record));
+    let negative = [index lookup: Number.subtract(0, 1)];
+    println(String.isEmpty(negative.record));
+}

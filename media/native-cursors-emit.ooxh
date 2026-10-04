@@ -1,0 +1,2 @@
+name "native-cursors-emit"
+set native.input "build/bytecode/examples__native-cursors.oox.ooxbc"

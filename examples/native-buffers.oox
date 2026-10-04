@@ -1,0 +1,21 @@
+fn main() {
+    let tokens = TokenBuffer.new();
+    println([tokens isEmpty]);
+    [tokens append: String.concat("fir", "st")];
+    [tokens append: "second"];
+    println([tokens count]);
+    println([tokens next]);
+    println([tokens next]);
+    println([tokens isEmpty]);
+    [tokens append: "third"];
+    println([tokens next]);
+    [tokens reset];
+    println([tokens text]);
+    let remaining = 1500;
+    while Number.isPositive(remaining) {
+        let temporary = TokenBuffer.new();
+        [temporary append: Number.toString(remaining)];
+        remaining = Number.subtract(remaining, 1);
+    }
+    println([tokens next]);
+}

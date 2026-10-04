@@ -1,0 +1,8 @@
+name "native-capabilities"
+set native.mode "native"
+check conformance ../examples/native-capabilities.oox
+check bootstrap-vm ../examples/native-capabilities.oox
+expect-output "native"
+expect-output "true"
+expect-output "false"
+expect-output "true"

@@ -1,0 +1,6 @@
+name "compiler-bootstrap-borrowed-argument-type"
+set compiler.input "fixtures/compiler-bootstrap-borrowed-argument-type.oox"
+set compiler.mode "bytecode"
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function identity argument expects String but got Number"

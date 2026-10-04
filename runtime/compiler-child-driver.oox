@@ -1,0 +1,34 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 250000;
+    [vm stackLimits: 1024 characters: 2097152];
+    [vm localLimits: 1024 characters: 4194304];
+    [vm cursorLimits: 1024 characters: 2097152];
+    [vm bufferLimits: 1024 characters: 2097152];
+    [vm depthLimit: 128];
+    [vm outputLimit: 2097152];
+    let library = "class Banner { var text: String; init text: &String { self.text = String.concat(text, \"\"); } msg greeting -> String { return self.text; } } fn message() -> String { let banner = Banner text: \"owned\"; return [banner greeting]; } fn main() { println(\"library main must not run\"); }";
+    let diagnostic = [vm source: "src/library.oox" content: library];
+    if String.isEmpty(diagnostic) {
+        diagnostic = [vm source: "src/main.oox" content: "import \"library.oox\"; fn main() { println(message()); }"];
+    }
+    if String.isEmpty(diagnostic) {
+        diagnostic = [vm setting: "compiler.input" value: "src/main.oox"];
+    }
+    if String.isEmpty(diagnostic) {
+        diagnostic = [vm setting: "compiler.mode" value: "bytecode-value"];
+    }
+    if String.isEmpty(diagnostic) {
+        let artifact = File.read(Config.get("compiler.child.artifact"));
+        diagnostic = [vm execute: artifact];
+        println(diagnostic);
+        if String.isEmpty(diagnostic) {
+            let result = Json.parse([vm result]);
+            let bytecode = [result string: "value"];
+            println([vm execute: bytecode]);
+        }
+    } else {
+        println(diagnostic);
+    }
+}

@@ -1,0 +1,20 @@
+fn main() {
+    let value = Json.parse("{\"z\":0,\"a\":{\"s\":\"hello\",\"b\":true},\"z\":2,\"v\":[null,1.5],\"min\":-9223372036854775808}");
+    println([value number: "min"]);
+    println([value number: "z"]);
+    let child = [value object: "a"];
+    println([child string: "s"]);
+    println([child bool: "b"]);
+    println([value array: "v"]);
+    [child setNumber: "changed" value: 7];
+    println([child encode]);
+    println([value encode]);
+    let scalar = Json.parse("null");
+    println([scalar encode]);
+    let array = Json.array();
+    [array appendJson: scalar];
+    println([array encode]);
+    let parsedArray = Json.parse("[true]");
+    [parsedArray appendNumber: 3];
+    println([parsedArray encode]);
+}

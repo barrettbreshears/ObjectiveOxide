@@ -1,0 +1,8 @@
+name "native-objects"
+check conformance ../examples/native-objects.oox
+check bootstrap-vm ../examples/native-objects.oox
+expect-output "changed!"
+expect-output "second"
+expect-output "2"
+expect-output "2"
+expect-output "1"

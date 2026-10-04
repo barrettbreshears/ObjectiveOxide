@@ -1,0 +1,233 @@
+class HttpBodyFraming {
+    var maxBody: Number;
+
+    var maxHeaders: Number;
+
+    var maxBytes: Number;
+
+    var headers: Number;
+
+    var bytes: Number;
+
+    var length: Number;
+
+    var hasLength: Bool;
+
+    var error: String;
+
+    init body: Number, headers: Number, bytes: Number {
+        self.maxBody = body;
+        self.maxHeaders = headers;
+        self.maxBytes = bytes;
+        self.headers = 0;
+        self.bytes = 0;
+        self.length = 0;
+        self.hasLength = false;
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg contains text: &String character character: &String -> Bool {
+        let remaining = String.concat(text, "");
+        while [self not: String.isEmpty(remaining)] {
+            if String.equals(String.firstChar(remaining), character) {
+                return true;
+            }
+            remaining = String.afterFirstChar(remaining);
+        }
+        return false;
+    }
+
+    msg byteSize text: &String ceiling ceiling: Number -> Number {
+        let cursor = SourceCursor.new(text);
+        let size = 0;
+        while [self not: [cursor isEmpty]] {
+            let point = String.codepoint([cursor next]);
+            let width = 1;
+            if Number.isPositive(Number.subtract(point, 127)) {
+                width = 2;
+            }
+            if Number.isPositive(Number.subtract(point, 2047)) {
+                width = 3;
+            }
+            if Number.isPositive(Number.subtract(point, 65535)) {
+                width = 4;
+            }
+            if Number.isPositive(Number.subtract(width, Number.subtract(ceiling, size))) {
+                return Number.subtract(0, 1);
+            }
+            size = Number.add(size, width);
+        }
+        return size;
+    }
+
+    msg field name: &String value value: &String -> String {
+        if [self not: String.isEmpty(self.error)] {
+            return self.error;
+        }
+        if Number.isPositive(Number.subtract(0, self.maxBody)) {
+            self.error = "invalid HTTP framing profile";
+            return self.error;
+        }
+        if [self not: Number.isPositive(self.maxHeaders)] {
+            self.error = "invalid HTTP framing profile";
+            return self.error;
+        }
+        if [self not: Number.isPositive(self.maxBytes)] {
+            self.error = "invalid HTTP framing profile";
+            return self.error;
+        }
+        if [self not: Number.isPositive(Number.subtract(self.maxHeaders, self.headers))] {
+            self.error = "request header count exceeded";
+            return self.error;
+        }
+        let available = Number.subtract(self.maxBytes, self.bytes);
+        let nameSize = [self byteSize: name ceiling: available];
+        if Number.isPositive(Number.subtract(0, nameSize)) {
+            self.error = "request headers too large";
+            return self.error;
+        }
+        available = Number.subtract(available, nameSize);
+        let valueSize = [self byteSize: value ceiling: available];
+        if Number.isPositive(Number.subtract(0, valueSize)) {
+            self.error = "request headers too large";
+            return self.error;
+        }
+        available = Number.subtract(available, valueSize);
+        if Number.isPositive(Number.subtract(3, available)) {
+            self.error = "request headers too large";
+            return self.error;
+        }
+        let key = "";
+        let names = SourceCursor.new(name);
+        while [self not: [names isEmpty]] {
+            let character = [names next];
+            if [self not: [self contains: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" character: character]] {
+                self.error = "invalid request header";
+                return self.error;
+            }
+            let point = String.codepoint(character);
+            if Number.isPositive(Number.subtract(point, 64)) {
+                if Number.isPositive(Number.subtract(91, point)) {
+                    character = String.fromCodepoint(Number.add(point, 32));
+                }
+            }
+            key = String.concat(key, character);
+        }
+        if String.isEmpty(key) {
+            self.error = "invalid request header";
+            return self.error;
+        }
+        let values = SourceCursor.new(value);
+        let digits = "";
+        let started = false;
+        let trailing = false;
+        let numeric = true;
+        while [self not: [values isEmpty]] {
+            let character = [values next];
+            let point = String.codepoint(character);
+            if Number.isPositive(Number.subtract(32, point)) {
+                if [self not: String.equals(character, "\t")] {
+                    self.error = "invalid request header";
+                    return self.error;
+                }
+            }
+            if String.equals(character, String.fromCodepoint(127)) {
+                self.error = "invalid request header";
+                return self.error;
+            }
+            if [self contains: " \t" character: character] {
+                if started {
+                    trailing = true;
+                }
+            } else {
+                if trailing {
+                    numeric = false;
+                }
+                started = true;
+                if [self not: [self contains: "0123456789" character: character]] {
+                    numeric = false;
+                }
+                if numeric {
+                    if String.equals(character, "0") {
+                        if [self not: String.isEmpty(digits)] {
+                            digits = String.concat(digits, character);
+                        }
+                    } else {
+                        digits = String.concat(digits, character);
+                    }
+                }
+            }
+        }
+        if String.equals(key, "transfer-encoding") {
+            self.error = "transfer-encoding is not supported";
+            return self.error;
+        }
+        let length = self.length;
+        let hasLength = self.hasLength;
+        if String.equals(key, "content-length") {
+            if [self not: numeric] {
+                self.error = "invalid content-length";
+                return self.error;
+            }
+            if [self not: started] {
+                self.error = "invalid content-length";
+                return self.error;
+            }
+            if String.isEmpty(digits) {
+                digits = "0";
+            }
+            let maximum = Number.toString(self.maxBody);
+            let digitSize = [self byteSize: digits ceiling: 19];
+            let maximumSize = [self byteSize: maximum ceiling: 19];
+            if Number.isPositive(Number.subtract(0, digitSize)) {
+                self.error = "request body too large";
+                return self.error;
+            }
+            if Number.isPositive(Number.subtract(digitSize, maximumSize)) {
+                self.error = "request body too large";
+                return self.error;
+            }
+            if String.equals(Number.toString(digitSize), Number.toString(maximumSize)) {
+                if Number.isPositive(String.compare(digits, maximum)) {
+                    self.error = "request body too large";
+                    return self.error;
+                }
+            }
+            length = 0;
+            let decimal = SourceCursor.new(digits);
+            while [self not: [decimal isEmpty]] {
+                let twice = Number.add(length, length);
+                let four = Number.add(twice, twice);
+                let eight = Number.add(four, four);
+                length = Number.add(Number.add(eight, twice), Number.subtract(String.codepoint([decimal next]), 48));
+            }
+            if hasLength {
+                if [self not: String.equals(Number.toString(length), Number.toString(self.length))] {
+                    self.error = "conflicting content-length headers";
+                    return self.error;
+                }
+            }
+            hasLength = true;
+        }
+        self.length = length;
+        self.hasLength = hasLength;
+        self.headers = Number.add(self.headers, 1);
+        self.bytes = Number.add(self.bytes, Number.add(Number.add(nameSize, valueSize), 3));
+        return "";
+    }
+}
+
+fn main() {
+
+}

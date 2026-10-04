@@ -1,0 +1,1249 @@
+class Wide {
+    var marker: Number = 0;
+
+    init  {
+        self.marker = Number.add(self.marker, 1);
+    }
+
+    msg slot0 -> Number {
+        return Number.add(self.marker, 0);
+    }
+
+    msg slot1 -> Number {
+        return Number.add(self.marker, 1);
+    }
+
+    msg slot2 -> Number {
+        return Number.add(self.marker, 2);
+    }
+
+    msg slot3 -> Number {
+        return Number.add(self.marker, 3);
+    }
+
+    msg slot4 -> Number {
+        return Number.add(self.marker, 4);
+    }
+
+    msg slot5 -> Number {
+        return Number.add(self.marker, 5);
+    }
+
+    msg slot6 -> Number {
+        return Number.add(self.marker, 6);
+    }
+
+    msg slot7 -> Number {
+        return Number.add(self.marker, 7);
+    }
+
+    msg slot8 -> Number {
+        return Number.add(self.marker, 8);
+    }
+
+    msg slot9 -> Number {
+        return Number.add(self.marker, 9);
+    }
+
+    msg slot10 -> Number {
+        return Number.add(self.marker, 10);
+    }
+
+    msg slot11 -> Number {
+        return Number.add(self.marker, 11);
+    }
+
+    msg slot12 -> Number {
+        return Number.add(self.marker, 12);
+    }
+
+    msg slot13 -> Number {
+        return Number.add(self.marker, 13);
+    }
+
+    msg slot14 -> Number {
+        return Number.add(self.marker, 14);
+    }
+
+    msg slot15 -> Number {
+        return Number.add(self.marker, 15);
+    }
+
+    msg slot16 -> Number {
+        return Number.add(self.marker, 16);
+    }
+
+    msg slot17 -> Number {
+        return Number.add(self.marker, 17);
+    }
+
+    msg slot18 -> Number {
+        return Number.add(self.marker, 18);
+    }
+
+    msg slot19 -> Number {
+        return Number.add(self.marker, 19);
+    }
+
+    msg slot20 -> Number {
+        return Number.add(self.marker, 20);
+    }
+
+    msg slot21 -> Number {
+        return Number.add(self.marker, 21);
+    }
+
+    msg slot22 -> Number {
+        return Number.add(self.marker, 22);
+    }
+
+    msg slot23 -> Number {
+        return Number.add(self.marker, 23);
+    }
+
+    msg slot24 -> Number {
+        return Number.add(self.marker, 24);
+    }
+
+    msg slot25 -> Number {
+        return Number.add(self.marker, 25);
+    }
+
+    msg slot26 -> Number {
+        return Number.add(self.marker, 26);
+    }
+
+    msg slot27 -> Number {
+        return Number.add(self.marker, 27);
+    }
+
+    msg slot28 -> Number {
+        return Number.add(self.marker, 28);
+    }
+
+    msg slot29 -> Number {
+        return Number.add(self.marker, 29);
+    }
+
+    msg slot30 -> Number {
+        return Number.add(self.marker, 30);
+    }
+
+    msg slot31 -> Number {
+        return Number.add(self.marker, 31);
+    }
+
+    msg slot32 -> Number {
+        return Number.add(self.marker, 32);
+    }
+
+    msg slot33 -> Number {
+        return Number.add(self.marker, 33);
+    }
+
+    msg slot34 -> Number {
+        return Number.add(self.marker, 34);
+    }
+
+    msg slot35 -> Number {
+        return Number.add(self.marker, 35);
+    }
+
+    msg slot36 -> Number {
+        return Number.add(self.marker, 36);
+    }
+
+    msg slot37 -> Number {
+        return Number.add(self.marker, 37);
+    }
+
+    msg slot38 -> Number {
+        return Number.add(self.marker, 38);
+    }
+
+    msg slot39 -> Number {
+        return Number.add(self.marker, 39);
+    }
+
+    msg slot40 -> Number {
+        return Number.add(self.marker, 40);
+    }
+
+    msg slot41 -> Number {
+        return Number.add(self.marker, 41);
+    }
+
+    msg slot42 -> Number {
+        return Number.add(self.marker, 42);
+    }
+
+    msg slot43 -> Number {
+        return Number.add(self.marker, 43);
+    }
+
+    msg slot44 -> Number {
+        return Number.add(self.marker, 44);
+    }
+
+    msg slot45 -> Number {
+        return Number.add(self.marker, 45);
+    }
+
+    msg slot46 -> Number {
+        return Number.add(self.marker, 46);
+    }
+
+    msg slot47 -> Number {
+        return Number.add(self.marker, 47);
+    }
+
+    msg slot48 -> Number {
+        return Number.add(self.marker, 48);
+    }
+
+    msg slot49 -> Number {
+        return Number.add(self.marker, 49);
+    }
+
+    msg slot50 -> Number {
+        return Number.add(self.marker, 50);
+    }
+
+    msg slot51 -> Number {
+        return Number.add(self.marker, 51);
+    }
+
+    msg slot52 -> Number {
+        return Number.add(self.marker, 52);
+    }
+
+    msg slot53 -> Number {
+        return Number.add(self.marker, 53);
+    }
+
+    msg slot54 -> Number {
+        return Number.add(self.marker, 54);
+    }
+
+    msg slot55 -> Number {
+        return Number.add(self.marker, 55);
+    }
+
+    msg slot56 -> Number {
+        return Number.add(self.marker, 56);
+    }
+
+    msg slot57 -> Number {
+        return Number.add(self.marker, 57);
+    }
+
+    msg slot58 -> Number {
+        return Number.add(self.marker, 58);
+    }
+
+    msg slot59 -> Number {
+        return Number.add(self.marker, 59);
+    }
+
+    msg slot60 -> Number {
+        return Number.add(self.marker, 60);
+    }
+
+    msg slot61 -> Number {
+        return Number.add(self.marker, 61);
+    }
+
+    msg slot62 -> Number {
+        return Number.add(self.marker, 62);
+    }
+
+    msg slot63 -> Number {
+        return Number.add(self.marker, 63);
+    }
+
+    msg slot64 -> Number {
+        return Number.add(self.marker, 64);
+    }
+
+    msg slot65 -> Number {
+        return Number.add(self.marker, 65);
+    }
+
+    msg slot66 -> Number {
+        return Number.add(self.marker, 66);
+    }
+
+    msg slot67 -> Number {
+        return Number.add(self.marker, 67);
+    }
+
+    msg slot68 -> Number {
+        return Number.add(self.marker, 68);
+    }
+
+    msg slot69 -> Number {
+        return Number.add(self.marker, 69);
+    }
+
+    msg slot70 -> Number {
+        return Number.add(self.marker, 70);
+    }
+
+    msg slot71 -> Number {
+        return Number.add(self.marker, 71);
+    }
+
+    msg slot72 -> Number {
+        return Number.add(self.marker, 72);
+    }
+
+    msg slot73 -> Number {
+        return Number.add(self.marker, 73);
+    }
+
+    msg slot74 -> Number {
+        return Number.add(self.marker, 74);
+    }
+
+    msg slot75 -> Number {
+        return Number.add(self.marker, 75);
+    }
+
+    msg slot76 -> Number {
+        return Number.add(self.marker, 76);
+    }
+
+    msg slot77 -> Number {
+        return Number.add(self.marker, 77);
+    }
+
+    msg slot78 -> Number {
+        return Number.add(self.marker, 78);
+    }
+
+    msg slot79 -> Number {
+        return Number.add(self.marker, 79);
+    }
+
+    msg slot80 -> Number {
+        return Number.add(self.marker, 80);
+    }
+
+    msg slot81 -> Number {
+        return Number.add(self.marker, 81);
+    }
+
+    msg slot82 -> Number {
+        return Number.add(self.marker, 82);
+    }
+
+    msg slot83 -> Number {
+        return Number.add(self.marker, 83);
+    }
+
+    msg slot84 -> Number {
+        return Number.add(self.marker, 84);
+    }
+
+    msg slot85 -> Number {
+        return Number.add(self.marker, 85);
+    }
+
+    msg slot86 -> Number {
+        return Number.add(self.marker, 86);
+    }
+
+    msg slot87 -> Number {
+        return Number.add(self.marker, 87);
+    }
+
+    msg slot88 -> Number {
+        return Number.add(self.marker, 88);
+    }
+
+    msg slot89 -> Number {
+        return Number.add(self.marker, 89);
+    }
+
+    msg slot90 -> Number {
+        return Number.add(self.marker, 90);
+    }
+
+    msg slot91 -> Number {
+        return Number.add(self.marker, 91);
+    }
+
+    msg slot92 -> Number {
+        return Number.add(self.marker, 92);
+    }
+
+    msg slot93 -> Number {
+        return Number.add(self.marker, 93);
+    }
+
+    msg slot94 -> Number {
+        return Number.add(self.marker, 94);
+    }
+
+    msg slot95 -> Number {
+        return Number.add(self.marker, 95);
+    }
+
+    msg slot96 -> Number {
+        return Number.add(self.marker, 96);
+    }
+
+    msg slot97 -> Number {
+        return Number.add(self.marker, 97);
+    }
+
+    msg slot98 -> Number {
+        return Number.add(self.marker, 98);
+    }
+
+    msg slot99 -> Number {
+        return Number.add(self.marker, 99);
+    }
+
+    msg slot100 -> Number {
+        return Number.add(self.marker, 100);
+    }
+
+    msg slot101 -> Number {
+        return Number.add(self.marker, 101);
+    }
+
+    msg slot102 -> Number {
+        return Number.add(self.marker, 102);
+    }
+
+    msg slot103 -> Number {
+        return Number.add(self.marker, 103);
+    }
+
+    msg slot104 -> Number {
+        return Number.add(self.marker, 104);
+    }
+
+    msg slot105 -> Number {
+        return Number.add(self.marker, 105);
+    }
+
+    msg slot106 -> Number {
+        return Number.add(self.marker, 106);
+    }
+
+    msg slot107 -> Number {
+        return Number.add(self.marker, 107);
+    }
+
+    msg slot108 -> Number {
+        return Number.add(self.marker, 108);
+    }
+
+    msg slot109 -> Number {
+        return Number.add(self.marker, 109);
+    }
+
+    msg slot110 -> Number {
+        return Number.add(self.marker, 110);
+    }
+
+    msg slot111 -> Number {
+        return Number.add(self.marker, 111);
+    }
+
+    msg slot112 -> Number {
+        return Number.add(self.marker, 112);
+    }
+
+    msg slot113 -> Number {
+        return Number.add(self.marker, 113);
+    }
+
+    msg slot114 -> Number {
+        return Number.add(self.marker, 114);
+    }
+
+    msg slot115 -> Number {
+        return Number.add(self.marker, 115);
+    }
+
+    msg slot116 -> Number {
+        return Number.add(self.marker, 116);
+    }
+
+    msg slot117 -> Number {
+        return Number.add(self.marker, 117);
+    }
+
+    msg slot118 -> Number {
+        return Number.add(self.marker, 118);
+    }
+
+    msg slot119 -> Number {
+        return Number.add(self.marker, 119);
+    }
+
+    msg slot120 -> Number {
+        return Number.add(self.marker, 120);
+    }
+
+    msg slot121 -> Number {
+        return Number.add(self.marker, 121);
+    }
+
+    msg slot122 -> Number {
+        return Number.add(self.marker, 122);
+    }
+
+    msg slot123 -> Number {
+        return Number.add(self.marker, 123);
+    }
+
+    msg slot124 -> Number {
+        return Number.add(self.marker, 124);
+    }
+
+    msg slot125 -> Number {
+        return Number.add(self.marker, 125);
+    }
+
+    msg slot126 -> Number {
+        return Number.add(self.marker, 126);
+    }
+
+    msg slot127 -> Number {
+        return Number.add(self.marker, 127);
+    }
+
+    msg slot128 -> Number {
+        return Number.add(self.marker, 128);
+    }
+
+    msg slot129 -> Number {
+        return Number.add(self.marker, 129);
+    }
+
+    msg slot130 -> Number {
+        return Number.add(self.marker, 130);
+    }
+
+    msg slot131 -> Number {
+        return Number.add(self.marker, 131);
+    }
+
+    msg slot132 -> Number {
+        return Number.add(self.marker, 132);
+    }
+
+    msg slot133 -> Number {
+        return Number.add(self.marker, 133);
+    }
+
+    msg slot134 -> Number {
+        return Number.add(self.marker, 134);
+    }
+
+    msg slot135 -> Number {
+        return Number.add(self.marker, 135);
+    }
+
+    msg slot136 -> Number {
+        return Number.add(self.marker, 136);
+    }
+
+    msg slot137 -> Number {
+        return Number.add(self.marker, 137);
+    }
+
+    msg slot138 -> Number {
+        return Number.add(self.marker, 138);
+    }
+
+    msg slot139 -> Number {
+        return Number.add(self.marker, 139);
+    }
+
+    msg slot140 -> Number {
+        return Number.add(self.marker, 140);
+    }
+
+    msg slot141 -> Number {
+        return Number.add(self.marker, 141);
+    }
+
+    msg slot142 -> Number {
+        return Number.add(self.marker, 142);
+    }
+
+    msg slot143 -> Number {
+        return Number.add(self.marker, 143);
+    }
+
+    msg slot144 -> Number {
+        return Number.add(self.marker, 144);
+    }
+
+    msg slot145 -> Number {
+        return Number.add(self.marker, 145);
+    }
+
+    msg slot146 -> Number {
+        return Number.add(self.marker, 146);
+    }
+
+    msg slot147 -> Number {
+        return Number.add(self.marker, 147);
+    }
+
+    msg slot148 -> Number {
+        return Number.add(self.marker, 148);
+    }
+
+    msg slot149 -> Number {
+        return Number.add(self.marker, 149);
+    }
+
+    msg slot150 -> Number {
+        return Number.add(self.marker, 150);
+    }
+
+    msg slot151 -> Number {
+        return Number.add(self.marker, 151);
+    }
+
+    msg slot152 -> Number {
+        return Number.add(self.marker, 152);
+    }
+
+    msg slot153 -> Number {
+        return Number.add(self.marker, 153);
+    }
+
+    msg slot154 -> Number {
+        return Number.add(self.marker, 154);
+    }
+
+    msg slot155 -> Number {
+        return Number.add(self.marker, 155);
+    }
+
+    msg slot156 -> Number {
+        return Number.add(self.marker, 156);
+    }
+
+    msg slot157 -> Number {
+        return Number.add(self.marker, 157);
+    }
+
+    msg slot158 -> Number {
+        return Number.add(self.marker, 158);
+    }
+
+    msg slot159 -> Number {
+        return Number.add(self.marker, 159);
+    }
+
+    msg slot160 -> Number {
+        return Number.add(self.marker, 160);
+    }
+
+    msg slot161 -> Number {
+        return Number.add(self.marker, 161);
+    }
+
+    msg slot162 -> Number {
+        return Number.add(self.marker, 162);
+    }
+
+    msg slot163 -> Number {
+        return Number.add(self.marker, 163);
+    }
+
+    msg slot164 -> Number {
+        return Number.add(self.marker, 164);
+    }
+
+    msg slot165 -> Number {
+        return Number.add(self.marker, 165);
+    }
+
+    msg slot166 -> Number {
+        return Number.add(self.marker, 166);
+    }
+
+    msg slot167 -> Number {
+        return Number.add(self.marker, 167);
+    }
+
+    msg slot168 -> Number {
+        return Number.add(self.marker, 168);
+    }
+
+    msg slot169 -> Number {
+        return Number.add(self.marker, 169);
+    }
+
+    msg slot170 -> Number {
+        return Number.add(self.marker, 170);
+    }
+
+    msg slot171 -> Number {
+        return Number.add(self.marker, 171);
+    }
+
+    msg slot172 -> Number {
+        return Number.add(self.marker, 172);
+    }
+
+    msg slot173 -> Number {
+        return Number.add(self.marker, 173);
+    }
+
+    msg slot174 -> Number {
+        return Number.add(self.marker, 174);
+    }
+
+    msg slot175 -> Number {
+        return Number.add(self.marker, 175);
+    }
+
+    msg slot176 -> Number {
+        return Number.add(self.marker, 176);
+    }
+
+    msg slot177 -> Number {
+        return Number.add(self.marker, 177);
+    }
+
+    msg slot178 -> Number {
+        return Number.add(self.marker, 178);
+    }
+
+    msg slot179 -> Number {
+        return Number.add(self.marker, 179);
+    }
+
+    msg slot180 -> Number {
+        return Number.add(self.marker, 180);
+    }
+
+    msg slot181 -> Number {
+        return Number.add(self.marker, 181);
+    }
+
+    msg slot182 -> Number {
+        return Number.add(self.marker, 182);
+    }
+
+    msg slot183 -> Number {
+        return Number.add(self.marker, 183);
+    }
+
+    msg slot184 -> Number {
+        return Number.add(self.marker, 184);
+    }
+
+    msg slot185 -> Number {
+        return Number.add(self.marker, 185);
+    }
+
+    msg slot186 -> Number {
+        return Number.add(self.marker, 186);
+    }
+
+    msg slot187 -> Number {
+        return Number.add(self.marker, 187);
+    }
+
+    msg slot188 -> Number {
+        return Number.add(self.marker, 188);
+    }
+
+    msg slot189 -> Number {
+        return Number.add(self.marker, 189);
+    }
+
+    msg slot190 -> Number {
+        return Number.add(self.marker, 190);
+    }
+
+    msg slot191 -> Number {
+        return Number.add(self.marker, 191);
+    }
+
+    msg slot192 -> Number {
+        return Number.add(self.marker, 192);
+    }
+
+    msg slot193 -> Number {
+        return Number.add(self.marker, 193);
+    }
+
+    msg slot194 -> Number {
+        return Number.add(self.marker, 194);
+    }
+
+    msg slot195 -> Number {
+        return Number.add(self.marker, 195);
+    }
+
+    msg slot196 -> Number {
+        return Number.add(self.marker, 196);
+    }
+
+    msg slot197 -> Number {
+        return Number.add(self.marker, 197);
+    }
+
+    msg slot198 -> Number {
+        return Number.add(self.marker, 198);
+    }
+
+    msg slot199 -> Number {
+        return Number.add(self.marker, 199);
+    }
+
+    msg slot200 -> Number {
+        return Number.add(self.marker, 200);
+    }
+
+    msg slot201 -> Number {
+        return Number.add(self.marker, 201);
+    }
+
+    msg slot202 -> Number {
+        return Number.add(self.marker, 202);
+    }
+
+    msg slot203 -> Number {
+        return Number.add(self.marker, 203);
+    }
+
+    msg slot204 -> Number {
+        return Number.add(self.marker, 204);
+    }
+
+    msg slot205 -> Number {
+        return Number.add(self.marker, 205);
+    }
+
+    msg slot206 -> Number {
+        return Number.add(self.marker, 206);
+    }
+
+    msg slot207 -> Number {
+        return Number.add(self.marker, 207);
+    }
+
+    msg slot208 -> Number {
+        return Number.add(self.marker, 208);
+    }
+
+    msg slot209 -> Number {
+        return Number.add(self.marker, 209);
+    }
+
+    msg slot210 -> Number {
+        return Number.add(self.marker, 210);
+    }
+
+    msg slot211 -> Number {
+        return Number.add(self.marker, 211);
+    }
+
+    msg slot212 -> Number {
+        return Number.add(self.marker, 212);
+    }
+
+    msg slot213 -> Number {
+        return Number.add(self.marker, 213);
+    }
+
+    msg slot214 -> Number {
+        return Number.add(self.marker, 214);
+    }
+
+    msg slot215 -> Number {
+        return Number.add(self.marker, 215);
+    }
+
+    msg slot216 -> Number {
+        return Number.add(self.marker, 216);
+    }
+
+    msg slot217 -> Number {
+        return Number.add(self.marker, 217);
+    }
+
+    msg slot218 -> Number {
+        return Number.add(self.marker, 218);
+    }
+
+    msg slot219 -> Number {
+        return Number.add(self.marker, 219);
+    }
+
+    msg slot220 -> Number {
+        return Number.add(self.marker, 220);
+    }
+
+    msg slot221 -> Number {
+        return Number.add(self.marker, 221);
+    }
+
+    msg slot222 -> Number {
+        return Number.add(self.marker, 222);
+    }
+
+    msg slot223 -> Number {
+        return Number.add(self.marker, 223);
+    }
+
+    msg slot224 -> Number {
+        return Number.add(self.marker, 224);
+    }
+
+    msg slot225 -> Number {
+        return Number.add(self.marker, 225);
+    }
+
+    msg slot226 -> Number {
+        return Number.add(self.marker, 226);
+    }
+
+    msg slot227 -> Number {
+        return Number.add(self.marker, 227);
+    }
+
+    msg slot228 -> Number {
+        return Number.add(self.marker, 228);
+    }
+
+    msg slot229 -> Number {
+        return Number.add(self.marker, 229);
+    }
+
+    msg slot230 -> Number {
+        return Number.add(self.marker, 230);
+    }
+
+    msg slot231 -> Number {
+        return Number.add(self.marker, 231);
+    }
+
+    msg slot232 -> Number {
+        return Number.add(self.marker, 232);
+    }
+
+    msg slot233 -> Number {
+        return Number.add(self.marker, 233);
+    }
+
+    msg slot234 -> Number {
+        return Number.add(self.marker, 234);
+    }
+
+    msg slot235 -> Number {
+        return Number.add(self.marker, 235);
+    }
+
+    msg slot236 -> Number {
+        return Number.add(self.marker, 236);
+    }
+
+    msg slot237 -> Number {
+        return Number.add(self.marker, 237);
+    }
+
+    msg slot238 -> Number {
+        return Number.add(self.marker, 238);
+    }
+
+    msg slot239 -> Number {
+        return Number.add(self.marker, 239);
+    }
+
+    msg slot240 -> Number {
+        return Number.add(self.marker, 240);
+    }
+
+    msg slot241 -> Number {
+        return Number.add(self.marker, 241);
+    }
+
+    msg slot242 -> Number {
+        return Number.add(self.marker, 242);
+    }
+
+    msg slot243 -> Number {
+        return Number.add(self.marker, 243);
+    }
+
+    msg slot244 -> Number {
+        return Number.add(self.marker, 244);
+    }
+
+    msg slot245 -> Number {
+        return Number.add(self.marker, 245);
+    }
+
+    msg slot246 -> Number {
+        return Number.add(self.marker, 246);
+    }
+
+    msg slot247 -> Number {
+        return Number.add(self.marker, 247);
+    }
+
+    msg slot248 -> Number {
+        return Number.add(self.marker, 248);
+    }
+
+    msg slot249 -> Number {
+        return Number.add(self.marker, 249);
+    }
+
+    msg slot250 -> Number {
+        return Number.add(self.marker, 250);
+    }
+
+    msg slot251 -> Number {
+        return Number.add(self.marker, 251);
+    }
+
+    msg slot252 -> Number {
+        return Number.add(self.marker, 252);
+    }
+
+    msg slot253 -> Number {
+        return Number.add(self.marker, 253);
+    }
+
+    msg slot254 -> Number {
+        return Number.add(self.marker, 254);
+    }
+
+    msg slot255 -> Number {
+        return Number.add(self.marker, 255);
+    }
+
+    msg slot256 -> Number {
+        return Number.add(self.marker, 256);
+    }
+
+    msg slot257 -> Number {
+        return Number.add(self.marker, 257);
+    }
+
+    msg slot258 -> Number {
+        return Number.add(self.marker, 258);
+    }
+
+    msg slot259 -> Number {
+        return Number.add(self.marker, 259);
+    }
+
+    msg slot260 -> Number {
+        return Number.add(self.marker, 260);
+    }
+
+    msg slot261 -> Number {
+        return Number.add(self.marker, 261);
+    }
+
+    msg slot262 -> Number {
+        return Number.add(self.marker, 262);
+    }
+
+    msg slot263 -> Number {
+        return Number.add(self.marker, 263);
+    }
+
+    msg slot264 -> Number {
+        return Number.add(self.marker, 264);
+    }
+
+    msg slot265 -> Number {
+        return Number.add(self.marker, 265);
+    }
+
+    msg slot266 -> Number {
+        return Number.add(self.marker, 266);
+    }
+
+    msg slot267 -> Number {
+        return Number.add(self.marker, 267);
+    }
+
+    msg slot268 -> Number {
+        return Number.add(self.marker, 268);
+    }
+
+    msg slot269 -> Number {
+        return Number.add(self.marker, 269);
+    }
+
+    msg slot270 -> Number {
+        return Number.add(self.marker, 270);
+    }
+
+    msg slot271 -> Number {
+        return Number.add(self.marker, 271);
+    }
+
+    msg slot272 -> Number {
+        return Number.add(self.marker, 272);
+    }
+
+    msg slot273 -> Number {
+        return Number.add(self.marker, 273);
+    }
+
+    msg slot274 -> Number {
+        return Number.add(self.marker, 274);
+    }
+
+    msg slot275 -> Number {
+        return Number.add(self.marker, 275);
+    }
+
+    msg slot276 -> Number {
+        return Number.add(self.marker, 276);
+    }
+
+    msg slot277 -> Number {
+        return Number.add(self.marker, 277);
+    }
+
+    msg slot278 -> Number {
+        return Number.add(self.marker, 278);
+    }
+
+    msg slot279 -> Number {
+        return Number.add(self.marker, 279);
+    }
+
+    msg slot280 -> Number {
+        return Number.add(self.marker, 280);
+    }
+
+    msg slot281 -> Number {
+        return Number.add(self.marker, 281);
+    }
+
+    msg slot282 -> Number {
+        return Number.add(self.marker, 282);
+    }
+
+    msg slot283 -> Number {
+        return Number.add(self.marker, 283);
+    }
+
+    msg slot284 -> Number {
+        return Number.add(self.marker, 284);
+    }
+
+    msg slot285 -> Number {
+        return Number.add(self.marker, 285);
+    }
+
+    msg slot286 -> Number {
+        return Number.add(self.marker, 286);
+    }
+
+    msg slot287 -> Number {
+        return Number.add(self.marker, 287);
+    }
+
+    msg slot288 -> Number {
+        return Number.add(self.marker, 288);
+    }
+
+    msg slot289 -> Number {
+        return Number.add(self.marker, 289);
+    }
+
+    msg slot290 -> Number {
+        return Number.add(self.marker, 290);
+    }
+
+    msg slot291 -> Number {
+        return Number.add(self.marker, 291);
+    }
+
+    msg slot292 -> Number {
+        return Number.add(self.marker, 292);
+    }
+
+    msg slot293 -> Number {
+        return Number.add(self.marker, 293);
+    }
+
+    msg slot294 -> Number {
+        return Number.add(self.marker, 294);
+    }
+
+    msg slot295 -> Number {
+        return Number.add(self.marker, 295);
+    }
+
+    msg slot296 -> Number {
+        return Number.add(self.marker, 296);
+    }
+
+    msg slot297 -> Number {
+        return Number.add(self.marker, 297);
+    }
+
+    msg slot298 -> Number {
+        return Number.add(self.marker, 298);
+    }
+
+    msg slot299 -> Number {
+        return Number.add(self.marker, 299);
+    }
+
+    msg slot300 -> Number {
+        return Number.add(self.marker, 300);
+    }
+
+    msg slot301 -> Number {
+        return Number.add(self.marker, 301);
+    }
+
+    msg slot302 -> Number {
+        return Number.add(self.marker, 302);
+    }
+
+    msg slot303 -> Number {
+        return Number.add(self.marker, 303);
+    }
+
+    msg slot304 -> Number {
+        return Number.add(self.marker, 304);
+    }
+
+    msg slot305 -> Number {
+        return Number.add(self.marker, 305);
+    }
+
+    msg slot306 -> Number {
+        return Number.add(self.marker, 306);
+    }
+
+    msg slot307 -> Number {
+        return Number.add(self.marker, 307);
+    }
+
+    msg slot308 -> Number {
+        return Number.add(self.marker, 308);
+    }
+}
+
+fn main() {
+    let wide = Wide;
+    println([wide slot308]);
+    println([wide slot0]);
+}

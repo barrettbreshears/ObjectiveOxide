@@ -1,0 +1,8 @@
+name "runtime-http-response-framing"
+check conformance ../runtime/http-response-framing-driver.oox
+check bootstrap-vm ../runtime/http-response-framing-driver.oox
+expect-output ""
+expect-output "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n"
+expect-output "response framing header is reserved"
+expect-output ""
+expect-output "0"

@@ -1,0 +1,15 @@
+fn sum(n: Number) -> Number {
+    let remaining = n;
+    let total = 0;
+    while Number.isPositive(remaining) {
+        total = Number.add(total, remaining);
+        remaining = Number.subtract(remaining, 1);
+    }
+    return total;
+}
+
+fn main() {
+    println(sum(10));
+    println(Number.add(9223372036854775807, 1));
+    println(Number.isPositive(0));
+}

@@ -1,0 +1,13 @@
+fn change() -> String {
+    Config.set("local", "after");
+    return Config.get("local");
+}
+
+fn main() {
+    Config.set("local", "before");
+    println(Config.get("local"));
+    println(change());
+    println(Config.get("local"));
+    Config.set("", "");
+    println(Config.get(""));
+}

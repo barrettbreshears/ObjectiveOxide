@@ -1,0 +1,6 @@
+name "native-numbers"
+check conformance ../examples/native-numbers.oox
+check bootstrap-vm ../examples/native-numbers.oox
+expect-output "55"
+expect-output "9223372036854775807"
+expect-output "false"

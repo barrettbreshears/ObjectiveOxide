@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { framingCorpus } from './native-http-framing-smoke.mjs';
+import { responseCorpus } from './native-http-response-corpus.mjs';
+import { routerCorpus } from './native-http-router-corpus.mjs';
+
+test('native HTTP corpus is deterministic and stays bounded', () => {
+  const corpus = framingCorpus();
+  assert.deepEqual(corpus, framingCorpus());
+  assert.ok(Buffer.byteLength(corpus.source) < 40000);
+  assert.ok(Buffer.byteLength(corpus.output) < 65536);
+  assert.ok(corpus.source.startsWith('import "http-request-framing.oox";'));
+});
+
+test('response corpus remains independently bounded and deterministic', () => {
+  const corpus = responseCorpus();
+  assert.deepEqual(corpus, responseCorpus());
+  assert.ok(Buffer.byteLength(corpus.source) < 40000);
+  assert.ok(Buffer.byteLength(corpus.output.join('\n')) < 65536);
+  assert.equal(corpus.coverage.utf8AndNulBoundaryCases, 44);
+  assert.equal(corpus.coverage.rejectedResponseHeaderValues, 34);
+});
+
+test('response oracle distinguishes octets, HEAD and bodyless statuses', () => {
+  const { output } = responseCorpus();
+  assert.ok(output.includes('HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n' + String.fromCodePoint(128512)));
+  assert.ok(output.includes('HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\u0000'));
+  assert.ok(output.includes('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n'));
+  assert.ok(output.includes('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n'));
+  for (const error of ['response body too large', 'invalid response header', 'response framing header is reserved', 'response headers too large', 'unsupported response status', '204 response must be empty', 'invalid HTTP response profile']) assert.ok(output.includes(error));
+});
+
+test('routing corpus is independently bounded and covers request isolation', () => {
+  const corpus = routerCorpus();
+  assert.deepEqual(corpus, routerCorpus());
+  assert.ok(Buffer.byteLength(corpus.source) < 40000);
+  assert.ok(Buffer.byteLength(corpus.output.join('\n')) < 65536);
+  assert.equal(corpus.coverage.lookupCases, 80);
+  assert.equal(corpus.coverage.invalidTargets, 16);
+  assert.equal(corpus.coverage.invalidRegistrations, 14);
+  assert.ok(corpus.source.includes('afterSnapshot.params setString: "id" value: "mutated"'));
+  for (const value of ['405', '501', 'GET, HEAD, PUT, OPTIONS', 'explicit', 'before', 'mutated', 'request target too large', 'route byte budget exceeded', 'route count exceeded', 'duplicate route', 'duplicate route parameter']) assert.ok(corpus.output.includes(value));
+});
+
+test('native HTTP corpus covers full splits, truncations and octets', () => {
+  const { source, coverage } = framingCorpus();
+  assert.equal(coverage.chunkBoundaries, coverage.truncatedPrefixes + 1);
+  assert.equal(coverage.binaryBodyOctets, 256);
+  assert.ok(source.includes(`let splits = ${coverage.chunkBoundaries};`));
+  assert.ok(source.includes(`let prefixes = ${coverage.truncatedPrefixes};`));
+  assert.ok(source.includes('let octets = 256;'));
+});
+
+test('native HTTP oracle includes sticky failures and transactional limits', () => {
+  const { output, coverage } = framingCorpus();
+  assert.equal(coverage.rejectedHeaderControls, 32);
+  assert.equal(coverage.hostAuthorities, 41);
+  for (const error of ['incomplete request headers', 'incomplete request body', 'duplicate Host header',
+    'conflicting content-length headers', 'request headers too large', 'invalid request header',
+    'invalid HTTP parser profile', 'unexpected bytes after request']) {
+    assert.ok(output.includes(error), error);
+  }
+  assert.ok(output.includes('invalid request header\n0\n0\ninvalid request header\n'));
+  assert.ok(output.includes('Host character budget exceeded\n\n\nok\n'));
+});

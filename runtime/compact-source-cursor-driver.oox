@@ -1,0 +1,22 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    [vm stackLimits: 1024 characters: 2097152];
+    [vm cursorLimits: 16 characters: 1048576];
+    let payload = File.read(Config.get("cursor.source"));
+    [vm push: [vm stringValue: payload]];
+    [vm newCursor: "source_cursor"];
+    let reference = [vm pop];
+    let record = Json.parse([vm cursorRecord: reference]);
+    println([record string: "items"]);
+    println(Number.isPositive(Number.subtract([record number: "count"], 262144)));
+    [vm cursorMessage: "peek" arity: "0" receiver: reference arguments: ""];
+    println([vm display: [vm pop]]);
+    [vm cursorMessage: "next" arity: "0" receiver: reference arguments: ""];
+    println([vm display: [vm pop]]);
+    println([vm display: reference]);
+    println([vm execute: "oox-bytecode 1\nmodule reset\nentry main\nfn main\nend"]);
+    println(Number.toString(vm.nextCursor));
+    println(vm.cursors);
+}

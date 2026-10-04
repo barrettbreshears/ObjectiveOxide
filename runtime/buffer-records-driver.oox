@@ -1,0 +1,15 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 1000;
+    [vm bufferLimits: 2 characters: 3];
+    let aliases = "oox-bytecode 1\nmodule buffers\nentry main\nfn main\ncall TokenBuffer.new 0\nstore_local first\nload_local first\nstore_local alias\ncall TokenBuffer.new 0\nstore_local other\npush_string \"a\"\nsend_local first append: 1\npop\npush_string \"x\"\nsend_local other append: 1\npop\npush_string \"b\"\nsend_local alias append: 1\npop\nsend_local first join 0\ncall println 1\npop\nsend_local other join 0\ncall println 1\npop\nsend_local alias next 0\ncall println 1\npop\nsend_local first next 0\ncall println 1\npop\nsend_local alias reset 0\npop\nsend_local first next 0\ncall println 1\npop\nend";
+    println([vm execute: String.concat(aliases, "")]);
+    println(vm.output);
+    println([vm execute: "oox-bytecode 1\nmodule limit\nentry main\nfn main\ncall TokenBuffer.new 0\nstore_local first\npush_string \"abcd\"\nsend_local first append: 1\nend"]);
+    println([vm execute: aliases]);
+    println(vm.output);
+    println([vm execute: "oox-bytecode 1\nmodule allocation\nentry main\nfn main\ncall TokenBuffer.new 0\npop\ncall TokenBuffer.new 0\npop\ncall TokenBuffer.new 0\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule reset\nentry main\nfn main\ncall TokenBuffer.new 0\nsend count 0\ncall println 1\npop\nend"]);
+    println(vm.output);
+}

@@ -1,0 +1,10 @@
+name "native-strings"
+check conformance ../examples/native-strings.oox
+check bootstrap-vm ../examples/native-strings.oox
+expect-output "<h1>Objective Oxide</h1>"
+expect-output "128512"
+expect-output " site"
+expect-output "alpha"
+expect-output "true"
+expect-output "-9223372036854775808"
+expect-output "73"

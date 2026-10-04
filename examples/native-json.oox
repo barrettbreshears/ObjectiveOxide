@@ -1,0 +1,23 @@
+fn main() {
+    let child = Json.object();
+    [child setString: "name" value: "before"];
+    let payload = Json.object();
+    [payload setJson: "child" value: child];
+    [child setString: "name" value: "after"];
+    let copy = [payload object: "child"];
+    [copy setString: "name" value: "independent"];
+    let values = Json.array();
+    [values appendNumber: 7];
+    [values appendJson: child];
+    [payload setJson: "values" value: values];
+    let remaining = 1500;
+    while Number.isPositive(remaining) {
+        let temporary = Json.object();
+        [temporary setString: String.concat("k", "ey") value: Number.toString(remaining)];
+        remaining = Number.subtract(remaining, 1);
+    }
+    println([child string: "name"]);
+    println([copy string: "name"]);
+    println(String.equals([payload array: "values"], "[7,{\"name\":\"after\"}]"));
+    println([payload encode]);
+}

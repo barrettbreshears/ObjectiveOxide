@@ -1,0 +1,32 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let left = String.concat("\n\"\\", String.fromCodepoint(233));
+    let right = String.fromCodepoint(128512);
+    let expected = [vm stringValue: String.concat(left, right)];
+    let charge = Number.add([vm.valueSizes measure: expected ceiling: 65536], 1);
+    [vm push: [vm stringValue: left]];
+    [vm push: [vm stringValue: right]];
+    [vm stackLimits: 1 characters: charge];
+    [vm call: "String.concat 2"];
+    println(vm.error);
+    println(String.equals(Number.toString(vm.stackCharacters), Number.toString(charge)));
+    println(String.equals([vm pop], expected));
+    [vm stackLimits: 2 characters: 1000];
+    [vm push: " { \"value\" : \"\\u0061\", \"kind\" : \"string\" } "];
+    [vm push: [vm stringValue: "b"]];
+    [vm stackLimits: 1 characters: 30];
+    [vm call: "String.concat 2"];
+    println(vm.error);
+    println(Number.toString(vm.stackValues));
+    println(Number.toString(vm.totalStackCharacters));
+    println([vm execute: "oox-bytecode 1\nmodule reset\nentry main\nfn main\nend"]);
+    [vm stackLimits: 2 characters: 1000];
+    [vm push: " { \"value\" : \"\\u0061\", \"kind\" : \"string\" } "];
+    [vm push: [vm stringValue: "b"]];
+    [vm stackLimits: 1 characters: 31];
+    [vm call: "String.concat 2"];
+    println(vm.error);
+    println(String.equals([vm pop], [vm stringValue: "ab"]));
+}

@@ -1483,6 +1483,13 @@ impl<'a> Runtime<'a> {
                     let prefix = expect_string(args.next().unwrap(), "String.startsWith prefix")?;
                     Ok(Value::Bool(source.starts_with(&prefix)))
                 }
+                Expr::Ident(base) if base == "String" && field == "contains" => {
+                    expect_arity("String.contains", 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let source = expect_string(args.next().unwrap(), "String.contains source")?;
+                    let needle = expect_string(args.next().unwrap(), "String.contains needle")?;
+                    Ok(Value::Bool(source.contains(&needle)))
+                }
                 Expr::Ident(base) if base == "String" && field == "equals" => {
                     expect_arity("String.equals", 2, args.len())?;
                     let mut args = args.into_iter();
@@ -2238,6 +2245,17 @@ impl<'a> Runtime<'a> {
         scope: &mut Scope,
     ) -> Result<Value, RuntimeError> {
         match receiver {
+            Value::FunctionRef(name) => {
+                let selector_text = selector_name(selector);
+                let Some(arity) = function_invoke_arity(&selector_text) else {
+                    return Err(RuntimeError::new(format!("Function does not understand message `{selector_text}`")));
+                };
+                let args = self.eval_selector_args(selector, scope)?;
+                if args.len() != arity {
+                    return Err(RuntimeError::new("invalid Function invocation arity"));
+                }
+                return self.call_function(&name, args.into_iter().map(|(_, value)| value).collect());
+            }
             Value::Api(api) => return self.send_api_message(api, receiver_name, selector, scope),
             Value::LocalModel(model) => {
                 return self.send_local_model_message(model, selector, scope);
@@ -4384,6 +4402,19 @@ fn selector_name(selector: &Selector) -> String {
         .join("")
 }
 
+fn function_invoke_arity(selector: &str) -> Option<usize> {
+    if selector == "invoke" {
+        return Some(0);
+    }
+    let mut remaining = selector.strip_prefix("invoke:")?;
+    let mut arity = 1;
+    while !remaining.is_empty() {
+        remaining = remaining.strip_prefix("with:")?;
+        arity += 1;
+    }
+    Some(arity)
+}
+
 fn selector_from_name(name: &str) -> Selector {
     if !name.contains(':') {
         return Selector {
@@ -4631,6 +4662,8 @@ struct BytecodeVm {
     max_call_depth: usize,
     call_stack: Vec<String>,
     instruction_steps: usize,
+    #[cfg(test)]
+    instruction_profile: Option<(HashMap<String, usize>, usize)>,
     max_instruction_steps: usize,
     execution_started_at: Instant,
     max_execution_duration: Duration,
@@ -4977,6 +5010,8 @@ impl BytecodeVm {
             max_call_depth,
             call_stack: Vec::new(),
             instruction_steps: 0,
+            #[cfg(test)]
+            instruction_profile: None,
             max_instruction_steps,
             execution_started_at: Instant::now(),
             max_execution_duration,
@@ -5307,7 +5342,17 @@ impl BytecodeVm {
         self.call_depth += 1;
         self.call_stack.push(name.to_string());
         let debug_location = function.debug_location.clone();
+        #[cfg(test)]
+        let profile_start = self.instruction_profile.as_ref().map(|(_, accounted)| (self.instruction_steps, *accounted));
         let result = self.execute_function_unchecked(name, function, args, receiver);
+        #[cfg(test)]
+        if let Some((start, accounted_before)) = profile_start {
+            let (records, accounted) = self.instruction_profile.as_mut().unwrap();
+            // Completed descendants already own their instructions in the profile.
+            let exclusive = (self.instruction_steps - start) - (*accounted - accounted_before);
+            *records.entry(name.to_owned()).or_default() += exclusive;
+            *accounted += exclusive;
+        }
         self.call_stack.pop();
         self.call_depth -= 1;
         if self
@@ -5681,6 +5726,12 @@ impl BytecodeVm {
                     let source = expect_bytecode_string(args.next().unwrap(), target)?;
                     let prefix = expect_bytecode_string(args.next().unwrap(), target)?;
                     BytecodeValue::Bool(source.starts_with(&prefix))
+                } else if target == "String.contains" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    let mut args = args.into_iter();
+                    let source = expect_bytecode_string(args.next().unwrap(), target)?;
+                    let needle = expect_bytecode_string(args.next().unwrap(), target)?;
+                    BytecodeValue::Bool(source.contains(&needle))
                 } else if target == "String.equals" {
                     expect_bytecode_arity(target, 2, args.len())?;
                     let mut args = args.into_iter();
@@ -5947,16 +5998,7 @@ impl BytecodeVm {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("unknown bytecode local `{name}`"))?;
-                let result = match value {
-                    BytecodeValue::Json(json) => {
-                        // Stage first: self-insertion reads a snapshot and errors leave aliases intact.
-                        let mut updated = json.borrow().clone();
-                        bytecode_mutate_json(&mut updated, selector, args)?;
-                        *json.borrow_mut() = updated;
-                        BytecodeValue::Unit
-                    }
-                    receiver => self.send_bytecode_message(receiver, selector, args)?,
-                };
+                let result = self.send_bytecode_message(value, selector, args)?;
                 stack.push(result);
             } else {
                 return Err(format!("unsupported bytecode instruction `{instruction}`"));
@@ -6041,6 +6083,12 @@ impl BytecodeVm {
         selector: &str,
         args: Vec<BytecodeValue>,
     ) -> Result<BytecodeValue, String> {
+        if let BytecodeValue::Function(name) = &receiver {
+            let arity = function_invoke_arity(selector)
+                .ok_or_else(|| format!("Function does not understand message `{selector}`"))?;
+            expect_bytecode_arity(selector, arity, args.len())?;
+            return self.call(name, args);
+        }
         if let BytecodeValue::Api(api) = receiver.clone() {
             return match selector {
                 "get:use:" | "post:use:" | "put:use:" | "patch:use:" | "delete:use:" => {
@@ -8288,6 +8336,10 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
     }
 
     let signature = match name {
+        "Tcp.accept" | "Tcp.port" => ("Number", host_params(&[])),
+        "Tcp.readByte" => ("Number", host_params(&["Number"])),
+        "Tcp.close" => ("Unit", host_params(&["Number"])),
+        "Tcp.write" => ("Bool", host_borrowed_params(&["Number", "String"])),
         "Api.new" => ("Api", host_params(&[])),
         "Config.get" => ("String", host_params(&["String"])),
         "Config.set" => ("Unit", host_params(&["String", "String"])),
@@ -8324,7 +8376,7 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "String.firstLine" | "String.afterFirstLine" => {
             ("String", host_borrowed_params(&["String"]))
         }
-        "String.startsWith" => ("Bool", host_borrowed_params(&["String", "String"])),
+        "String.startsWith" | "String.contains" => ("Bool", host_borrowed_params(&["String", "String"])),
         "String.equals" => ("Bool", host_borrowed_params(&["String", "String"])),
         "String.compare" => ("Number", host_borrowed_params(&["String", "String"])),
         "String.codepoint" => ("Number", host_borrowed_params(&["String"])),
@@ -8415,6 +8467,16 @@ fn infer_message_type(
     classes: &HashMap<&str, ClassSignature>,
 ) -> Result<String, RuntimeError> {
     let name = selector_name(selector);
+
+    if receiver_type == "Function" {
+        let arity = function_invoke_arity(&name).ok_or_else(|| RuntimeError::new(format!(
+            "Function does not understand message `{name}`"
+        )))?;
+        if arity != arg_types.len() {
+            return Err(RuntimeError::new("invalid Function invocation arity"));
+        }
+        return Ok("Object".to_string());
+    }
 
     if let Some((ok_type, error_type)) = result_type_args(receiver_type) {
         let signature = match name.as_str() {
@@ -9169,6 +9231,9 @@ fn call_param_signatures(
 
 fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeError> {
     let params = match name {
+        "Tcp.accept" | "Tcp.port" => host_params(&[]),
+        "Tcp.readByte" | "Tcp.close" => host_params(&["Number"]),
+        "Tcp.write" => host_borrowed_params(&["Number", "String"]),
         "Api.new"
         | "Harness.name"
         | "Model.available"
@@ -9235,7 +9300,7 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         "String.firstLine" | "String.afterFirstLine" | "String.isEmpty" => {
             host_borrowed_params(&["String"])
         }
-        "String.startsWith" => host_borrowed_params(&["String", "String"]),
+        "String.startsWith" | "String.contains" => host_borrowed_params(&["String", "String"]),
         "String.equals" | "String.compare" => host_borrowed_params(&["String", "String"]),
         "String.codepoint" => host_borrowed_params(&["String"]),
         "String.fromCodepoint" => host_params(&["Number"]),
@@ -9266,6 +9331,12 @@ fn message_param_signatures(
     classes: &HashMap<&str, ClassSignature>,
 ) -> Result<Vec<TypeSignature>, RuntimeError> {
     let name = selector_name(selector);
+    if receiver_type == "Function" {
+        let arity = function_invoke_arity(&name).ok_or_else(|| RuntimeError::new(format!(
+            "Function does not understand message `{name}`"
+        )))?;
+        return Ok(host_params(&vec!["__Move"; arity]));
+    }
     if let Some((ok_type, error_type)) = result_type_args(receiver_type) {
         return match name.as_str() {
             "isOk" | "isErr" => Ok(host_params(&[])),
@@ -9459,6 +9530,9 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
     }
 
     let return_type = match name {
+        "Tcp.accept" | "Tcp.port" | "Tcp.readByte" => "Number",
+        "Tcp.close" => "Unit",
+        "Tcp.write" => "Bool",
         "Api.new" => "Api",
         "File.exists" => "Bool",
         "Database.open" => "Database",
@@ -9519,7 +9593,7 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
         "String.codepoint" => "Number",
         "String.fromCodepoint" => "String",
         "String.firstLine" | "String.afterFirstLine" => "String",
-        "String.startsWith" | "String.equals" | "String.isEmpty" => "Bool",
+        "String.startsWith" | "String.contains" | "String.equals" | "String.isEmpty" => "Bool",
         "String.firstChar" | "String.afterFirstChar" => "String",
         "String.isWhitespace"
         | "String.isIdentifierStart"
@@ -9546,6 +9620,9 @@ fn message_return_type(
     classes: &HashMap<&str, ClassSignature>,
 ) -> Result<String, RuntimeError> {
     let name = selector_name(selector);
+    if receiver_type == "Function" && function_invoke_arity(&name).is_some() {
+        return Ok("Object".to_string());
+    }
     if let Some((ok_type, error_type)) = result_type_args(receiver_type) {
         return match name.as_str() {
             "isOk" | "isErr" => Ok("Bool".to_string()),
@@ -16622,6 +16699,23 @@ end
                     vec!["Imported Generic"]
                 );
 
+                for (fixture, diagnostic) in [
+                    ("compiler-bootstrap-generic-argument-type.oox", "function Number.isPositive argument expects Number but got String"),
+                    ("compiler-bootstrap-generic-field-error.oox", "class Worker field enabled expects Bool but got String"),
+                    ("compiler-bootstrap-generic-function-arity.oox", "function greeting expects 1 arguments, got 0"),
+                ] {
+                    let settings = HashMap::from([
+                        ("compiler.input".to_string(), root.join("fixtures").join(fixture).to_string_lossy().to_string()),
+                        ("compiler.mode".to_string(), "bytecode-value".to_string()),
+                    ]);
+                    let mut compiler = BytecodeVm::parse(&compiler_bytecode, settings).unwrap();
+                    compiler.max_call_depth = 256;
+                    match compiler.call("main", Vec::new()).unwrap() {
+                        BytecodeValue::String(result) => assert_eq!(result, format!("compiler-error\n{diagnostic}")),
+                        value => panic!("compiler artifact returned {} instead of a diagnostic", format_bytecode_value(&value)),
+                    }
+                }
+
                 let mut api_settings = HashMap::new();
                 api_settings.insert(
                     "compiler.input".to_string(),
@@ -17292,6 +17386,12 @@ end
                     }
                 };
                 let runtime_bytecode = compile("runtime/scalar-vm.oox");
+                let files_bytecode = compile("fixtures/runtime-source-files-program.oox");
+                let mut files_vm = BytecodeVm::parse(&runtime_bytecode, HashMap::new()).unwrap();
+                files_vm.max_call_depth = 256;
+                let files_receiver = files_vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100000)]).unwrap();
+                assert_eq!(files_vm.send_bytecode_message(files_receiver.clone(), "source:content:", vec![BytecodeValue::String("src/input.oox".into()), BytecodeValue::String("fn main() {}\n".into())]).unwrap(), BytecodeValue::String("".into()));
+                assert_eq!(files_vm.send_bytecode_message(files_receiver, "execute:", vec![BytecodeValue::String(files_bytecode)]).unwrap(), BytecodeValue::String("true\nfn main() {}\n\nfalse\n".into()));
                 assert_eq!(execute_bytecode_for_host(&compile("runtime/stack-budget-driver.oox")).unwrap(), stack_budget_expected());
                 assert_eq!(execute_bytecode_for_host(&compile("runtime/local-budget-driver.oox")).unwrap(), local_budget_expected());
                 assert!(runtime_bytecode.contains("\nfn main\n"), "{runtime_bytecode}");
@@ -17323,6 +17423,18 @@ end
                 let chain_bytecode = compile("fixtures/runtime-call-field-chain-program.oox");
                 assert_eq!(execute_bytecode_for_host(&chain_bytecode).unwrap(), chain_source.output);
                 let chain_expected = format!("{}\n", chain_source.output.join("\n"));
+                let configuration_bytecode = compile("fixtures/runtime-configuration-program.oox");
+                let configuration_output = execute_bytecode_for_host(&configuration_bytecode).unwrap();
+                assert_eq!(configuration_output, vec!["before", "after", "after", ""]);
+                let configuration_expected = format!("{}\n", configuration_output.join("\n"));
+                let order_bytecode = compile("runtime/string-order-driver.oox");
+                let order_output = execute_bytecode_for_host(&order_bytecode).unwrap();
+                assert_eq!(order_output, vec!["0", "-1", "1", "-1", "-1", "-1", "-1", "0", "1", "1"]);
+                let order_expected = format!("{}\n", order_output.join("\n"));
+                let parsed_json_bytecode = compile("fixtures/runtime-json-parse-program.oox");
+                let parsed_json_output = execute_bytecode_for_host(&parsed_json_bytecode).unwrap();
+                assert_eq!(parsed_json_output, json_parse_expected());
+                let parsed_json_expected = format!("{}\n", parsed_json_output.join("\n"));
                 let syntax_bytecode = compile("runtime/json-syntax-parser-driver.oox");
                 let syntax_output = run_json_syntax_parser_driver(include_str!("../../../runtime/json-syntax-parser-driver.oox"));
                 assert_eq!(execute_bytecode_for_host(&syntax_bytecode).unwrap(), syntax_output);
@@ -17397,13 +17509,7 @@ end
                 let reference = execute_bytecode_for_host(&child_bytecode).unwrap();
                 let expected = format!("{}\n", reference.join("\n"));
                 assert_eq!(expected, "42\nObjective Oxide\ntrue\nline one\nline two\nquoted \"text\" and \\slash\nfalse\n9223372036854775807\n3\n2\n1\nmatched\ndifferent\n");
-                let mut runtime_program = Parser::new(include_str!("../../../runtime/scalar-vm.oox"))
-                    .unwrap()
-                    .parse_program()
-                    .unwrap();
-                let mut codec_program = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
-                codec_program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
-                runtime_program.items.extend(codec_program.items);
+                let runtime_program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
                 let path = env::temp_dir().join(format!(
                     "objective-oxide-scalar-vm-{}-{}.ooxbc",
                     std::process::id(),
@@ -17411,6 +17517,9 @@ end
                 ));
                 let base = "oox-bytecode 1\nmodule test.oox\nentry main\nfn main\n";
                 let cases = [
+                    (configuration_bytecode, "100000", configuration_expected),
+                    (order_bytecode, "100000", order_expected),
+                    (parsed_json_bytecode, "100000", parsed_json_expected),
                     (write_bytecode, "10000", write_expected),
                     (bare_bytecode, "10000", bare_expected),
                     (selector_bytecode, "10000", selector_expected),
@@ -17447,9 +17556,9 @@ end
                         "runtime-error\nunknown scalar label: nowhere".into(),
                     ),
                     (
-                        format!("{base}call File.read 1\nend"),
+                        format!("{base}push_string \"compiler/ooxc.oox\"\ncall File.read 1\nend"),
                         "10000",
-                        "runtime-error\nunsupported scalar call: File.read 1".into(),
+                        "runtime-error\nscalar File: source file not granted".into(),
                     ),
                     (
                         format!("{base}end\ntrailer"),
@@ -17472,7 +17581,7 @@ end
                     (format!("{base}push_bool true\npush_number 1\ncall Number.add 2\nend"), "10000", "runtime-error\nscalar Number.add expected Number arguments".into()),
                     ("oox-bytecode 2\nmodule test.oox".into(), "10000", "runtime-error\nunsupported scalar module format".into()),
                     ("oox-bytecode 1\nmodule \nentry main\nfn main\nend".into(), "10000", "runtime-error\nmissing scalar module identity".into()),
-                    ("oox-bytecode 1\nmodule test.oox\ncapability filesystem\nentry main\nfn main\nend".into(), "10000", "runtime-error\nunsupported scalar metadata: capability filesystem".into()),
+                    ("oox-bytecode 1\nmodule test.oox\ncapability filesystem\nentry main\nfn main\nend".into(), "10000", "runtime-error\nscalar filesystem capability requires source grants".into()),
                     (format!("{base}label spin\njump spin\nend"), "7", "runtime-error\nscalar instruction budget exceeded".into()),
                     (format!("{base}label same\nlabel same\nend"), "10000", "runtime-error\nduplicate scalar label: same".into()),
                     (format!("{base}label \nend"), "10000", "runtime-error\nempty scalar label".into()),
@@ -17537,16 +17646,18 @@ end
                     string_cases.push((format!("{base}call {target} 1\nend"), "10000", "runtime-error\nscalar stack underflow".into()));
                     string_cases.push((format!("{base}call {target} 0\nend"), "10000", format!("runtime-error\nunsupported scalar call: {target} 0")));
                 }
-                for (input, prefix) in [("", ""), ("abc", ""), ("", "a"), ("abc", "ab"), ("abc", "abcd"), ("abc", "ac"), ("\u{e9}\u{1f600}", "\u{e9}"), ("\0x", "\0"), ("a", "a\0")] {
-                    let module = format!("{base}push_string {}\npush_string {}\ncall String.startsWith 2\ncall println 1\npop\nend", serde_json::to_string(input).unwrap(), serde_json::to_string(prefix).unwrap());
-                    let expected = format!("{}\n", execute_bytecode_for_host(&module).unwrap().join("\n"));
-                    string_cases.push((module, "10000", expected));
+                for target in ["String.startsWith", "String.contains"] {
+                    for (input, prefix) in [("", ""), ("abc", ""), ("", "a"), ("abc", "ab"), ("abc", "abcd"), ("abc", "ac"), ("abc", "bc"), ("aaaab", "aaab"), ("\u{e9}\u{1f600}", "\u{e9}"), ("\u{e9}\u{1f600}", "\u{1f600}"), ("e\u{301}", "\u{e9}"), ("\0x", "\0"), ("a", "a\0")] {
+                        let module = format!("{base}push_string {}\npush_string {}\ncall {target} 2\ncall println 1\npop\nend", serde_json::to_string(input).unwrap(), serde_json::to_string(prefix).unwrap());
+                        let expected = format!("{}\n", execute_bytecode_for_host(&module).unwrap().join("\n"));
+                        string_cases.push((module, "10000", expected));
+                    }
+                    for arguments in ["push_bool true\npush_string \"a\"", "push_string \"a\"\npush_number 1"] {
+                        string_cases.push((format!("{base}{arguments}\ncall {target} 2\nend"), "10000", format!("runtime-error\nscalar {target} expected String arguments")));
+                    }
+                    string_cases.push((format!("{base}call {target} 2\nend"), "10000", "runtime-error\nscalar stack underflow".into()));
+                    string_cases.push((format!("{base}call {target} 1\nend"), "10000", format!("runtime-error\nunsupported scalar call: {target} 1")));
                 }
-                for arguments in ["push_bool true\npush_string \"a\"", "push_string \"a\"\npush_number 1"] {
-                    string_cases.push((format!("{base}{arguments}\ncall String.startsWith 2\nend"), "10000", "runtime-error\nscalar String.startsWith expected String arguments".into()));
-                }
-                string_cases.push((format!("{base}call String.startsWith 2\nend"), "10000", "runtime-error\nscalar stack underflow".into()));
-                string_cases.push((format!("{base}call String.startsWith 1\nend"), "10000", "runtime-error\nunsupported scalar call: String.startsWith 1".into()));
                 // Derive all whitespace scalars from the native contract, not from the .oox table.
                 let whitespace: Vec<char> = (0..=0x10ffff).filter_map(char::from_u32)
                     .filter(|character| character.is_whitespace()).collect();
@@ -17719,6 +17830,8 @@ end
                         ("scalar.max_json_characters".into(), json_characters.into()),
                         ("scalar.max_json_depth".into(), json_depth.into()),
                         ("scalar.max_json_allocations".into(), json_allocations.into()),
+                        ("runtime.max_call_depth".into(), "256".into()),
+                        ("runtime.max_execution_ms".into(), "120000".into()),
                     ]);
                     let mut source_runtime = Runtime::with_options(
                         &runtime_program,
@@ -17861,7 +17974,20 @@ end
         let mut vm = BytecodeVm::parse(&artifact, settings).unwrap();
         vm.call("main", vec![]).unwrap();
         assert_eq!(vm.output, vec![expected]);
-        let optimized_steps = vm.instruction_steps;
+        fn formatter_steps(vm: &mut BytecodeVm, values: &[i64]) -> usize {
+            let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(1000)]).unwrap();
+            let mut steps = 0;
+            for value in values {
+                vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(serde_json::json!({"kind": "number", "value": value}).to_string())]).unwrap();
+                let before = vm.instruction_steps;
+                vm.send_bytecode_message(receiver.clone(), "formatNumber", vec![]).unwrap();
+                steps += vm.instruction_steps - before;
+                let BytecodeValue::String(result) = vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap() else { unreachable!() };
+                assert_eq!(serde_json::from_str::<serde_json::Value>(&result).unwrap(), serde_json::json!({"kind": "string", "value": value.to_string()}));
+            }
+            steps
+        }
+        let optimized_steps = formatter_steps(&mut vm, &values);
         assert!(optimized_steps < 500000, "formatter parent instruction cost: {optimized_steps}");
         let old_powers = "let place = Number.subtract(0, 1); let exponent = power; while Number.isPositive(exponent) { let product = 0; let copies = 10; while Number.isPositive(copies) { product = Number.add(product, place); copies = Number.subtract(copies, 1); } place = product; exponent = Number.subtract(exponent, 1); }";
         let baseline_source = include_str!("../../../runtime/scalar-vm.oox").replace("let place = Number.parse([places next]);", old_powers);
@@ -17871,8 +17997,9 @@ end
         let mut baseline_vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), vm.settings.clone()).unwrap();
         baseline_vm.call("main", vec![]).unwrap();
         assert_eq!(baseline_vm.output, vm.output);
-        assert!(optimized_steps * 3 < baseline_vm.instruction_steps);
-        eprintln!("formatter steps: optimized={optimized_steps}, previous={}", baseline_vm.instruction_steps);
+        let baseline_steps = formatter_steps(&mut baseline_vm, &values);
+        assert!(optimized_steps * 3 < baseline_steps);
+        eprintln!("formatter steps: optimized={optimized_steps}, previous={baseline_steps}");
     }
 
     #[test]
@@ -18025,12 +18152,166 @@ end
     }
 
     #[test]
+    fn scalar_local_transfer_avoids_value_rescans_and_unrelated_rewrites() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let old = serde_json::json!({"kind": "string", "value": "x".repeat(5000)}).to_string();
+        let updated = serde_json::json!({"kind": "string", "value": "\u{e9}".repeat(5000)}).to_string();
+        vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("first".into()), BytecodeValue::String(old)]).unwrap();
+        for id in 0..63 {
+            vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String(format!("other{id}")), BytecodeValue::String(r#"{"kind":"number","value":1}"#.into())]).unwrap();
+        }
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(updated.clone())]).unwrap();
+        let empty_cache = vm.construct_bytecode_object("ValueSizes", vec![]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "valueSizes", empty_cache).unwrap();
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("store_local first".into())]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 2200, "local transfer used {instructions} instructions");
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "local:", vec![BytecodeValue::String("first".into())]).unwrap(), BytecodeValue::String(updated.clone()));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "local:", vec![BytecodeValue::String("other0".into())]).unwrap(), BytecodeValue::String(r#"{"kind":"number","value":1}"#.into()));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "localBindings").unwrap(), BytecodeValue::Number(64));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(0));
+        let empty_cache = vm.construct_bytecode_object("ValueSizes", vec![]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "valueSizes", empty_cache).unwrap();
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("load_local first".into())]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 2200, "local load used {instructions} instructions");
+        assert_eq!(vm.send_bytecode_message(receiver, "pop", vec![]).unwrap(), BytecodeValue::String(updated));
+    }
+
+    #[test]
+    fn scalar_call_frames_preserve_code_identity_and_recover_from_missing_frame() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/call-frames-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let expected: Vec<String> = ["", "true", "true", "1", "true", "1", r#"{"kind":"number","value":1}"#, "2", "false", "scalar call frame metadata invalid", "2", "1", "", "false"].into_iter().map(str::to_owned).collect();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule identity\nentry main\nfn main\nend\nfn helper\nreturn_unit\nend".into())]).unwrap();
+        let cursor = Rc::new(RefCell::new(TokenCursorValue { tokens: vec!["unused".repeat(5000), "return_unit".into()], cursor: 0 }));
+        vm.set_bytecode_object_field(receiver.clone(), "code", BytecodeValue::TokenCursor(cursor.clone())).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "codeSize", BytecodeValue::Number(2)).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+        let frame = vm.bytecode_object_field(receiver.clone(), "frames").unwrap();
+        let BytecodeValue::TokenCursor(saved) = vm.bytecode_object_field(frame, "code").unwrap() else { panic!("expected saved code cursor") };
+        assert!(Rc::ptr_eq(&cursor, &saved), "call must retain the original code cursor");
+        vm.send_bytecode_message(receiver.clone(), "finish:", vec![BytecodeValue::String(r#"{"kind":"unit"}"#.into())]).unwrap();
+        let BytecodeValue::TokenCursor(restored) = vm.bytecode_object_field(receiver.clone(), "code").unwrap() else { panic!("expected restored code cursor") };
+        assert!(Rc::ptr_eq(&cursor, &restored), "return must not rebuild the code cursor");
+        assert_eq!(restored.borrow().tokens[0].len(), 30000);
+        let before = vm.objects.values().filter(|object| object.class_name == "ScalarCallFrame").count();
+        for _ in 0..100 {
+            vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "finish:", vec![BytecodeValue::String(r#"{"kind":"unit"}"#.into())]).unwrap();
+        }
+        assert_eq!(vm.objects.values().filter(|object| object.class_name == "ScalarCallFrame").count(), before, "sequential calls must reuse the frame pool");
+        let pooled = vm.bytecode_object_field(receiver.clone(), "freeFrames").unwrap();
+        for field in ["function", "labels", "stack", "stackSizes", "override"] {
+            assert_eq!(vm.bytecode_object_field(pooled.clone(), field).unwrap(), BytecodeValue::String("".into()), "pooled {field} must not retain payloads");
+        }
+        let BytecodeValue::TokenCursor(cleared) = vm.bytecode_object_field(pooled, "code").unwrap() else { panic!("expected cleared pooled cursor") };
+        assert!(cleared.borrow().tokens.is_empty());
+        let failed = "oox-bytecode 1\nmodule reset\nentry main\nfn main\ncall helper 0\nreturn_unit\nend\nfn helper\nunknown\nend";
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(failed.into())]).unwrap(), BytecodeValue::String("runtime-error\nunsupported scalar instruction: unknown".into()));
+        let abandoned = vm.bytecode_object_field(receiver.clone(), "frames").unwrap();
+        vm.send_bytecode_message(receiver, "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule reset\nentry main\nfn main\nend".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(abandoned.clone(), "linked").unwrap(), BytecodeValue::Bool(false));
+        for field in ["function", "labels", "stack", "stackSizes", "override"] {
+            assert_eq!(vm.bytecode_object_field(abandoned.clone(), field).unwrap(), BytecodeValue::String("".into()));
+        }
+        let BytecodeValue::TokenCursor(cleared) = vm.bytecode_object_field(abandoned, "code").unwrap() else { panic!("expected reset frame cursor") };
+        assert!(cleared.borrow().tokens.is_empty());
+    }
+
+    #[test]
+    fn scalar_local_metadata_guards_are_transactional_and_unicode_exact() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let number = BytecodeValue::String(r#"{"kind":"number","value":1}"#.into());
+        vm.send_bytecode_message(receiver.clone(), "localLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(30)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("x".into()), number.clone()]).unwrap();
+        let scope = vm.bytecode_object_field(receiver.clone(), "locals").unwrap();
+        let entry = vm.send_bytecode_message(scope, "lookup:", vec![BytecodeValue::String("x".into())]).unwrap();
+        for field in ["characters", "nameCharacters", "valueCharacters"] {
+            let original = vm.bytecode_object_field(entry.clone(), field).unwrap();
+            for bad in [i64::MIN, -1, i64::MAX] {
+                vm.set_bytecode_object_field(entry.clone(), field, BytecodeValue::Number(bad)).unwrap();
+                vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("load_local x".into())]).unwrap();
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar local size metadata invalid".into()));
+                vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("x".into()), BytecodeValue::String(r#"{"kind":"unit"}"#.into())]).unwrap();
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar local size metadata invalid".into()));
+                assert_eq!(vm.bytecode_object_field(entry.clone(), "value").unwrap(), number);
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "localCharacters").unwrap(), BytecodeValue::Number(30));
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(0));
+            }
+            vm.set_bytecode_object_field(entry.clone(), field, original).unwrap();
+        }
+        vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "storeLocalSized:value:characters:", vec![BytecodeValue::String("x".into()), number.clone(), BytecodeValue::Number(i64::MIN)]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar local size metadata invalid".into()));
+        vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("y".into()), BytecodeValue::String("long".repeat(1000))]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar local binding budget exceeded".into()));
+        vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![number.clone()]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "stackSizes", BytecodeValue::String(format!("{}\n", i64::MIN))).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("store_local x".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack size metadata invalid".into()));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackValues").unwrap(), BytecodeValue::Number(1));
+        assert_eq!(vm.bytecode_object_field(entry, "value").unwrap(), number);
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule reset\nentry main\nfn main\nend".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalLocalCharacters").unwrap(), BytecodeValue::Number(0));
+        let unicode = serde_json::json!({"kind": "string", "value": "\u{e9}\u{1f600}"}).to_string();
+        let characters = unicode.chars().count() as i64;
+        vm.send_bytecode_message(receiver.clone(), "localLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(characters + 3)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(characters + 1)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(unicode.clone())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("store_local u".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "localCharacters").unwrap(), BytecodeValue::Number(characters + 3));
+        vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(characters)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("load_local u".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackValues").unwrap(), BytecodeValue::Number(0));
+        vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(characters + 1)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("load_local u".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver, "pop", vec![]).unwrap(), BytecodeValue::String(unicode));
+    }
+
+    #[test]
+    fn scalar_local_scopes_preserve_callers_and_failed_update_recovery() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/local-records-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let expected: Vec<String> = ["nested\nupdated\ncaller\n", "0", "0", "scalar local size metadata invalid", r#"{"kind":"number","value":1}"#, "scalar local character budget exceeded", r#"{"kind":"number","value":1}"#, "nested\nupdated\ncaller\n", "nested\nupdated\ncaller\n"].into_iter().map(str::to_owned).collect();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
     fn scalar_local_updates_and_budgets_release_across_frames() {
-        let mut program = Parser::new(include_str!("../../../runtime/scalar-vm.oox")).unwrap().parse_program().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
         program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
-        let mut codec = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
-        codec.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
-        program.items.extend(codec.items);
         program.items.extend(Parser::new(include_str!("../../../runtime/local-budget-driver.oox")).unwrap().parse_program().unwrap().items);
         typecheck_program(&program).unwrap();
         let mut source = Runtime::new(&program);
@@ -18051,17 +18332,192 @@ end
 
     #[test]
     fn scalar_stack_budgets_release_and_reset_across_frames() {
-        let mut program = Parser::new(include_str!("../../../runtime/scalar-vm.oox")).unwrap().parse_program().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
         program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
-        let mut codec = Parser::new(include_str!("../../../runtime/json-string-codec.oox")).unwrap().parse_program().unwrap();
-        codec.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
-        program.items.extend(codec.items);
         program.items.extend(Parser::new(include_str!("../../../runtime/stack-budget-driver.oox")).unwrap().parse_program().unwrap().items);
         typecheck_program(&program).unwrap();
         let mut source = Runtime::new(&program);
         source.run_main().unwrap();
         assert_eq!(source.output, stack_budget_expected());
         assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+    }
+
+    #[test]
+    fn scalar_stack_size_metadata_avoids_rescans_and_rejects_corruption() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let values: Vec<String> = ["\u{e9}", "\u{1f600}", "z"].into_iter()
+            .map(|text| serde_json::json!({"kind": "string", "value": text.repeat(6000)}).to_string()).collect();
+        for value in &values {
+            vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(value.clone())]).unwrap();
+        }
+        let sizes = values.iter().rev().map(|value| format!("{}\n", value.chars().count() + 1)).collect::<String>();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackSizes").unwrap(), BytecodeValue::String(sizes));
+        let empty_cache = vm.construct_bytecode_object("ValueSizes", vec![]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "valueSizes", empty_cache).unwrap();
+        let before = vm.instruction_steps;
+        for value in values.iter().rev() {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap(), BytecodeValue::String(value.clone()));
+        }
+        assert!(vm.instruction_steps - before < 500, "pop must not rescan large values");
+        for field in ["stack", "stackSizes"] {
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), BytecodeValue::String("".into()));
+        }
+        for field in ["stackValues", "stackCharacters", "totalStackValues", "totalStackCharacters"] {
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), BytecodeValue::Number(0));
+        }
+        let value = values[0].clone();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(value.clone())]).unwrap();
+        for corrupt in ["", "0\n", "-1\n", "invalid\n", "999999\n"] {
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "stackSizes", BytecodeValue::String(corrupt.into())).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack size metadata invalid".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "stack").unwrap(), BytecodeValue::String(format!("{value}\n")));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number((value.chars().count() + 1) as i64));
+        }
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule reset\nentry main\nfn main\nend".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "stackSizes").unwrap(), BytecodeValue::String("".into()));
+    }
+
+    #[test]
+    fn scalar_source_character_sizes_match_encoding_and_enforce_exact_limits() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let mut specialized_steps = 0;
+        let mut measured_steps = 0;
+        for point in (0..=255).chain([0x2028, 0x2029, 0xd7ff, 0xe000, 0xffff, 0x1f600, 0x10ffff]) {
+            let character = char::from_u32(point).unwrap().to_string();
+            let encoded = vm.send_bytecode_message(receiver.clone(), "stringValue:", vec![BytecodeValue::String(character.clone())]).unwrap();
+            let BytecodeValue::String(text) = &encoded else { panic!("expected encoded string") };
+            assert_eq!(text, &serde_json::json!({"kind": "string", "value": character}).to_string());
+            let charge = (text.chars().count() + 1) as i64;
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(charge)).unwrap();
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "pushSourceCharacter:", vec![BytecodeValue::String(character.clone())]).unwrap();
+            specialized_steps += vm.instruction_steps - before;
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()), "U+{point:04X}");
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(charge));
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap(), encoded);
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "push:", vec![encoded.clone()]).unwrap();
+            measured_steps += vm.instruction_steps - before;
+            vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(charge - 1)).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "pushSourceCharacter:", vec![BytecodeValue::String(character)]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()));
+            for field in ["stack", "stackSizes"] {
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), BytecodeValue::String("".into()));
+            }
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(0));
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        }
+        assert!(specialized_steps * 2 < measured_steps, "specialized {specialized_steps}, measured {measured_steps}");
+        for text in ["", "ab", "\u{e9}\u{1f600}", "\0x"] {
+            vm.send_bytecode_message(receiver.clone(), "pushSourceCharacter:", vec![BytecodeValue::String(text.into())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar source cursor expected one Unicode scalar".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackSizes").unwrap(), BytecodeValue::String("".into()));
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        }
+        vm.set_bytecode_object_field(receiver.clone(), "maxStackValues", BytecodeValue::Number(0)).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "pushSourceCharacter:", vec![BytecodeValue::String("x".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "error").unwrap(), BytecodeValue::String("scalar stack value budget exceeded".into()));
+    }
+
+    #[test]
+    fn scalar_known_bool_sizes_preserve_encoding_limits_and_error_order() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        for value in [false, true] {
+            let encoded = vm.send_bytecode_message(receiver.clone(), "boolValue:", vec![BytecodeValue::Bool(value)]).unwrap();
+            let BytecodeValue::String(text) = &encoded else { panic!("expected bool descriptor") };
+            let charge = (text.chars().count() + 1) as i64;
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(charge)).unwrap();
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "pushBool:", vec![BytecodeValue::Bool(value)]).unwrap();
+            let specialized = vm.instruction_steps - before;
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(charge));
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap(), encoded);
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "push:", vec![encoded]).unwrap();
+            assert!(specialized * 2 < vm.instruction_steps - before);
+            vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(charge - 1)).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "pushBool:", vec![BytecodeValue::Bool(value)]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackSizes").unwrap(), BytecodeValue::String("".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(0));
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+        }
+        vm.set_bytecode_object_field(receiver.clone(), "maxStackValues", BytecodeValue::Number(0)).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(0)).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "pushBool:", vec![BytecodeValue::Bool(true)]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack value budget exceeded".into()));
+        vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("existing error".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "pushBool:", vec![BytecodeValue::Bool(false)]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "error").unwrap(), BytecodeValue::String("existing error".into()));
+    }
+
+    #[test]
+    fn scalar_number_and_unit_admission_preserves_encoding_boundaries_and_limits() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let mut numbers = vec![i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX, 0];
+        let mut power = 1i64;
+        loop {
+            for number in [power - 1, power, power + 1] {
+                numbers.extend([number, -number]);
+            }
+            let Some(next) = power.checked_mul(10) else { break };
+            power = next;
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        let mut cases: Vec<_> = numbers.into_iter().map(|number| (
+            "pushNumber:", vec![BytecodeValue::Number(number)],
+            serde_json::json!({"kind": "number", "value": number}).to_string(),
+        )).collect();
+        cases.push(("pushUnit", vec![], "{\"kind\":\"unit\"}".into()));
+        for (selector, arguments, encoded) in cases {
+            let charge = (encoded.chars().count() + 1) as i64;
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(charge)).unwrap();
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), selector, arguments.clone()).unwrap();
+            let specialized = vm.instruction_steps - before;
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(charge));
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap(), BytecodeValue::String(encoded.clone()));
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(encoded.clone())]).unwrap();
+            assert!(specialized < vm.instruction_steps - before, "{encoded}: specialized {specialized}");
+            vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackCharacters", BytecodeValue::Number(charge - 1)).unwrap();
+            vm.send_bytecode_message(receiver.clone(), selector, arguments.clone()).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()));
+            for field in ["stack", "stackSizes"] {
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), BytecodeValue::String("".into()));
+            }
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackValues").unwrap(), BytecodeValue::Number(0));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(0));
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackValues", BytecodeValue::Number(0)).unwrap();
+            vm.send_bytecode_message(receiver.clone(), selector, arguments).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack value budget exceeded".into()));
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "maxStackValues", BytecodeValue::Number(1024)).unwrap();
+        }
     }
 
     fn stack_budget_expected() -> Vec<String> {
@@ -18278,6 +18734,4124 @@ end
         assert_eq!(vm.bytecode_object_field(receiver, "count").unwrap(), BytecodeValue::Number(7));
     }
 
+    fn json_parse_expected() -> Vec<String> {
+        ["-9223372036854775808", "2", "hello", "true", "[null,1.5]",
+         "{\"b\":true,\"changed\":7,\"s\":\"hello\"}",
+         "{\"a\":{\"b\":true,\"s\":\"hello\"},\"min\":-9223372036854775808,\"v\":[null,1.5],\"z\":2}",
+         "null", "[null]", "[true,3]"].into_iter().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn value_size_cache_preserves_unicode_limits_bounds_and_failed_admission() {
+        let program = Parser::new(include_str!("../../../runtime/value-sizes.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let settings = HashMap::from([
+            ("runtime.max_instruction_steps".into(), "100000000".into()),
+            ("runtime.max_execution_ms".into(), "120000".into()),
+        ]);
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), settings).unwrap();
+        let receiver = vm.construct_bytecode_object("ValueSizes", vec![]).unwrap();
+        let text = "\u{e9}\u{1f600}\0".repeat(2000);
+        let args = vec![BytecodeValue::String(text.clone()), BytecodeValue::Number(6000)];
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", args.clone()).unwrap(), BytecodeValue::Number(6000));
+        let cold = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", args).unwrap(), BytecodeValue::Number(6000));
+        assert!((vm.instruction_steps - before) * 100 < cold);
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String(text.clone()), BytecodeValue::Number(5999)]).unwrap(), BytecodeValue::Number(-1));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "first").unwrap(), BytecodeValue::String(text));
+        for (text, limit, expected) in [("", 0, 0), ("", -1, -1), ("abc", 2, -1), ("abc", 3, 3)] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String(text.into()), BytecodeValue::Number(limit)]).unwrap(), BytecodeValue::Number(expected));
+        }
+        for text in ["b".repeat(5000), "c".repeat(5000)] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String(text), BytecodeValue::Number(5000)]).unwrap(), BytecodeValue::Number(5000));
+        }
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "first").unwrap(), BytecodeValue::String("c".repeat(5000)));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "second").unwrap(), BytecodeValue::String("b".repeat(5000)));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String("d".repeat(1048576)), BytecodeValue::Number(1048576)]).unwrap(), BytecodeValue::Number(1048576));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "firstSize").unwrap(), BytecodeValue::Number(1048576));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String("e".repeat(1048577)), BytecodeValue::Number(1048577)]).unwrap(), BytecodeValue::Number(1048577));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "firstSize").unwrap(), BytecodeValue::Number(1048576));
+        assert_eq!(vm.bytecode_object_field(receiver, "secondSize").unwrap(), BytecodeValue::Number(5000));
+    }
+
+    #[test]
+    fn scalar_instruction_operand_dispatch_bounds_prefix_work() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "labels", BytecodeValue::String("destination\n7\n".into())).unwrap();
+        let before = vm.instruction_steps;
+        for _ in 0..100 {
+            vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("jump destination".into())]).unwrap();
+        }
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 9500, "jump dispatch used {instructions} instructions");
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "pc").unwrap(), BytecodeValue::Number(7));
+        for (prefix, selector) in [
+            ("construct ", "instructionAfterTen:"),
+            ("send ", "instructionAfterFive:"),
+            ("send_local ", "instructionAfterEleven:"),
+            ("load_field ", "instructionAfterEleven:"),
+            ("store_field ", "instructionAfterTwelve:"),
+            ("jump ", "instructionAfterFive:"),
+            ("jump_if_false ", "instructionAfterFourteen:"),
+            ("push_bool ", "instructionAfterTen:"),
+            ("push_number ", "instructionAfterTwelve:"),
+            ("push_string ", "instructionAfterTwelve:"),
+            ("load_const ", "instructionAfterEleven:"),
+            ("store_local ", "instructionAfterTwelve:"),
+            ("load_local ", "instructionAfterEleven:"),
+            ("call ", "instructionAfterFive:"),
+        ] {
+            for operand in ["", "value", " leading  trailing ", "\"escaped\\ntext\"", "line\nnext", "\u{e9}\u{1f600}"] {
+                let line = BytecodeValue::String(format!("{prefix}{operand}"));
+                let expected = vm.send_bytecode_message(receiver.clone(), "tail:", vec![line.clone()]).unwrap();
+                let actual = vm.send_bytecode_message(receiver.clone(), selector, vec![line]).unwrap();
+                assert_eq!(actual, expected, "operand mismatch for {prefix:?} and {operand:?}");
+                assert_eq!(actual, BytecodeValue::String(operand.into()));
+            }
+        }
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("jumpish destination".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "error").unwrap(), BytecodeValue::String("unsupported scalar instruction: jumpish destination".into()));
+    }
+
+    #[test]
+    fn scalar_string_concat_transfers_canonical_sizes_without_rescanning() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let left = "x".repeat(5000);
+        let right = "\u{e9}".repeat(5000);
+        for text in [&left, &right] {
+            let encoded = serde_json::json!({"kind": "string", "value": text}).to_string();
+            vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(encoded)]).unwrap();
+        }
+        let empty_cache = vm.construct_bytecode_object("ValueSizes", vec![]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "valueSizes", empty_cache).unwrap();
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("String.concat 2".into())]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 1000, "canonical concat used {instructions} instructions");
+        let expected = serde_json::json!({"kind": "string", "value": format!("{left}{right}")}).to_string();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackCharacters").unwrap(), BytecodeValue::Number(expected.chars().count() as i64 + 1));
+        assert_eq!(vm.send_bytecode_message(receiver, "pop", vec![]).unwrap(), BytecodeValue::String(expected));
+    }
+
+    #[test]
+    fn scalar_return_transfers_checked_sizes_without_rescanning() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule returns\nentry main\nfn main\nend\nfn helper\nreturn_value\nend".into())]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+        let number = r#"{"kind":"number","value":1}"#.to_owned();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(number.clone())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("x".into()), BytecodeValue::String(number)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "pushUnit", vec![]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("temp".into()), BytecodeValue::String(r#"{"kind":"unit"}"#.into())]).unwrap();
+        let encoded = serde_json::json!({"kind":"string", "value":"\u{e9}\u{1f600}".repeat(5000)}).to_string();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(encoded.clone())]).unwrap();
+        let empty_cache = vm.construct_bytecode_object("ValueSizes", vec![]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "valueSizes", empty_cache).unwrap();
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("return_value".into())]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 1000, "return transfer used {instructions} instructions");
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "depth").unwrap(), BytecodeValue::Number(1));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalLocalCharacters").unwrap(), BytecodeValue::Number(30));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(encoded.chars().count() as i64 + 29));
+        assert_eq!(vm.send_bytecode_message(receiver, "pop", vec![]).unwrap(), BytecodeValue::String(encoded));
+    }
+
+    #[test]
+    fn scalar_return_admission_preserves_exact_limits_overrides_and_failure_frames() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let module = "oox-bytecode 1\nmodule returns\nentry main\nfn main\nend\nfn helper\nreturn_value\nend";
+        let number = r#"{"kind":"number","value":1}"#;
+        let mut values: Vec<String> = ["", "\0\u{001f}", "\n\"\\", "\u{e9}\u{1f600}"].into_iter().map(|value| serde_json::json!({"kind":"string","value":value}).to_string()).collect();
+        values.extend([r#" { "value" : "\u0061", "kind" : "string" } "#.into(), r#"{"kind":"unit"}"#.into()]);
+        for falling_through in [false, true] {
+            for adjustment in [0, -1] {
+                let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module.into())]).unwrap();
+                vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(number.into())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(2), BytecodeValue::Number(44 + adjustment)]).unwrap();
+                if falling_through {
+                    vm.set_bytecode_object_field(receiver.clone(), "codeSize", BytecodeValue::Number(0)).unwrap();
+                    vm.send_bytecode_message(receiver.clone(), "runCode", vec![]).unwrap();
+                } else {
+                    vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("return_unit".into())]).unwrap();
+                }
+                if adjustment == -1 {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()));
+                    assert_eq!(vm.bytecode_object_field(receiver, "totalStackCharacters").unwrap(), BytecodeValue::Number(28));
+                } else {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()));
+                    if falling_through {
+                        assert_eq!(vm.send_bytecode_message(receiver, "result", vec![]).unwrap(), BytecodeValue::String(r#"{"kind":"unit"}"#.into()));
+                    } else {
+                        assert_eq!(vm.bytecode_object_field(receiver, "totalStackCharacters").unwrap(), BytecodeValue::Number(44));
+                    }
+                }
+            }
+        }
+        for value in values {
+            let charge = value.chars().count() as i64 + 1;
+            for adjustment in [0, -1] {
+                let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module.into())]).unwrap();
+                vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(number.into())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "storeLocal:value:", vec![BytecodeValue::String("x".into()), BytecodeValue::String(number.into())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "pushUnit", vec![]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(value.clone())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(2), BytecodeValue::Number(charge + 28 + adjustment)]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("return_value".into())]).unwrap();
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "depth").unwrap(), BytecodeValue::Number(1));
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalLocalCharacters").unwrap(), BytecodeValue::Number(30));
+                if adjustment == 0 {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()));
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(charge + 28));
+                    assert_eq!(vm.send_bytecode_message(receiver, "pop", vec![]).unwrap(), BytecodeValue::String(value.clone()));
+                } else {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()));
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackValues").unwrap(), BytecodeValue::Number(1));
+                    assert_eq!(vm.bytecode_object_field(receiver, "totalStackCharacters").unwrap(), BytecodeValue::Number(28));
+                }
+            }
+        }
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module.into())]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "returnOverride", BytecodeValue::String(r#"{"kind":"object","id":2}"#.into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+        let override_value = r#"{"kind":"object","id":1}"#;
+        vm.set_bytecode_object_field(receiver.clone(), "returnOverride", BytecodeValue::String(override_value.into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(serde_json::json!({"kind":"string","value":"x".repeat(5000)}).to_string())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(override_value.len() as i64 + 1)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("return_value".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap(), BytecodeValue::String(override_value.into()));
+        assert_eq!(vm.bytecode_object_field(receiver, "returnOverride").unwrap(), BytecodeValue::String(r#"{"kind":"object","id":2}"#.into()));
+
+        for metadata in [None, Some("0\n".to_owned()), Some(format!("{}\n", i64::MIN)), Some("invalid\n".to_owned()), Some("9999999999\n".to_owned())] {
+            let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module.into())]).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+            let expected = if let Some(metadata) = metadata {
+                vm.send_bytecode_message(receiver.clone(), "pushUnit", vec![]).unwrap();
+                vm.set_bytecode_object_field(receiver.clone(), "stackSizes", BytecodeValue::String(metadata)).unwrap();
+                "scalar stack size metadata invalid"
+            } else { "scalar stack underflow" };
+            let before = vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap();
+            vm.send_bytecode_message(receiver.clone(), "instruction:", vec![BytecodeValue::String("return_value".into())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String(expected.into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "depth").unwrap(), BytecodeValue::Number(2));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), before);
+            assert_eq!(vm.send_bytecode_message(receiver, "stackTrace", vec![]).unwrap(), BytecodeValue::String("at helper pc 0\nat main pc 0".into()));
+        }
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module.into())]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "depth", BytecodeValue::Number(1)).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("helper 0".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "pushUnit", vec![]).unwrap();
+        for invalid in [i64::MIN, -1, 0] {
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "finishSized:characters:", vec![BytecodeValue::String(r#"{"kind":"unit"}"#.into()), BytecodeValue::Number(invalid)]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack size metadata invalid".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "depth").unwrap(), BytecodeValue::Number(2));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "totalStackCharacters").unwrap(), BytecodeValue::Number(16));
+        }
+    }
+
+    #[test]
+    fn scalar_string_concat_sizes_match_unicode_escapes_and_noncanonical_records() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let mut cases: Vec<(String, String, String)> = (0..=255).chain([0x2028, 0x2029, 0xd7ff, 0xe000, 0xffff, 0x1f600, 0x10ffff]).map(|point| {
+            let left = char::from_u32(point).unwrap().to_string();
+            let right = "\n\"\\\u{1f600}";
+            (serde_json::json!({"kind":"string","value":left}).to_string(), serde_json::json!({"kind":"string","value":right}).to_string(), format!("{left}{right}"))
+        }).collect();
+        cases.push((r#"{"kind":"string","value":""}"#.into(), r#"{"kind":"string","value":""}"#.into(), "".into()));
+        for raw in [r#" { "value" : "\u0061", "kind" : "string" } "#, r#"{"value":"a","kind":"string","extra":true}"#, r#"{"kind":"string","value":"\uD83D\uDE00"}"#, r#"{"kind":"string","value":"\/"}"#] {
+            let value = serde_json::from_str::<JsonValue>(raw).unwrap()["value"].as_str().unwrap().to_owned();
+            cases.push((raw.into(), r#"{"kind":"string","value":"b"}"#.into(), format!("{value}b")));
+            cases.push((r#"{"kind":"string","value":"b"}"#.into(), raw.into(), format!("b{value}")));
+        }
+        for (left, right, combined) in cases {
+            let expected = serde_json::json!({"kind":"string","value":combined}).to_string();
+            let charge = expected.chars().count() as i64 + 1;
+            for adjustment in [0, -1] {
+                let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+                for value in [&left, &right] {
+                    vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(value.clone())]).unwrap();
+                }
+                vm.send_bytecode_message(receiver.clone(), "stackLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(charge + adjustment)]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("String.concat 2".into())]).unwrap();
+                if adjustment == 0 {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()), "{left:?}, {right:?}");
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "stackCharacters").unwrap(), BytecodeValue::Number(charge));
+                    assert_eq!(vm.send_bytecode_message(receiver, "pop", vec![]).unwrap(), BytecodeValue::String(expected.clone()));
+                } else {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack character budget exceeded".into()), "{left:?}, {right:?}");
+                    for field in ["stackValues", "stackCharacters", "totalStackCharacters"] {
+                        assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), BytecodeValue::Number(0));
+                    }
+                }
+            }
+        }
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "push:", vec![BytecodeValue::String(r#"{"kind":"string","value":"a"}"#.into())]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "stackSizes", BytecodeValue::String(format!("{}\n", i64::MIN))).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "call:", vec![BytecodeValue::String("String.concat 2".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("scalar stack size metadata invalid".into()));
+        assert_eq!(vm.bytecode_object_field(receiver, "stackValues").unwrap(), BytecodeValue::Number(1));
+    }
+
+    #[test]
+    fn scalar_buffer_updates_do_not_rewrite_unrelated_records() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let mut references = Vec::new();
+        for _ in 0..64 {
+            vm.send_bytecode_message(receiver.clone(), "newBuffer", vec![]).unwrap();
+            references.push(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap());
+        }
+        let encoded = BytecodeValue::String(r#"{"items":"changed","count":1,"cursor":0,"characters":7}"#.into());
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "saveBuffer:record:", vec![references[63].clone(), encoded.clone()]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 80, "latest buffer update used {instructions} instructions");
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[63].clone()]).unwrap(), encoded);
+        let original = vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[1].clone()]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "saveBuffer:record:", vec![references[0].clone(), BytecodeValue::String("oldest updated".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[0].clone()]).unwrap(), BytecodeValue::String("oldest updated".into()));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[1].clone()]).unwrap(), original);
+        vm.send_bytecode_message(receiver.clone(), "saveBuffer:record:", vec![BytecodeValue::String(r#"{"kind":"buffer","id":999}"#.into()), BytecodeValue::String("absent".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[63].clone()]).unwrap(), encoded);
+        vm.send_bytecode_message(receiver.clone(), "saveBuffer:record:", vec![references[0].clone(), BytecodeValue::String("".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[0].clone()]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("unknown scalar buffer".into()));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule empty\nentry main\nfn main\nend".into())]).unwrap(), BytecodeValue::String("".into()));
+        vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[0].clone()]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("unknown scalar buffer".into()));
+        vm.send_bytecode_message(receiver.clone(), "bufferLimits:characters:", vec![BytecodeValue::Number(2), BytecodeValue::Number(3)]).unwrap();
+        let unicode = "oox-bytecode 1\nmodule unicode\nentry main\nfn main\ncall TokenBuffer.new 0\nstore_local buffer\npush_string \"\\u00e9\"\nsend_local buffer append: 1\npop\npush_string \"\\ud83d\\ude00\"\nsend_local buffer append: 1\npop\nsend_local buffer join 0\ncall println 1\npop\nend";
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(unicode.into())]).unwrap(), BytecodeValue::String("\u{e9}\n\u{1f600}\n".into()));
+        assert_eq!(vm.bytecode_object_field(receiver, "error").unwrap(), BytecodeValue::String("".into()));
+    }
+
+    #[test]
+    fn scalar_buffer_index_bounds_oldest_and_middle_lookup_work() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let mut references = Vec::new();
+        let mut maximum = 0;
+        for count in 1..=1024 {
+            vm.send_bytecode_message(receiver.clone(), "newBuffer", vec![]).unwrap();
+            references.push(vm.send_bytecode_message(receiver.clone(), "pop", vec![]).unwrap());
+            if [1, 2, 3, 6, 7, 8, 31, 32, 63, 64, 255, 256, 1023, 1024].contains(&count) {
+                for id in 1..=count {
+                    let before = vm.instruction_steps;
+                    let entry = vm.send_bytecode_message(receiver.clone(), "bufferStorage:", vec![BytecodeValue::Number(id)]).unwrap();
+                    maximum = maximum.max(vm.instruction_steps - before);
+                    assert_eq!(vm.bytecode_object_field(entry, "id").unwrap(), BytecodeValue::Number(id));
+                }
+            }
+        }
+        assert!(maximum < 600, "indexed lookup used {maximum} instructions");
+        for id in [i64::MIN, -1, 0, 1025, i64::MAX] {
+            let absent = vm.send_bytecode_message(receiver.clone(), "bufferStorage:", vec![BytecodeValue::Number(id)]).unwrap();
+            assert_eq!(vm.bytecode_object_field(absent, "linked").unwrap(), BytecodeValue::Bool(false));
+        }
+        for id in [1usize, 511, 1024] {
+            let updated = BytecodeValue::String(format!("changed {id}"));
+            vm.send_bytecode_message(receiver.clone(), "saveBuffer:record:", vec![references[id - 1].clone(), updated.clone()]).unwrap();
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bufferRecord:", vec![references[id - 1].clone()]).unwrap(), updated);
+        }
+        vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String("oox-bytecode 1\nmodule reset\nentry main\nfn main\nend".into())]).unwrap();
+        let absent = vm.send_bytecode_message(receiver, "bufferStorage:", vec![BytecodeValue::Number(1)]).unwrap();
+        assert_eq!(vm.bytecode_object_field(absent, "linked").unwrap(), BytecodeValue::Bool(false));
+    }
+
+    #[test]
+    fn scalar_buffer_index_preserves_source_and_bytecode_aliases() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/buffer-index-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let expected = vec!["true".to_owned(); 5];
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_buffer_entries_preserve_aliases_limits_and_recovery() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/buffer-records-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let expected: Vec<String> = ["a\nb\nx\na\nb\na\n", "a\nb\nx\na\nb\na\n", "runtime-error\nscalar buffer character budget exceeded", "a\nb\nx\na\nb\na\n", "a\nb\nx\na\nb\na\n", "runtime-error\nscalar buffer allocation budget exceeded", "0\n", "0\n"].into_iter().map(str::to_owned).collect();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_cached_sizes_still_enforce_stack_local_limits_and_reset() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let value = serde_json::json!({"kind": "string", "value": "\u{e9}\u{1f600}".repeat(2500)}).to_string();
+        let size = value.chars().count();
+        let driver = format!(r#"fn main() {{
+            let vm = ScalarVm limit: 100;
+            let value = {};
+            [vm stackLimits: 10 characters: {}];
+            [vm push: value];
+            [vm stackLimits: 10 characters: 1];
+            println(String.equals([vm pop], value));
+            println(Number.toString(vm.totalStackCharacters));
+            println(vm.error);
+            [vm stackLimits: 10 characters: {size}];
+            [vm push: value];
+            println(vm.error);
+            println(Number.toString(vm.totalStackCharacters));
+            vm.error = "";
+            [vm localLimits: 10 characters: {}];
+            [vm storeLocal: "name" value: value];
+            println(vm.error);
+            println(Number.toString(vm.totalLocalCharacters));
+            println([vm execute: "oox-bytecode 1\nmodule reset\nentry main\nfn main\nend"]);
+            let cache = vm.valueSizes;
+            println(cache.first);
+            println(cache.second);
+        }}"#, serde_json::to_string(&value).unwrap(), size + 1, size + 5);
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let expected: Vec<String> = ["true", "0", "", "scalar stack character budget exceeded", "0", "scalar local character budget exceeded", "0", "", "", ""].into_iter().map(str::to_owned).collect();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_compact_source_cursors_preserve_aliases_unicode_limits_and_reset() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = r#"fn main() {
+            let vm = ScalarVm limit: 100;
+            [vm cursorLimits: 3 characters: 3];
+            println([vm execute: Config.get("test.module")]);
+            println(Number.toString(vm.nextCursor));
+            println([vm execute: "oox-bytecode 1\nmodule reset\nentry main\nfn main\nend"]);
+            let head = [vm sourceCursorStorage];
+            println(Number.toString(head.id));
+            println(head.linked);
+            println(vm.cursors);
+        }"#;
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        let body = "push_string \"\\u00e9\\ud83d\\ude00\\u0000\"\ncall SourceCursor.new 1\nstore_local a\nload_local a\nstore_local alias\npush_string \"x\"\ncall SourceCursor.new 1\nstore_local b\nload_local alias\nsend next 0\ncall println 1\npop\nload_local a\nsend peek 0\ncall println 1\npop\nload_local b\nsend next 0\ncall println 1\npop\nload_local a\nsend next 0\ncall println 1\npop\nload_local alias\nsend next 0\ncall println 1\npop\nload_local a\nsend isEmpty 0\ncall println 1\npop\nload_local alias\nsend next 0\ncall println 1\npop\nload_local a\ncall println 1\npop";
+        for (body, output, next) in [
+            (body, "\u{e9}\n\u{1f600}\nx\n\u{1f600}\n\0\ntrue\n\0\n<SourceCursor 3>\n", "3"),
+            ("push_string \"abcd\"\ncall SourceCursor.new 1", "runtime-error\nscalar cursor character budget exceeded", "1"),
+            ("push_string \"\"\ncall SourceCursor.new 1\nsend peek 0\ncall println 1\npop", "\0\n", "2"),
+        ] {
+            let settings = HashMap::from([("test.module".into(), format!("oox-bytecode 1\nmodule cursors\nentry main\nfn main\n{body}\nend"))]);
+            let expected = vec![output.to_owned(), next.to_owned(), "".into(), "0".into(), "false".into(), "".into()];
+            let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+            source.run_main().unwrap();
+            assert_eq!(source.output, expected);
+            assert_eq!(execute_bytecode_for_host_with_settings(&artifact, settings).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn scalar_source_cursor_accepts_compiler_sized_input_without_json_item_expansion() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/compact-source-cursor-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let settings = HashMap::from([
+            ("cursor.source".into(), root.join("compiler/ooxc.oox").to_string_lossy().into_owned()),
+            ("runtime.max_instruction_steps".into(), "200000000".into()),
+            ("runtime.max_execution_ms".into(), "120000".into()),
+        ]);
+        let expected = vec!["".to_owned(), "true".into(), "p".into(), "p".into(), "<SourceCursor 1>".into(), "".into(), "1".into(), "".into()];
+        let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+        source.run_main().unwrap();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host_with_settings(&compiler_bytecode_summary(&program), settings).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_program_admission_limits_are_exact_transactional_and_reset() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let module = "oox-bytecode 1\nmodule \u{e9}\u{1f600}\nimport lib.oox\nconstant number 7\ndebug main src/main.oox 1\nclass Empty\nend_class\nentry main\nfn main\nend";
+        let frames = [
+            "lib.oox\nlib.oox\n".to_owned(),
+            format!("{}\n", serde_json::json!({"kind": "number", "value": 7})),
+            format!("main\n{}\n", serde_json::json!({"path": "src/main.oox", "line": 1})),
+            format!("Empty\n{}\n", serde_json::json!({"fields": ""})),
+            format!("main\n{}\n", serde_json::json!({"name": "main", "code": "", "parameters": "", "labels": "", "size": 0})),
+        ];
+        let input = module.chars().count();
+        let retained: usize = frames.iter().map(|frame| frame.chars().count()).sum();
+        let number = |value: i64| if value < 0 { format!("Number.subtract(0, {})", value.unsigned_abs()) } else { value.to_string() };
+        let mut driver = "fn main() { let vm = ScalarVm limit: 100;".to_owned();
+        let mut expected = Vec::new();
+        for (records, input_limit, characters, diagnostic, count, size) in [
+            (5, input as i64, retained as i64, "", 5, retained),
+            (5, input as i64 - 1, retained as i64, "scalar module character budget exceeded", 0, 0),
+            (4, input as i64, retained as i64, "scalar program record budget exceeded", 4, retained - frames[4].chars().count()),
+            (5, input as i64, retained as i64 - 1, "scalar program character budget exceeded", 4, retained - frames[4].chars().count()),
+            (0, input as i64, retained as i64, "scalar program record limit must be positive", 0, 0),
+            (5, 0, retained as i64, "scalar module character limit must be positive", 0, 0),
+            (5, input as i64, 0, "scalar program character limit must be positive", 0, 0),
+            (-1, input as i64, retained as i64, "scalar program record limit must be positive", 0, 0),
+            (5, -1, retained as i64, "scalar module character limit must be positive", 0, 0),
+            (5, input as i64, -1, "scalar program character limit must be positive", 0, 0),
+            (5, input as i64, retained as i64, "", 5, retained),
+        ] {
+            let records = number(records);
+            let input_limit = number(input_limit);
+            let characters = number(characters);
+            driver.push_str(&format!("[vm programLimits: {records} input: {input_limit} characters: {characters}]; println([vm execute: {}]); println(Number.toString(vm.programRecords)); println(Number.toString(vm.programCharacters));", serde_json::to_string(module).unwrap()));
+            expected.push(if diagnostic.is_empty() { "".into() } else { format!("runtime-error\n{diagnostic}") });
+            expected.push(count.to_string());
+            expected.push(size.to_string());
+        }
+        driver.push('}');
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_program_rejections_do_not_retain_failed_records() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut driver = "fn main() { let vm = ScalarVm limit: 100; [vm programLimits: 10 input: 4096 characters: 1];".to_owned();
+        let mut expected: Vec<String> = Vec::new();
+        for metadata in ["import lib.oox\n", "constant string \"\\u00e9\\n\\u0000\"\n", "debug main source.oox 1\n", "class Empty\nend_class\n", ""] {
+            let module = format!("oox-bytecode 1\nmodule test\n{metadata}entry main\nfn main\nend");
+            driver.push_str(&format!("println([vm execute: {}]); println(Number.toString(vm.programRecords)); println(Number.toString(vm.programCharacters)); println(String.concat(vm.constants, String.concat(vm.functions, String.concat(vm.classes, String.concat(vm.imports, vm.debugLocations)))));", serde_json::to_string(&module).unwrap()));
+            expected.extend(["runtime-error\nscalar program character budget exceeded".into(), "0".into(), "0".into(), "".into()]);
+        }
+        let invalid = "oox-bytecode 1\nmodule test\nentry main\nfn main\njump missing\nend";
+        driver.push_str(&format!("[vm programLimits: 10 input: 4096 characters: 4096]; println([vm execute: {}]); println(vm.functions); println(Number.toString(vm.programRecords)); }}", serde_json::to_string(invalid).unwrap()));
+        expected.extend(["runtime-error\nunknown scalar label: missing".into(), "".into(), "0".into()]);
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_function_cache_is_bounded_and_cleared_between_modules() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(1000)]).unwrap();
+        let records: Vec<String> = (0..32).map(|index| serde_json::json!({"name": format!("f{index}"), "code": "", "parameters": "", "labels": "", "size": 0}).to_string()).collect();
+        let declarations = records.iter().enumerate().map(|(index, record)| format!("f{index}\n{record}\n")).collect::<String>();
+        vm.set_bytecode_object_field(receiver.clone(), "functions", BytecodeValue::String(declarations)).unwrap();
+        let before = vm.instruction_steps;
+        let expected = BytecodeValue::String(records[31].clone());
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String("f31".into())]).unwrap(), expected);
+        let cold = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String("f31".into())]).unwrap(), expected);
+        let hot = vm.instruction_steps - before;
+        assert!(hot * 2 < cold, "cached {hot} steps versus uncached {cold}");
+        for index in 0..20 {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String(format!("f{index}"))]).unwrap(), BytecodeValue::String(records[index].clone()));
+        }
+        let cached = vm.bytecode_object_field(receiver.clone(), "functionCache").unwrap();
+        let BytecodeValue::String(text) = &cached else { unreachable!() };
+        assert_eq!(text.lines().count(), 32);
+        assert_eq!(text.lines().next(), Some("f19"));
+        assert!(!text.lines().step_by(2).any(|name| name == "f31" || name == "f0"));
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String("missing".into())]).unwrap(), BytecodeValue::String("".into()));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "functionCache").unwrap(), cached);
+        for value in ["first", "second"] {
+            let module = format!("oox-bytecode 1\nmodule cache\nentry main\nfn main\npush_string \"{value}\"\ncall println 1\npop\nend");
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module)]).unwrap(), BytecodeValue::String(format!("{value}\n")));
+            let BytecodeValue::String(text) = vm.bytecode_object_field(receiver.clone(), "functionCache").unwrap() else { unreachable!() };
+            assert_eq!(text.lines().count(), 2);
+            assert!(text.contains(value));
+            assert!(!text.contains("f19"));
+        }
+    }
+
+    #[test]
+    fn scalar_constant_indexing_preserves_bounds_and_avoids_linear_instruction_work() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(1000)]).unwrap();
+        let constants = (0..2048).map(|index| format!("{{\"kind\":\"number\",\"value\":{index}}}\n")).collect::<String>();
+        vm.set_bytecode_object_field(receiver.clone(), "constants", BytecodeValue::String(constants)).unwrap();
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "constant:", vec![BytecodeValue::Number(0)]).unwrap(), BytecodeValue::String("{\"kind\":\"number\",\"value\":0}".into()));
+        let first = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "constant:", vec![BytecodeValue::Number(2047)]).unwrap(), BytecodeValue::String("{\"kind\":\"number\",\"value\":2047}".into()));
+        assert_eq!(vm.instruction_steps - before, first);
+        for index in [-1, i64::MIN, 2048, i64::MAX] {
+            vm.set_bytecode_object_field(receiver.clone(), "error", BytecodeValue::String("".into())).unwrap();
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "constant:", vec![BytecodeValue::Number(index)]).unwrap(), BytecodeValue::String("{\"kind\":\"unit\"}".into()));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("unknown scalar constant".into()));
+        }
+    }
+
+    #[test]
+    fn scalar_runtime_runs_compiler_artifact_with_explicit_sources() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024)
+            .spawn(scalar_compiler_child_roundtrip).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn local_json_messages_share_general_dispatch_and_snapshot_semantics() {
+        let module = "oox-bytecode 1\nmodule jsonlocal\nentry main\nfn main\ncall Json.object 0\nstore_local object\npush_string \"n\"\npush_number -73\nsend_local object setNumber:value: 2\npop\npush_string \"n\"\nsend_local object number: 1\ncall println 1\npop\npush_string \"b\"\npush_bool true\nsend_local object setBool:value: 2\npop\npush_string \"b\"\nsend_local object bool: 1\ncall println 1\npop\ncall Json.array 0\nstore_local array\nload_local array\nsend_local array appendJson: 1\npop\nsend_local array encode 0\ncall println 1\npop\nend\n";
+        assert_eq!(execute_bytecode_for_host(module).unwrap(), vec!["-73", "true", "[[]]"]);
+    }
+
+    #[test]
+    fn native_name_indices_preserve_first_match_fallback_and_bounded_dispatch() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let mut program = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+            program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+            let main = Parser::new(r#"fn main() {
+                let table = NativeNameTable;
+                [table append: "alpha"];
+                [table append: "beta"];
+                [table append: "alpha"];
+                println([table index: "alpha"]);
+                println([table index: "beta"]);
+                println([table index: "missing"]);
+                [table append: ""];
+                println([table index: ""]);
+                [table append: "line\nnext"];
+                println([table index: "next"]);
+                println([table index: "alpha"]);
+            }"#).unwrap().parse_program().unwrap();
+            program.items.extend(main.items);
+            typecheck_program(&program).unwrap();
+            let mut source = Runtime::new(&program);
+            source.run_main().unwrap();
+            let expected = vec!["0", "1", "-1", "-1", "5", "0"];
+            assert_eq!(source.output, expected);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            for entries in [
+                vec!["alpha", "alphabet", "alpha", "", "\0zero", "éclair", "雪"],
+                vec!["alpha", "line\nnext", "alpha", ""],
+                vec!["alpha", "line\r", "alpha", ""],
+            ] {
+                let table = vm.construct_bytecode_object("NativeNameTable", vec![]).unwrap();
+                for name in entries {
+                    vm.send_bytecode_message(table.clone(), "append:", vec![BytecodeValue::String(name.into())]).unwrap();
+                    for query in ["alpha", "alphabet", "alpha\nalphabet", "pha", "line", "next", "", "\n", "\r", "\0zero", "éclair", "雪", "missing"] {
+                        let args = vec![BytecodeValue::String(query.into())];
+                        let indexed = vm.send_bytecode_message(table.clone(), "index:", args.clone()).unwrap();
+                        let linear = vm.send_bytecode_message(table.clone(), "linearIndex:", args).unwrap();
+                        assert_eq!(indexed, linear, "after {name:?}, query {query:?}");
+                    }
+                }
+            }
+            let table = vm.construct_bytecode_object("NativeNameTable", vec![]).unwrap();
+            for index in 0..512 {
+                vm.send_bytecode_message(table.clone(), "append:", vec![BytecodeValue::String(format!("same_prefix_{index}"))]).unwrap();
+            }
+            vm.send_bytecode_message(table.clone(), "append:", vec![BytecodeValue::String("same_prefix_511".into())]).unwrap();
+            let before = vm.instruction_steps;
+            for (query, expected) in [("same_prefix_0", 0), ("same_prefix_511", 511), ("absent", -1)] {
+                assert_eq!(vm.send_bytecode_message(table.clone(), "index:", vec![BytecodeValue::String(query.into())]).unwrap(), BytecodeValue::Number(expected));
+            }
+            assert!(vm.instruction_steps - before < 150, "name lookup must not dispatch over each bucket record");
+            let BytecodeValue::Json(indices) = vm.bytecode_object_field(table, "indices").unwrap() else { panic!("expected index map") };
+            assert_eq!(indices.borrow()["same_prefix_0"], 0);
+            assert_eq!(indices.borrow()["same_prefix_511"], 511);
+            assert_eq!(indices.borrow().as_object().unwrap().len(), 512);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn native_c_substring_skip_search_matches_reference_and_charges_work() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let backend = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&backend), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+            let BytecodeValue::String(mut generated) = vm.send_bytecode_message(receiver, "lower:", vec![BytecodeValue::String("oox-bytecode 1\nmodule search\nentry main\nfn main\nend\n".into())]).unwrap() else { panic!("expected native C") };
+            assert!(!generated.starts_with("compiler-error"), "{generated}");
+            generated = generated.replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+            generated.push_str(r#"
+static int reference_contains(const unsigned char *a,size_t n,const unsigned char *b,size_t m){
+ if(!m)return 1;if(m>n)return 0;
+ for(size_t i=0;i<=n-m;++i)if(!memcmp(a+i,b,m))return 1;
+ return 0;
+}
+static void check_search(unsigned char *a,size_t n,unsigned char *b,size_t m){
+ V hay=val(3,0),needle=val(3,0);hay.bytes=a;hay.length=n;needle.bytes=b;needle.length=m;
+ memset(contains_cache,0,sizeof(contains_cache));steps=0;
+ V found=contains(hay,needle);
+ if(found.kind!=2||found.number!=reference_contains(a,n,b,m))die("substring differential mismatch");
+}
+static uint32_t random_byte(uint32_t *state){*state=*state*1664525u+1013904223u;return *state>>24;}
+int main(int argc,char **argv){
+ (void)argv;if(clock_gettime(CLOCK_MONOTONIC,&started))die("clock unavailable");
+ unsigned char hay[32768],needle[96];
+ if(argc>1){memset(hay,'a',sizeof(hay));memset(needle,'a',sizeof(needle));needle[0]='b';
+  instruction_limit=20000;check_search(hay,sizeof(hay),needle,sizeof(needle));die("missing substring work charge");}
+ uint32_t state=1234567;
+ for(size_t n=0;n<=129;++n)for(size_t m=0;m<=32;++m)for(unsigned sample=0;sample<4;++sample){
+  for(size_t i=0;i<n;++i)hay[i]=(unsigned char)random_byte(&state);
+  for(size_t i=0;i<m;++i)needle[i]=(unsigned char)random_byte(&state);
+  if(m<=n&&sample){size_t start=sample==1?0:sample==2?n-m:(n-m)/2;memcpy(hay+start,needle,m);}
+  check_search(hay,n,needle,m);
+ }
+ unsigned char unicode[]={0xe9,0x9b,0xaa,0xf0,0x9f,0x98,0x80,0,0xc3,0xa9};
+ memset(hay,'x',128);memcpy(hay+118,unicode,sizeof(unicode));
+ for(size_t start=0;start<sizeof(unicode);++start)check_search(hay,128,unicode+start,sizeof(unicode)-start);
+ for(size_t n=64;n<=256;++n){memset(hay,'a',n);memset(needle,'a',32);needle[0]='b';check_search(hay,n,needle,32);
+  needle[0]='a';needle[31]='b';check_search(hay,n,needle,32);hay[n-1]='b';check_search(hay,n,needle,32);}
+ memset(hay,'x',sizeof(hay));memcpy(hay+sizeof(hay)-6,"needle",6);memcpy(needle,"needle",6);
+ check_search(hay,sizeof(hay),needle,6);if(steps>=20000)die("substring skip regression");
+ return 0;
+}
+"#);
+            let directory = env::temp_dir().join(format!("oxide-search-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            let source = directory.join("search.c");
+            let binary = directory.join("search");
+            fs::write(&source, generated).unwrap();
+            let compiled = std::process::Command::new("cc").args(["-std=c11", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+                .arg(&source).arg("-o").arg(&binary).output().unwrap();
+            assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+            let output = std::process::Command::new(&binary).current_dir(&directory).env_clear().env("ASAN_OPTIONS", "symbolize=0").output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stdout.is_empty());
+            assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+            let exhausted = std::process::Command::new(&binary).arg("exhaust").current_dir(&directory).env_clear().env("ASAN_OPTIONS", "symbolize=0").output().unwrap();
+            assert_eq!(exhausted.status.code(), Some(1));
+            assert!(exhausted.stdout.is_empty());
+            assert_eq!(String::from_utf8(exhausted.stderr).unwrap(), "native-error: instruction budget exceeded\n");
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_tcp_static_calls_are_checked_and_declare_server_capability() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let directory = std::env::temp_dir().join(format!("oxide-tcp-compiler-{}", std::process::id()));
+            fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("tcp.oox");
+            let compile = |source: &str| {
+                fs::write(&path, source).unwrap();
+                let mut runtime = Runtime::with_options(&compiler, RuntimeOptions {
+                    settings: HashMap::from([
+                        ("compiler.mode".into(), "bytecode-value".into()),
+                        ("compiler.input".into(), path.to_string_lossy().into_owned()),
+                    ]), ..RuntimeOptions::default()
+                }.for_compiler_invocation());
+                let Value::String(result) = runtime.run_main().unwrap() else { panic!("expected compiler text") };
+                result
+            };
+            let valid = "fn main() { println(Tcp.port()); let handle = Tcp.accept(); println(Tcp.readByte(handle)); println(Tcp.write(handle, \"response\")); Tcp.close(handle); }";
+            typecheck_program(&Parser::new(valid).unwrap().parse_program().unwrap()).unwrap();
+            let artifact = compile(valid);
+            assert!(artifact.starts_with("oox-bytecode 1\n"), "{artifact}");
+            assert_eq!(artifact.matches("capability server\n").count(), 1);
+            for call in ["Tcp.port 0", "Tcp.accept 0", "Tcp.readByte 1", "Tcp.write 2", "Tcp.close 1"] {
+                assert!(artifact.contains(&format!("call {call}\n")), "{artifact}");
+            }
+            for invalid in [
+                "fn main() { Tcp.accept(1); }", "fn main() { Tcp.port(1); }",
+                "fn main() { Tcp.readByte(\"wrong\"); }", "fn main() { Tcp.close(); }",
+                "fn main() { Tcp.write(1, 2); }", "fn main() { Tcp.rawFd(); }",
+            ] {
+                assert!(typecheck_program(&Parser::new(invalid).unwrap().parse_program().unwrap()).is_err());
+                let result = compile(invalid);
+                assert!(result.starts_with("compiler-error\n"), "{invalid}: {result}");
+            }
+            assert_eq!(compile(valid), artifact, "compiler must recover after invalid TCP calls");
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn native_c_backend_runs_compiler_output_without_a_vm() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let compile = |path: &Path| {
+                let mut seed = Runtime::with_options(&compiler, RuntimeOptions {
+                    settings: HashMap::from([
+                        ("compiler.input".into(), path.to_string_lossy().into_owned()),
+                        ("compiler.mode".into(), "bytecode-value".into()),
+                    ]),
+                    ..RuntimeOptions::default()
+                }.for_compiler_invocation());
+                let Value::String(artifact) = seed.run_main().unwrap() else { panic!("expected artifact") };
+                assert!(artifact.starts_with("oox-bytecode 1\n"), "{artifact}");
+                artifact
+            };
+            let backend = compile(&root.join("runtime/native-c.oox"));
+            let mut vm = BytecodeVm::parse(&backend, HashMap::new()).unwrap();
+            for names in [
+                vec!["alpha", "beta", "alpha", "", "alpine", "\0zero", "éclair", "雪"],
+                vec!["", "", "beta", ""],
+                vec!["alpha", "beta\ngamma", "delta"],
+                vec!["alpha", "beta\r", "delta"],
+            ] {
+                let table = vm.construct_bytecode_object("NativeNameTable", vec![]).unwrap();
+                for name in names {
+                    vm.send_bytecode_message(table.clone(), "append:", vec![BytecodeValue::String(name.into())]).unwrap();
+                }
+                for query in ["alpha", "beta", "gamma", "delta", "", "alpine", "absent", "\0zero", "éclair", "雪"] {
+                    let arguments = vec![BytecodeValue::String(query.into())];
+                    let indexed = vm.send_bytecode_message(table.clone(), "index:", arguments.clone()).unwrap();
+                    let linear = vm.send_bytecode_message(table.clone(), "linearIndex:", arguments).unwrap();
+                    assert_eq!(indexed, linear, "name table lookup {query:?}");
+                }
+            }
+            let receiver = vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+            let mut lower = |artifact: &str| {
+                // Direct private message entry bypasses call()'s top-level budget reset.
+                // Each emission is independent; external C compilation is not VM work.
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                let BytecodeValue::String(text) = vm.send_bytecode_message(receiver.clone(), "lower:", vec![BytecodeValue::String(artifact.into())]).unwrap() else { panic!("expected C text") };
+                text
+            };
+            let directory = env::temp_dir().join(format!("oox-native-c-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            let source = directory.join("input.oox");
+            fs::write(&source, r#"
+                fn sum(n: Number) -> Number {
+                    let total = 0;
+                    let remaining = n;
+                    while Number.isPositive(remaining) {
+                        total = Number.add(total, remaining);
+                        remaining = Number.subtract(remaining, 1);
+                    }
+                    return total;
+                }
+                fn recurse(n: Number) -> Number {
+                    if Number.isPositive(n) { return recurse(Number.subtract(n, 1)); }
+                    return 7;
+                }
+                fn main() {
+                    println(sum(10));
+                    println(recurse(8));
+                    println(Number.add(9223372036854775807, 1));
+                    println(Number.subtract(Number.subtract(0, 9223372036854775807), 2));
+                    println(Number.subtract(0, Number.subtract(Number.subtract(0, 9223372036854775807), 1)));
+                    println(Number.isPositive(0));
+                    println(true);
+                }
+            "#).unwrap();
+            let artifact = compile(&source);
+            let expected = execute_bytecode_for_host(&artifact).unwrap().join("\n") + "\n";
+            let generated = lower(&artifact);
+            assert!(!generated.starts_with("compiler-error"), "{generated}");
+            assert_eq!(lower(&artifact), generated, "emission must reset deterministically");
+            assert!(!generated.contains("switch("));
+            assert_eq!(generated.matches("V args[257]").count(), 3, "one argument array per function, not per instruction");
+            let c_path = directory.join("output.c");
+            let executable = directory.join("program");
+            let run_with_grants = |text: &str, grants: &[String]| {
+                assert!(!text.starts_with("compiler-error"), "{text}");
+                fs::write(&c_path, text).unwrap();
+                let compiled = std::process::Command::new("cc").args(["-std=c11", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
+                    .arg(&c_path).arg("-o").arg(&executable).output().unwrap();
+                assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+                std::process::Command::new(&executable).args(grants).current_dir(&directory).env_clear()
+                    .env("PATH", "/usr/bin:/bin").env("UBSAN_OPTIONS", "print_stacktrace=1:halt_on_error=1")
+                    .output().unwrap()
+            };
+            let run = |text: &str| run_with_grants(text, &[]);
+            let output = run(&generated);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+            let callbacks = compile(&root.join("examples/native-functions.oox"));
+            assert!(callbacks.contains("push_function first\n"));
+            assert!(callbacks.contains("push_function later\n"));
+            assert!(callbacks.contains("push_function later\nconstruct CallbackSlot 1\npop\n"), "loop must allocate temporary callback objects");
+            let callback_c = lower(&callbacks);
+            let output = run(&callback_c);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+            let callback_expected = execute_bytecode_for_host(&callbacks).unwrap().join("\n") + "\n";
+            assert_eq!(output.stdout, callback_expected.as_bytes());
+            let missing_reference_trace = callback_c.replace("if((v.kind==3||v.kind==10)&&v.owner)", "if(v.kind==3&&v.owner)");
+            assert_ne!(missing_reference_trace, callback_c);
+            let output = run(&missing_reference_trace);
+            assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_ne!(output.stdout, callback_expected.as_bytes(), "fixture must expose an untraced callback name after collection");
+            for target in ["absent", "println", "String.concat", "later extra"] {
+                assert!(lower(&callbacks.replace("push_function later\n", &format!("push_function {target}\n")))
+                    .contains(&format!("unknown name: {target}")), "{target}");
+            }
+            assert_eq!(lower(&callbacks), callback_c, "reference failures must not leak name/literal state");
+            assert_eq!(callback_expected, "<Function first>\nfirst body\n<Function later>\nlater body\n<Function main>\nfirst body\nlater body\n42\nkept string\n");
+            for (body, diagnostic) in [
+                ("push_function target\nsend invoke 0", "arity mismatch"),
+                ("push_function target\npush_number 1\nsend invoke:other: 1", "unknown Function selector"),
+                ("push_function target\npush_number 1\nsend invoke 1", "Function selector arity mismatch"),
+                ("push_number 1\npush_number 2\nsend invoke: 1", "expected Object"),
+                ("push_function target\npush_string \"bad\"\nsend invoke: 1", "expected Number"),
+            ] {
+                let ir = format!("oox-bytecode 1\nentry main\nfn target\nparam value\nload_local value\npush_number 1\ncall Number.add 2\nreturn_value\nend\nfn main\n{body}\nend\n");
+                let output = run(&lower(&ir));
+                assert!(!output.status.success(), "{body}");
+                assert!(output.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(!String::from_utf8_lossy(&output.stderr).contains("runtime error:"));
+            }
+            let recursive = "oox-bytecode 1\nentry main\nfn main\npush_function main\nsend invoke 0\nend\n";
+            let output = run(&lower(recursive));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("call depth exceeded"));
+            let output = run(&lower(recursive).replace("#define DEFAULT_INSTRUCTION_LIMIT 50000000", "#define DEFAULT_INSTRUCTION_LIMIT 20"));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("instruction budget exceeded"));
+            for target in ["-1", "999999"] {
+                let invalid = callback_c.replace("name.number=id;", &format!("name.number={target};"));
+                let output = run(&invalid);
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("invalid Function target"));
+            }
+            let constructors = compile(&root.join("examples/native-constructor-statements.oox"));
+            assert!(constructors.contains("construct Tick 1\npop\n"));
+            assert!(constructors.contains("construct Bare 0\npop\n"));
+            let output = run(&lower(&constructors));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stderr.is_empty());
+            assert_eq!(output.stdout, b"1\n0\nbare\nbare\nafter\n");
+            let capability_source = directory.join("capabilities.oox");
+            fs::write(&capability_source, r#"
+                fn main() {
+                    println(Config.get("mode"));
+                    println(File.exists("src/input.oox"));
+                    println(File.exists("src/missing.oox"));
+                    println(File.read("src/input.oox"));
+                }
+            "#).unwrap();
+            let capabilities = compile(&capability_source);
+            assert!(capabilities.contains("capability configuration\n"));
+            assert!(capabilities.contains("capability filesystem\n"));
+            let capability_c = lower(&capabilities);
+            fs::write(directory.join("grant.txt"), "hello\0\u{1f600}").unwrap();
+            let grants: Vec<String> = ["--config", "mode", "granted", "--source", "src/input.oox", "grant.txt"].into_iter().map(str::to_owned).collect();
+            let output = run_with_grants(&capability_c, &grants);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, "granted\ntrue\nfalse\nhello\0\u{1f600}\n".as_bytes());
+            let invoke = |args: &[String]| std::process::Command::new(&executable).args(args).current_dir(&directory).env_clear().output().unwrap();
+            for (args, error) in [
+                (vec![], "configuration capability requires grants"),
+                (vec!["--config", "mode", "granted"], "filesystem capability requires grants"),
+                (vec!["--config", "mode"], "invalid native grant arguments"),
+                (vec!["--other", "mode", "granted"], "unknown native grant argument"),
+                (vec!["--config", "mode", "a", "--config", "mode", "b"], "duplicate configuration grant"),
+                (vec!["--source", "../escape", "grant.txt"], "unsafe source path"),
+                (vec!["--source", "src/input.oox", "."], "source grant requires regular file"),
+                (vec!["--source", "src/input.oox", "absent"], "source grant open failed"),
+                (vec!["--source", "src/input.oox", "grant.txt", "--source", "src/input.oox", "grant.txt"], "duplicate source grant"),
+            ] {
+                let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+                let output = invoke(&args);
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(error), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(output.stdout.is_empty(), "grants must be validated before executing language code");
+            }
+            #[cfg(unix)] {
+                std::os::unix::fs::symlink("grant.txt", directory.join("symlink.txt")).unwrap();
+                let output = invoke(&["--source".into(), "src/input.oox".into(), "symlink.txt".into()]);
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("source grant open failed"));
+            }
+            let no_caps = "oox-bytecode 1\nmodule grants\nentry main\nfn main\nend\n";
+            let mut profile_c = lower(no_caps).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+            profile_c.push_str(r#"
+int main(int argc,char **argv){
+ if(clock_gettime(CLOCK_MONOTONIC,&started))die("clock unavailable");
+ host_init(argc,argv,0,0);
+ if(instruction_limit!=50000000&&instruction_limit!=80000000)die("profile instruction regression");
+ if(output_limit!=(instruction_limit==80000000?2097152:65536))die("profile output regression");
+ if(sizeof(arena)!=16777216)die("profile arena regression");
+ steps=instruction_limit-1;tick();steps=0;
+ unsigned char *bytes=reserve((size_t)output_limit-1);memset(bytes,'x',(size_t)output_limit-1);
+ print_value(span(bytes,(size_t)output_limit-1));
+ print_value(val(0,0));return 0;
+}
+"#);
+            for (args, bytes) in [(vec![], 65536), (vec!["--resource-profile", "default"], 65536), (vec!["--resource-profile", "compiler"], 2097152)] {
+                let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+                let output = run_with_grants(&profile_c, &args);
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("output budget exceeded"));
+                assert_eq!(output.stdout.len(), bytes);
+                assert_eq!(output.stdout.last(), Some(&b'\n'));
+                assert!(output.stdout[..bytes-1].iter().all(|b| *b == b'x'));
+            }
+            let output = std::process::Command::new(&executable).current_dir(&directory).env_clear().env("OOX_RESOURCE_PROFILE", "compiler").output().unwrap();
+            assert_eq!(output.stdout.len(), 65536, "environment must not select the compiler profile");
+            let mut instruction_c = profile_c.split("int main(int argc,char **argv){\n").next().unwrap().to_owned();
+            instruction_c.push_str("int main(int argc,char **argv){clock_gettime(CLOCK_MONOTONIC,&started);host_init(argc,argv,0,0);steps=instruction_limit;tick();return 0;}\n");
+            for profile in ["default", "compiler"] {
+                let output = run_with_grants(&instruction_c, &["--resource-profile".into(), profile.into()]);
+                assert!(!output.status.success());
+                assert!(output.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("instruction budget exceeded"));
+            }
+            let mut memory_c = profile_c.split("int main(int argc,char **argv){\n").next().unwrap().to_owned();
+            memory_c.push_str("int main(int argc,char **argv){clock_gettime(CLOCK_MONOTONIC,&started);host_init(argc,argv,0,0);reserve(8388609);return 0;}\n");
+            let output = run_with_grants(&memory_c, &["--resource-profile".into(), "compiler".into()]);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("string byte limit exceeded"));
+            for (args, diagnostic) in [
+                (vec!["--resource-profile"], "missing resource profile"),
+                (vec!["--resource-profile", "unlimited"], "unknown resource profile"),
+                (vec!["--resource-profile", "80000000"], "unknown resource profile"),
+                (vec!["--resource-profile", "compiler", "--resource-profile", "default"], "duplicate resource profile"),
+                (vec!["--source", "src/input.oox", "absent", "--resource-profile", "bad"], "unknown resource profile"),
+            ] {
+                let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+                let output = run_with_grants(&lower(no_caps), &args);
+                assert!(!output.status.success());
+                assert!(output.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+            }
+            for position in [0, 3, 6] {
+                let mut args = grants.clone();
+                args.splice(position..position, ["--resource-profile".into(), "compiler".into()]);
+                let output = run_with_grants(&capability_c, &args);
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert_eq!(output.stdout, "granted\ntrue\nfalse\nhello\0\u{1f600}\n".as_bytes());
+            }
+            let output = run_with_grants(&lower(no_caps), &["--config".into(), "mode".into(), "no".into()]);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("configuration capability not declared"));
+            assert!(lower(&capabilities.replace("capability configuration\n", "")).contains("Config.get requires capability configuration"));
+            assert!(lower(&capabilities.replace("capability filesystem\n", "")).contains("requires capability filesystem"));
+            assert!(lower(&capabilities.replace("capability configuration\n", "capability configuration\ncapability configuration\n")).contains("duplicate capability configuration"));
+            assert!(lower(&capabilities.replace("capability filesystem\n", "capability network\n")).contains("unsupported capability"));
+            let tcp = "oox-bytecode 1\nmodule tcp\ncapability server\nentry main\nfn main\ncall Tcp.port 0\ncall println 1\npop\nend\n";
+            assert!(lower(&tcp.replace("capability server\n", "")).contains("requires capability server"));
+            assert!(lower(&tcp.replace("capability server\n", "capability server\ncapability server\n")).contains("duplicate capability server"));
+            assert!(lower(&tcp.replace("call Tcp.port 0", "call Tcp.port 1")).contains("Tcp.port arity"));
+            let output = run(&lower(tcp));
+            assert!(!output.status.success());
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("server capability requires listener grant"));
+            let output = run_with_grants(&lower(no_caps), &["--listen".into(), "127.0.0.1:0".into(), "100".into()]);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("server capability not declared"));
+            assert!(!lower(no_caps).starts_with("compiler-error"), "capability state must reset between emissions");
+            let no_op_capabilities = no_caps.replace("entry main", "capability configuration\ncapability filesystem\nentry main");
+            let no_op_c = lower(&no_op_capabilities);
+            let output = run_with_grants(&no_op_c, &grants);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let invoke = |args: &[String]| std::process::Command::new(&executable).args(args).current_dir(&directory).env_clear().output().unwrap();
+            fs::write(directory.join("invalid-utf8.txt"), [0xc0, 0x80]).unwrap();
+            fs::write(directory.join("full.txt"), vec![b'x'; 8388608]).unwrap();
+            fs::write(directory.join("overfull.txt"), vec![b'x'; 8388609]).unwrap();
+            for (file, error) in [("invalid-utf8.txt", Some("invalid UTF-8 grant")), ("full.txt", None), ("overfull.txt", Some("source grant byte limit exceeded"))] {
+                let args = ["--config".into(), "mode".into(), "yes".into(), "--source".into(), "src/input.oox".into(), file.into()];
+                let output = invoke(&args);
+                match error {
+                    Some(error) => { assert!(!output.status.success()); assert!(String::from_utf8_lossy(&output.stderr).contains(error)); }
+                    None => assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr)),
+                }
+                assert!(!String::from_utf8_lossy(&output.stderr).contains("LeakSanitizer"), "{}", String::from_utf8_lossy(&output.stderr));
+            }
+            let mut many = vec!["--source".into(), "src/input.oox".into(), "grant.txt".into()];
+            for index in 0..256 { many.extend(["--config".into(), format!("key{index}"), "value".into()]); }
+            let output = invoke(&many);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            many.extend(["--config".into(), "overflow".into(), "value".into()]);
+            let output = invoke(&many);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("configuration grant limit exceeded"));
+            fs::write(directory.join("empty.txt"), "").unwrap();
+            let mut many = vec!["--config".into(), "mode".into(), "yes".into()];
+            for index in 0..256 { many.extend(["--source".into(), format!("src/input{index}.oox"), "empty.txt".into()]); }
+            let output = invoke(&many);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            many.extend(["--source".into(), "src/overflow.oox".into(), "empty.txt".into()]);
+            let output = invoke(&many);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("source grant limit exceeded"));
+            // Compiler-sized emission uses the optimized host, under the same deadline.
+            if !cfg!(debug_assertions) {
+            let native_compiler = lower(&compile(&root.join("compiler/ooxc.oox")));
+            let compiler_grants = vec!["--config".into(), "compiler.mode".into(), "bytecode".into(), "--config".into(), "compiler.input".into(), "input.oox".into(), "--source".into(), "input.oox".into(), source.to_str().unwrap().into()];
+            let output = run_with_grants(&native_compiler, &compiler_grants);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let compiler_expected = artifact.replace(&source.to_string_lossy().to_string(), "input.oox") + "\n";
+            assert_eq!(output.stdout, compiler_expected.as_bytes(), "native compiler must reproduce bytecode including its explicit print transport newline");
+            }
+            let mut strings: Vec<String> = (0..=255).map(|c| char::from_u32(c).unwrap().to_string()).collect();
+            let mut wide = "oox-bytecode 1\nmodule wide\nentry f511\n".to_owned();
+            for index in 0..512 {
+                wide.push_str(&format!("fn f{index}\npush_number {index}\n"));
+                if index == 511 { wide.push_str("call println 1\npop\n"); }
+                else { wide.push_str("return_value\n"); }
+                wide.push_str("end\n");
+            }
+            let wide_generated = lower(&wide);
+            assert_eq!(wide_generated.matches("V args[257]").count(), 512, "program table width must not widen per-function argument storage");
+            let output = run(&wide_generated);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"511\n");
+            let wide_references = wide.replace("push_number 511\n", "push_function f511\n");
+            let output = run(&lower(&wide_references));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stderr.is_empty());
+            assert_eq!(output.stdout, b"<Function f511>\n");
+            assert!(lower(&(wide + "fn overflow\nend\n")).contains("name table limit exceeded"));
+
+            let print_references = "oox-bytecode 1\nmodule reference-output\nentry main\nfn main\npush_number 4097\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\npush_function main\ncall println 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nend\n";
+            let output = run(&lower(print_references));
+            assert!(!output.status.success());
+            assert_eq!(output.stdout, b"<Function main>\n".repeat(4096));
+            assert_eq!(output.stderr, b"native-error: output budget exceeded\n");
+            for name in ["a\"b\\c", "é雪", &"long".repeat(32)] {
+                let module = format!("oox-bytecode 1\nmodule escaped-reference\nentry main\nfn main\npush_function {name}\ncall println 1\npop\nend\nfn {name}\nend\n");
+                let output = run(&lower(&module));
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(output.stderr.is_empty());
+                assert_eq!(output.stdout, format!("<Function {name}>\n").as_bytes());
+            }
+
+            let mut selectors = "oox-bytecode 1\nmodule selectors\nclass Wide\n".to_owned();
+            for index in 0..487 {
+                selectors.push_str(&format!("msg m{index}\npush_number {index}\nreturn_value\nend_msg\n"));
+            }
+            let selector_tail = "end_class\nentry main\nfn main\nconstruct Wide 0\nsend m486 0\ncall println 1\npop\nend\n";
+            let output = run(&lower(&(selectors.clone() + selector_tail)));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"486\n", "487 user selectors plus 25 builtin selectors exactly fill the program table");
+            assert!(lower(&(selectors + "msg overflow\nend_msg\n" + selector_tail)).contains("name table limit exceeded"));
+            for module in [
+                format!("oox-bytecode 1\nmodule labels\nentry main\nfn main\n{}end\n", (0..257).map(|i| format!("label l{i}\n")).collect::<String>()),
+                format!("oox-bytecode 1\nmodule fields\nclass Wide\n{}end_class\nentry main\nfn main\nend\n", (0..257).map(|i| format!("field f{i}\n")).collect::<String>()),
+            ] {
+                assert!(lower(&module).contains("name table limit exceeded"), "fixed-size fields and labels must retain their original limits");
+            }
+            let mut json = "oox-bytecode 1\nmodule json\nentry main\nfn main\ncall Json.object 0\nstore_local value\nload_local value\nstore_local alias\n".to_owned();
+            let mut keys: Vec<String> = (0..32).map(|c| char::from_u32(c).unwrap().to_string()).collect();
+            keys.extend(["z", "a", "", "\"", "\\", "/", "\u{e9}", "\u{1f600}", "e\u{301}"].into_iter().map(str::to_owned));
+            for key in keys.iter().rev() {
+                json.push_str(&format!("push_string {}\npush_string {}\nsend_local alias setString:value: 2\npop\n", serde_json::to_string(key).unwrap(), serde_json::to_string(&(key.clone() + "\0\n\r\t\"\\")).unwrap()));
+            }
+            json.push_str("push_string \"number\"\npush_number -9223372036854775808\nsend_local value setNumber:value: 2\npop\npush_string \"bool\"\npush_bool true\nsend_local alias setBool:value: 2\npop\npush_string \"number\"\nsend_local value number: 1\ncall println 1\npop\npush_string \"bool\"\nsend_local value bool: 1\ncall println 1\npop\ncall Json.object 0\nstore_local child\npush_string \"text\"\npush_string \"before\"\nsend_local child setString:value: 2\npop\npush_string \"child\"\nload_local child\nsend_local value setJson:value: 2\npop\npush_string \"text\"\npush_string \"after\"\nsend_local child setString:value: 2\npop\npush_string \"child\"\nsend_local value object: 1\nstore_local copied\npush_string \"text\"\nsend_local copied string: 1\ncall println 1\npop\npush_string \"text\"\npush_string \"independent\"\nsend_local copied setString:value: 2\npop\ncall Json.array 0\nstore_local array\npush_string \"\\u0000\\n\"\nsend_local array appendString: 1\npop\npush_number 9223372036854775807\nsend_local array appendNumber: 1\npop\nload_local child\nsend_local array appendJson: 1\npop\nload_local array\nsend_local array appendJson: 1\npop\npush_string \"array\"\nload_local array\nsend_local value setJson:value: 2\npop\npush_string \"array\"\nsend_local value array: 1\ncall println 1\npop\nload_local value\ncall println 1\npop\nsend_local alias encode 0\ncall println 1\npop\nend\n");
+            let expected = execute_bytecode_for_host(&json).unwrap().join("\n") + "\n";
+            let output = run(&lower(&json));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "JSON aliases, sorted keys, escaping, scalar getters, copied children, array encoding and self-snapshots must match");
+
+            let json_roots = "oox-bytecode 1\nmodule jsonroots\nclass Holder\nfield value\nend_class\nentry main\nfn main\nconstruct Holder 0\nstore_local holder\ncall Json.object 0\nstore_local value\npush_string \"ke\"\npush_string \"y\"\ncall String.concat 2\npush_string \"kept\"\npush_string \" alive\"\ncall String.concat 2\nsend_local value setString:value: 2\npop\nload_local value\nload_local holder\nstore_field value\npush_number 0\nstore_local value\npush_number 70000\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\ncall Json.array 0\nstore_local temporary\nload_local remaining\ncall Number.toString 1\nsend_local temporary appendString: 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nload_local holder\nload_field value\npush_string \"key\"\nsend string: 1\nstore_local returned\npush_number 0\nstore_local holder\npush_number 70000\nstore_local remaining\nlabel strings\nload_local remaining\ncall Number.isPositive 1\njump_if_false printed\nload_local remaining\ncall Number.toString 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump strings\nlabel printed\nload_local returned\ncall println 1\npop\nend\n";
+            let expected = execute_bytecode_for_host(json_roots).unwrap().join("\n") + "\n";
+            let output = run(&lower(json_roots));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "JSON field-only roots and returned string spans survive container/entry/string collection");
+
+            let nesting = "call Json.object 0\nstore_local head\npush_string \"leaf\"\npush_string \"value\"\nsend_local head setString:value: 2\npop\npush_number 127\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\ncall Json.object 0\nstore_local wrapper\npush_string \"x\"\nload_local head\nsend_local wrapper setJson:value: 2\npop\nload_local wrapper\nstore_local head\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\n";
+            let nested = format!("oox-bytecode 1\nmodule nestedjson\nentry main\nfn main\n{nesting}send_local head encode 0\ncall println 1\npop\nend\n");
+            let expected = execute_bytecode_for_host(&nested).unwrap().join("\n") + "\n";
+            let output = run(&lower(&nested));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "128 nested containers admit leaf scalars and root partial snapshots during collection");
+            let too_deep = format!("oox-bytecode 1\nmodule deepjson\nentry main\nfn main\n{nesting}call Json.object 0\nstore_local wrapper\npush_string \"x\"\nload_local head\nsend_local wrapper setJson:value: 2\nend\n");
+            let output = run(&lower(&too_deep));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("JSON depth budget exceeded"));
+
+            let entries = "call Json.array 0\nstore_local array\npush_number 65536\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\npush_number 1\nsend_local array appendNumber: 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\n";
+            let live_json = "oox-bytecode 1\nmodule livejson\nclass Link\nfield next\nfield json\nend_class\nentry main\nfn main\npush_number 0\nstore_local head\npush_number 1024\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nconstruct Link 0\nstore_local node\nload_local head\nload_local node\nstore_field next\ncall Json.object 0\nload_local node\nstore_field json\nload_local node\nstore_local head\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\ncall Json.array 0\nend\n";
+            let output = run(&lower(live_json));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("JSON container budget exceeded"));
+            for (doublings, succeeds) in [(20, true), (21, false)] {
+                let growth = "load_const 0\nstore_local text\n".to_owned() + &"load_local text\nload_local text\ncall String.concat 2\nstore_local text\n".repeat(doublings);
+                let module = format!("oox-bytecode 1\nmodule escapedjson\nconstant string \"\\u0000\"\nentry main\nfn main\n{growth}call Json.array 0\nstore_local array\nload_local text\nsend_local array appendString: 1\npop\nsend_local array encode 0\npush_string \"[\\\"\\\\u0000\"\ncall String.startsWith 2\ncall println 1\npop\nend\n");
+                let output = run(&lower(&module));
+                assert_eq!(output.status.success(), succeeds, "{}", String::from_utf8_lossy(&output.stderr));
+                if succeeds { assert_eq!(output.stdout, b"true\n"); }
+                else { assert!(String::from_utf8_lossy(&output.stderr).contains("JSON encoding byte limit exceeded")); }
+            }
+            let output = run(&lower(&format!("oox-bytecode 1\nmodule jsonentries\nentry main\nfn main\n{entries}send_local array encode 0\npush_string \"[1,1,1,\"\ncall String.startsWith 2\ncall println 1\npop\nend\n")));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"true\n");
+            let output = run(&lower(&format!("oox-bytecode 1\nmodule jsonentries\nentry main\nfn main\n{entries}push_number 1\nsend_local array appendNumber: 1\nend\n")));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("JSON entry budget exceeded"));
+            for (body, diagnostic) in [
+                ("call Json.object 0\npush_string \"missing\"\nsend string: 1", "JSON field missing"),
+                ("call Json.array 0\nstore_local value\npush_string \"x\"\npush_string \"y\"\nsend_local value setString:value: 2", "JSON setter requires object"),
+                ("call Json.object 0\nstore_local value\npush_number 1\nsend_local value appendNumber: 1", "JSON append requires array"),
+                ("call Json.object 0\nstore_local value\npush_string \"x\"\npush_bool true\nsend_local value setNumber:value: 2", "expected Number"),
+                ("call Json.array 0\nstore_local value\npush_number 1\nsend_local value appendJson: 1", "expected Json"),
+                ("call Json.object 0\nstore_local value\npush_string \"x\"\nsend_local value encode 1", "JSON arity mismatch"),
+                ("call Json.object 0\nstore_local value\npush_string \"x\"\npush_number 1\nsend_local value setNumber:value: 2\npop\npush_string \"x\"\nsend_local value string: 1", "JSON field kind mismatch"),
+                ("call Json.object 0\nsend reset 0", "unknown JSON selector"),
+            ] {
+                let output = run(&lower(&format!("oox-bytecode 1\nmodule badjson\nentry main\nfn main\n{body}\nend\n")));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{diagnostic}: {:?}", output.stderr);
+            }
+            let mut cursors = "oox-bytecode 1\nmodule cursors\nentry main\nfn main\n".to_owned();
+            for input in ["", "a", "\0tail", "\u{e9}\u{1f600}e\u{301}", "a\r\nb\n", "\n", "\r\n", "\r", "\n\n", "a\nb\r", "lparen\nx\nlparen\ny\nrparen\nrparen\ntail", "prefix\nlparen\nrparen", "lparen\nx", "rparen"] {
+                for kind in ["SourceCursor", "TokenCursor"] {
+                    cursors.push_str(&format!("push_string {}\ncall {kind}.new 1\nstore_local cursor\nload_local cursor\nstore_local alias\n", serde_json::to_string(input).unwrap()));
+                    let count = if kind == "SourceCursor" { input.chars().count() } else { input.lines().count() };
+                    for _ in 0..=count {
+                        for operation in ["peek", "isEmpty"] {
+                            cursors.push_str(&format!("send_local cursor {operation} 0\ncall println 1\npop\n"));
+                        }
+                        if kind == "TokenCursor" {
+                            for offset in [i64::MIN, -1, 0, 1, 2, i64::MAX] {
+                                for operation in ["tokenAt:", "callTokensAfter:"] {
+                                    cursors.push_str(&format!("push_number {offset}\nsend_local cursor {operation} 1\ncall println 1\npop\n"));
+                                }
+                            }
+                            for operation in ["remaining", "callTokens"] {
+                                cursors.push_str(&format!("send_local cursor {operation} 0\ncall println 1\npop\n"));
+                            }
+                        }
+                        cursors.push_str("send_local alias next 0\ncall println 1\npop\nload_local cursor\ncall println 1\npop\n");
+                    }
+                }
+            }
+            cursors.push_str("end\n");
+            let expected = execute_bytecode_for_host(&cursors).unwrap().join("\n") + "\n";
+            let output = run(&lower(&cursors));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "cursor Unicode, NUL/empty EOF, CRLF, aliases, lookahead and nested call capture must match");
+
+            for text in ["lparen\nvalue\nrparen\ntail\n", "lparen\r\nvalue\r\nrparen\r\ntail\r\n", "lparen\nvalue", "\n\n", "", "lparen\na\0b\n\u{1f600}\nrparen\n"] {
+                for operation in ["remaining", "callTokens", "callTokensAfter:"] {
+                    let capture = if operation == "callTokensAfter:" { "push_number 0\nsend_local cursor callTokensAfter: 1".to_owned() } else { format!("send_local cursor {operation} 0") };
+                    let module = format!("oox-bytecode 1\nmodule cursorview\nconstant string {}\nentry main\nfn main\npush_string \"discard\\n\"\nload_const 0\ncall String.concat 2\nstore_local source\nload_local source\ncall TokenCursor.new 1\nstore_local cursor\nsend_local cursor next 0\npop\n{capture}\nstore_local returned\npush_number 0\nstore_local source\npush_number 0\nstore_local cursor\npush_number 70000\nstore_local remaining\nlabel churn\nload_local remaining\ncall Number.isPositive 1\njump_if_false printed\nload_local remaining\ncall Number.toString 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump churn\nlabel printed\nload_local returned\ncall println 1\npop\nend\n", serde_json::to_string(text).unwrap());
+                    let expected = execute_bytecode_for_host(&module).unwrap().join("\n") + "\n";
+                    let generated = lower(&module)
+                        .replace("if(total==length){V view=c->source;", "if(total==length){fputs(\"cursor-view\\n\",stderr);V view=c->source;")
+                        .replace("if(c->source.no_cr){tick();", "if(c->source.no_cr){fputs(\"cursor-view\\n\",stderr);tick();");
+                    let output = run(&generated);
+                    assert!(output.status.success(), "{operation}, {text:?}: {}", String::from_utf8_lossy(&output.stderr));
+                    assert_eq!(output.stdout, expected.as_bytes(), "returned cursor span must retain its owner after cursor/source release: {operation}, {text:?}");
+                    let hits = String::from_utf8_lossy(&output.stderr).matches("cursor-view").count();
+                    if text.contains('\r') || (operation != "remaining" && !text.starts_with("lparen")) {
+                        assert_eq!(hits, 0, "normalization or non-call input must not take the view path");
+                    } else {
+                        assert!(hits > 0, "canonical joins must exercise the view path");
+                    }
+                }
+            }
+            for input in ["abcd\n", "abcd\r\n"] {
+                let module = format!("oox-bytecode 1\nmodule cursorlimit\nentry main\nfn main\npush_string {}\ncall TokenCursor.new 1\nsend remaining 0\ncall println 1\npop\nend\n", serde_json::to_string(input).unwrap());
+                let generated = lower(&module);
+                let guarded = generated
+                    .replace("if(total>8388608)die(\"string byte limit exceeded\");size_t length=end-start;", "if(total>3)die(\"string byte limit exceeded\");size_t length=end-start;")
+                    .replace("if(length>8388608)die(\"string byte limit exceeded\");V view=c->source;", "if(length>3)die(\"string byte limit exceeded\");V view=c->source;");
+                assert_ne!(guarded, generated);
+                let output = run(&guarded);
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("string byte limit exceeded"), "both view and copy paths must enforce the join limit");
+            }
+
+            let rooted_cursor = "oox-bytecode 1\nmodule roots\nclass Holder\nfield cursor\nend_class\nentry main\nfn main\nconstruct Holder 0\nstore_local holder\npush_string \"kept\"\npush_string \"\\r\\ntail\\n\"\ncall String.concat 2\ncall TokenCursor.new 1\nload_local holder\nstore_field cursor\npush_number 3000\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nload_local remaining\ncall Number.toString 1\ncall SourceCursor.new 1\npop\nload_local remaining\ncall Number.toString 1\ncall TokenCursor.new 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nload_local holder\nload_field cursor\nsend remaining 0\ncall println 1\npop\nload_local holder\nload_field cursor\nsend next 0\nstore_local returned\npush_number 0\nstore_local holder\npush_number 70000\nstore_local remaining\nlabel strings\nload_local remaining\ncall Number.isPositive 1\njump_if_false printed\nload_local remaining\ncall Number.toString 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump strings\nlabel printed\nload_local returned\ncall println 1\npop\nend\n";
+            let expected = execute_bytecode_for_host(rooted_cursor).unwrap().join("\n") + "\n";
+            let output = run(&lower(rooted_cursor));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "field-only cursor inputs and returned token spans must survive slot/heap collection");
+            for (body, diagnostic) in [
+                ("push_number 1\ncall SourceCursor.new 1", "expected String"),
+                ("push_string \"a\"\ncall SourceCursor.new 1\nstore_local cursor\npush_number 1\nsend_local cursor next 1", "cursor arity mismatch"),
+                ("push_string \"a\"\ncall SourceCursor.new 1\nsend reset 0", "unknown source cursor selector"),
+                ("push_string \"a\"\ncall TokenCursor.new 1\nstore_local cursor\npush_bool true\nsend_local cursor tokenAt: 1", "expected Number"),
+                ("push_string \"a\"\ncall TokenCursor.new 1\nsend reset 0", "unknown token cursor selector"),
+            ] {
+                let output = run(&lower(&format!("oox-bytecode 1\nmodule badcursor\nentry main\nfn main\n{body}\nend\n")));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{diagnostic}: {:?}", output.stderr);
+            }
+            let cursor_live = "oox-bytecode 1\nmodule cursorlive\nclass Link\nfield next\nfield cursor\nend_class\nentry main\nfn main\npush_number 0\nstore_local head\npush_number 1024\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nconstruct Link 0\nstore_local node\nload_local head\nload_local node\nstore_field next\npush_string \"\"\ncall SourceCursor.new 1\nload_local node\nstore_field cursor\nload_local node\nstore_local head\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\npush_string \"\"\ncall TokenCursor.new 1\nend\n";
+            let output = run(&lower(cursor_live));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("cursor budget exceeded"));
+            let mut buffers = "oox-bytecode 1\nmodule buffers\nentry main\nfn main\ncall TokenBuffer.new 0\nstore_local buffer\nload_local buffer\nstore_local alias\n".to_owned();
+            for operation in ["count", "isEmpty", "next", "join", "text"] {
+                buffers.push_str(&format!("send_local buffer {operation} 0\ncall println 1\npop\n"));
+            }
+            for token in ["", "e\u{301}\u{1f600}", "nul\0tail"] {
+                buffers.push_str(&format!("push_string {}\nsend_local alias append: 1\npop\n", serde_json::to_string(token).unwrap()));
+            }
+            for operation in ["count", "isEmpty", "next", "next", "next", "isEmpty", "next"] {
+                buffers.push_str(&format!("send_local buffer {operation} 0\ncall println 1\npop\n"));
+            }
+            buffers.push_str("push_string \"after exhaustion\"\nsend_local alias append: 1\npop\nsend_local buffer isEmpty 0\ncall println 1\npop\nsend_local buffer next 0\ncall println 1\npop\nsend_local buffer reset 0\npop\n");
+            for operation in ["isEmpty", "next", "join", "text"] {
+                buffers.push_str(&format!("send_local alias {operation} 0\ncall println 1\npop\n"));
+            }
+            buffers.push_str("load_local buffer\ncall println 1\npop\nend\n");
+            let expected = execute_bytecode_for_host(&buffers).unwrap().join("\n") + "\n";
+            let output = run(&lower(&buffers));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "buffer aliases, cursor exhaustion, Unicode and NUL must match");
+
+            // A field is the only root for the buffer, and its token is the only root for a heap string.
+            let retained = "oox-bytecode 1\nmodule retained\nclass Holder\nfield tokens\nend_class\nentry main\nfn main\nconstruct Holder 0\nstore_local holder\ncall TokenBuffer.new 0\nstore_local buffer\npush_string \"kept\"\npush_string \" alive\"\ncall String.concat 2\nsend_local buffer append: 1\npop\nload_local buffer\nload_local holder\nstore_field tokens\npush_number 0\nstore_local buffer\npush_number 70000\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\ncall TokenBuffer.new 0\nstore_local temporary\nload_local remaining\ncall Number.toString 1\nsend_local temporary append: 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nload_local holder\nload_field tokens\nsend next 0\nstore_local token\nload_local holder\nload_field tokens\nsend next 0\nstore_local empty\npush_number 0\nstore_local holder\npush_number 70000\nstore_local remaining\nlabel strings\nload_local remaining\ncall Number.isPositive 1\njump_if_false printed\nload_local remaining\ncall Number.toString 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump strings\nlabel printed\nload_local token\ncall println 1\npop\nload_local empty\ncall println 1\npop\nend\n";
+            let expected = execute_bytecode_for_host(retained).unwrap().join("\n") + "\n";
+            let output = run(&lower(retained));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "buffer fields and returned strings must survive collection");
+
+            let entry_loop = "call TokenBuffer.new 0\nstore_local buffer\npush_number 65536\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\npush_string \"\"\nsend_local buffer append: 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\n";
+            for text in ["alpha\nbeta\n", "alpha\r\nbeta\r\n", "\n\n", "alpha\n\nbeta", "a\0b\n\u{1f600}", "single", ""] {
+                let module = format!("oox-bytecode 1\nmodule bufferview\nconstant string {}\nentry main\nfn main\nload_const 0\npush_string \"\"\ncall String.concat 2\nstore_local original\nload_local original\ncall TokenCursor.new 1\nstore_local cursor\ncall TokenBuffer.new 0\nstore_local buffer\nlabel capture\nsend_local cursor isEmpty 0\njump_if_false token\njump captured\nlabel token\nsend_local cursor next 0\nsend_local buffer append: 1\npop\njump capture\nlabel captured\nsend_local buffer join 0\nstore_local joined\nsend_local buffer text 0\nstore_local text\npush_number 0\nstore_local original\npush_number 0\nstore_local cursor\npush_number 0\nstore_local buffer\npush_number 70000\nstore_local remaining\nlabel churn\nload_local remaining\ncall Number.isPositive 1\njump_if_false printed\nload_local remaining\ncall Number.toString 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump churn\nlabel printed\nload_local joined\ncall println 1\npop\nload_local text\ncall println 1\npop\nend\n", serde_json::to_string(text).unwrap());
+                for characters in [false, true] {
+                    let module = if characters { module.replace("call TokenCursor.new 1", "call SourceCursor.new 1") } else { module.clone() };
+                    let expected = execute_bytecode_for_host(&module).unwrap().join("\n") + "\n";
+                    let generated = lower(&module).replace("if(buffer_view(b,joined,&view))return view;", "if(buffer_view(b,joined,&view)){fputs(\"buffer-view\\n\",stderr);return view;}");
+                    let output = run(&generated);
+                    assert!(output.status.success(), "{text:?}: {}", String::from_utf8_lossy(&output.stderr));
+                    assert_eq!(output.stdout, expected.as_bytes(), "joined views must retain roots after source/cursor/buffer release: {text:?}, characters={characters}");
+                    let hits = String::from_utf8_lossy(&output.stderr).matches("buffer-view").count();
+                    if (!characters && text.contains('\r')) || text.is_empty() {
+                        assert_eq!(hits, 0, "CRLF normalization and empty buffers must use fallback");
+                    } else {
+                        assert!(hits > 0, "canonical adjacent views must exercise the fast path: {text:?}, characters={characters}");
+                    }
+                }
+            }
+            let output = run(&lower(&format!("oox-bytecode 1\nmodule entries\nentry main\nfn main\n{entry_loop}send_local buffer count 0\ncall println 1\npop\nend\n")));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"65536\n");
+            let output = run(&lower(&format!("oox-bytecode 1\nmodule entries\nentry main\nfn main\n{entry_loop}push_string \"\"\nsend_local buffer append: 1\nend\n")));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("buffer entry budget exceeded"));
+
+            for (body, diagnostic) in [
+                ("call TokenBuffer.new 0\nstore_local buffer\npush_number 1\nsend_local buffer append: 1", "expected String"),
+                ("call TokenBuffer.new 0\nstore_local buffer\npush_string \"x\"\nsend_local buffer next 1", "buffer arity mismatch"),
+            ] {
+                let output = run(&lower(&format!("oox-bytecode 1\nmodule badbuffer\nentry main\nfn main\n{body}\nend\n")));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+            }
+            strings.extend(["", "a\r", "a\r\nb\n", "\n", "\r\n", "\0\"\\", "e\u{301}", "\u{1f600}tail", " \t\n", "\u{85}\u{a0}\u{1680}\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}"].into_iter().map(str::to_owned));
+            strings.extend([0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff, 0x200b, 0x180e].into_iter().map(|c| char::from_u32(c).unwrap().to_string()));
+            let mut module = "oox-bytecode 1\nmodule strings\n".to_owned();
+            for text in &strings {
+                module.push_str(&format!("constant string {}\n", serde_json::to_string(text).unwrap()));
+            }
+            let empty_index = strings.iter().position(String::is_empty).unwrap();
+            module.push_str("entry main\nfn main\n");
+            for (i, text) in strings.iter().enumerate() {
+                module.push_str(&format!("load_const {i}\ncall inspect 1\npop\n"));
+                for operation in ["String.startsWith", "String.contains", "String.compare"] {
+                    let next = (i + 1) % strings.len();
+                    module.push_str(&format!("load_const {i}\nload_const {next}\ncall {operation} 2\ncall println 1\npop\n"));
+                }
+                if text.chars().count() == 1 {
+                    module.push_str(&format!("load_const {i}\ncall String.codepoint 1\ncall String.fromCodepoint 1\nload_const {i}\ncall String.equals 2\ncall println 1\npop\n"));
+                }
+            }
+            for (source, needle) in [("", ""), ("abc", "bc"), ("aaaab", "aaab"), ("\u{e9}\u{1f600}", "\u{1f600}"), ("e\u{301}", "\u{e9}"), ("a\0b", "\0b"), ("a", "a\0"), ("abc", "abcd")] {
+                module.push_str(&format!("push_string {}\npush_string {}\ncall String.contains 2\ncall println 1\npop\n", serde_json::to_string(source).unwrap(), serde_json::to_string(needle).unwrap()));
+            }
+            module.push_str("push_number -9223372036854775808\ncall Number.toString 1\ncall println 1\npop\nend\nfn echo\nparam x\nload_local x\nreturn_value\nend\n");
+            module.push_str("fn inspect\nparam x\n");
+            for operation in ["String.firstChar", "String.afterFirstChar", "String.firstLine", "String.afterFirstLine", "String.isEmpty", "String.isWhitespace", "String.isDigit", "String.isIdentifierStart", "String.isIdentifierContinue"] {
+                module.push_str(&format!("load_local x\ncall {operation} 1\ncall println 1\npop\n"));
+            }
+            module.push_str(&format!("load_local x\nload_const {empty_index}\ncall String.concat 2\ncall echo 1\nstore_local copy\nload_local x\nload_local copy\ncall String.equals 2\ncall println 1\npop\nend\n"));
+            let expected = execute_bytecode_for_host(&module).unwrap().join("\n") + "\n";
+            let output = run(&lower(&module));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            let pathological = format!("oox-bytecode 1\nmodule searchbudget\nentry main\nfn main\npush_string {}\npush_string {}\ncall String.contains 2\nend\n", serde_json::to_string(&"a".repeat(30000)).unwrap(), serde_json::to_string(&format!("b{}", "a".repeat(2000))).unwrap());
+            let exhausted = run(&lower(&pathological));
+            assert!(!exhausted.status.success());
+            assert!(String::from_utf8_lossy(&exhausted.stderr).contains("instruction budget exceeded"), "native substring search must charge comparisons");
+            assert_eq!(output.stdout, expected.as_bytes(), "UTF-8, NUL, whitespace, CRLF and aliases must match");
+            // Exercise cache work and allocator reuse directly in the emitted runtime.
+            let cache_module = "oox-bytecode 1\nmodule containscache\nentry main\nfn main\nend\n";
+            let mut placement_c = lower(cache_module).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+            placement_c.push_str(r#"
+static void check_placement(int condition){if(!condition)die("string placement regression");}
+static void check_partition(void){
+ size_t offset=0;unsigned count=0;
+ for(unsigned i=1;i;i=blocks[i].next){
+  check_placement(i<=65536&&++count<=65536);
+  Block *b=&blocks[i];check_placement(b->used&&b->size&&b->offset==offset);
+  check_placement(b->size<=sizeof(arena)-offset);offset+=b->size;
+ }
+ check_placement(offset==sizeof(arena));
+}
+int main(void){
+ if(clock_gettime(CLOCK_MONOTONIC,&started))die("clock unavailable");
+ unsigned char *small=reserve(4095);check_placement(small==arena);
+ unsigned small_owner=last_owner;memset(small,'s',4095);
+ unsigned char *large=reserve(4096);check_placement(large==arena+sizeof(arena)-4096);
+ unsigned large_owner=last_owner;memset(large,'l',4096);
+ unsigned char *larger=reserve(4097);check_placement(larger==large-4097);
+ unsigned larger_owner=last_owner;memset(larger,'r',4097);
+ unsigned char *one=reserve(1);check_placement(one==small+4095);*one='!';
+ check_partition();
+ V view=val(3,0);view.bytes=large+1;view.length=4095;view.owner=large_owner;
+ Frame q={0};enter(&q,NULL);push(&q,view);collect();check_partition();
+ check_placement(blocks[large_owner].live&&view.bytes[0]=='l'&&view.bytes[4094]=='l');
+ check_placement(!blocks[small_owner].live&&!blocks[larger_owner].live);
+ V returned=pop(&q);check_placement(returned.bytes==view.bytes&&returned.owner==view.owner);
+ active=q.parent;collect();check_partition();
+ check_placement(blocks[1].size==sizeof(arena)&&!blocks[1].next&&!blocks[1].live);
+ unsigned hint=free_hint;check_placement(reserve(0)==arena&&!last_owner&&free_hint==hint);
+ // An exact fit does not need an extra descriptor, even when none are available.
+ for(unsigned i=2;i<=65536;++i)blocks[i].used=1;
+ size_t size=blocks[1].size;
+ check_placement(!claim(4096)&&blocks[1].size==size&&!blocks[1].next&&!blocks[1].live);
+ check_placement(!claim(4095)&&blocks[1].size==size&&!blocks[1].next&&!blocks[1].live);
+ for(unsigned i=2;i<=65536;++i)blocks[i].used=0;
+ unsigned char *half=reserve(8388608);unsigned half_owner=last_owner;
+ check_placement(half==arena+8388608);
+ for(unsigned i=2;i<=65536;++i)blocks[i].used=1;
+ check_placement(claim(8388608)==1&&blocks[1].live&&blocks[half_owner].live);
+ check_partition();
+ for(unsigned i=2;i<=65536;++i)if(i!=half_owner)blocks[i].used=0;
+ collect();check_partition();
+ // Alternating discarded bulk strings and tiny roots used to pin holes throughout the arena.
+ enter(&q,NULL);q.size=0;q.arity=0;
+ for(unsigned i=0;i<96;++i){
+  unsigned char *temporary=reserve(262144);memset(temporary,'t',262144);
+  unsigned char *kept=reserve(16);memset(kept,(int)(i+1),16);push(&q,span(kept,16));
+  temporary=reserve(262144);memset(temporary,'u',262144);check_partition();
+ }
+ collect();check_partition();
+ unsigned char *bulk=reserve(1048576);memset(bulk,'b',1048576);check_partition();
+ for(unsigned i=96;i>0;--i){V kept=pop(&q);check_placement(kept.length==16);
+  for(size_t j=0;j<kept.length;++j)check_placement(kept.bytes[j]==i);
+ }
+ active=q.parent;collect();check_partition();
+ check_placement(blocks[1].size==sizeof(arena)&&!blocks[1].next);
+ return 0;
+}
+"#);
+            let output = run(&placement_c);
+            assert!(output.status.success(), "mixed-size allocation, rooted views and coalescing: {}", String::from_utf8_lossy(&output.stderr));
+            let mut cache_c = lower(cache_module).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+            cache_c.push_str(r#"
+static void check_contains(int condition){if(!condition)die("contains cache regression");}
+int main(void){
+ if(clock_gettime(CLOCK_MONOTONIC,&started))die("clock unavailable");
+ unsigned char needle_bytes[]={13};V needle=val(3,0);needle.bytes=needle_bytes;needle.length=1;
+ unsigned char *bytes=reserve(4096);memset(bytes,'a',4096);V a=span(bytes,4096);
+ bytes=reserve(4096);memset(bytes,'b',4096);bytes[4095]=13;V b=span(bytes,4096);
+ check_contains(!contains(a,needle).number);check_contains(contains(b,needle).number);
+ uint64_t before=steps;
+ for(unsigned i=0;i<1000;++i){check_contains(!contains(a,needle).number);check_contains(contains(b,needle).number);}
+ check_contains(steps-before<=4000);
+ V short_b=b;short_b.length=4095;
+ check_contains(!contains(short_b,needle).number);check_contains(contains(b,needle).number);
+ unsigned char nul_bytes[]={0};V nul=val(3,0);nul.bytes=nul_bytes;nul.length=1;
+ unsigned char literal_bytes[]={0,13,255};V raw_literal=val(3,0);raw_literal.bytes=literal_bytes;raw_literal.length=3;
+ check_contains(contains(raw_literal,nul).number);check_contains(contains(raw_literal,needle).number);
+ check_contains(!contains(a,nul).number);
+ unsigned char high_bytes[]={255};V high=val(3,0);high.bytes=high_bytes;high.length=1;
+ check_contains(contains(raw_literal,high).number);check_contains(contains(raw_literal,high).number);
+ V empty=raw_literal;empty.length=0;
+ check_contains(contains(a,empty).number);check_contains(!contains(empty,needle).number);
+ check_contains(!contains(a,needle).number);
+ uintptr_t old_address=(uintptr_t)a.bytes;unsigned old_owner=a.owner;
+ collect();
+ check_contains(!blocks[old_owner].live);
+ for(unsigned i=0;i<256;++i)for(unsigned j=0;j<2;++j)check_contains(!contains_cache[i][j].valid);
+ bytes=reserve(4096);memset(bytes,13,4096);V reused=span(bytes,4096);
+ check_contains((uintptr_t)reused.bytes==old_address);check_contains(reused.owner==old_owner);
+ check_contains(contains(reused,needle).number);check_contains(!contains(reused,nul).number);
+ bytes=reserve(4102);memset(bytes,'x',4096);memcpy(bytes+4096,"\r\n\nq\r\n",6);
+ V source=span(bytes,4102);V receiver=new_cursor(source,7);V alias=receiver;
+ before=steps;
+ V first=cursor_next(receiver,0);check_contains(first.length==4096);
+ check_contains(steps-before==4097);
+ before=steps;
+ for(unsigned i=0;i<1000;++i)check_contains(cursor_next(alias,0).length==4096);
+ check_contains(steps-before==1000);check_contains(cursor_position(receiver)==0);
+ check_contains(cursor_next(alias,1).length==4096);check_contains(cursor_position(receiver)==1);
+ check_contains(cursor_next(receiver,0).length==0);check_contains(cursor_next(receiver,1).length==0);
+ V last=cursor_next(receiver,0);check_contains(last.length==1&&last.bytes[0]=='q');
+ V roots[1]={receiver};Frame q={0};enter(&q,roots);q.arity=1;
+ collect();check_contains(blocks[source.owner].live);
+ before=steps;last=cursor_next(receiver,1);check_contains(steps-before==1);
+ check_contains(last.length==1&&last.bytes[0]=='q');check_contains(cursor_next(receiver,1).length==0);
+ unsigned cursor_slot=receiver.owner;int64_t previous_identity=receiver.number;
+ active=q.parent;collect();check_contains(!cursors[cursor_slot].live);
+ cursor_hint=cursor_slot;
+ unsigned char tail_bytes[]={0,0xc3,0xa9,13};V tail=val(3,0);tail.bytes=tail_bytes;tail.length=4;
+ V replacement=new_cursor(tail,7);check_contains(replacement.owner==cursor_slot);
+ check_contains(replacement.number!=previous_identity&&!cursor(replacement)->line_valid);
+ last=cursor_token_at(cursor(replacement),0);check_contains(last.length==4&&!memcmp(last.bytes,tail_bytes,4));
+ check_contains(cursor_position(replacement)==0);
+ last=cursor_next(replacement,1);check_contains(last.length==4&&!memcmp(last.bytes,tail_bytes,4));
+ typedef struct {int kind;int64_t number;unsigned char *bytes;size_t length;unsigned owner;} LegacyV;
+ check_contains(sizeof(V)==sizeof(LegacyV));
+ uint32_t normalized_points[4098];for(unsigned i=0;i<4096;++i)normalized_points[i]='x';
+ normalized_points[4096]=10;normalized_points[4097]='q';
+ V normalized=literal(normalized_points,4098);check_contains(normalized.no_cr);
+ before=steps;check_contains(!contains(normalized,needle).number);check_contains(steps-before==1);
+ V known_cursor=new_cursor(normalized,7);V unknown=normalized;unknown.no_cr=0;
+ V unknown_cursor=new_cursor(unknown,7);
+ before=steps;V fast=cursor_join(cursor(known_cursor),0,4098);check_contains(steps-before==1);
+ before=steps;V scanned=cursor_join(cursor(unknown_cursor),0,4098);check_contains(steps-before>4096);
+ check_contains(equal(fast,scanned).number&&fast.owner==normalized.owner&&fast.bytes==normalized.bytes);
+ uint32_t cr_points[]={13};V cr=literal(cr_points,1);check_contains(!cr.no_cr);
+ check_contains(!concat(normalized,cr).no_cr);check_contains(number_text(-1).no_cr);
+ uint32_t mixed_points[]={'a',13,10,'b'};V mixed=literal(mixed_points,4);
+ V characters=new_cursor(mixed,6);V assembled=new_buffer();
+ for(unsigned i=0;i<4;++i){V ch=cursor_next(characters,1);check_contains(ch.no_cr==(i!=1));append_buffer(assembled,ch);}
+ V assembled_text=buffer_text(assembled,0);check_contains(!assembled_text.no_cr);
+ check_contains(equal(assembled_text,mixed).number);
+ V mixed_cursor=new_cursor(assembled_text,7);V stripped=cursor_join(cursor(mixed_cursor),0,4);
+ check_contains(stripped.length==3&&!memcmp(stripped.bytes,"a\nb",3));
+ V plain=character(mixed,0);check_contains(plain.no_cr);check_contains(!character(mixed,1).no_cr);
+ V joined=new_buffer();append_buffer(joined,plain);append_buffer(joined,number_text(1));
+ check_contains(buffer_text(joined,1).no_cr);
+ V object_json=new_json(8);json_set(object_json,plain,cr,3);
+ V encoded=json_encode(object_json);check_contains(encoded.no_cr&&!contains(encoded,needle).number);
+ V empty_identity=literal(NULL,0);V identity_view=character(normalized,1);
+ before=steps;unsigned saved_owner=last_owner;
+ for(unsigned i=0;i<1000;++i){
+  V left=concat(identity_view,empty_identity),right=concat(empty_identity,identity_view);
+  check_contains(left.bytes==identity_view.bytes&&right.bytes==identity_view.bytes);
+  check_contains(left.length==identity_view.length&&right.length==identity_view.length);
+  check_contains(left.owner==identity_view.owner&&right.owner==identity_view.owner);
+  check_contains(left.no_cr==identity_view.no_cr&&right.no_cr==identity_view.no_cr);
+ }
+ check_contains(steps==before&&last_owner==saved_owner);
+ V unknown_identity=concat(unknown,empty_identity);check_contains(!unknown_identity.no_cr);
+ V cr_identity=concat(empty_identity,cr);check_contains(!cr_identity.no_cr);
+ // Adjacent immutable views reuse only one live, bounded allocation.
+ bytes=reserve(4100);memset(bytes,'a',4096);memcpy(bytes+4096,"\xc3\xa9\0\r",4);
+ V adjacent_source=span(bytes,4100);V adjacent_cursor=new_cursor(adjacent_source,6);
+ V accumulated=literal(NULL,0);saved_owner=last_owner;before=steps;
+ for(unsigned i=0;i<4096;++i)accumulated=concat(accumulated,cursor_next(adjacent_cursor,1));
+ check_contains(accumulated.bytes==bytes&&accumulated.owner==adjacent_source.owner);
+ check_contains(accumulated.length==4096&&accumulated.no_cr);
+ check_contains(last_owner==saved_owner&&steps==before);
+ accumulated=concat(accumulated,cursor_next(adjacent_cursor,1));
+ accumulated=concat(accumulated,cursor_next(adjacent_cursor,1));
+ check_contains(accumulated.length==4099&&accumulated.no_cr&&accumulated.bytes[4098]==0);
+ accumulated=concat(accumulated,cursor_next(adjacent_cursor,1));
+ check_contains(equal(accumulated,adjacent_source).number&&!accumulated.no_cr);
+ V adjacent_first=adjacent_source;adjacent_first.length=1;adjacent_first.no_cr=1;
+ V second=adjacent_first;second.bytes++;V gap=second;gap.bytes++;
+ for(unsigned i=0;i<3;++i){
+  V right=i==0?gap:adjacent_first;
+  V left=i==2?second:adjacent_first;V copy=concat(left,right);
+  check_contains(copy.owner!=adjacent_source.owner&&copy.length==2);
+ }
+ V uncertain=second;uncertain.no_cr=0;
+ check_contains(!concat(adjacent_first,uncertain).no_cr);
+ unsigned char external_bytes[]={'a','b'};V external=val(3,0);
+ external.bytes=external_bytes;external.length=1;V external_next=external;external_next.bytes++;
+ V external_copy=concat(external,external_next);
+ check_contains(external_copy.owner&&external_copy.bytes!=external_bytes);
+ source_grants[0].value=host_span(external_bytes,2);source_count=1;
+ V granted_join=concat(external,external_next);
+ check_contains(!granted_join.owner&&granted_join.bytes==external_bytes&&granted_join.length==2);
+ check_contains(!granted_join.no_cr);
+ check_contains(!memcmp(granted_join.bytes,"ab",2));
+ source_grants[0].value=external;source_grants[1].value=external_next;source_count=2;
+ V cross_grant=concat(external,external_next);
+ check_contains(cross_grant.owner&&cross_grant.bytes!=external_bytes);
+ source_count=0;
+ bytes=reserve(1);bytes[0]='x';V separate_left=span(bytes,1);
+ bytes=reserve(1);bytes[0]='y';V separate_right=span(bytes,1);
+ check_contains(separate_left.owner!=separate_right.owner);
+ V separate_copy=concat(separate_left,separate_right);
+ check_contains(separate_copy.owner!=separate_left.owner&&separate_copy.owner!=separate_right.owner);
+ check_contains(!memcmp(separate_copy.bytes,"xy",2));
+ Frame identity_root={0};enter(&identity_root,NULL);
+ push(&identity_root,accumulated);collect();
+ V adjacent_retained=pop(&identity_root);
+ check_contains(!memcmp(granted_join.bytes,"ab",2));
+ check_contains(adjacent_retained.owner==adjacent_source.owner&&blocks[adjacent_source.owner].live);
+ check_contains(adjacent_retained.length==4100&&!memcmp(adjacent_retained.bytes+4096,"\xc3\xa9\0\r",4));
+ // Collection above deliberately drops the earlier identity source.
+ normalized=literal(normalized_points,4098);identity_view=character(normalized,1);
+ V retained=concat(empty_identity,identity_view);push(&identity_root,retained);
+ collect();check_contains(equal(pop(&identity_root),identity_view).number);
+ typedef struct {int live,marked,kind;int64_t identity;V source;size_t offset,position,line_offset,line_next,line_length;int line_valid;} LegacyCursor;
+ check_contains(sizeof(Cursor)-sizeof(LegacyCursor)<=40);
+ bytes=reserve(4102);memset(bytes,'a',4096);memcpy(bytes+4096,"\nb\nc\nd",6);
+ V look_source=span(bytes,4102);V look=new_cursor(look_source,7);V look_alias=look;
+ before=steps;V looked=cursor_token_at(cursor(look),2);
+ check_contains(looked.length==1&&looked.bytes[0]=='c');check_contains(steps-before==4100);
+ before=steps;for(unsigned i=0;i<1000;++i)check_contains(cursor_token_at(cursor(look_alias),2).bytes[0]=='c');
+ check_contains(steps-before==2000&&cursor_position(look)==0);
+ looked=cursor_token_at(cursor(look),1);check_contains(looked.bytes[0]=='b');
+ before=steps;looked=cursor_token_at(cursor(look),3);check_contains(looked.bytes[0]=='d');check_contains(steps-before<10);
+ check_contains(cursor_next(look_alias,1).length==4096);
+ before=steps;looked=cursor_token_at(cursor(look),2);check_contains(looked.bytes[0]=='d');check_contains(steps-before<10);
+ push(&identity_root,look);collect();check_contains(cursor(look)->look_count==2);
+ before=steps;looked=cursor_token_at(cursor(look_alias),2);check_contains(looked.bytes[0]=='d');check_contains(steps-before==2);
+ looked=cursor_token_at(cursor(look),INT64_MAX);check_contains(!looked.length);
+ before=steps;looked=cursor_token_at(cursor(look),INT64_MAX);check_contains(!looked.length&&steps-before==1);
+ check_contains(cursor_position(look)==1);check_contains(cursor_next(look,0).bytes[0]=='b');
+ unsigned look_slot=look.owner;pop(&identity_root);active=identity_root.parent;collect();
+ cursor_hint=look_slot;V fresh_look=new_cursor(tail,7);
+ check_contains(fresh_look.owner==look_slot&&!cursor(fresh_look)->look_count);
+ looked=cursor_token_at(cursor(fresh_look),INT64_MAX);check_contains(!looked.length);
+ check_contains(cursor_token_at(cursor(fresh_look),0).length==4);
+ bytes=reserve(8388608);memset(bytes,'z',8388608);V full_span=span(bytes,8388608);
+ V full_left=full_span;full_left.length=4194304;
+ V full_right=full_left;full_right.bytes+=4194304;
+ saved_owner=last_owner;before=steps;V full_join=concat(full_left,full_right);
+ check_contains(full_join.bytes==bytes&&full_join.owner==full_span.owner&&full_join.length==8388608);
+ check_contains(last_owner==saved_owner&&steps==before);
+ return 0;
+}
+"#);
+            let output = run(&cache_c);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            for operands in ["oversized,empty", "empty,oversized"] {
+                let mut limit_c = lower(cache_module).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+                limit_c.push_str(&format!("\nint main(void){{unsigned char byte=0;V oversized=val(3,0);oversized.bytes=&byte;oversized.length=8388609;V empty=val(3,0);empty.bytes=&byte;(void)concat({operands});return 0;}}\n"));
+                let output = run(&limit_c);
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains("string byte limit exceeded"), "empty identities must not bypass admission: {operands}");
+            }
+            let mut parsing = "oox-bytecode 1\nmodule parsing\nentry main\nfn main\n".to_owned();
+            for input in ["0", "-0", "+0", "0000000000000000000000000", "42", "+00042", "-00042", "9223372036854775807", "-9223372036854775808", "9223372036854775806", "-9223372036854775807", "0009223372036854775807", "-0009223372036854775808", "9223372036854775808", "-9223372036854775809", "10000000000000000000", "-10000000000000000000", "", "+", "-", " 42", "42 ", "4.2", "1e2", "0x2a", "--1", "+-1", "\u{0667}", "\u{ff17}", "1\0", "1\n", "99999999999999999999999999999"] {
+                parsing.push_str(&format!("push_string {}\npush_number -73\ncall Number.parseOr 2\ncall println 1\npop\n", serde_json::to_string(input).unwrap()));
+                if input.parse::<i64>().is_ok() {
+                    parsing.push_str(&format!("push_string {}\ncall Number.parse 1\ncall println 1\npop\n", serde_json::to_string(input).unwrap()));
+                }
+            }
+            parsing.push_str("end\n");
+            let expected = execute_bytecode_for_host(&parsing).unwrap().join("\n") + "\n";
+            let output = run(&lower(&parsing));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "checked integer parsing must match the host VM");
+            for (body, diagnostic) in [
+                ("push_string \"9223372036854775808\"\ncall Number.parse 1", "Number.parse requires an integer string"),
+                ("push_string \"-9223372036854775809\"\ncall Number.parse 1", "Number.parse requires an integer string"),
+                ("push_string \"1\\u0000\"\ncall Number.parse 1", "Number.parse requires an integer string"),
+                ("push_string \"\"\ncall Number.parse 1", "Number.parse requires an integer string"),
+                ("push_number 1\ncall Number.parse 1", "expected String"),
+                ("push_string \"42\"\npush_bool true\ncall Number.parseOr 2", "expected Number"),
+                ("push_string \"invalid\"\npush_bool true\ncall Number.parseOr 2", "expected Number"),
+                ("push_number 1\npush_number 2\ncall Number.parseOr 2", "expected String"),
+                ("push_number -1\ncall String.fromCodepoint 1", "invalid Unicode scalar"),
+                ("push_number 55296\ncall String.fromCodepoint 1", "invalid Unicode scalar"),
+                ("push_number 1114112\ncall String.fromCodepoint 1", "invalid Unicode scalar"),
+                ("push_number 1\ncall String.firstChar 1", "expected String"),
+                ("push_string \"\"\npush_number 1\ncall String.concat 2", "expected String"),
+                ("push_number 1\npush_string \"\"\ncall String.concat 2", "expected String"),
+                ("push_string \"ab\"\ncall String.codepoint 1", "expected one Unicode scalar"),
+            ] {
+                let text = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\n{body}\nend\n");
+                let output = run(&lower(&text));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+            }
+            let growth = "load_const 0\nstore_local x\n".to_owned() + &"load_local x\nload_local x\ncall String.concat 2\nstore_local x\n".repeat(23);
+            let identity_limit = format!("oox-bytecode 1\nmodule identitylimit\nconstant string \"x\"\nconstant string \"\"\nentry main\nfn main\n{growth}load_local x\nload_const 1\ncall String.concat 2\ncall String.firstChar 1\ncall println 1\npop\nload_const 1\nload_local x\ncall String.concat 2\ncall String.firstChar 1\ncall println 1\npop\nend\n");
+            let output = run(&lower(&identity_limit));
+            assert!(output.status.success(), "8 MiB identities need no second arena allocation: {}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"x\nx\n");
+            let buffer_growth = format!("oox-bytecode 1\nmodule bufferbytes\nconstant string \"x\"\nentry main\nfn main\n{growth}call TokenBuffer.new 0\nstore_local buffer\nload_local x\nsend_local buffer append: 1\npop\nsend_local buffer count 0\ncall println 1\npop\n");
+            let output = run(&lower(&(buffer_growth.clone() + "end\n")));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"1\n", "exactly 8 MiB of retained token bytes are admitted");
+            let output = run(&lower(&(buffer_growth + "push_string \"\"\nsend_local buffer append: 1\nend\n")));
+            assert!(!output.status.success());
+            assert_eq!(output.stdout, b"1\n");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("token buffer byte budget exceeded"), "the separator for an empty token also counts");
+            let setup = "load_const 0\nstore_local x\n".to_owned()
+                + &"load_local x\nload_local x\ncall String.concat 2\nstore_local x\n".repeat(16)
+                + "load_local x\ncall String.afterFirstChar 1\nstore_local alias\nload_const 1\nstore_local x\n"
+                + &"load_local x\nload_local x\ncall String.concat 2\nstore_local x\n".repeat(16);
+            let stress = format!("oox-bytecode 1\nmodule collection\nconstant string \"A\"\nconstant string \"B\"\nconstant string \"\"\nentry main\nfn main\n{setup}load_local alias\nload_const 2\ncall String.concat 2\nstore_local returned\nload_local returned\ncall view 1\nstore_local returned\nload_local alias\nload_const 2\ncall String.concat 2\npush_number 1200\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nload_local x\nload_const 0\ncall String.concat 2\nload_const 2\ncall String.concat 2\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\ncall String.firstChar 1\ncall println 1\npop\nload_local alias\ncall String.firstChar 1\ncall println 1\npop\nload_local returned\ncall String.firstChar 1\ncall println 1\npop\nload_const 0\ncall println 1\npop\nend\nfn view\nparam text\nload_local text\ncall String.afterFirstChar 1\nreturn_value\nend\n");
+            let expected = execute_bytecode_for_host(&stress).unwrap().join("\n") + "\n";
+            let pressure = lower(&stress).replace("static void collect(void){", "static void collect(void){fputs(\"identity-collection\\n\",stderr);");
+            assert!(pressure.contains("identity-collection"));
+            let output = run(&pressure);
+            assert!(output.status.success(), "collection must reuse discarded storage: {}", String::from_utf8_lossy(&output.stderr));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("identity-collection"), "the identity optimization must not remove allocation pressure from the GC test");
+            assert_eq!(output.stdout, expected.as_bytes(), "local slices, returned views, pending operands and constants must survive collection");
+            let churn = "oox-bytecode 1\nmodule descriptors\nconstant string \"survivor\"\nentry main\nfn main\npush_number 70000\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nload_local remaining\ncall Number.toString 1\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nload_const 0\ncall println 1\npop\nend\n";
+            let output = run(&lower(churn));
+            assert!(output.status.success(), "collection must reuse exhausted descriptors: {}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"survivor\n");
+            let classes = compile(&root.join("fixtures/compiler-bootstrap-borrowed-message-arguments.oox"));
+            let expected = execute_bytecode_for_host(&classes).unwrap().join("\n") + "\n";
+            let output = run(&lower(&classes));
+            assert!(output.status.success(), "compiled classes must run natively: {}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "nested receivers, borrowed arguments and shared mutation must match");
+            let graph = "oox-bytecode 1\nmodule objects\nconstant string \"held\"\nconstant string \"changed\"\nclass Node\nfield text\nload_const 0\nstore_field_default text\nfield next\ninit\nload_local self\nload_local self\nstore_field next\nend_init\nmsg value\nload_local self\nload_field text\nreturn_value\nend_msg\nmsg change:\nparam text\nload_local text\nload_local self\nstore_field text\nend_msg\nend_class\nentry main\nfn main\nconstruct Node 0\nstore_local left\nconstruct Node 0\nstore_local right\nload_local right\nload_local left\nstore_field next\nload_local left\nload_local right\nstore_field next\nload_local left\nload_field next\nload_const 1\nload_const 0\ncall String.concat 2\nsend change: 1\npop\nload_local right\nsend value 0\ncall println 1\npop\npush_number 5000\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nconstruct Node 0\npop\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nload_local left\nload_field next\nsend value 0\ncall println 1\npop\nload_local left\ncall println 1\npop\nload_local right\ncall println 1\npop\nend\n";
+            let expected = execute_bytecode_for_host(graph).unwrap().join("\n") + "\n";
+            let output = run(&lower(graph));
+            assert!(output.status.success(), "unreachable object cycles must be reclaimed: {}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "reachable cycles, default fields and monotonic object identities must survive reuse");
+            let defaults = "oox-bytecode 1\nmodule defaults\nclass Defaults\nfield minimum\npush_number -9223372036854775808\nstore_field_default minimum\nfield flag\npush_bool true\nstore_field_default flag\nfield empty\nfield text\npush_string \"inline\\u0000text\"\nstore_field_default text\nmsg value\nload_local self\nload_field minimum\nreturn_value\nend_msg\nend_class\nclass Other\nmsg value\npush_number 42\nreturn_value\nend_msg\nend_class\nentry main\nfn main\nconstruct Defaults 0\nstore_local x\nsend_local x value 0\ncall println 1\npop\nload_local x\nload_field flag\ncall println 1\npop\nload_local x\nload_field empty\ncall println 1\npop\nload_local x\nload_field text\ncall println 1\npop\nconstruct Other 0\nsend value 0\ncall println 1\npop\nend\n";
+            let expected = execute_bytecode_for_host(defaults).unwrap().join("\n") + "\n";
+            let output = run(&lower(defaults));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected.as_bytes(), "inline defaults and identical selectors on different classes must match");
+            let schema = "class Empty\nfield text\nmsg read\nload_local self\nload_field text\nreturn_value\nend_msg\nend_class\nclass Other\nfield absent\nmsg missing\nend_msg\nend_class\n";
+            for (body, diagnostic) in [
+                ("push_number 1\nload_field text", "expected Object"),
+                ("push_number 1\nsend read 0", "expected Object"),
+                ("construct Empty 0\nload_field absent", "unknown field"),
+                ("push_string \"value\"\nconstruct Empty 0\nstore_field absent", "unknown field"),
+                ("construct Empty 0\nsend missing 0", "unknown selector"),
+                ("push_number 1\nconstruct Empty 1", "class has no initializer for arguments"),
+                ("construct Empty 0\npush_number 1\nsend read 1", "arity mismatch"),
+            ] {
+                let text = format!("oox-bytecode 1\nmodule failures\n{schema}entry main\nfn main\n{body}\nend\n");
+                let output = run(&lower(&text));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{diagnostic}: {:?}", output.stderr);
+            }
+            let live = "oox-bytecode 1\nmodule live\nclass Link\nfield next\nend_class\nentry main\nfn main\npush_unit\nstore_local head\npush_number 1100\nstore_local remaining\nlabel loop\nload_local remaining\ncall Number.isPositive 1\njump_if_false done\nconstruct Link 0\nstore_local node\nload_local head\nload_local node\nstore_field next\nload_local node\nstore_local head\nload_local remaining\npush_number 1\ncall Number.subtract 2\nstore_local remaining\njump loop\nlabel done\nend\n";
+            let output = run(&lower(live));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("object budget exceeded"), "{:?}", output.stderr);
+            for (tail, diagnostic) in [
+                ("load_local x\nload_const 1\ncall String.concat 2", "string byte limit exceeded"),
+                ("load_local x\ncall String.afterFirstChar 1\nload_const 1\ncall String.concat 2", "string arena exhausted"),
+            ] {
+                let text = format!("oox-bytecode 1\nmodule growth\nconstant string \"x\"\nconstant string \"y\"\nconstant string \"\"\nentry main\nfn main\n{growth}{tail}\nend\n");
+                let output = run(&lower(&text));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+            }
+            let exact_output = "load_const 0\nstore_local x\n".to_owned() + &"load_local x\nload_local x\ncall String.concat 2\nstore_local x\n".repeat(14)
+                + "load_local x\nload_local x\ncall String.afterFirstChar 1\ncall String.concat 2\nload_const 1\ncall String.concat 2\ncall println 1\npop\nload_const 2\ncall println 1\npop\n";
+            let text = format!("oox-bytecode 1\nmodule output\nconstant string \"\\u00e9\"\nconstant string \"!\"\nconstant string \"\"\nentry main\nfn main\n{exact_output}end\n");
+            let output = run(&lower(&text));
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("output budget exceeded"));
+            assert_eq!(output.stdout, ("\u{e9}".repeat(32767) + "!\n").as_bytes(), "accept exactly 65536 UTF-8 bytes, reject the next newline before output");
+            for (body, diagnostic) in [
+                ("jump forever\nlabel forever\njump forever", "instruction budget exceeded"),
+                ("call main 0", "call depth exceeded"),
+                ("pop", "stack underflow"),
+                ("load_const 0\njump_if_false end\nlabel end", "expected Bool"),
+                ("label again\nload_const 0\ncall println 1\npop\njump again", "output budget exceeded"),
+            ] {
+                let module = format!("oox-bytecode 1\nmodule test\nconstant number 1\nentry main\nfn main\n{body}\nend\n");
+                let output = run(&lower(&module));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{diagnostic}: {:?}", output.stderr);
+            }
+            for (body, diagnostic) in [
+                ("push_unit\n".repeat(1025), "stack budget exceeded"),
+                (format!("{}call main 0", (0..5).map(|i| format!("push_number 1\nstore_local x{i}\n")).collect::<String>()), "local budget exceeded"),
+                ("jump skip\npush_number 1\nstore_local x\nlabel skip\nload_local x".into(), "unbound local"),
+                ("push_bool true\npush_number 1\ncall Number.add 2".into(), "expected Number"),
+            ] {
+                let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\n{body}\nend\n");
+                let output = run(&lower(&module));
+                assert!(!output.status.success());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+            }
+            let output = run(&lower("oox-bytecode 1\nmodule test\nentry main\nfn main\npush_number -9223372036854775808\ncall println 1\npop\npush_unit\ncall println 1\npop\nreturn_unit\nend\n"));
+            assert!(output.status.success());
+            assert_eq!(String::from_utf8(output.stdout).unwrap(), "-9223372036854775808\n()\n");
+            for body in ["unknown", "construct Foo 0", "send foo 0", "jump absent", "load_const -1", "call unknown 0", "call Number.add 1", "call println -1", "store_local ", "label duplicate\nlabel duplicate"] {
+                let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\n{body}\nend\n");
+                assert!(lower(&module).starts_with("compiler-error\nnative-c:"), "{body}");
+            }
+            assert!(lower("oox-bytecode 1\nmodule test\nconstant json {}\nentry main\nfn main\nend\n").starts_with("compiler-error"));
+            for module in [
+                "oox-bytecode 1\nclass A\nfield x\nfield x\nend_class\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nclass A\ninit\nend_init\ninit\nend_init\nend_class\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nclass A\nmsg value\nend_msg\nmsg value\nend_msg\nend_class\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nclass A\nfield x\npush_number 1\nstore_field_default wrong\nend_class\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nclass A\nfield x\n".to_owned(),
+                "oox-bytecode 1\nclass A\nmsg value\nend_class\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\npush_number +1\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\npush_bool maybe\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nconstant string \"bad\\uD800\"\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nconstant string \"ok\" trailing\nentry main\nfn main\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\ncall String.concat 1\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\ncall Number.parse 2\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\ncall Number.parseOr 1\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\ncall println 257\nend\n".to_owned(),
+                "oox-bytecode 1\nmodule test\nentry main\nfn main\n".to_owned(),
+                format!("oox-bytecode 1\nmodule test\nentry main\nfn main\n{}end\n", (0..257).map(|i| format!("push_unit\nstore_local x{i}\n")).collect::<String>()),
+            ] {
+                assert!(lower(&module).starts_with("compiler-error"));
+            }
+            assert_eq!(lower(&artifact), generated, "failure must not poison the next compilation");
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_combined_entry_compiles_within_package_instruction_budget() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let mut settings = HashMap::from([
+                ("compiler.input".into(), root.join("compiler/ooxc.oox").to_string_lossy().into_owned()),
+                ("compiler.mode".into(), "bytecode-value".into()),
+                ("runtime.max_execution_ms".into(), "180000".into()),
+                ("runtime.max_call_depth".into(), "256".into()),
+            ]);
+            let mut seed = BytecodeVm::parse(&compiler_bytecode_summary(&program), settings.clone()).unwrap();
+            assert_eq!(seed.max_instruction_steps, 50000000);
+            let BytecodeValue::String(compiler_artifact) = seed.call("main", vec![]).unwrap() else { panic!("expected self-hosted compiler bytecode") };
+            assert!(compiler_artifact.starts_with("oox-bytecode 1\n"));
+            settings.insert("compiler.input".into(), root.join("oox-native.oox").to_string_lossy().into_owned());
+            let mut vm = BytecodeVm::parse(&compiler_artifact, settings).unwrap();
+            assert_eq!(vm.max_instruction_steps, 50000000);
+            let BytecodeValue::String(emitted) = vm.call("main", vec![]).unwrap() else { panic!("expected combined bytecode") };
+            assert!(emitted.starts_with("oox-bytecode 1\n"));
+            assert!(emitted.contains("class OxCompiler\n"));
+            assert!(emitted.contains("class NativeC\n"));
+            BytecodeVm::parse(&emitted, HashMap::new()).unwrap();
+            eprintln!("combined entry admitted: steps={} bytes={}", vm.instruction_steps, emitted.len());
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a fresh compiler artifact; expanded diagnostic budget is not release acceptance"]
+    fn compiler_combined_execution_cost_profile() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let artifact = fs::read_to_string(root.join("build/bytecode/ooxc.oox.ooxbc")).unwrap();
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::from([
+                ("compiler.input".into(), root.join("oox-native.oox").to_string_lossy().into_owned()),
+                ("compiler.mode".into(), "bytecode-value".into()),
+                ("runtime.max_instruction_steps".into(), "200000000".into()),
+                ("runtime.max_execution_ms".into(), "180000".into()),
+                ("runtime.max_call_depth".into(), "256".into()),
+            ])).unwrap();
+            vm.instruction_profile = Some((HashMap::new(), 0));
+            let BytecodeValue::String(emitted) = vm.call("main", vec![]).unwrap() else { panic!("expected bytecode") };
+            assert!(emitted.starts_with("oox-bytecode 1\n"));
+            println!("diagnostic_combined_steps={} emitted_bytes={} production_limit=50000000", vm.instruction_steps, emitted.len());
+            let (records, accounted) = vm.instruction_profile.unwrap();
+            assert_eq!(accounted, vm.instruction_steps);
+            let mut costs: Vec<_> = records.into_iter().collect();
+            costs.sort_by_key(|(_, steps)| std::cmp::Reverse(*steps));
+            for (name, steps) in costs.into_iter().take(20) { println!("exclusive_steps={steps} function={name}"); }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a freshly verified build/bytecode/ooxc.oox.ooxbc; diagnostic, not a release gate"]
+    fn compiler_self_execution_cost_profile() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+                let artifact_path = root.join("build/bytecode/ooxc.oox.ooxbc");
+                let artifact = fs::read_to_string(&artifact_path).unwrap();
+                let source_path = root.join("compiler/ooxc.oox");
+                let mut host = BytecodeVm::parse(&artifact, HashMap::from([
+                    ("compiler.input".into(), source_path.to_string_lossy().into_owned()),
+                    ("compiler.mode".into(), "bytecode-value".into()),
+                    ("runtime.max_instruction_steps".into(), "50000000".into()),
+                    ("runtime.max_execution_ms".into(), "180000".into()),
+                    ("runtime.max_call_depth".into(), "256".into()),
+                ])).unwrap();
+                let emitted = host.call("main", vec![]).unwrap();
+                let BytecodeValue::String(emitted) = emitted else { panic!("compiler must return bytecode") };
+                assert!(emitted.starts_with("oox-bytecode 1\n"));
+                // Absolute host input changes module/debug paths: this measures cost, not reproduction.
+                println!("host_input=absolute host_steps={} emitted_bytes={}", host.instruction_steps, emitted.len());
+
+                let program = crate::imports::load_import_program(&root.join("runtime/compiler-self-driver.oox")).unwrap();
+                typecheck_program(&program).unwrap();
+                let mut parent = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::from([
+                    ("compiler.child.source".into(), source_path.to_string_lossy().into_owned()),
+                    ("compiler.child.artifact".into(), artifact_path.to_string_lossy().into_owned()),
+                    ("runtime.max_instruction_steps".into(), "500000000".into()),
+                    ("runtime.max_execution_ms".into(), "180000".into()),
+                    ("runtime.max_call_depth".into(), "256".into()),
+                ])).unwrap();
+                let outcome = parent.call("main", vec![]);
+                let children: Vec<_> = parent.objects.values().filter(|object| object.class_name == "ScalarVm").collect();
+                assert_eq!(children.len(), 1);
+                let child = children[0];
+                println!("child_input=portable parent_steps={} child_steps={:?} child_function={:?} child_pc={:?} child_depth={:?} child_error={:?}",
+                    parent.instruction_steps, child.fields.get("steps"), child.fields.get("currentFunction"),
+                    child.fields.get("pc"), child.fields.get("depth"), child.fields.get("error"));
+                println!("parent_outcome={outcome:?}");
+                if outcome.is_ok() {
+                    assert_eq!(parent.output.last().map(String::as_str), Some("true"));
+                }
+            }).unwrap().join().unwrap();
+    }
+
+    fn scalar_compiler_child_roundtrip() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut seed = Runtime::with_options(&compiler, RuntimeOptions {
+            settings: HashMap::from([
+                ("compiler.input".into(), root.join("compiler/ooxc.oox").to_string_lossy().into_owned()),
+                ("compiler.mode".into(), "bytecode-value".into()),
+            ]),
+            ..RuntimeOptions::default()
+        }.for_compiler_invocation());
+        let Value::String(artifact) = seed.run_main().unwrap() else { panic!("compiler must emit bytecode text") };
+        assert!(artifact.starts_with("oox-bytecode 1\n"));
+        let path = env::temp_dir().join(format!("objective-oxide-child-compiler-{}-{}.ooxbc", std::process::id(), now_epoch_ms()));
+        fs::write(&path, artifact).unwrap();
+        let program = crate::imports::load_import_program(&root.join("runtime/compiler-child-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let settings = HashMap::from([
+            ("compiler.child.artifact".into(), path.to_string_lossy().into_owned()),
+            ("runtime.max_instruction_steps".into(), "200000000".into()),
+            ("runtime.max_execution_ms".into(), "120000".into()),
+            ("runtime.max_call_depth".into(), "256".into()),
+        ]);
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), settings).unwrap();
+        let outcome = vm.call("main", vec![]);
+        fs::remove_file(path).unwrap();
+        outcome.unwrap();
+        assert_eq!(vm.output, vec!["", "owned\n"]);
+    }
+
+    #[test]
+    fn scalar_source_files_are_explicit_and_recover_after_denial() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/source-files-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let expected: Vec<String> = ["", "true\nhello\nfalse\n", "runtime-error\nscalar File: source file not granted", "runtime-error\nscalar File: unsafe source path", "true\nhello\nfalse\n", "settings binding budget exceeded", "settings character budget exceeded", "true\nhello\nfalse\n", "", "true\n\nfalse\n", "runtime-error\nscalar filesystem capability requires source grants"].into_iter().map(str::to_owned).collect();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    fn run_source_files_driver(driver: &str) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/source-files.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+        source.output
+    }
+
+    #[test]
+    fn source_files_validate_paths_and_exact_representation_limits() {
+        for path in ["", "/a", "a/", "a//b", ".", "..", "a/./b", "a/../b", "../secret", "C:/secret", "a\\b", "a\n", "a\0b", "a\u{7f}"] {
+            let driver = format!("fn main() {{ let files = SourceFiles files: 1 characters: 100; {} println([files grant: path content: \"x\"]); println([files exists: path]); println([files diagnostic]); println(files.entries.count); }}", json_syntax_input_setup(path).replace("input", "path"));
+            assert_eq!(run_source_files_driver(&driver), vec!["unsafe source path", "false", "unsafe source path", "0"]);
+        }
+        for (path, content, size) in [("a", "b", 8), ("a", "", 7), ("a", "\u{1f600}", 8), ("a", "\0\n", 15), ("\u{e9}/\u{1f600}", "b", 10)] {
+            let driver = format!("fn main() {{ let files = SourceFiles files: 1 characters: {size}; {} {} println([files grant: path content: content]); println([files read: path]); println(files.entries.characters); println([files grant: path content: String.concat(content, \"x\")]); println([files read: path]); }}", json_syntax_input_setup(path).replace("input", "path"), json_syntax_input_setup(content).replace("input", "content"));
+            assert_eq!(run_source_files_driver(&driver), vec!["".to_owned(), content.into(), size.to_string(), "settings character budget exceeded".into(), content.into()]);
+        }
+        for (size, diagnostic) in [(4096, ""), (4097, "source path character budget exceeded")] {
+            let driver = format!("fn main() {{ let files = SourceFiles files: 1 characters: 10000; let path = \"{}\"; println([files grant: path content: \"\"]); }}", "a".repeat(size));
+            assert_eq!(run_source_files_driver(&driver), vec![diagnostic]);
+        }
+    }
+
+    #[test]
+    fn scalar_source_files_reject_invalid_operands_and_profiles() {
+        for (instructions, diagnostic) in [
+            ("push_number 1\ncall File.read 1", "scalar File expected String path"),
+            ("push_bool true\ncall File.exists 1", "scalar File expected String path"),
+            ("call File.read 1", "scalar stack underflow"),
+            ("call File.exists 1", "scalar stack underflow"),
+            ("call File.read 0", "unsupported scalar call: File.read 0"),
+            ("call File.write 2", "unsupported scalar call: File.write 2"),
+        ] {
+            let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\n{instructions}\nend");
+            let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+            assert_eq!(output[0], format!("runtime-error\n{diagnostic}"));
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (files, characters, diagnostic) in [(0, 100, "binding limit must be positive"), (1, 0, "character limit must be positive"), (1, 7, "character budget exceeded")] {
+            let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+            program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+            let driver = format!("fn main() {{ let vm = ScalarVm limit: 100; [vm source: \"a\" content: \"b\"]; [vm sourceLimits: {files} characters: {characters}]; println([vm execute: \"oox-bytecode 1\\nmodule test\\nentry main\\nfn main\\nend\"]); }}");
+            program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+            typecheck_program(&program).unwrap();
+            let mut source = Runtime::new(&program);
+            source.run_main().unwrap();
+            let expected = vec![format!("runtime-error\nscalar File: source {diagnostic}")];
+            assert_eq!(source.output, expected);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn scalar_configuration_is_scoped_transactional_and_resets() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/configuration-driver.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let settings = HashMap::from([("host.secret".into(), "must-not-leak".into())]);
+        let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+        source.run_main().unwrap();
+        let expected: Vec<String> = ["", "seed\nchild\n", "seed\nchild\n", "runtime-error\nscalar Config unknown key: host.secret", "runtime-error\nscalar Config: settings binding budget exceeded", "seed", "seed\nchild\n", "settings character budget exceeded", "seed\nchild\n"].into_iter().map(str::to_owned).collect();
+        assert_eq!(source.output, expected);
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), settings).unwrap();
+        vm.call("main", vec![]).unwrap();
+        assert_eq!(vm.output, expected);
+    }
+
+    fn run_settings_driver(driver: &str) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/string-settings.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+        source.output
+    }
+
+    #[test]
+    fn string_settings_enforce_exact_framed_budgets_and_clone_independence() {
+        for (key, value, characters) in [("a", "b", 8), ("", "", 6), ("\n", "x", 9), ("\0", "x", 13), ("\"", "\\", 10), ("a", "\u{1f600}", 8)] {
+            let driver = format!("fn main() {{ let settings = StringSettings bindings: 1 characters: {characters}; {} {} println([settings set: key value: value]); println([settings get: key]); println(settings.characters); println([settings set: key value: String.concat(value, \"x\")]); println([settings get: key]); let copy = [settings clone]; println([copy diagnostic]); println([copy set: key value: \"\"]); println([settings get: key]); println([copy get: key]); }}", json_syntax_input_setup(key).replace("input", "key"), json_syntax_input_setup(value).replace("input", "value"));
+            let output = run_settings_driver(&driver);
+            assert_eq!(output, vec!["".into(), value.into(), characters.to_string(), "settings character budget exceeded".into(), value.into(), "".into(), "".into(), value.into(), "".into()]);
+        }
+        let output = run_settings_driver("fn main() { let settings = StringSettings bindings: 1 characters: 8; println([settings set: \"a\" value: \"b\"]); println([settings set: \"c\" value: \"\"]); println(settings.count); println([settings get: \"a\"]); [settings limits: 1 characters: 7]; let copy = [settings clone]; println([copy diagnostic]); println([settings get: \"a\"]); }");
+        assert_eq!(output, vec!["", "settings binding budget exceeded", "1", "b", "settings character budget exceeded", "b"]);
+    }
+
+    #[test]
+    fn scalar_configuration_rejects_types_arities_and_invalid_limits() {
+        for (instructions, diagnostic) in [
+            ("push_number 1\ncall Config.get 1", "expected String arguments"),
+            ("push_string \"key\"\npush_bool true\ncall Config.set 2", "expected String arguments"),
+            ("push_number 1\npush_string \"value\"\ncall Config.set 2", "expected String arguments"),
+            ("call Config.get 1", "stack underflow"),
+            ("push_string \"key\"\ncall Config.set 2", "stack underflow"),
+            ("call Config.get 0", "unsupported scalar call: Config.get 0"),
+            ("call Config.set 1", "unsupported scalar call: Config.set 1"),
+        ] {
+            let module = format!("oox-bytecode 1\nmodule configuration\nentry main\nfn main\n{instructions}\nend\n");
+            let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+            assert!(output[0].contains(diagnostic), "{output:?}");
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (bindings, characters, diagnostic) in [(0, 8, "binding"), (-1, 8, "binding"), (1, 0, "character"), (1, -1, "character")] {
+            let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+            program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+            let bindings_expression = if bindings < 0 { format!("Number.subtract(0, {})", -bindings) } else { bindings.to_string() };
+            let characters_expression = if characters < 0 { format!("Number.subtract(0, {})", -characters) } else { characters.to_string() };
+            let driver = format!("fn main() {{ let vm = ScalarVm limit: 100; [vm configurationLimits: {bindings_expression} characters: {characters_expression}]; println([vm execute: \"oox-bytecode 1\\nmodule empty\\nentry main\\nfn main\\nend\"]); }}");
+            program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+            let expected = vec![format!("runtime-error\nscalar Config: settings {diagnostic} limit must be positive")];
+            let mut source = Runtime::new(&program);
+            source.run_main().unwrap();
+            assert_eq!(source.output, expected);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn compiler_last_validated_field_cache_is_scoped_and_resets() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (field, value) in [("bytecodeCurrentClass", "A"), ("bytecodeFieldClasses", "A\n"), ("bytecodeFieldNames", "present\n")] {
+            vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(value.into())).unwrap();
+        }
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String("present".into())]).unwrap();
+        let cold = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String("present".into())]).unwrap();
+        assert!(vm.instruction_steps - before < cold);
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeCurrentClass", BytecodeValue::String("B".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String("present".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeFieldError").unwrap(), BytecodeValue::String("class B has no field present".into()));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeValidatedField").unwrap(), BytecodeValue::String("A\npresent".into()));
+        vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeValidatedField").unwrap(), BytecodeValue::String("".into()));
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeCurrentClass", BytecodeValue::String("A".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String("present".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "bytecodeFieldError").unwrap(), BytecodeValue::String("class A has no field present".into()));
+    }
+
+    #[test]
+    fn compiler_declared_name_lookup_matches_line_semantics_for_all_record_forms() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let artifact = compiler_bytecode_summary(&Parser::new(source).unwrap().parse_program().unwrap());
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let alphabet = ["", "a", "alpha", "a\r", "\0", "\u{e9}"];
+            for count in 0..=3_u32 {
+                for mut index in 0..alphabet.len().pow(count) {
+                    let mut parts = Vec::new();
+                    for _ in 0..count {
+                        parts.push(alphabet[index % alphabet.len()]);
+                        index /= alphabet.len();
+                    }
+                    for separator in ["\n", "\r\n"] {
+                        for terminated in [false, true] {
+                            let mut records = parts.join(separator);
+                            if terminated { records.push_str(separator); }
+                            for name in ["", "a", "al", "alpha", "a\r", "\0", "\u{e9}", "a\nalpha", "missing"] {
+                                let expected = records.lines().any(|line| line == name);
+                                let actual = vm.send_bytecode_message(compiler.clone(), "hasDeclaredName:records:", vec![BytecodeValue::String(name.into()), BytecodeValue::String(records.clone())]).unwrap();
+                                assert_eq!(actual, BytecodeValue::Bool(expected), "name={name:?}, records={records:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_field_index_membership_preserves_lines_and_first_type() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let start = source.find("        let canonical = true;\n").unwrap();
+            let end = source[start..].find("        let records = TokenCursor.new(entries);").unwrap() + start;
+            let baseline = format!("{}{}", &source[..start], &source[end..]);
+            let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+            for records in ["", "alpha\nbeta\n", "alpha\nbeta", "alpha\r\nbeta\r\n", "\n", "alpha\n\nbeta\n", "beta\rbeta\n"] {
+                for name in ["alpha", "beta", "bet", "alphabet", "", "alpha\nbeta", "beta\r", "missing"] {
+                    let mut observed = Vec::new();
+                    for artifact in &artifacts {
+                        let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                        vm.max_call_depth = 256;
+                        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                        vm.set_bytecode_object_field(compiler.clone(), "bytecodeFieldIndexNames", BytecodeValue::String(records.into())).unwrap();
+                        for kind in ["Number", "Bool"] {
+                            vm.send_bytecode_message(compiler.clone(), "bytecodeIndexField:type:", vec![BytecodeValue::String(name.into()), BytecodeValue::String(kind.into())]).unwrap();
+                        }
+                        observed.push(["bytecodeFieldIndexNames", "bytecodeFieldIndexTypes"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>());
+                    }
+                    assert_eq!(observed[0], observed[1], "name={name:?}, records={records:?}");
+                }
+            }
+            let records = format!("{}target\n", "other\n".repeat(10000));
+            let mut costs = Vec::new();
+            for artifact in &artifacts {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                vm.set_bytecode_object_field(compiler.clone(), "bytecodeFieldIndexNames", BytecodeValue::String(records.clone())).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                vm.send_bytecode_message(compiler, "bytecodeIndexField:type:", vec![BytecodeValue::String("target".into()), BytecodeValue::String("Number".into())]).unwrap();
+                costs.push(vm.instruction_steps);
+            }
+            assert!(costs[1] < 250, "canonical membership must avoid the language record scan: {costs:?}");
+            assert!(costs[0] - costs[1] > 100000, "canonical membership must remove per-record language work: {costs:?}");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_current_field_index_matches_catalog_precedence_and_resets() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (class, source) in [
+            ("A", "{ var shared: Number; var first: Bool; var shared: String; }"),
+            ("B", "{ var shared: Bool; var second: String; }"),
+            ("A", "{ var third: Json; }"),
+        ] {
+            let tokens = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "bytecodeClassOpen:tokens:", vec![BytecodeValue::String(class.into()), tokens]).unwrap();
+            let classes = vm.bytecode_object_field(receiver.clone(), "bytecodeFieldClasses").unwrap();
+            let names = vm.bytecode_object_field(receiver.clone(), "bytecodeFieldNames").unwrap();
+            let types = vm.bytecode_object_field(receiver.clone(), "bytecodeFieldTypes").unwrap();
+            for field in ["shared", "first", "second", "third", "missing"] {
+                let args = vec![BytecodeValue::String(class.into()), BytecodeValue::String(field.into()), classes.clone(), names.clone(), types.clone()];
+                let expected = vm.send_bytecode_message(receiver.clone(), "bytecodeFieldType:field:classes:names:types:", args).unwrap();
+                let actual = vm.send_bytecode_message(receiver.clone(), "bytecodeCurrentFieldType:", vec![BytecodeValue::String(field.into())]).unwrap();
+                assert_eq!(actual, expected, "{class}.{field}");
+                vm.set_bytecode_object_field(receiver.clone(), "bytecodeFieldError", BytecodeValue::String("".into())).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String(field.into())]).unwrap();
+                let diagnostic = vm.bytecode_object_field(receiver.clone(), "bytecodeFieldError").unwrap();
+                assert_eq!(diagnostic == BytecodeValue::String("".into()), expected != BytecodeValue::String("".into()), "{class}.{field}");
+            }
+        }
+        for (field, value) in [
+            ("bytecodeFieldClasses", format!("{}A\n", "Other\n".repeat(300))),
+            ("bytecodeFieldNames", format!("{}target\n", "unrelated\n".repeat(300))),
+            ("bytecodeFieldTypes", "Number\n".repeat(301)),
+        ] {
+            vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(value)).unwrap();
+        }
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClassOpen:tokens:", vec![BytecodeValue::String("A".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        let args = vec![BytecodeValue::String("A".into()), BytecodeValue::String("target".into()), vm.bytecode_object_field(receiver.clone(), "bytecodeFieldClasses").unwrap(), vm.bytecode_object_field(receiver.clone(), "bytecodeFieldNames").unwrap(), vm.bytecode_object_field(receiver.clone(), "bytecodeFieldTypes").unwrap()];
+        let before = vm.instruction_steps;
+        let expected = vm.send_bytecode_message(receiver.clone(), "bytecodeFieldType:field:classes:names:types:", args).unwrap();
+        let scanned = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeCurrentFieldType:", vec![BytecodeValue::String("target".into())]).unwrap(), expected);
+        assert!((vm.instruction_steps - before) * 4 < scanned);
+        vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeFieldIndexClass").unwrap(), BytecodeValue::String("".into()));
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeCurrentClass", BytecodeValue::String("A".into())).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver, "bytecodeCurrentFieldType:", vec![BytecodeValue::String("target".into())]).unwrap(), BytecodeValue::String("".into()));
+    }
+
+    #[test]
+    fn compiler_recent_field_cache_bounds_alternating_work_and_preserves_class_scope() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (field, value) in [
+            ("bytecodeFieldClasses", "A\n".repeat(300)),
+            ("bytecodeFieldNames", (0..300).map(|index| format!("field{index}\n")).collect::<String>()),
+            ("bytecodeFieldTypes", "Bool\n".repeat(300)),
+        ] {
+            vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(value)).unwrap();
+        }
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClassOpen:tokens:", vec![BytecodeValue::String("A".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        let before = vm.instruction_steps;
+        for index in (296..300).rev() {
+            vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String(format!("field{index}"))]).unwrap();
+        }
+        let cold = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        for index in (296..300).rev() {
+            vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String(format!("field{index}"))]).unwrap();
+        }
+        let warm = vm.instruction_steps - before;
+        assert!(warm < cold, "warm field-cache validation must avoid insertion work: cold={cold}, warm={warm}");
+        assert!(warm < 1000, "four warm field-cache lookups must remain bounded independently of catalog size: {warm}");
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeCurrentFieldType:", vec![BytecodeValue::String("field296".into())]).unwrap(), BytecodeValue::String("Bool".into()));
+        assert!(vm.instruction_steps - before < 100);
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String("field295".into())]).unwrap();
+        let BytecodeValue::String(recent) = vm.bytecode_object_field(receiver.clone(), "bytecodeRecentValidatedFields").unwrap() else { unreachable!() };
+        assert_eq!(recent.lines().count(), 4);
+        assert!(recent.lines().any(|key| key == "A field295"));
+        assert!(!recent.lines().any(|key| key == "A field299"));
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeCurrentClass", BytecodeValue::String("B".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeSelfField:", vec![BytecodeValue::String("field295".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeFieldError").unwrap(), BytecodeValue::String("class B has no field field295".into()));
+        vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "bytecodeRecentValidatedFields").unwrap(), BytecodeValue::String("".into()));
+    }
+
+    #[test]
+    fn compiler_field_registry_lookup_matches_class_and_field() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (class, field, found, kind) in [
+            ("A", "same", true, "Number"),
+            ("B", "same", true, "Bool"),
+            ("A", "last", true, "String"),
+            ("B", "last", false, ""),
+            ("missing", "same", false, ""),
+            ("A", "missing", false, ""),
+        ] {
+            let args = vec![BytecodeValue::String(class.into()), BytecodeValue::String(field.into()), BytecodeValue::String("A\nB\nA\n".into()), BytecodeValue::String("same\nsame\nlast\n".into())];
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeKnownField:field:classes:names:", args.clone()).unwrap(), BytecodeValue::Bool(found));
+            let mut typed = args;
+            typed.push(BytecodeValue::String("Number\nBool\nString\n".into()));
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeFieldType:field:classes:names:types:", typed).unwrap(), BytecodeValue::String(kind.into()));
+        }
+        let sections = vm.send_bytecode_message(receiver, "bytecodeFunctions:tokens:", vec![BytecodeValue::String("helper\nmain".into()), BytecodeValue::String("class\nident Empty\nlbrace\nrbrace\nfn\nident helper\nlparen\nrparen\nlbrace\nrbrace\nfn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        let BytecodeValue::String(sections) = sections else { unreachable!() };
+        assert!(sections.contains("fn helper\nend"));
+        assert!(sections.contains("fn main\nend"));
+        assert!(!sections.contains("fn Empty"));
+    }
+
+    #[test]
+    fn compiler_keyword_dispatch_preserves_exact_words_and_bounds_cost() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let start = source.find("    msg tokenForWord ").unwrap();
+            let end = start + source[start..].find("\n    msg tokenForSymbol ").unwrap();
+            let keywords = ["import", "fn", "class", "protocol", "var", "init", "msg", "let", "try", "if", "else", "while", "return", "true", "false", "mut"];
+            let checks = keywords.iter().map(|word| format!("        if String.equals(word, \"{word}\") {{ return \"{word}\"; }}\n")).collect::<String>();
+            let prior = format!("    msg tokenForWord word: &String -> String {{\n{checks}        return String.concat(\"ident \", word);\n    }}\n");
+            let baseline = format!("{}{}{}", &source[..start], prior, &source[end..]);
+            let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+            let mut inputs = vec![String::new(), "fn\nclass".into(), "class\nprotocol".into(), "\nif".into(), "if\n".into()];
+            for word in keywords {
+                inputs.extend([word.into(), format!("{word}_tail"), format!("prefix_{word}"), word.to_uppercase()]);
+            }
+            for first in (0..=127).filter_map(char::from_u32).chain(['\u{e9}', '\u{1f600}', '\u{10ffff}']) {
+                for suffix in ["", "if", "true", "eturn", "_identifier"] { inputs.push(format!("{first}{suffix}")); }
+            }
+            inputs.extend(source.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|s| !s.is_empty()).map(str::to_owned));
+            let mut results = Vec::new();
+            let mut costs = Vec::new();
+            for artifact in &artifacts {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let mut values = Vec::new();
+                let mut steps = 0;
+                for word in &inputs {
+                    vm.instruction_steps = 0;
+                    vm.execution_started_at = Instant::now();
+                    let actual = vm.send_bytecode_message(compiler.clone(), "tokenForWord:", vec![BytecodeValue::String(word.clone())]).unwrap();
+                    let expected = if keywords.contains(&word.as_str()) { word.clone() } else { format!("ident {word}") };
+                    assert_eq!(actual, BytecodeValue::String(expected), "{word:?}");
+                    values.push(actual);
+                    steps += vm.instruction_steps;
+                }
+                results.push(values);
+                costs.push(steps);
+            }
+            assert_eq!(results[0], results[1]);
+            assert!(costs[1] < costs[0], "keyword dispatch must reduce real compiler-word work: {costs:?}");
+            eprintln!("keyword dispatch over {} words: {} -> {} instructions", inputs.len(), costs[0], costs[1]);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_rejects_truncated_executable_blocks_and_recovers() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let mut program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let directory = env::temp_dir().join(format!("oox-block-rejection-{}-{}", std::process::id(), now_epoch_ms()));
+        fs::create_dir(&directory).unwrap();
+        let inputs = [
+            ("fn main() {", "expected closing block"),
+            ("fn main() { println(\"truncated\");", "expected closing block"),
+            ("fn main()", "expected opening block"),
+            ("fn main() { if true { println(\"nested\"); }", "expected closing block"),
+            ("fn main() { while true {", "expected closing block"),
+            ("fn main() {} fn unused() {", "expected closing block"),
+            ("fn main() {} class Example {", "expected closing block"),
+            ("fn main() {} class Example { init {", "expected closing block"),
+            ("fn main() {} class Example { msg value {", "expected closing block"),
+        ];
+        let mut driver = String::from("fn main() { let compiler = OxCompiler target: \"oox-ir\";");
+        let mut expected = Vec::new();
+        for (index, (input, diagnostic)) in inputs.iter().enumerate() {
+            assert!(Parser::new(input).unwrap().parse_program().is_err(), "{input}");
+            let path = directory.join(format!("input-{index}.oox"));
+            fs::write(&path, input).unwrap();
+            driver.push_str(&format!("println([compiler bytecodeText: {}]);", serde_json::to_string(&path.to_string_lossy()).unwrap()));
+            expected.push(format!("compiler-error\n{diagnostic}"));
+        }
+        fs::write(directory.join("broken-library.oox"), "fn main() { println(\"discarded\");").unwrap();
+        let imported = directory.join("imported.oox");
+        fs::write(&imported, "import \"broken-library.oox\"; fn main() {}").unwrap();
+        driver.push_str(&format!("println([compiler bytecodeText: {}]);", serde_json::to_string(&imported.to_string_lossy()).unwrap()));
+        expected.push("compiler-error\nexpected closing block".into());
+        let valid = directory.join("valid.oox");
+        fs::write(&valid, "fn main() { if true { println(\"{ literal }\"); } }").unwrap();
+        driver.push_str(&format!("println(String.startsWith([compiler bytecodeText: {}], \"oox-bytecode 1\\n\"));", serde_json::to_string(&valid.to_string_lossy()).unwrap()));
+        expected.push("true".into());
+        let objects = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/native-objects.oox");
+        driver.push_str(&format!("println(String.startsWith([compiler bytecodeText: {}], \"oox-bytecode 1\\n\"));}}", serde_json::to_string(&objects.to_string_lossy()).unwrap()));
+        expected.push("true".into());
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, expected);
+        assert_eq!(execute_bytecode_for_host_with_settings_and_call_depth(&compiler_bytecode_summary(&program), HashMap::new(), 256).unwrap(), expected);
+        fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_rejects_unclosed_function_headers_before_native_lowering() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let mut program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut driver = String::from("fn main() { let compiler = OxCompiler target: \"oox-ir\";");
+        let mut expected_output = Vec::new();
+        for (input, expected) in [
+            ("fn main", "expected function parameter list"),
+            ("fn main {}", "expected function parameter list"),
+            ("fn main(", "expected closing function parameter list"),
+            ("fn main( {", "expected closing function parameter list"),
+            ("fn main(value: Number { return; }", "expected closing function parameter list"),
+            ("fn main(value: Number }", "expected closing function parameter list"),
+        ] {
+            assert!(Parser::new(input).unwrap().parse_program().is_err(), "{input}");
+            driver.push_str(&format!("println([compiler syntaxDiagnostic: [compiler lex: {}]]);", serde_json::to_string(input).unwrap()));
+            expected_output.push(expected.to_string());
+        }
+        for input in ["fn main() {}", "fn greet(value: &String) -> String { return value; }", "fn greet value: &String -> String { return value; }"] {
+            driver.push_str(&format!("println([compiler syntaxDiagnostic: [compiler lex: {}]]);", serde_json::to_string(input).unwrap()));
+            expected_output.push(String::new());
+        }
+        driver.push('}');
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, expected_output);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected_output);
+    }
+
+    #[test]
+    fn compiler_syntax_and_import_prefilters_preserve_diagnostics_and_bound_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let baseline = source.replace("if String.contains(\"cfimpvu\", String.firstChar(token)) {", "if true {")
+            .replace("if String.contains(tokens, \"import\") {", "if true {");
+        let create = |text: &str| {
+            let program = Parser::new(text).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            (vm, compiler)
+        };
+        let (mut vm, compiler) = create(source);
+        let (mut reference, reference_compiler) = create(&baseline);
+        for tokens in ["", "unterminated_string", "unexpected @", "fn", "class\nnumber 1",
+            "protocol\nident P", "msg\nstring name", "import\nident path", "var\nident field",
+            "var\nident field\ncolon\nident String", "var\nnumber 1", "fn\nident main\nlparen\nrparen",
+            "ident unterminated_string\nstring unexpected @\nnumber 1\nlbrace\nrbrace", "\r\nfn\r\nnumber 1\r\n"] {
+            let args = vec![BytecodeValue::String(tokens.into())];
+            let expected = reference.send_bytecode_message(reference_compiler.clone(), "syntaxDiagnostic:", args.clone()).unwrap();
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "syntaxDiagnostic:", args).unwrap(), expected, "{tokens:?}");
+        }
+        let tokens = "lparen\nrparen\nlbrace\nrbrace\nnumber 1\nstring value\n".repeat(2000);
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "syntaxDiagnostic:", vec![BytecodeValue::String(tokens.clone())]).unwrap(), BytecodeValue::String("".into()));
+        let filtered = vm.instruction_steps - before;
+        let before = reference.instruction_steps;
+        reference.send_bytecode_message(reference_compiler.clone(), "syntaxDiagnostic:", vec![BytecodeValue::String(tokens.clone())]).unwrap();
+        assert!(filtered * 3 < (reference.instruction_steps - before) * 2);
+        for input in [tokens, "string imports are not declarations\nident body".into(), "ident important\nnumber 1".into()] {
+            let args = vec![BytecodeValue::String(input.clone()), BytecodeValue::String("".into()), BytecodeValue::String("".into())];
+            let before = vm.instruction_steps;
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeImportedTokens:base:ancestors:", args.clone()).unwrap(), reference.send_bytecode_message(reference_compiler.clone(), "bytecodeImportedTokens:base:ancestors:", args).unwrap());
+            if !input.contains("import") { assert!(vm.instruction_steps - before < 30); }
+        }
+    }
+
+    #[test]
+    fn compiler_lexer_string_scratch_preserves_token_and_error_boundaries() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (source, expected) in [
+            ("", ""),
+            (" \t\r\n\u{2003}\u{00a0}", ""),
+            ("\u{2003}fn\tmain\u{00a0}() {} // comment\n", "fn\nident main\nlparen\nrparen\nlbrace\nrbrace"),
+            ("\"escaped\\\nline\" next", "string escaped\\\nline\nident next"),
+            ("let name_2 = 0123; // ignored\r\nfn main() -> String {}", "let\nident name_2\neq\nnumber 0123\nsemicolon\nfn\nident main\nlparen\nrparen\narrow\nident String\nlbrace\nrbrace"),
+            ("\"\" \"a\\\"b\\n\"", "string \nstring a\\\"b\\n"),
+            ("\"\u{e9}\u{1f600}\"", "string \u{e9}\u{1f600}"),
+            ("\"unterminated", "unterminated_string"),
+            ("\"trailing\\", "unterminated_string"),
+            ("\"line\nnext", "unterminated_string\nident next"),
+            ("first @ ignored", "ident first\nunexpected @"),
+            ("/ - -> // eof", "unexpected /"),
+        ] {
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap(), BytecodeValue::String(expected.into()), "source {source:?}");
+        }
+        for (source, expected) in [("a".repeat(4096), format!("ident {}", "a".repeat(4096))), ("9".repeat(4096), format!("number {}", "9".repeat(4096))), (format!("\"{}\"", "x".repeat(4096)), format!("string {}", "x".repeat(4096)))] {
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap(), BytecodeValue::String(expected));
+        }
+    }
+
+    #[test]
+    fn compiler_lexer_child_uses_bounded_buffers_above_old_allocation_ceiling() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut child = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&child).unwrap();
+        // Executable scalar modules omit compile-time protocol declarations.
+        child.items.retain(|item| !matches!(item, Item::Protocol(_)));
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let settings = HashMap::from([
+            ("runtime.max_instruction_steps".into(), "500000000".into()),
+            ("runtime.max_execution_ms".into(), "180000".into()),
+            ("runtime.max_call_depth".into(), "256".into()),
+        ]);
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), settings).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(1000000)]).unwrap();
+        for (selector, characters) in [("stackLimits:characters:", 2097152), ("localLimits:characters:", 4194304), ("cursorLimits:characters:", 2097152)] {
+            vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::Number(1024), BytecodeValue::Number(characters)]).unwrap();
+        }
+        vm.send_bytecode_message(receiver.clone(), "bufferLimits:characters:", vec![BytecodeValue::Number(2), BytecodeValue::Number(65536)]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "depthLimit:", vec![BytecodeValue::Number(128)]).unwrap();
+        let summary = compiler_bytecode_summary(&child);
+        let artifact = BytecodeValue::String(format!("oox-bytecode 1\nmodule lexer\n{}", summary.lines().skip(1).collect::<Vec<_>>().join("\n")));
+        for (source, expected) in [("a 1 \"\" ".repeat(350), vec!["ident a\nnumber 1\nstring "; 350].join("\n")), ("\"line\nnext".into(), "unterminated_string\nident next".into())] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "source:content:", vec![BytecodeValue::String("lexer/input.oox".into()), BytecodeValue::String(source)]).unwrap(), BytecodeValue::String("".into()));
+            for (key, value) in [("compiler.input", "lexer/input.oox"), ("compiler.mode", "lex-value")] {
+                assert_eq!(vm.send_bytecode_message(receiver.clone(), "setting:value:", vec![BytecodeValue::String(key.into()), BytecodeValue::String(value.into())]).unwrap(), BytecodeValue::String("".into()));
+            }
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![artifact.clone()]).unwrap(), BytecodeValue::String("".into()));
+            let BytecodeValue::String(result) = vm.send_bytecode_message(receiver.clone(), "result", vec![]).unwrap() else { panic!("expected encoded lexer result") };
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&result).unwrap()["value"], expected);
+            // One compiler constant buffer and one lexer token buffer, regardless of token count.
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "nextBuffer").unwrap(), BytecodeValue::Number(3));
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()));
+        }
+    }
+
+    #[test]
+    fn compiler_debug_line_cursor_preserves_empty_lines_offsets_and_import_main() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeImportedPaths", BytecodeValue::String("entry.oox\nlib.oox".into())).unwrap();
+        for (source, path, line, expected) in [
+            ("", "entry.oox", 1, ""),
+            ("\nfn main() {}\n\nfn helper() {}\n", "entry.oox", 10, "debug main entry.oox 11\ndebug helper entry.oox 13\n"),
+            ("fn main() {}\nfn helper() {}", "lib.oox", 1, "debug helper lib.oox 2\n"),
+            (" fn ignored() {}\nfn last() {}", "entry.oox", 1, "debug last entry.oox 2\n"),
+        ] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeDebugSourceLines:path:line:", vec![BytecodeValue::String(source.into()), BytecodeValue::String(path.into()), BytecodeValue::Number(line)]).unwrap(), BytecodeValue::String(expected.into()));
+        }
+    }
+
+    #[test]
+    fn compiler_constant_buffer_preserves_records_indices_and_inline_emission() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (index, literal) in ["string hello", "number 7", "true", "false", "string hello"].iter().enumerate() {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodePush:", vec![BytecodeValue::String((*literal).into())]).unwrap(), BytecodeValue::String(format!("load_const {index}")));
+        }
+        let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(receiver.clone(), "bytecodeConstants").unwrap() else { panic!("expected constant buffer") };
+        let expected = "constant string \"hello\"\nconstant number 7\nconstant bool true\nconstant bool false\nconstant string \"hello\"\n";
+        assert_eq!(constants.borrow().tokens.concat(), expected);
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeUseConstants", BytecodeValue::Bool(false)).unwrap();
+        for (literal, instruction) in [("string inline", "push_string \"inline\""), ("number 8", "push_number 8"), ("true", "push_bool true"), ("false", "push_bool false")] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodePush:", vec![BytecodeValue::String(literal.into())]).unwrap(), BytecodeValue::String(instruction.into()));
+        }
+        assert_eq!(constants.borrow().tokens.concat(), expected);
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeConstantCount").unwrap(), BytecodeValue::Number(5));
+        let fresh = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let BytecodeValue::TokenBuffer(empty) = vm.bytecode_object_field(fresh, "bytecodeConstants").unwrap() else { panic!("expected constant buffer") };
+        assert!(empty.borrow().tokens.is_empty());
+        let path = env::temp_dir().join(format!("oxide-constant-reset-{}-{}.oox", std::process::id(), now_epoch_ms()));
+        for (source, expected) in [("fn main() { println(42); }", vec!["constant number 42"]), ("fn main() {}", vec![]), ("fn main() { println(43); }", vec!["constant number 43"])] {
+            fs::write(&path, source).unwrap();
+            let BytecodeValue::String(artifact) = vm.send_bytecode_message(receiver.clone(), "bytecodeText:", vec![BytecodeValue::String(path.to_string_lossy().into_owned())]).unwrap() else { panic!("expected artifact") };
+            assert!(artifact.starts_with("oox-bytecode 1\n"), "{artifact}");
+            assert_eq!(artifact.lines().filter(|line| line.starts_with("constant ")).collect::<Vec<_>>(), expected);
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeConstantCount").unwrap(), BytecodeValue::Number(expected.len() as i64));
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn compiler_library_main_fast_path_preserves_normalized_tokens() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (tokens, expected) in [
+            ("", ""), ("\n", ""), ("\n\n", "\n"),
+            ("ident a\r\n\r\nident b\r", "ident a\n\nident b\r"),
+            ("fn\nident helper\nlbrace\nrbrace\n", "fn\nident helper\nlbrace\nrbrace"),
+            ("fn\nident mainHelper\nlbrace\nrbrace", "fn\nident mainHelper\nlbrace\nrbrace"),
+            ("lbrace\nfn\nident main\nlbrace\nrbrace\nrbrace", "lbrace\nfn\nident main\nlbrace\nrbrace\nrbrace"),
+            ("fn\r\nident main\r\nlbrace\r\nrbrace\r\nident tail\r\n", "ident tail"),
+            ("fn\nident main", ""),
+            ("fn\nident main\nlbrace\nlbrace\nrbrace\nrbrace\nident tail", "ident tail"),
+            ("fn\nident main\nlbrace\nrbrace\nfn\nident helper\nlbrace\nrbrace\nfn\nident main\nlbrace\nrbrace\nident tail", "fn\nident helper\nlbrace\nrbrace\nident tail"),
+        ] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeWithoutLibraryMain:", vec![BytecodeValue::String(tokens.into())]).unwrap(), BytecodeValue::String(expected.into()), "tokens {tokens:?}");
+        }
+        let tokens = "ident helper\n".repeat(10_000);
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver, "bytecodeWithoutLibraryMain:", vec![BytecodeValue::String(tokens.trim_end().into())]).unwrap(), BytecodeValue::String(tokens.trim_end().into()));
+        assert!(vm.instruction_steps - before < 100, "library absence scan must avoid per-token bytecode work");
+    }
+
+    #[test]
+    fn compiler_import_paths_accept_only_canonical_relative_components() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (path, expected) in [
+            ("library.oox", true), ("compiler/ooxc.oox", true),
+            ("one/two/library.oox", true), ("lib/雪.oox", true),
+            ("lib/with space.oox", true), ("lib/.hidden.oox", true),
+            ("", false), ("/absolute.oox", false), ("lib/", false),
+            ("lib//file.oox", false), ("./file.oox", false),
+            ("lib/./file.oox", false), ("lib/.", false), (".", false),
+            ("../file.oox", false), ("lib/../file.oox", false),
+            ("lib/name..oox", false), ("C:/file.oox", false),
+            ("lib\\file.oox", false), ("lib/\0file.oox", false),
+            ("lib/\nfile.oox", false), ("lib/\rfile.oox", false),
+            ("lib/\tfile.oox", false), ("lib/\u{7f}file.oox", false),
+            ("safe/again.oox", true),
+        ] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeAllowedImportPath:previous:",
+                vec![BytecodeValue::String(path.into()), BytecodeValue::String("".into())]).unwrap(),
+                BytecodeValue::Bool(expected), "import path {path:?}");
+        }
+        for (count, expected) in [(4096, true), (4097, false)] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeAllowedImportPath:previous:",
+                vec![BytecodeValue::String("雪".repeat(count)), BytecodeValue::String("".into())]).unwrap(),
+                BytecodeValue::Bool(expected), "import character boundary {count}");
+        }
+    }
+
+    #[test]
+    fn compiler_block_scanner_preserves_nested_blocks_and_trailing_tokens() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (tokens, expected) in [
+            ("", ""),
+            ("ident header\nrbrace\nlbrace\nident body\nrbrace\nident tail", "ident tail"),
+            ("lbrace\nlbrace\nrbrace\nrbrace\nmsg\nident next", "msg\nident next"),
+            ("lbrace\nlbrace\nrbrace", ""),
+            ("ident header\nident tail", ""),
+            ("lbrace\nrbrace", ""),
+        ] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "afterBlock:", vec![BytecodeValue::String(tokens.into())]).unwrap(), BytecodeValue::String(expected.into()));
+        }
+        let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue {
+            tokens: ["ident header", "lbrace", "lbrace", "rbrace", "rbrace", "ident tail"].into_iter().map(str::to_owned).collect(),
+            cursor: 0,
+        })));
+        vm.send_bytecode_message(receiver.clone(), "skipBlock:", vec![cursor.clone()]).unwrap();
+        let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+        assert_eq!(cursor.borrow().cursor, 5);
+        assert_eq!(cursor.borrow().tokens[5], "ident tail");
+        let first = "fn\nident first\nlparen\nrparen\nlbrace\nrbrace";
+        let last = "fn\nident main\nlparen\nrparen\nlbrace\nrbrace";
+        let tokens = format!("{first}\nclass\nident Empty\nlbrace\nrbrace\n{last}");
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClasses:", vec![BytecodeValue::String(tokens)]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeFunctionTokens").unwrap(), BytecodeValue::String(format!("{first}\n{last}")));
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClasses:", vec![BytecodeValue::String("class\nident Other\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeFunctionTokens").unwrap(), BytecodeValue::String("".into()));
+        let names = "fn\nident first\nclass\nident Alpha\nmsg\nident ping\nfn\nident second\nclass\nident Beta\nmsg\nident pong";
+        for (selector, expected) in [
+            ("functionNames:", "first\nsecond"),
+            ("bytecodeClassNamesFor:", "Alpha\nBeta"),
+            ("bytecodeClassMessageNamesFor:", "ping\npong"),
+        ] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::String(names.into())]).unwrap(), BytecodeValue::String(expected.into()));
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::String("fn\nclass\nmsg".into())]).unwrap(), BytecodeValue::String("".into()));
+        }
+        for tokens in ["", "fn\nident main", "fn\nident mainland", "fn\nfn\nident main", "class\nident main\nfn", "fn\nident helper\nfn\nident main", "fn\nident main\nfn\nident main"] {
+            let names = vm.send_bytecode_message(receiver.clone(), "functionNames:", vec![BytecodeValue::String(tokens.into())]).unwrap();
+            let found = vm.send_bytecode_message(receiver.clone(), "hasDeclaredName:records:", vec![BytecodeValue::String("main".into()), names]).unwrap();
+            let expected = if found == BytecodeValue::Bool(true) { "main" } else { "" };
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "entryFunctionName:", vec![BytecodeValue::String(tokens.into())]).unwrap(), BytecodeValue::String(expected.into()));
+        }
+        let tokens = format!("lbrace\n{}rbrace\nident tail", "ident body\n".repeat(2000));
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver, "afterBlock:", vec![BytecodeValue::String(tokens)]).unwrap(), BytecodeValue::String("ident tail".into()));
+        assert!(vm.instruction_steps - before < 100_000);
+    }
+
+    #[test]
+    fn compiler_class_collection_reuses_consumed_tail() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let methods = (0..40).map(|index| format!("msg method{index} {{ println(1); }} ")).collect::<String>();
+        let source = format!("class A {{ {methods} }} class B {{ init {{ if true {{ }} }} }} fn main() {{ println(2); }}");
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap();
+        let before = vm.instruction_steps;
+        let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeClasses:", vec![tokens]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 35_000, "class collection used {instructions} instructions");
+        let BytecodeValue::String(emitted) = emitted else { unreachable!() };
+        assert_eq!(emitted.lines().filter(|line| line.starts_with("class ")).collect::<Vec<_>>(), ["class A", "class B"]);
+        assert_eq!(emitted.lines().filter(|line| *line == "end_class").count(), 2);
+        let tail = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String("fn main() { println(2); }".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeFunctionTokens").unwrap(), tail);
+        for source in ["class Missing", "class Truncated { msg missing parameter: Number"] {
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            vm.send_bytecode_message(compiler.clone(), "bytecodeClasses:", vec![tokens]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeFunctionTokens").unwrap(), BytecodeValue::String("".into()));
+        }
+    }
+
+    #[test]
+    fn compiler_call_emission_counts_nested_arguments_once() {
+        std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeFunctionNames", BytecodeValue::String("f\n".into())).unwrap();
+        for source in ["()", "(1, 2, true, false, \"x\", x, f, f(7))", "(g(1), 2)", "(unknown.member(1), 2)", "(1", "(f(1), f(2), 3)"] {
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            let BytecodeValue::String(raw) = tokens.clone() else { unreachable!() };
+            let expected = vm.send_bytecode_message(compiler.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(raw.lines().skip(1).collect::<Vec<_>>().join("\n")), BytecodeValue::String("0".into())]).unwrap();
+            let BytecodeValue::String(expected) = expected else { unreachable!() };
+            let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeCall:tokens:", vec![BytecodeValue::String("sink".into()), tokens]).unwrap();
+            let BytecodeValue::String(emitted) = emitted else { unreachable!() };
+            assert!(emitted.ends_with(&format!("call sink {expected}")), "{source}: {emitted}");
+        }
+        let mut expression = "\"x\"".to_owned();
+        for _ in 0..20 { expression = format!("String.concat({expression}, \"y\")"); }
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(format!("({expression})"))]).unwrap();
+        let before = vm.instruction_steps;
+        let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeCall:tokens:", vec![BytecodeValue::String("sink".into()), tokens]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 47_000, "nested call emission used {instructions} instructions");
+        let expected = format!("load_const 10\n{}call sink 1", (11..=30).map(|index| format!("load_const {index}\ncall String.concat 2\n")).collect::<String>());
+        assert_eq!(emitted, BytecodeValue::String(expected));
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeUseConstants", BytecodeValue::Bool(false)).unwrap();
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(format!("({expression})"))]).unwrap();
+        let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeCall:tokens:", vec![BytecodeValue::String("sink".into()), tokens]).unwrap();
+        assert_eq!(emitted, BytecodeValue::String(format!("push_string \"x\"\n{}call sink 1", "push_string \"y\"\ncall String.concat 2\n".repeat(20))));
+        let BytecodeValue::String(emitted) = emitted else { unreachable!() };
+        assert_eq!(execute_bytecode_for_host(&format!("oox-bytecode 1\nmodule fused\nentry main\nfn sink\nparam value\nload_local value\ncall println 1\npop\nend\nfn main\n{emitted}\nend")).unwrap(), [format!("x{}", "y".repeat(20))]);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_call_arity_scan_bounds_nested_argument_work() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (tokens, ceiling) in [
+            (format!("{}ident object\nident read\n{}comma\nnumber 7\nrparen", "lbracket\n".repeat(2000), "rbracket\n".repeat(2000)), 120_000),
+            (format!("ident f\n{}number 1\n{}comma\nnumber 7\nrparen", "lparen\n".repeat(2000), "rparen\n".repeat(2000)), 130_000),
+        ] {
+            let before = vm.instruction_steps;
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(tokens), BytecodeValue::String("0".into())]).unwrap(), BytecodeValue::String("2".into()));
+            let instructions = vm.instruction_steps - before;
+            assert!(instructions < ceiling, "arity scan used {instructions} instructions");
+        }
+        for (tokens, seed, expected) in [
+            ("", "3", "3"), ("rparen\nnumber 1", "0", "0"),
+            ("true\ncomma\nfalse\ncomma\nstring x\nrparen", "0", "3"),
+            ("ident object\ndot\nident field\ndot\nident value\ncomma\nnumber 1\nrparen", "0", "2"),
+            ("lbracket\nident self\nident read", "0", "1"),
+            ("ident f\nlparen\nnumber 1", "0", "1"),
+            ("number 1\ncomma\nnumber 2\nrparen", "8", "9"),
+        ] {
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(tokens.into()), BytecodeValue::String(seed.into())]).unwrap(), BytecodeValue::String(expected.into()), "{tokens}");
+        }
+    }
+
+    #[test]
+    fn compiler_initializer_collector_emits_once_and_bounds_class_scans() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeCurrentClass", BytecodeValue::String("Sample".into())).unwrap();
+        let source = format!("init {{ }} {} }} fn main() {{}}", "msg ignored { if true { } } ".repeat(200));
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap();
+        let before = vm.instruction_steps;
+        let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeClassInitializers:", vec![tokens]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 46_000, "initializer scan used {instructions} instructions");
+        assert_eq!(emitted, BytecodeValue::String("init\nend_init\n".into()));
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeInitializerClasses", BytecodeValue::String("".into())).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeInitializerArities", BytecodeValue::String("".into())).unwrap();
+        let source = "init {} msg ignored { if true {} } init value: Number {} } fn main() {}";
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+        let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeClassInitializers:", vec![tokens]).unwrap();
+        let BytecodeValue::String(emitted) = emitted else { unreachable!() };
+        assert_eq!(emitted.lines().filter(|line| *line == "init").count(), 2);
+        assert_eq!(emitted.lines().filter(|line| *line == "param value").count(), 1);
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeInitializerClasses").unwrap(), BytecodeValue::String("Sample\nSample\n".into()));
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeInitializerArities").unwrap(), BytecodeValue::String("0\n1\n".into()));
+        for source in ["", "init", "init value: Number", "} init {}", "msg ignored { if true {} } } init {}"] {
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeClassInitializers:", vec![tokens]).unwrap(), BytecodeValue::String("".into()), "{source}");
+        }
+    }
+
+    #[test]
+    fn compiler_branch_body_tail_preserves_execution_and_bounds_emission() {
+        std::thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.set_bytecode_object_field(compiler.clone(), "bytecodeUseConstants", BytecodeValue::Bool(false)).unwrap();
+            let source = "if true { if false { println(0); } else { println(1); } println(2); } else { println(0); } println(3); while false { if true { println(0); } } println(4);";
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeBody:", vec![tokens]).unwrap();
+            let BytecodeValue::String(emitted) = emitted else { unreachable!() };
+            assert_eq!(execute_bytecode_for_host(&format!("oox-bytecode 1\nmodule tail\nentry main\nfn main\n{emitted}\nend")).unwrap(), ["1", "2", "3", "4"]);
+            let source = format!("if true {{ {} }} println(2);", "println(1); ".repeat(200));
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap();
+            let before = vm.instruction_steps;
+            let emitted = vm.send_bytecode_message(compiler.clone(), "bytecodeBody:", vec![tokens]).unwrap();
+            let instructions = vm.instruction_steps - before;
+            assert!(instructions < 95_000, "branch emission used {instructions} instructions");
+            let BytecodeValue::String(emitted) = emitted else { unreachable!() };
+            let mut expected = vec!["1".to_owned(); 200];
+            expected.push("2".into());
+            assert_eq!(execute_bytecode_for_host(&format!("oox-bytecode 1\nmodule tail\nentry main\nfn main\n{emitted}\nend")).unwrap(), expected);
+            for (source, tail) in [
+                ("", ""), ("{", ""), ("{ println(7);", ""),
+                ("{} println(8);", "println(8);"),
+                ("} println(8);", "println(8);"),
+                ("{ if true { println(1); } println(2); } println(8);", "println(8);"),
+            ] {
+                let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+                let expected = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(tail.into())]).unwrap();
+                vm.send_bytecode_message(compiler.clone(), "bytecodeBody:", vec![tokens]).unwrap();
+                assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeBodyTail").unwrap(), expected, "{source}");
+            }
+            vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler, "bytecodeBodyTail").unwrap(), BytecodeValue::String("".into()));
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_statement_cursor_preserves_boundaries_and_bounds_instruction_work() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (input, expected, remaining) in [
+            ("", "", ""),
+            ("return\nnumber 1\nsemicolon\nident tail", "return\nnumber 1\nsemicolon", "ident tail"),
+            ("while\ntrue\nlbrace\nrbrace\nreturn", "while\ntrue\nlbrace\nrbrace", "return"),
+            ("if\ntrue\nlbrace\nlbrace\nrbrace\nrbrace\nelse\nlbrace\nrbrace\nident tail", "if\ntrue\nlbrace\nlbrace\nrbrace\nrbrace\nelse\nlbrace\nrbrace", "ident tail"),
+            ("if\ntrue\nlbrace\nlbrace\nrbrace", "if\ntrue\nlbrace\nlbrace\nrbrace", ""),
+            ("let\nident value", "let\nident value", ""),
+            ("rbrace\nident tail", "rbrace", "ident tail"),
+        ] {
+            let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: input.lines().map(str::to_owned).collect(), cursor: 0 })));
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeNextStatement:", vec![cursor.clone()]).unwrap(), BytecodeValue::String(expected.into()), "{input}");
+            let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+            let cursor = cursor.borrow();
+            assert_eq!(cursor.tokens[cursor.cursor..].join("\n"), remaining, "{input}");
+        }
+        let input = format!("if\ntrue\nlbrace\n{}rbrace\nident tail", "ident body\n".repeat(2000));
+        let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: input.lines().map(str::to_owned).collect(), cursor: 0 })));
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(compiler.clone(), "bytecodeNextStatement:", vec![cursor.clone()]).unwrap();
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 52_000, "statement scan used {instructions} instructions");
+        let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+        assert_eq!(cursor.borrow().tokens[cursor.borrow().cursor], "ident tail");
+        for source in ["let value = 1;", "let value = 1; }"] {
+            vm.set_bytecode_object_field(compiler.clone(), "bytecodeBoundLocals", BytecodeValue::String("outer\n".into())).unwrap();
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            vm.send_bytecode_message(compiler.clone(), "bytecodeStatements:", vec![tokens]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeBoundLocals").unwrap(), BytecodeValue::String("outer\n".into()));
+        }
+    }
+
+    #[test]
+    fn compiler_class_message_traversal_preserves_nested_bodies_and_tail() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let source = "class Sample { init { if true { println(1); } } msg first -> Number { if true { return 7; } return 8; } msg second -> Number { return 9; } } fn main() {}";
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+        let BytecodeValue::String(tokens) = tokens else { unreachable!() };
+        let body = tokens.split_once("lbrace\n").unwrap().1;
+        let compiled = vm.send_bytecode_message(compiler.clone(), "bytecodeClassOpen:tokens:", vec![BytecodeValue::String("Sample".into()), BytecodeValue::String(format!("lbrace\n{body}"))]).unwrap();
+        let BytecodeValue::String(compiled) = compiled else { unreachable!() };
+        assert_eq!(compiled.matches("msg first\n").count(), 1);
+        assert_eq!(compiled.matches("msg second\n").count(), 1);
+        for index in 1..=3 {
+            assert!(compiled.contains(&format!("load_const {index}\nreturn_value")), "{compiled}");
+        }
+        let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(compiler.clone(), "bytecodeConstants").unwrap() else { unreachable!() };
+        assert_eq!(constants.borrow().tokens.concat(), "constant number 1\nconstant number 7\nconstant number 8\nconstant number 9\n");
+        let cursor = vm.bytecode_object_field(compiler.clone(), "classMessageCursor").unwrap();
+        let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+        assert_eq!(cursor.borrow().tokens[0], "rbrace");
+        assert_eq!(cursor.borrow().tokens[cursor.borrow().cursor], "fn");
+        for body in ["init\nlbrace\nlbrace\nrbrace", "msg\nident unfinished\nlbrace\nlbrace\nrbrace", "init\nlbrace\nrbrace\nrbrace"] {
+            vm.send_bytecode_message(compiler.clone(), "bytecodeClassMessages:", vec![BytecodeValue::String(body.into())]).unwrap();
+            let cursor = vm.bytecode_object_field(compiler.clone(), "classMessageCursor").unwrap();
+            let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+            assert_eq!(cursor.borrow().cursor, cursor.borrow().tokens.len());
+        }
+    }
+
+    #[test]
+    fn compiler_local_type_cache_matches_scans_resets_and_bounds_repeated_work() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for initializer in ["1", "\"text\"", "true", "String.concat(\"a\", \"b\")", "Number.add(1, 2)", "Json.object()", "Result.ok(\"value\")", "self.field", "unknown"] {
+            let source = format!("fn sample(parameter: String) {{ let a = {initializer}; let b = a; let c = b; }}");
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap();
+            vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), tokens.clone()]).unwrap();
+            for name in ["a", "b", "c", "parameter", "missing"] {
+                let args = vec![BytecodeValue::String(name.into()), tokens.clone()];
+                let expected = vm.send_bytecode_message(compiler.clone(), "localLiteralTypeUncached:tokens:", args.clone()).unwrap();
+                for _ in 0..3 {
+                    assert_eq!(vm.send_bytecode_message(compiler.clone(), "localLiteralType:tokens:", args.clone()).unwrap(), expected, "{initializer}: {name}");
+                }
+            }
+        }
+        let source = "fn sample() { let a = 1; if true { let a = \"shadow\"; } let b = a; }";
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), tokens.clone()]).unwrap();
+        for name in ["a", "b"] {
+            let args = vec![BytecodeValue::String(name.into()), tokens.clone()];
+            let expected = vm.send_bytecode_message(compiler.clone(), "localLiteralTypeUncached:tokens:", args.clone()).unwrap();
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "localLiteralType:tokens:", args).unwrap(), expected);
+        }
+        let tokens = BytecodeValue::String(format!("ident sample\nlparen\nrparen\nlbrace\n{}rbrace", "ident filler\n".repeat(2000)));
+        vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), tokens.clone()]).unwrap();
+        let args = vec![BytecodeValue::String("missing".into()), tokens.clone()];
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "localLiteralTypeUncached:tokens:", args.clone()).unwrap(), BytecodeValue::String(String::new()));
+        let scanned = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "localLiteralType:tokens:", args.clone()).unwrap(), BytecodeValue::String(String::new()));
+        let first = vm.instruction_steps - before;
+        assert!(first * 10 < scanned);
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(compiler.clone(), "localLiteralType:tokens:", args).unwrap();
+        assert!((vm.instruction_steps - before) * 10 < scanned);
+        let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String("fn cycle() { let a = b; let b = a; }".into())]).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), tokens.clone()]).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler, "localLiteralType:tokens:", vec![BytecodeValue::String("a".into()), tokens]).unwrap(), BytecodeValue::String(String::new()));
+    }
+
+    #[test]
+    fn compiler_emission_reuses_explicit_names_without_stale_direct_calls() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let artifact = compiler_bytecode_summary(&program);
+            for source in [
+                "fn main() { println(1); }",
+                "class Box { var value: Number; init value: Number { self.value = value; } msg read -> Number { return self.value; } } fn main() { let box = Box value: 1; println([box read]); }",
+                "fn helper() -> Bool { return true; } fn main() { if helper() { println(1); } }",
+                "fn other() {}",
+            ] {
+                let mut outputs = Vec::new();
+                for reuse in [false, true] {
+                    let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+                    vm.max_call_depth = 256;
+                    let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                    vm.set_bytecode_object_field(compiler.clone(), "bytecodeFunctionNames", BytecodeValue::String("stale".into())).unwrap();
+                    let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+                    let output = if reuse {
+                        vm.send_bytecode_message(compiler.clone(), "bytecodeCollectNames:", vec![lexical.clone()]).unwrap();
+                        let mut args = vec![lexical];
+                        for field in ["bytecodeFunctionNames", "bytecodeClassNames", "bytecodeClassMessageNames"] {
+                            args.push(vm.bytecode_object_field(compiler.clone(), field).unwrap());
+                        }
+                        vm.send_bytecode_message(compiler.clone(), "bytecodeWithNames:functions:classes:messages:", args).unwrap()
+                    } else {
+                        vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![lexical]).unwrap()
+                    };
+                    outputs.push(output);
+                    assert_ne!(vm.bytecode_object_field(compiler, "bytecodeFunctionNames").unwrap(), BytecodeValue::String("stale".into()));
+                }
+                assert_eq!(outputs[0], outputs[1], "{source}");
+            }
+            let tokens = BytecodeValue::String("ident unrelated\n".repeat(10000));
+            let mut costs = Vec::new();
+            for reuse in [false, true] {
+                let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                let output = if reuse {
+                    vm.send_bytecode_message(compiler, "bytecodeWithNames:functions:classes:messages:", vec![tokens.clone(), BytecodeValue::String("".into()), BytecodeValue::String("".into()), BytecodeValue::String("".into())]).unwrap()
+                } else {
+                    vm.send_bytecode_message(compiler, "bytecode:", vec![tokens.clone()]).unwrap()
+                };
+                assert_eq!(output, BytecodeValue::String("bytecode error: expected function".into()));
+                costs.push(vm.instruction_steps);
+            }
+            assert!(costs[0] - costs[1] > 100000, "explicit names must remove a full emission name scan: {costs:?}");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_name_prefilter_preserves_tables_and_reduces_scan_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let baseline = source.replace("if String.contains(\"cfm\", String.firstChar(token)) {", "if true {");
+        assert_ne!(source, baseline);
+        let create = |text: &str| {
+            let program = Parser::new(text).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            (vm, receiver)
+        };
+        let (mut vm, receiver) = create(source);
+        let (mut reference, reference_receiver) = create(&baseline);
+        let long = format!("fn\nident main\n{}class\nident Example\nmsg\nident value", "ident field\nnumber 1\nsemicolon\nlparen\nrparen\n".repeat(2000));
+        for tokens in ["".to_owned(), "fn\nfn\nident hidden\nclass\nnumber 1\nmsg\nident method".into(), "ident fn\nstring class\nfalse\nreturn\r\nmsg\r\nident value\r\n".into(), long] {
+            let args = vec![BytecodeValue::String(tokens.clone())];
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "bytecodeCollectNames:", args.clone()).unwrap();
+            let filtered = vm.instruction_steps - before;
+            let before = reference.instruction_steps;
+            reference.send_bytecode_message(reference_receiver.clone(), "bytecodeCollectNames:", args).unwrap();
+            let unfiltered = reference.instruction_steps - before;
+            for field in ["bytecodeFunctionNames", "bytecodeClassNames", "bytecodeClassMessageNames"] {
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), reference.bytecode_object_field(reference_receiver.clone(), field).unwrap());
+            }
+            if tokens.len() > 10000 {
+                assert!(filtered * 10 < unfiltered * 9, "prefilter must reduce real scan work: {filtered} vs {unfiltered}");
+                eprintln!("name scan: {unfiltered} -> {filtered} instructions");
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_combined_name_scan_matches_independent_scans_and_resets() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let vocabulary = ["fn", "class", "msg", "ident main", "ident Other", "number 1"];
+        for length in 0..=4 {
+            for mut index in 0..6usize.pow(length) {
+                let mut tokens = Vec::new();
+                for _ in 0..length {
+                    tokens.push(vocabulary[index % vocabulary.len()]);
+                    index /= vocabulary.len();
+                }
+                let tokens = tokens.join("\n");
+                let expected: Vec<_> = ["functionNames:", "bytecodeClassNamesFor:", "bytecodeClassMessageNamesFor:"].into_iter()
+                    .map(|selector| vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::String(tokens.clone())]).unwrap()).collect();
+                vm.send_bytecode_message(receiver.clone(), "bytecodeCollectNames:", vec![BytecodeValue::String(tokens.clone())]).unwrap();
+                for (field, expected) in ["bytecodeFunctionNames", "bytecodeClassNames", "bytecodeClassMessageNames"].into_iter().zip(expected) {
+                    assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), expected, "{field}: {tokens}");
+                }
+            }
+        }
+        let tokens = format!("fn\nident main\n{}class\nident Item\nmsg\nident ping", "ident field\nnumber 1\nsemicolon\n".repeat(2000));
+        let before = vm.instruction_steps;
+        for selector in ["functionNames:", "bytecodeClassNamesFor:", "bytecodeClassMessageNamesFor:"] {
+            vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::String(tokens.clone())]).unwrap();
+        }
+        let independent = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver, "bytecodeCollectNames:", vec![BytecodeValue::String(tokens)]).unwrap();
+        assert!(vm.instruction_steps - before < independent);
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg bytecodeCollectNames tokens:").unwrap();
+        let end = source[start..].find("    msg bytecodeClassNamesFor tokens:").unwrap() + start;
+        let legacy = r#"
+    msg bytecodeCollectNames tokens: &String {
+        let functions = TokenBuffer.new(); let classes = TokenBuffer.new(); let messages = TokenBuffer.new();
+        let cursor = TokenCursor.new(tokens);
+        let functionName = false; let className = false; let messageName = false; let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                self.bytecodeFunctionNames = [functions join]; self.bytecodeClassNames = [classes join]; self.bytecodeClassMessageNames = [messages join]; return;
+            }
+            let token = [cursor next];
+            if functionName { if String.startsWith(token, "ident ") { [functions append: [self identifierName: token]]; } functionName = false; }
+            else { if String.equals(token, "fn") { functionName = true; } }
+            if className { if String.startsWith(token, "ident ") { [classes append: [self identifierName: token]]; } className = false; }
+            else { if String.equals(token, "class") { className = true; } }
+            if messageName { if String.startsWith(token, "ident ") { [messages append: [self identifierName: token]]; } messageName = false; }
+            else { if String.equals(token, "msg") { messageName = true; } }
+        }
+    }
+"#;
+        let baseline = format!("{}{}{}", &source[..start], legacy, &source[end..]);
+        let tokens = format!("fn\nident main\n{}class\nident Item\nmsg\nident ping", "ident field\nnumber 1\nsemicolon\n".repeat(10000));
+        let mut costs = Vec::new();
+        let mut names = Vec::new();
+        for source in [&baseline, source] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.instruction_steps = 0;
+            vm.execution_started_at = Instant::now();
+            vm.send_bytecode_message(receiver.clone(), "bytecodeCollectNames:", vec![BytecodeValue::String(tokens.clone())]).unwrap();
+            costs.push(vm.instruction_steps);
+            names.push(["bytecodeFunctionNames", "bytecodeClassNames", "bytecodeClassMessageNames"].into_iter().map(|field| vm.bytecode_object_field(receiver.clone(), field).unwrap()).collect::<Vec<_>>());
+        }
+        assert_eq!(names[0], names[1]);
+        assert!(costs[0] - costs[1] > 10000, "declaration lookahead must reduce collector work: {costs:?}");
+    }
+
+    #[test]
+    fn compiler_condition_validation_reuses_checked_calls_without_skipping_errors() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        for (source, valid) in [
+            ("fn main() { if String.equals(\"x\", 1) {} }", false),
+            ("fn main() { if String.contains(\"x\", 1) {} }", false),
+            ("fn main() { if String.contains(\"x\") {} }", false),
+            ("fn main() { if String.isEmpty() {} }", false),
+            ("fn predicate(value: Bool) -> Bool { return true; } fn main() { if predicate(1) {} }", false),
+            ("fn predicate(value: Bool) -> Bool { return true; } fn main() { if predicate() {} }", false),
+            ("fn predicate(a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool, i: Bool) -> Bool { return true; } fn main() { if predicate(true, true, true, true, true, true, true, true, true) {} }", false),
+            ("fn main() { if String.firstChar(\"x\") {} }", false),
+            ("fn main() { if String.equals(\"x\", \"x\") {} }", true),
+            ("fn main() { if String.contains(\"xy\", \"y\") {} }", true),
+        ] {
+            let mut diagnostics = Vec::new();
+            for shared in [false, true] {
+                let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let lexical = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+                let names = vm.send_bytecode_message(receiver.clone(), "functionNames:", vec![lexical.clone()]).unwrap();
+                vm.set_bytecode_object_field(receiver.clone(), "bytecodeFunctionNames", names).unwrap();
+                if shared {
+                    vm.send_bytecode_message(receiver.clone(), "bytecodeValidateStaticCalls:source:", vec![lexical.clone(), lexical.clone()]).unwrap();
+                    vm.send_bytecode_message(receiver.clone(), "bytecodeValidateFunctionCalls:source:previous:", vec![lexical.clone(), lexical.clone(), BytecodeValue::String("".into())]).unwrap();
+                }
+                vm.send_bytecode_message(receiver.clone(), "validateIfConditions:source:calls:", vec![lexical.clone(), lexical, BytecodeValue::Bool(!shared)]).unwrap();
+                diagnostics.push(vm.bytecode_object_field(receiver, "unknownType").unwrap());
+            }
+            assert_eq!(diagnostics[0], diagnostics[1], "{source}");
+            assert_eq!(diagnostics[0] == BytecodeValue::String("".into()), valid, "{source}: {:?}", diagnostics[0]);
+        }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_message_arity_lookup_preserves_exact_and_prefix_precedence() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (selectors, arities, query, expected) in [
+            ("", "", "value", ""),
+            ("value:\nvalue:other:\n", "1\n2\n", "value", "1"),
+            ("value:\nvalue\n", "1\n0\n", "value", "0"),
+            ("value\nvalue\n", "0\n2\n", "value", "0"),
+            ("values:\nvalue:other:\n", "1\n2\n", "value", "2"),
+            ("value:other:\nvalue:\n", "2\n1\n", "value:", "1"),
+            ("value:\n", "1\n", "missing", ""),
+        ] {
+            let actual = vm.send_bytecode_message(receiver.clone(), "bytecodeMessageArity:selectors:arities:", vec![BytecodeValue::String(query.into()), BytecodeValue::String(selectors.into()), BytecodeValue::String(arities.into())]).unwrap();
+            assert_eq!(actual, BytecodeValue::String(expected.into()), "query {query:?} in {selectors:?}");
+        }
+    }
+
+    #[test]
+    fn compiler_exact_arity_buckets_preserve_collisions_misses_and_bound_lookup() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let names = (0..250).map(|index| format!("bytecodeAlpha{index}:\n")).collect::<String>() + "bytecodeZulu:\n";
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeMessageSelectors", BytecodeValue::String(names.clone())).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeMessageArities", BytecodeValue::String("1\n".repeat(251))).unwrap();
+        for selector in names.lines() {
+            vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String(selector.into()), BytecodeValue::String("1".into())]).unwrap();
+        }
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecodeZulu:".into())]).unwrap(), BytecodeValue::String("*1".into()));
+        let instructions = vm.instruction_steps - before;
+        assert!(instructions < 500, "isolated bucket lookup used {instructions} instructions");
+        for selector in ["bytecodeAlpha0:", "bytecodeAlpha249:", "bytecodeAbsent:", "bytecode", "unknown:", ""] {
+            let expected = if names.lines().any(|name| name == selector) { "*1" } else { "" };
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String(selector.into())]).unwrap(), BytecodeValue::String(expected.into()), "{selector}");
+        }
+        vm.send_bytecode_message(compiler.clone(), "bytecodeClassMessageParameters:parameters:tokens:", vec![BytecodeValue::String("bytecodeAlphaExtra:".into()), BytecodeValue::String("first\nsecond\n".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("bytecodeAlphaExtra:".into()), BytecodeValue::String("2".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecodeAlphaExtra:".into())]).unwrap(), BytecodeValue::String("*2".into()));
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecodeAlpha249:".into())]).unwrap(), BytecodeValue::String("*1".into()));
+        vm.send_bytecode_message(compiler.clone(), "bytecodeClassMessageOpen:tokens:", vec![BytecodeValue::String("bytecode".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("bytecode".into()), BytecodeValue::String("0".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecode".into())]).unwrap(), BytecodeValue::String("*0".into()));
+        vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        for selector in ["bytecodeZulu:", "bytecodeAlphaExtra:", "bytecode"] {
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String(selector.into())]).unwrap(), BytecodeValue::String("".into()));
+        }
+    }
+
+    #[test]
+    fn compiler_message_arity_cache_preserves_lookup_and_invalidation() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let selectors = (0..300).map(|index| format!("item{index}:\n")).collect::<String>();
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeMessageSelectors", BytecodeValue::String(selectors)).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeMessageArities", BytecodeValue::String("1\n".repeat(300))).unwrap();
+        let arguments = vec![BytecodeValue::String("item299:".into()), BytecodeValue::String("1".into())];
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", arguments.clone()).unwrap();
+        let cold = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", arguments).unwrap();
+        let hot = vm.instruction_steps - before;
+        assert!(hot * 4 < cold, "cached {hot} steps versus uncached {cold}");
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("item0:".into()), BytecodeValue::String("1".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClassMessageOpen:tokens:", vec![BytecodeValue::String("unrelated".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        for selector in ["item0:", "item299:"] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String(selector.into())]).unwrap(), BytecodeValue::String("*1".into()));
+        }
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClassMessageParameters:parameters:tokens:", vec![BytecodeValue::String("item299:".into()), BytecodeValue::String("first\nsecond\n".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("item299:".into()), BytecodeValue::String("1".into())]).unwrap();
+        let retained = vm.instruction_steps - before;
+        assert!(retained * 4 < cold, "retained {retained} steps versus uncached {cold}");
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeMessageError").unwrap(), BytecodeValue::String("".into()));
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("next".into()), BytecodeValue::String("0".into())]).unwrap();
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("next".into())]).unwrap(), BytecodeValue::String("*".into()));
+        let small_cache = vm.instruction_steps - before;
+        for index in 0..100 {
+            vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String(format!("item{index}:")), BytecodeValue::String("1".into())]).unwrap();
+        }
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("next".into())]).unwrap(), BytecodeValue::String("*".into()));
+        assert_eq!(vm.instruction_steps - before, small_cache, "transient hit must not scan the growing exact cache");
+        for _ in 0..2 {
+            vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("future".into()), BytecodeValue::String("1".into())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeMessageError").unwrap(), BytecodeValue::String("".into()));
+        }
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClassMessageOpen:tokens:", vec![BytecodeValue::String("future".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("later".into()), BytecodeValue::String("0".into())]).unwrap();
+        for selector in ["next", "later"] {
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String(selector.into())]).unwrap(), BytecodeValue::String("*".into()), "retained and appended records must remain framed");
+        }
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("future".into()), BytecodeValue::String("1".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeMessageError").unwrap(), BytecodeValue::String("message future expects 0 arguments, got 1".into()));
+        vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap(), BytecodeValue::String("".into()));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeMessageError").unwrap(), BytecodeValue::String("".into()));
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("future".into()), BytecodeValue::String("1".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeMessageError").unwrap(), BytecodeValue::String("".into()));
+        vm.send_bytecode_message(receiver.clone(), "bytecodeClassMessageParameters:parameters:tokens:", vec![BytecodeValue::String("future:".into()), BytecodeValue::String("value\n".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("future".into()), BytecodeValue::String("0".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "bytecodeMessageError").unwrap(), BytecodeValue::String("message future expects 1 arguments, got 0".into()));
+    }
+
+    #[test]
+    fn compiler_cold_arity_index_matches_linear_tables_and_tracks_publication() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let tables = [("", ""), ("value:\nvalue:other:\nvalue\nvalue\n", "1\n2\n0\n3\n"), ("bytecode:\nbytecode::\nbytecode\nbytecodeA:tail:\n", "1\n2\n0\n3\n"), ("\n:\n::\né:\nnul\0:\n", "0\n1\n2\n3\n4\n"), ("value:\nvalue:other:\n", "\n2"), ("value:\nvalue", "1"), ("value", "0"), ("value", "2"), ("value\r\nvalue:\r", "0\r\n1\r"), ("value", "2\r")];
+        for (selectors, arities) in tables {
+            for query in ["", ":", "value", "value:", "value:other:", "bytecode", "bytecode:", "bytecodeA", "bytecodeA:", "bytecodeA:tail:", "é", "é:", "nul\0", "value:\r", "missing"] {
+                let args = vec![BytecodeValue::String(query.into()), BytecodeValue::String(selectors.into()), BytecodeValue::String(arities.into())];
+                let expected = vm.send_bytecode_message(compiler.clone(), "linearBytecodeMessageArity:selectors:arities:", args.clone()).unwrap();
+                let exact = vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArityExact").unwrap();
+                let actual = vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArity:selectors:arities:", args).unwrap();
+                assert_eq!(actual, expected, "{query:?} in {selectors:?}, {arities:?}");
+                assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArityExact").unwrap(), exact);
+            }
+        }
+        let selectors = "bytecodeAlpha:\n".repeat(250) + "bytecodeZulu:\n";
+        let arities = "1\n".repeat(251);
+        let args = vec![BytecodeValue::String("bytecodeZulu:".into()), BytecodeValue::String(selectors.clone()), BytecodeValue::String(arities.clone())];
+        vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArity:selectors:arities:", args.clone()).unwrap();
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArity:selectors:arities:", args).unwrap(), BytecodeValue::String("1".into()));
+        let indexed = vm.instruction_steps - before;
+        assert!(indexed < 600, "isolated cold-query bucket used {indexed} instructions");
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeMessageSelectors", BytecodeValue::String(selectors)).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeMessageArities", BytecodeValue::String(arities)).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "bytecodeClassMessageOpen:tokens:", vec![BytecodeValue::String("bytecodeZulu".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        let selectors = vm.bytecode_object_field(compiler.clone(), "bytecodeMessageSelectors").unwrap();
+        let arities = vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArities").unwrap();
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArity:selectors:arities:", vec![BytecodeValue::String("bytecodeZulu".into()), selectors, arities]).unwrap(), BytecodeValue::String("0".into()));
+        assert!(vm.instruction_steps - before < 600, "publication must extend the index rather than rebuild it");
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeMessageArities", BytecodeValue::String("3\n".repeat(252))).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "bytecodeClassMessageOpen:tokens:", vec![BytecodeValue::String("another".into()), BytecodeValue::String("lbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArityIndexReady").unwrap(), BytecodeValue::Bool(false), "external arity replacement must prevent partial index extension");
+        let selectors = vm.bytecode_object_field(compiler.clone(), "bytecodeMessageSelectors").unwrap();
+        let arities = vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArities").unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArity:selectors:arities:", vec![BytecodeValue::String("bytecodeZulu:".into()), selectors, arities]).unwrap(), BytecodeValue::String("3".into()));
+        vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArityIndexReady").unwrap(), BytecodeValue::Bool(false));
+        eprintln!("cold arity indexed lookup: {indexed}");
+    }
+
+    #[test]
+    fn compiler_transient_arity_buckets_preserve_dependencies_and_bound_work() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        let mut queries = vec!["", ":", "::", "b", "by", "bytecod", "bytecode", "bytecode:", "bytecode::", "bytecodeA", "bytecodeA:", "bytecodeA:tail:", "future", "future:", "future::", "future:other:", "futures", "é", "é:", "_next"]
+            .into_iter().map(str::to_owned).collect::<Vec<_>>();
+        for initial in 'A'..='Z' {
+            queries.push(format!("bytecode{initial}Absent"));
+            queries.push(format!("bytecode{initial}Absent:tail:"));
+            queries.push(format!("{initial}Absent"));
+        }
+        let publications = [":", ":next:", "bytecode", "bytecode:", "bytecode::next:", "bytecodeA", "bytecodeA:", "bytecodeA::", "bytecodeA:tail:", "bytecodeAlpha:other:", "bytecodeZulu:", "b:", "by:", "bytecod:", "future", "future:", "future::", "future:other:", "futures:", "é", "é:", "_next:", "absent:"];
+        for published in publications {
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            for query in &queries {
+                vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String(query.clone()), BytecodeValue::String("0".into())]).unwrap();
+                let dependent = query == published || published.starts_with(&format!("{query}:"));
+                if dependent {
+                    let query_bucket = vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArityBucket:", vec![BytecodeValue::String(query.clone())]).unwrap();
+                    let published_bucket = vm.send_bytecode_message(compiler.clone(), "bytecodeMessageArityBucket:", vec![BytecodeValue::String(published.into())]).unwrap();
+                    assert_eq!(query_bucket, published_bucket, "dependency must stay within one bucket: {query:?}, {published:?}");
+                }
+            }
+            for _ in 0..2 {
+                vm.send_bytecode_message(compiler.clone(), "invalidateBytecodeTransientMessageArity:", vec![BytecodeValue::String(published.into())]).unwrap();
+                for query in &queries {
+                    let removed = query == published || published.starts_with(&format!("{query}:"));
+                    let expected = if removed { "" } else { "*" };
+                    let actual = vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String(query.clone())]).unwrap();
+                    assert_eq!(actual, BytecodeValue::String(expected.into()), "linear invalidation parity: {query:?}, {published:?}");
+                }
+            }
+        }
+        let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for query in ["bytecodeAlphaAbsent0", "bytecodeZuluAbsent"] {
+            vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String(query.into()), BytecodeValue::String("0".into())]).unwrap();
+        }
+        let mut costs = Vec::new();
+        for count in [0, 250] {
+            for index in 1..=count {
+                vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String(format!("bytecodeAlphaAbsent{index}")), BytecodeValue::String("0".into())]).unwrap();
+            }
+            let before = vm.instruction_steps;
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecodeZuluAbsent".into())]).unwrap(), BytecodeValue::String("*".into()));
+            let lookup = vm.instruction_steps - before;
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(compiler.clone(), "invalidateBytecodeTransientMessageArity:", vec![BytecodeValue::String("bytecodeZuluOther:".into())]).unwrap();
+            let invalidation = vm.instruction_steps - before;
+            assert!(lookup < 700 && invalidation < 1000, "lookup={lookup}, invalidation={invalidation}");
+            costs.push((lookup, invalidation));
+        }
+        assert_eq!(costs[0], costs[1], "unrelated transient records must not increase lookup/invalidation work");
+        eprintln!("transient bucket lookup/invalidation: {:?}", costs[1]);
+    }
+
+    #[test]
+    fn compiler_class_fields_capture_only_the_current_declaration() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let start = source.find("                    let declaration = TokenBuffer.new();\n").unwrap();
+            let end = source[start..].find("                    let fieldBytecode =").unwrap() + start;
+            let baseline = format!("{}                    let fieldTokens = [self.lookupTokenCursor remaining];\n{}", &source[..start], &source[end..])
+                .replace("                    [fields append: fieldBytecode];\n", "                    [fields append: fieldBytecode];\n                    self.lookupTokenCursor = TokenCursor.new([self bytecodeAfterSemicolon: fieldTokens]);\n");
+            let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+            let inputs = [
+                "", "rbrace\nvar\nident ignored\nsemicolon", "var\nnumber 1\nsemicolon\nrbrace",
+                "var\nident count\ncolon\nident Number\neq\nnumber 7\nsemicolon\nvar\nident ready\ncolon\nident Bool\neq\nbool true\nsemicolon\nrbrace\nident untouched",
+                "var\nident value\ncolon\nident Box\nless\nident String\ngreater\nsemicolon\nrbrace",
+                "var\nident missing\ncolon\nident String", "var\nident missing\nrbrace\nvar\nident other\nsemicolon",
+                "var\nident a\ncolon\nsemicolon\nvar\nident b\neq\nsemicolon\nrbrace",
+                "var\r\nident value\r\ncolon\r\nident Number\r\nsemicolon\r\nrbrace\r\n",
+            ];
+            for input in inputs {
+                let mut observed = Vec::new();
+                for artifact in &artifacts {
+                    let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                    vm.max_call_depth = 256;
+                    let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                    let output = vm.send_bytecode_message(compiler.clone(), "bytecodeClassFields:", vec![BytecodeValue::String(input.into())]).unwrap();
+                    let mut fields = ["bytecodeFieldClasses", "bytecodeFieldNames", "bytecodeFieldTypes"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>();
+                    fields.push(output);
+                    let cursor = vm.bytecode_object_field(compiler, "lookupTokenCursor").unwrap();
+                    let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+                    fields.push(BytecodeValue::String(cursor.borrow().tokens[cursor.borrow().cursor..].join("\n")));
+                    observed.push(fields);
+                }
+                assert_eq!(observed[0], observed[1], "{input}");
+            }
+            let input = format!("{}rbrace\n{}", "var\nident count\ncolon\nident Number\neq\nnumber 7\nsemicolon\n".repeat(100), "ident unrelated\n".repeat(10000));
+            let mut costs = Vec::new();
+            let mut outputs = Vec::new();
+            for artifact in &artifacts {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                outputs.push(vm.send_bytecode_message(compiler, "bytecodeClassFields:", vec![BytecodeValue::String(input.clone())]).unwrap());
+                costs.push(vm.instruction_steps);
+            }
+            assert_eq!(outputs[0], outputs[1]);
+            assert!(costs[1] < 50000, "bounded field capture must not scan the unrelated suffix: {costs:?}");
+            let mut vm = BytecodeVm::parse(&artifacts[1], HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.instruction_steps = 0;
+            vm.execution_started_at = Instant::now();
+            let short = input.split("ident unrelated").next().unwrap().trim_end_matches('\n');
+            let output = vm.send_bytecode_message(compiler, "bytecodeClassFields:", vec![BytecodeValue::String(short.into())]).unwrap();
+            assert_eq!(output, outputs[1]);
+            assert_eq!(vm.instruction_steps, costs[1], "unrelated suffix length must not change language work");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_field_messages_preserve_nested_arguments() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let tokens = "ident set\ncolon\nlbracket\nident key\nident value\nrbracket\nident value\ncolon\nlbracket\nident value\nident value\nrbracket\nrbracket";
+        for field in ["load_local self\nload_field settingsState", "load_local holder\nload_field child\nload_field settingsState"] {
+            let output = vm.send_bytecode_message(receiver.clone(), "bytecodeFieldValueMessage:tokens:selector:pushes:count:", vec![BytecodeValue::String(field.into()), BytecodeValue::String(tokens.into()), BytecodeValue::String("".into()), BytecodeValue::String("".into()), BytecodeValue::String("0".into())]).unwrap();
+            let BytecodeValue::String(output) = output else { panic!("expected bytecode text") };
+            assert!(output.starts_with(field));
+            assert!(output.contains("load_local key\nsend value 0"), "{output}");
+            assert!(output.contains("load_local value\nsend value 0"), "{output}");
+            assert!(output.contains("send set:value: 2"), "{output}");
+        }
+    }
+
+    #[test]
+    fn compiler_scope_cursor_preserves_declarations_without_consuming_tokens() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let tail = "ident main\nlparen\nrparen\nlbrace\nlet\nident ready\neq\nbool true\nsemicolon\nrbrace\nident after";
+        for token in ["fn", "msg", "init"] {
+            let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: tail.lines().map(str::to_owned).collect(), cursor: 0 })));
+            vm.send_bytecode_message(receiver.clone(), "validationScopeToken:cursor:", vec![BytecodeValue::String(token.into()), cursor.clone()]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "validationLocalScope").unwrap(), BytecodeValue::String("ident main\nlparen\nrparen\nlbrace\nlet\nident ready\neq\nbool true\nsemicolon\nrbrace".into()));
+            let BytecodeValue::TokenCursor(value) = cursor else { unreachable!() };
+            assert_eq!(value.borrow().cursor, 0);
+        }
+        let original = vm.bytecode_object_field(receiver.clone(), "validationLocalScope").unwrap();
+        for token in ["if", "let", "ident fn", "number 1", "rbrace"] {
+            let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: vec!["unused".into()], cursor: 0 })));
+            vm.send_bytecode_message(receiver.clone(), "validationScopeToken:cursor:", vec![BytecodeValue::String(token.into()), cursor]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "validationLocalScope").unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn compiler_field_type_peek_preserves_parser_semantics_and_bounds_suffix_work() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for tokens in ["", "colon", "colon\nident Number", "colon\nident Box\nless\nident String\ngreater", "colon\nnumber 1", "semicolon\ncolon\nident Bool", "lbrace\ncolon\nident Bool", "ident extra\ncolon\nident Bool", "colon\r\nident String\r\n"] {
+            let expected = vm.send_bytecode_message(receiver.clone(), "fieldTypeFrom:", vec![BytecodeValue::String(tokens.into())]).unwrap();
+            let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.lines().map(str::to_owned).collect(), cursor: 0 })));
+            let actual = vm.send_bytecode_message(receiver.clone(), "fieldTypeAt:", vec![cursor.clone()]).unwrap();
+            assert_eq!(actual, expected, "{tokens}");
+            let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+            assert_eq!(cursor.borrow().cursor, 0);
+        }
+        let tokens = format!("colon\nident Number\n{}", "ident unused\n".repeat(100000));
+        let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.lines().map(str::to_owned).collect(), cursor: 0 })));
+        vm.instruction_steps = 0;
+        vm.execution_started_at = Instant::now();
+        let actual = vm.send_bytecode_message(receiver.clone(), "fieldTypeAt:", vec![cursor.clone()]).unwrap();
+        assert_eq!(actual, BytecodeValue::String("Number".into()));
+        assert!(vm.instruction_steps < 200, "field lookahead must not materialize the suffix: {}", vm.instruction_steps);
+        let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
+        assert_eq!(cursor.borrow().cursor, 0);
+    }
+
+    #[test]
+    fn compiler_scope_scan_inlines_exhaustion_without_changing_capture() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let guard = "let opened = false;\n        let scanning = true;\n        while scanning {\n            if [scopeCursor isEmpty] {\n                self.validationLocalScope = \"\";\n                return [scope count];\n            }";
+        assert!(source.contains(guard));
+        let baseline = source.replace(guard, "let opened = false;\n        while [self hasNextCursorToken: scopeCursor] {");
+        let mut costs = Vec::new();
+        let mut captures = Vec::new();
+        let tokens = format!("ident large\nlbrace\n{}rbrace\nident untouched", "ident value\nnumber 1\nsemicolon\n".repeat(10000));
+        for source in [&baseline, source] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let cursor = Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.lines().map(str::to_owned).collect(), cursor: 0 }));
+            vm.instruction_steps = 0;
+            vm.execution_started_at = Instant::now();
+            let count = vm.send_bytecode_message(compiler.clone(), "validationScopeTokenAt:cursor:", vec![BytecodeValue::String("msg".into()), BytecodeValue::TokenCursor(cursor.clone())]).unwrap();
+            costs.push(vm.instruction_steps);
+            captures.push((count, cursor.borrow().cursor, vm.bytecode_object_field(compiler, "validationLocalScope").unwrap()));
+        }
+        assert_eq!(captures[0], captures[1]);
+        assert!(costs[0] - costs[1] > 100000, "scope scan must avoid per-token wrapper calls: {costs:?}");
+    }
+
+    #[test]
+    fn compiler_scope_capture_streams_declarations_without_copying_suffixes() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let scopes = [
+            ("fn", "ident main\nlparen\nrparen\nlbrace\nlet\nident ready\neq\nbool true\nsemicolon\nlbrace\nrbrace\nrbrace"),
+            ("msg", "ident value\nlbrace\nlet\nident text\neq\nstring x\nsemicolon\nrbrace"),
+            ("init", "lbrace\nlet\nident count\neq\nnumber 1\nsemicolon\nrbrace"),
+        ];
+        let mut tokens = Vec::new();
+        for (declaration, scope) in scopes { tokens.push(declaration.to_string()); tokens.extend(scope.lines().map(str::to_owned)); }
+        tokens.extend(std::iter::repeat_n("ident unused".to_string(), 100000));
+        let primary = Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.clone(), cursor: 0 }));
+        let secondary = Rc::new(RefCell::new(TokenCursorValue { tokens, cursor: 0 }));
+        let mut position = 0;
+        let mut captured = 0;
+        for (declaration, scope) in scopes {
+            position += 1;
+            primary.borrow_mut().cursor = position;
+            vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String(declaration.into()), BytecodeValue::String(primary.borrow().tokens[position..].join("\n"))]).unwrap();
+            let expected: Vec<_> = ["validationLocalScope", "validationLocalInitializerNames", "validationLocalInitializers"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect();
+            vm.instruction_steps = 0;
+            vm.execution_started_at = Instant::now();
+            let result = vm.send_bytecode_message(compiler.clone(), "validationScopeFor:cursor:position:scope:captured:", vec![BytecodeValue::String(declaration.into()), BytecodeValue::TokenCursor(primary.clone()), BytecodeValue::Number(position as i64), BytecodeValue::TokenCursor(secondary.clone()), BytecodeValue::Number(captured as i64)]).unwrap();
+            captured = position + scope.lines().count();
+            assert_eq!(result, BytecodeValue::Number(captured as i64));
+            assert_eq!(primary.borrow().cursor, position);
+            assert_eq!(secondary.borrow().cursor, captured);
+            assert!(vm.instruction_steps < 3000, "scope work must not depend on trailing declarations: {}", vm.instruction_steps);
+            for (field, expected) in ["validationLocalScope", "validationLocalInitializerNames", "validationLocalInitializers"].into_iter().zip(expected) {
+                assert_eq!(vm.bytecode_object_field(compiler.clone(), field).unwrap(), expected, "{declaration}: {field}");
+            }
+            assert_eq!(vm.bytecode_object_field(compiler.clone(), "validationLocalScope").unwrap(), BytecodeValue::String(scope.into()));
+            position = captured;
+        }
+        primary.borrow_mut().cursor = 1;
+        let result = vm.send_bytecode_message(compiler.clone(), "validationScopeFor:cursor:position:scope:captured:", vec![BytecodeValue::String("fn".into()), BytecodeValue::TokenCursor(primary.clone()), BytecodeValue::Number(1), BytecodeValue::TokenCursor(secondary.clone()), BytecodeValue::Number(captured as i64)]).unwrap();
+        assert_eq!(result, BytecodeValue::Number(captured as i64), "overlapping declarations retain the original fallback");
+        assert_eq!(primary.borrow().cursor, 1);
+        assert_eq!(secondary.borrow().cursor, captured);
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "validationLocalScope").unwrap(), BytecodeValue::String(scopes[0].1.into()));
+        for tail in ["ident broken\nlparen\nrparen", "ident prototype\nsemicolon\nfn\nident next\nlbrace\nrbrace", "ident broken\nlbrace\nlet\nident x\neq\nnumber 1"] {
+            vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), BytecodeValue::String(tail.into())]).unwrap();
+            let expected = vm.bytecode_object_field(compiler.clone(), "validationLocalScope").unwrap();
+            let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: tail.lines().map(str::to_owned).collect(), cursor: 0 })));
+            vm.send_bytecode_message(compiler.clone(), "validationScopeTokenAt:cursor:", vec![BytecodeValue::String("fn".into()), cursor]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler.clone(), "validationLocalScope").unwrap(), expected, "{tail}");
+        }
+    }
+
+    #[test]
+    fn compiler_overlapping_scope_capture_restarts_without_suffix_copy() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for tail in [
+            "ident test\nlbrace\nlet\nident ready\neq\nbool true\nsemicolon\nrbrace",
+            "ident prototype\nsemicolon\nmsg\nident next\nlbrace\nrbrace",
+            "ident broken\nlbrace\nlet\nident value\neq\nnumber 1",
+            "ident empty\nlbrace\nrbrace\n",
+        ] {
+            let source = format!("msg\n{tail}");
+            vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("msg".into()), BytecodeValue::String(tail.into())]).unwrap();
+            let fields = ["validationLocalScope", "validationLocalTypeNames", "validationLocalInitializerNames", "validationLocalInitializers"];
+            let expected: Vec<_> = fields.iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect();
+            let primary = Rc::new(RefCell::new(TokenCursorValue { tokens: source.lines().map(str::to_owned).collect(), cursor: 3 }));
+            let secondary = Rc::new(RefCell::new(TokenCursorValue { tokens: source.lines().map(str::to_owned).collect(), cursor: 5 }));
+            let result = vm.send_bytecode_message(compiler.clone(), "validationScopeFor:cursor:position:scope:captured:source:", vec![BytecodeValue::String("msg".into()), BytecodeValue::TokenCursor(primary.clone()), BytecodeValue::Number(1), BytecodeValue::TokenCursor(secondary.clone()), BytecodeValue::Number(5), BytecodeValue::String(source)]).unwrap();
+            assert_eq!(result, BytecodeValue::Number(5));
+            assert_eq!(primary.borrow().cursor, 3, "lazy validation must retain its later primary position");
+            assert_eq!(secondary.borrow().cursor, 5);
+            for (field, expected) in fields.into_iter().zip(expected) {
+                assert_eq!(vm.bytecode_object_field(compiler.clone(), field).unwrap(), expected, "{tail}: {field}");
+            }
+        }
+        let source = format!("msg\nident test\nlbrace\nrbrace\n{}", "ident unused\n".repeat(100000));
+        let primary = Rc::new(RefCell::new(TokenCursorValue { tokens: source.lines().map(str::to_owned).collect(), cursor: 1 }));
+        let secondary = Rc::new(RefCell::new(TokenCursorValue { tokens: source.lines().map(str::to_owned).collect(), cursor: 4 }));
+        vm.instruction_steps = 0;
+        vm.execution_started_at = Instant::now();
+        vm.send_bytecode_message(compiler.clone(), "validationScopeFor:cursor:position:scope:captured:source:", vec![BytecodeValue::String("msg".into()), BytecodeValue::TokenCursor(primary.clone()), BytecodeValue::Number(1), BytecodeValue::TokenCursor(secondary.clone()), BytecodeValue::Number(4), BytecodeValue::String(source)]).unwrap();
+        assert!(vm.instruction_steps < 1000, "overlap work must not scan the trailing suffix: {}", vm.instruction_steps);
+        assert_eq!(primary.borrow().cursor, 1);
+        assert_eq!(secondary.borrow().cursor, 4);
+        assert_eq!(vm.bytecode_object_field(compiler, "validationLocalScope").unwrap(), BytecodeValue::String("ident test\nlbrace\nrbrace".into()));
+    }
+
+    #[test]
+    fn compiler_call_validation_inlines_eof_and_preserves_state() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let mut baseline = source.to_owned();
+            for name in ["bytecodeValidateStaticCalls", "bytecodeValidateFunctionCalls"] {
+                let publication = if name == "bytecodeValidateFunctionCalls" { "                self.bytecodePreviousToken = String.concat(previous, \"\");\n" } else { "" };
+                let guard = format!("        let scanning = true;\n        while scanning {{\n            if [cursor isEmpty] {{\n{publication}                self.validationLocalScope = \"\";\n                return;\n            }}");
+                let start = baseline.find(&format!("    msg {name} ")).unwrap();
+                let end = start + baseline[start + 1..].find("\n    msg ").unwrap() + 1;
+                let method = &baseline[start..end];
+                assert_eq!(method.matches(&guard).count(), 1);
+                let prior = method.replace(&guard, "        while [self hasNextToken] {")
+                    .replace("[cursor ", "[self.tokenCursor ")
+                    .replace("previous = token;", "previous = token;\n            self.bytecodePreviousToken = String.concat(previous, \"\");");
+                baseline.replace_range(start..end, &prior);
+            }
+            let artifacts = [&baseline, source].map(|text| {
+                compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap())
+            });
+            let long = "number 1\nsemicolon\n".repeat(10000);
+            let inputs = ["", "ident String\ndot", "fn\nident unfinished\nlparen", "fn main() { Number.add(1); String.concat(1, 2); }", "fn target(value: Number) {} fn main() { let x = true; target(x); target(); }", "class Box { init { String.concat(1, 2); } msg value { Tool.named(true); } } fn main() {}", "fn prototype(); fn unused() { let x = 1; }", long.as_str()];
+            for (method, function_pass) in [("bytecodeValidateStaticCalls:source:", false), ("bytecodeValidateFunctionCalls:source:previous:", true)] {
+                for input in inputs {
+                    let mut states = Vec::new();
+                    let mut costs = Vec::new();
+                    for artifact in &artifacts {
+                        let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                        vm.max_call_depth = 256;
+                        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                        let tokens = if input.contains('{') {
+                            vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap()
+                        } else { BytecodeValue::String(input.into()) };
+                        let names = vm.send_bytecode_message(compiler.clone(), "functionNames:", vec![tokens.clone()]).unwrap();
+                        vm.set_bytecode_object_field(compiler.clone(), "bytecodeFunctionNames", names).unwrap();
+                        vm.set_bytecode_object_field(compiler.clone(), "validationLocalScope", BytecodeValue::String("stale".into())).unwrap();
+                        let mut args = vec![tokens.clone(), tokens];
+                        if function_pass { args.push(BytecodeValue::String("seed".into())); }
+                        vm.instruction_steps = 0;
+                        vm.execution_started_at = Instant::now();
+                        vm.send_bytecode_message(compiler.clone(), method, args).unwrap();
+                        costs.push(vm.instruction_steps);
+                        let fields = ["unknownType", "validationLocalScope", "bytecodePreviousToken", "validationLocalTypeNames", "validationLocalInitializerNames", "validationLocalInitializers"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>();
+                        let BytecodeValue::TokenCursor(cursor) = vm.bytecode_object_field(compiler, "tokenCursor").unwrap() else { unreachable!() };
+                        assert_eq!(cursor.borrow().cursor, cursor.borrow().tokens.len());
+                        states.push((fields, cursor.borrow().cursor));
+                    }
+                    assert_eq!(states[0], states[1], "{method}: {input}");
+                    assert_eq!(states[1].0[1], BytecodeValue::String(String::new()));
+                    if input == long { assert!(costs[0] - costs[1] > 50000, "per-token EOF calls must disappear: {method}: {costs:?}"); }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_function_validation_captures_scopes_lazily_and_preserves_diagnostics() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        for (left, right, expected) in [("1", "2", ""), ("1", "true", "function target argument expects Number but got Bool"), ("\"wrong\"", "true", "function target argument expects Number but got String")] {
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let source = format!("fn target(value: Number) -> Number {{ return value; }} fn left() {{ let value = {left}; target(value); target(value); }} fn right() {{ let value = {right}; target(value); }}");
+            let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap();
+            let names = vm.send_bytecode_message(compiler.clone(), "functionNames:", vec![lexical.clone()]).unwrap();
+            vm.set_bytecode_object_field(compiler.clone(), "bytecodeFunctionNames", names).unwrap();
+            vm.send_bytecode_message(compiler.clone(), "bytecodeValidateFunctionCalls:source:previous:", vec![lexical.clone(), lexical, BytecodeValue::String("".into())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler.clone(), "unknownType").unwrap(), BytecodeValue::String(expected.into()));
+            assert_eq!(vm.bytecode_object_field(compiler, "validationLocalScope").unwrap(), BytecodeValue::String("".into()));
+        }
+        let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "validationLocalInitializerNames", BytecodeValue::String("untouched\n".into())).unwrap();
+        let mut tokens = String::new();
+        for index in 0..300 { tokens.push_str(&format!("fn\nident unused{index}\nlparen\nrparen\nlbrace\nrbrace\n")); }
+        tokens.push_str(&"ident suffix\n".repeat(10000));
+        vm.instruction_steps = 0;
+        vm.execution_started_at = Instant::now();
+        vm.send_bytecode_message(compiler.clone(), "bytecodeValidateFunctionCalls:source:previous:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String(tokens), BytecodeValue::String("".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(compiler.clone(), "validationLocalInitializerNames").unwrap(), BytecodeValue::String("untouched\n".into()), "declarations without recognized calls must not build/reset scope caches");
+        assert_eq!(vm.bytecode_object_field(compiler, "unknownType").unwrap(), BytecodeValue::String("".into()));
+        assert!(vm.instruction_steps < 2000000, "unused declarations must retain a bounded streaming pass: {}", vm.instruction_steps);
+    }
+
+    #[test]
+    fn compiler_static_validation_captures_scopes_lazily_and_preserves_diagnostics() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let start = source.find("    msg bytecodeValidateStaticCalls ").unwrap();
+            let end = start + source[start..].find("\n    msg bytecodeValidateFunctionCalls ").unwrap();
+            let method = &source[start..end];
+            let capture = "                                if scopeReady {\n\n                                } else {\n                                    scopePosition = [self validationScopeFor: scopeDeclaration cursor: self.tokenCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];\n                                    scopeReady = true;\n                                }\n";
+            assert_eq!(method.matches(capture).count(), 1, "lazy capture reference anchor must match");
+            let eager = method.replace("        let scopeStart = 0;\n        let scopeDeclaration = \"\";\n        let scopeReady = true;\n", "")
+                .replace("                    scopeDeclaration = String.concat(token, \"\");\n                    scopeStart = position;\n                    scopeReady = false;", "                    scopePosition = [self validationScopeFor: token cursor: self.tokenCursor position: position scope: scopeCursor captured: scopePosition source: tokens];")
+                .replace(capture, "");
+            assert!(!eager.contains("scopeReady"));
+            let baseline = format!("{}{}{}", &source[..start], eager, &source[end..]);
+            let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+            let cases = [
+                ("fn left() { let value = 1; Number.add(value, 1); Number.add(value, 2); } fn right() { let value = true; Number.add(value, 1); }", "function Number.add argument expects Number but got Bool"),
+                ("class Holder { msg check { let local = true; Number.add(local, 1); } }", "function Number.add argument expects Number but got Bool"),
+                ("class Holder { init { let local = true; String.isEmpty(local); } }", "function String.isEmpty argument expects String but got Bool"),
+                ("fn untouched() { let local = true; } fn main() { let local = \"ok\"; Tool.named(local); }", ""),
+                ("fn main() { if true { let local = true; Tool.named(local); } }", "function Tool.named argument expects String but got Bool"),
+                ("fn main() { Number.add(1); String.concat(1, 2); }", "function Number.add expects 2 arguments, got 1"),
+                ("fn main() { Number.add(Number.add(1, 2), 3); }", ""),
+                ("fn main() { String; Tool; Unknown.inspect(); }", ""),
+            ];
+            for artifact in &artifacts {
+                for (input, expected) in cases {
+                    let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                    let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                    let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
+                    vm.send_bytecode_message(compiler.clone(), "bytecodeValidateStaticCalls:source:", vec![lexical.clone(), lexical]).unwrap();
+                    assert_eq!(vm.bytecode_object_field(compiler.clone(), "unknownType").unwrap(), BytecodeValue::String(expected.into()), "{input}");
+                    assert_eq!(vm.bytecode_object_field(compiler, "validationLocalScope").unwrap(), BytecodeValue::String("".into()));
+                }
+            }
+            let input = (0..300).map(|i| format!("fn unused{i}() {{ let keep = 1; Unknown.inspect(); }}\n")).collect::<String>();
+            let mut costs = Vec::new();
+            for (index, artifact) in artifacts.iter().enumerate() {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.clone())]).unwrap();
+                vm.set_bytecode_object_field(compiler.clone(), "validationLocalInitializerNames", BytecodeValue::String("untouched\n".into())).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                vm.send_bytecode_message(compiler.clone(), "bytecodeValidateStaticCalls:source:", vec![lexical.clone(), lexical]).unwrap();
+                costs.push(vm.instruction_steps);
+                assert_eq!(vm.bytecode_object_field(compiler.clone(), "unknownType").unwrap(), BytecodeValue::String("".into()));
+                if index == 1 {
+                    assert_eq!(vm.bytecode_object_field(compiler, "validationLocalInitializerNames").unwrap(), BytecodeValue::String("untouched\n".into()), "unrecognized calls must not capture/reset local scopes");
+                }
+            }
+            assert!(costs[0] - costs[1] > 100000, "unused scopes must avoid measured capture work: {costs:?}");
+            eprintln!("static scope capture: {} -> {} instructions", costs[0], costs[1]);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_static_validation_defers_unneeded_lookahead() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        for (source, expected) in [
+            ("fn main() { let value = \"text\"; String.concat(value, value); }", ""),
+            ("fn main() { let value = 1; String.concat(value, \"text\"); }", "function String.concat argument expects String but got Number"),
+            ("fn main() { let value = true; Tool.named(value); }", "function Tool.named argument expects String but got Bool"),
+            ("fn main() { Number.add(1); String.concat(1, 2); }", "function Number.add expects 2 arguments, got 1"),
+            ("fn main() { String; Tool; }", ""),
+        ] {
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            vm.send_bytecode_message(compiler.clone(), "bytecodeValidateStaticCalls:source:", vec![lexical.clone(), lexical]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler.clone(), "unknownType").unwrap(), BytecodeValue::String(expected.into()), "{source}");
+            assert_eq!(vm.bytecode_object_field(compiler, "validationLocalScope").unwrap(), BytecodeValue::String("".into()));
+        }
+        for tokens in ["ident String", "ident String\ndot", "ident String\ndot\nsemicolon", "ident String\ndot\nident concat", "ident Tool\ndot"] {
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.send_bytecode_message(compiler.clone(), "bytecodeValidateStaticCalls:source:", vec![BytecodeValue::String(tokens.into()), BytecodeValue::String(tokens.into())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(compiler, "unknownType").unwrap(), BytecodeValue::String("".into()));
+        }
+        let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let tokens = "ident ordinary\n".repeat(10000);
+        vm.instruction_steps = 0;
+        vm.execution_started_at = Instant::now();
+        vm.send_bytecode_message(compiler, "bytecodeValidateStaticCalls:source:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String(tokens.clone())]).unwrap();
+        assert!(vm.instruction_steps < 700000, "ordinary identifiers should not fetch member/open tokens: {}", vm.instruction_steps);
+        let optimized_steps = vm.instruction_steps;
+        let baseline_source = include_str!("../../../compiler/ooxc.oox").replacen(
+            "let dot = [cursor tokenAt: 0];\n                if String.equals(dot, \"dot\") {\n                    let member = [cursor tokenAt: 1];\n                    if String.startsWith(member, \"ident \") {\n                        let open = [cursor tokenAt: 2];",
+            "let dot = [self.tokenCursor tokenAt: 0];\n                let member = [self.tokenCursor tokenAt: 1];\n                let open = [self.tokenCursor tokenAt: 2];\n                if String.equals(dot, \"dot\") {\n                    if String.startsWith(member, \"ident \") {",
+            1,
+        );
+        assert!(baseline_source != include_str!("../../../compiler/ooxc.oox"), "lookahead reference anchor must match");
+        let baseline_program = Parser::new(&baseline_source).unwrap().parse_program().unwrap();
+        let mut baseline = BytecodeVm::parse(&compiler_bytecode_summary(&baseline_program), HashMap::new()).unwrap();
+        let compiler = baseline.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        baseline.instruction_steps = 0;
+        baseline.execution_started_at = Instant::now();
+        baseline.send_bytecode_message(compiler, "bytecodeValidateStaticCalls:source:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String(tokens)]).unwrap();
+        assert!(baseline.instruction_steps - optimized_steps >= 100000, "expected a measured lookahead reduction: {} -> {}", baseline.instruction_steps, optimized_steps);
+    }
+
+    #[test]
+    fn compiler_validation_membership_preserves_exact_keys_and_cycle_caches() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        for (text, needle) in [("", ""), ("abc", "bc"), ("aaaab", "aaab"), ("a\0b", "\0b"), ("\u{e9}\u{1f600}", "\u{1f600}"), ("e\u{301}", "\u{e9}")] {
+            let source = format!("fn main() {{ println(String.contains({}, {})); }}", serde_json::to_string(text).unwrap(), serde_json::to_string(needle).unwrap());
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            runtime.run_main().unwrap();
+            let expected = vec![text.contains(needle).to_string()];
+            assert_eq!(runtime.output, expected);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        }
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let condition = "fn main() { if String.contains(\"prefixsuffix\", \"suffix\") { println(\"matched\"); } else { println(\"missed\"); } }";
+        let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(condition.into())]).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeUseConstants", BytecodeValue::Bool(false)).unwrap();
+        let lowered = vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![lexical]).unwrap();
+        let BytecodeValue::String(lowered) = lowered else { unreachable!() };
+        assert_eq!(execute_bytecode_for_host(&format!("oox-bytecode 1\nmodule condition\n{lowered}")).unwrap(), vec!["matched".to_string()]);
+        for entries in ["", "alpha\n", "alphabet\nalpha\nomega\n", "omega\nalphabet\n", "alpha\nalpha\nomega\n"] {
+            for name in ["alpha", "alphabet", "pha", "omega", "missing"] {
+                let args = vec![BytecodeValue::String(name.into()), BytecodeValue::String(entries.into())];
+                let expected = vm.send_bytecode_message(compiler.clone(), "hasDeclaredName:records:", args.clone()).unwrap();
+                let actual = vm.send_bytecode_message(compiler.clone(), "validationHasName:records:", args).unwrap();
+                assert_eq!(actual, expected, "{name}: {entries:?}");
+            }
+        }
+        let entries = format!("{}last\n", "alphabet\n".repeat(10000));
+        vm.instruction_steps = 0;
+        vm.execution_started_at = Instant::now();
+        assert_eq!(vm.send_bytecode_message(compiler, "validationHasName:records:", vec![BytecodeValue::String("last".into()), BytecodeValue::String(entries)]).unwrap(), BytecodeValue::Bool(true));
+        assert!(vm.instruction_steps < 150, "cache membership must not tokenize/visit every record in language code: {}", vm.instruction_steps);
+        let fast_start = source.find("        let canonical = true;\n").unwrap();
+        let fast_end = source[fast_start..].find("        let records = TokenCursor.new(entries);").unwrap() + fast_start;
+        let prior_lookup = format!("{}{}", &source[..fast_start], &source[fast_end..]);
+        let baseline_source = prior_lookup.replace("[self validationHasName:", "[self hasDeclaredName:");
+        assert_ne!(baseline_source, source);
+        let baseline_program = Parser::new(&baseline_source).unwrap().parse_program().unwrap();
+        let baseline_artifact = compiler_bytecode_summary(&baseline_program);
+        let mut results = Vec::new();
+        for artifact in [&baseline_artifact, &artifact] {
+            let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String("fn main() { let alpha = 1; let alphabet = true; let empty = missing; let left = right; let right = left; }".into())]).unwrap();
+            let BytecodeValue::String(tokens) = lexical.clone() else { unreachable!() };
+            vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), BytecodeValue::String(tokens.lines().skip(1).collect::<Vec<_>>().join("\n"))]).unwrap();
+            let mut observed = Vec::new();
+            for (name, expected) in [("alpha", "Number"), ("alphabet", "Bool"), ("empty", ""), ("empty", ""), ("left", ""), ("right", ""), ("absent", "")] {
+                let value = vm.send_bytecode_message(compiler.clone(), "localLiteralType:tokens:", vec![BytecodeValue::String(name.into()), lexical.clone()]).unwrap();
+                assert_eq!(value, BytecodeValue::String(expected.into()), "{name}");
+                observed.push(value);
+            }
+            for field in ["validationLocalTypeNames", "validationLocalInitializerNames"] {
+                observed.push(vm.bytecode_object_field(compiler.clone(), field).unwrap());
+            }
+            results.push(observed);
+        }
+        assert_eq!(results[0], results[1], "optimized cache membership must preserve inferred types and cache records");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_return_validation_reuses_current_names_without_changing_errors() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let artifact = compiler_bytecode_summary(&program);
+            for source in [
+                "fn value() -> Number { return 1; } fn main() -> Number { return value(); }",
+                "fn value() -> String { return \"text\"; } fn main() -> Number { return value(); }",
+                "fn first() -> Number { return \"wrong\"; } fn second() -> Bool { return 1; }",
+                "fn value() -> Number { return 1; } fn main() -> Number { if true { return value(); } return 2; }",
+                "fn main() { let name = \"text\"; return name; }",
+            ] {
+                let mut observed = Vec::new();
+                for shared in [false, true] {
+                    let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+                    vm.max_call_depth = 256;
+                    let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                    let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+                    let names = vm.send_bytecode_message(compiler.clone(), "functionNames:", vec![lexical.clone()]).unwrap();
+                    vm.set_bytecode_object_field(compiler.clone(), "bytecodeFunctionNames", names.clone()).unwrap();
+                    if shared {
+                        vm.send_bytecode_message(compiler.clone(), "validateReturnedCallTypesForNames:source:", vec![names, lexical]).unwrap();
+                    } else {
+                        vm.send_bytecode_message(compiler.clone(), "validateReturnedCallTypes:source:", vec![lexical.clone(), lexical]).unwrap();
+                    }
+                    observed.push(vm.bytecode_object_field(compiler, "unknownType").unwrap());
+                }
+                assert_eq!(observed[0], observed[1], "{source}");
+            }
+            let tokens = format!("{}fn\nident main\nlparen\nrparen\nlbrace\nrbrace", "ident unrelated\n".repeat(10000));
+            let mut costs = Vec::new();
+            for shared in [false, true] {
+                let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                if shared {
+                    vm.send_bytecode_message(compiler, "validateReturnedCallTypesForNames:source:", vec![BytecodeValue::String("main".into()), BytecodeValue::String(tokens.clone())]).unwrap();
+                } else {
+                    vm.send_bytecode_message(compiler, "validateReturnedCallTypes:source:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String(tokens.clone())]).unwrap();
+                }
+                costs.push(vm.instruction_steps);
+            }
+            assert!(costs[0] - costs[1] > 100000, "name reuse should remove a full language scan: {costs:?}");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_condition_scope_capture_waits_for_scope_dependent_conditions() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            assert_eq!(source.matches("if needsScope {").count(), 1);
+            let baseline = source.replace("if needsScope {", "if true {");
+            let artifacts = [&baseline, source].map(|source| compiler_bytecode_summary(&Parser::new(source).unwrap().parse_program().unwrap()));
+            let mut inputs = vec![
+                "fn first() { let unused = 1; if true {} if String.isEmpty(\"\") {} } fn last() { let finalValue = true; if Number.isPositive(1) {} }".to_owned(),
+                "fn first() { let ready = true; if String.isEmpty(\"\") {} if ready {} } fn last() { let ready = 1; if false {} if ready {} }".to_owned(),
+                "fn main() { let ready = true; if String.equals(ready, \"x\") {} }".to_owned(),
+                "fn predicate(value: Bool) -> Bool { return value; } fn main() { let ready = 1; if predicate(ready) {} }".to_owned(),
+                "fn main() { if true { fn nested() { let ready = 1; if ready {} } } }".to_owned(),
+                "class Gate { msg test { let ready = true; if true {} if ready {} } } fn prototype();".to_owned(),
+                "fn broken() { if String.".to_owned(),
+                "if ready {}".to_owned(),
+            ];
+            let mut large = String::new();
+            for index in 0..100 {
+                large.push_str(&format!("fn static{index}() {{ let unused = 1; let other = true; if String.isEmpty(\"\") {{}} if true {{}} }} "));
+            }
+            large.push_str("fn last() { let finalValue = true; if Number.isPositive(1) {} }");
+            inputs.push(large);
+            for (index, input) in inputs.iter().enumerate() {
+                for validate_calls in [false, true] {
+                    let mut observed = Vec::new();
+                    let mut costs = Vec::new();
+                    for artifact in &artifacts {
+                        let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                        vm.max_call_depth = 256;
+                        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                        let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.clone())]).unwrap();
+                        vm.instruction_steps = 0;
+                        vm.execution_started_at = Instant::now();
+                        vm.send_bytecode_message(compiler.clone(), "validateIfConditions:source:calls:", vec![lexical.clone(), lexical, BytecodeValue::Bool(validate_calls)]).unwrap();
+                        costs.push(vm.instruction_steps);
+                        observed.push(["unknownType", "validationLocalScope", "validationLocalTypeNames", "validationLocalInitializerNames"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>());
+                    }
+                    assert_eq!(observed[0], observed[1], "calls={validate_calls}: {input}");
+                    if index == inputs.len() - 1 && !validate_calls {
+                        assert!(costs[0] - costs[1] > 50000, "static-only declarations must avoid unused scope capture: {costs:?}");
+                        assert_eq!(observed[1][3], BytecodeValue::String("finalValue\n".into()));
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_condition_scan_inlines_exhaustion_without_changing_diagnostics() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let start = source.find("    msg validateIfConditions tokens: &String source sourceTokens: &String calls").unwrap();
+            let end = source[start..].find("    msg conditionTailAt cursor:").unwrap() + start;
+            let method = &source[start..end];
+            let header = "        let scanning = true;\n        while scanning {\n            if [conditionCursor isEmpty] {\n                scanning = false;\n            } else {\n";
+            let begin = method.find(header).unwrap();
+            let close = method.find("\n            }\n        }\n        if scopeReady").unwrap();
+            let body = method[begin + header.len()..close].lines().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n");
+            let prior = format!("{}        while [self hasNextStatementToken: conditionCursor] {{\n{}{}", &method[..begin], body, &method[close + "\n            }".len()..]);
+            let baseline = format!("{}{}{}", &source[..start], prior, &source[end..]);
+            let input = format!("fn\nident main\nlparen\nrparen\nlbrace\n{}if\nbool true\nlbrace\nrbrace\nif\nnumber 1\nlbrace\nrbrace\nrbrace", "ident unused\nsemicolon\n".repeat(15000));
+            let mut costs = Vec::new();
+            let mut fields = Vec::new();
+            for source in [&baseline, source] {
+                let program = Parser::new(source).unwrap().parse_program().unwrap();
+                let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                vm.send_bytecode_message(compiler.clone(), "validateIfConditions:source:calls:", vec![BytecodeValue::String(input.clone()), BytecodeValue::String(input.clone()), BytecodeValue::Bool(false)]).unwrap();
+                costs.push(vm.instruction_steps);
+                fields.push(["unknownType", "validationLocalScope", "validationLocalTypeNames", "validationLocalInitializerNames"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>());
+            }
+            assert_eq!(fields[0], fields[1]);
+            assert_eq!(fields[1][0], BytecodeValue::String("if condition expects Bool but got Number".into()));
+            assert!(costs[0] - costs[1] > 50000, "condition scanning must avoid per-token wrapper calls: {costs:?}");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_condition_capture_bounds_suffixes_and_preserves_diagnostics() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let artifact = compiler_bytecode_summary(&program);
+            let baseline_source = source
+                .replace("scopeDeclaration = String.concat(token, \"\");\n                    scopeStart = position;\n                    scopeReady = false;\n                }\n                if String.equals(token, \"if\") {", "[self validationScopeAt: token tokens: [conditionCursor remaining]];\n                }\n                if String.equals(token, \"if\") {")
+                .replace("scopePosition = [self validationScopeFor: scopeDeclaration cursor: conditionCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];", "")
+                .replace("[self validationScopeFor: scopeDeclaration cursor: conditionCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];", "")
+                .replace("let conditionTail = [self conditionTailAt: conditionCursor];", "let conditionTail = [conditionCursor remaining];");
+            assert_ne!(baseline_source, source);
+            let baseline_program = Parser::new(&baseline_source).unwrap().parse_program().unwrap();
+            let baseline = compiler_bytecode_summary(&baseline_program);
+            for input in [
+                "fn main() { let ready = true; if ready {} if String.isEmpty(\"\") {} }",
+                "fn left() { let value = true; if value {} } fn right() { let value = 1; if value {} }",
+                "class Gate { msg test { let value = true; if value {} } } fn main() { let value = 1; if value {} }",
+                "fn predicate() -> Bool { return true; } fn main() { if predicate() {} }",
+                "fn predicate() -> Number { return 1; } fn main() { if predicate() {} }",
+                "fn main() { if Number.isPositive(1) {} if String.equals(\"x\", 1) {} }",
+                "fn main() { if String.contains(\"xy\", \"y\") {} if String.isEmpty() {} }",
+                "fn main() { if true { fn nested() { let ready = 1; if ready {} } } }",
+                "fn prototype(); fn main() { let ready = true; if ready {} }",
+                "fn first() { let ready = true; if ready {} } fn unused() { let value = 1; }",
+                "fn unused() { let value = 1; } fn last() { let ready = true; }",
+                "fn first() { if true {} } fn prototype();",
+                "fn broken() { if String.",
+            ] {
+                for validate_calls in [false, true] {
+                    let mut observed = Vec::new();
+                    for artifact in [&baseline, &artifact] {
+                        let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                        vm.max_call_depth = 256;
+                        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                        let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
+                        vm.send_bytecode_message(compiler.clone(), "validateIfConditions:source:calls:", vec![lexical.clone(), lexical, BytecodeValue::Bool(validate_calls)]).unwrap();
+                        observed.push(["unknownType", "validationLocalScope", "validationLocalTypeNames", "validationLocalInitializerNames"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>());
+                    }
+                    assert_eq!(observed[0], observed[1], "calls={validate_calls}: {input}");
+                }
+            }
+            let mut input = String::new();
+            for index in 0..100 {
+                input.push_str(&format!("fn unused{index}() {{ let value = 1; let other = true; }} "));
+            }
+            input.push_str("fn last() { let finalValue = true; }");
+            let mut costs = Vec::new();
+            let mut caches = Vec::new();
+            for artifact in [&baseline, &artifact] {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.clone())]).unwrap();
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                vm.send_bytecode_message(compiler.clone(), "validateIfConditions:source:calls:", vec![lexical.clone(), lexical, BytecodeValue::Bool(true)]).unwrap();
+                costs.push(vm.instruction_steps);
+                caches.push(["unknownType", "validationLocalScope", "validationLocalTypeNames", "validationLocalInitializerNames", "validationLocalInitializers"].into_iter().map(|field| vm.bytecode_object_field(compiler.clone(), field).unwrap()).collect::<Vec<_>>());
+            }
+            assert_eq!(caches[0], caches[1], "unused declarations must retain the final scope caches");
+            assert!(costs[0] - costs[1] > 10000, "lazy conditions must avoid unused scope scans: {costs:?}");
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            for prefix in ["lparen\nbool true\nrparen", "dot\nident equals\nlparen\nstring a\ncomma\nstring a\nrparen", "dot\nident ready\nlbrace", "lbrace"] {
+                let tokens = format!("{prefix}\n{}", "ident unrelated\n".repeat(100000));
+                let cursor = Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.lines().map(str::to_owned).collect(), cursor: 0 }));
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                let result = vm.send_bytecode_message(compiler.clone(), "conditionTailAt:", vec![BytecodeValue::TokenCursor(cursor.clone())]).unwrap();
+                assert_eq!(result, BytecodeValue::String(prefix.into()));
+                assert_eq!(cursor.borrow().cursor, 0, "condition capture must not consume the main scan");
+                assert!(vm.instruction_steps < 250, "bounded capture must not walk the suffix: {}", vm.instruction_steps);
+            }
+            for tokens in ["", "dot", "dot\nident equals", "lparen\nbool true", "dot\nident equals\nlparen\nstring x"] {
+                let cursor = Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.lines().map(str::to_owned).collect(), cursor: 0 }));
+                let result = vm.send_bytecode_message(compiler.clone(), "conditionTailAt:", vec![BytecodeValue::TokenCursor(cursor.clone())]).unwrap();
+                let BytecodeValue::String(result) = result else { unreachable!() };
+                assert_eq!(result.trim_end_matches('\n'), tokens);
+                assert_eq!(cursor.borrow().cursor, 0);
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    fn run_scalar_json_module(module: &str, characters: i64, items: i64, depth: i64, allocations: i64) -> Vec<String> {
+        let module = module.to_owned();
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(move || {
+            run_scalar_json_module_inner(&module, characters, items, depth, allocations)
+        }).unwrap().join().unwrap()
+    }
+
+    fn run_scalar_json_module_inner(module: &str, characters: i64, items: i64, depth: i64, allocations: i64) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = format!("fn main() {{ let vm = ScalarVm limit: 100000; [vm jsonLimits: {items} characters: {characters} depth: {depth}]; [vm jsonAllocationLimit: {allocations}]; println([vm execute: Config.get(\"test.module\")]); println(vm.nextJsonArray); }}");
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let settings = HashMap::from([("test.module".into(), module.into()), ("runtime.max_instruction_steps".into(), "50000000".into()), ("runtime.max_execution_ms".into(), "120000".into()), ("runtime.max_call_depth".into(), "256".into())]);
+        let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+        source.run_main().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), settings).unwrap();
+        vm.call("main", vec![]).unwrap();
+        assert_eq!(vm.output, source.output);
+        source.output
+    }
+
+    #[test]
+    fn scalar_json_parse_materializes_typed_values_and_preserves_snapshots() {
+        let program = Parser::new(include_str!("../../../fixtures/runtime-json-parse-program.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let summary = compiler_bytecode_summary(&program);
+        assert_eq!(execute_bytecode_for_host(&summary).unwrap(), json_parse_expected());
+        let module = format!("oox-bytecode 1\nmodule test\n{}", summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+        let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+        assert_eq!(output[0], format!("{}\n", json_parse_expected().join("\n")));
+        assert_eq!(output[1], "6");
+    }
+
+    #[test]
+    fn scalar_json_parse_failures_do_not_commit_heap_allocations() {
+        for (input, characters, items, depth, succeeds) in [
+            ("0", 1, 1, 1, true), ("null", 4, 1, 1, true), ("null", 3, 1, 1, false),
+            ("[1,2]", 5, 2, 1, true), ("[1,2]", 5, 1, 1, false),
+            ("[[1]]", 5, 2, 2, true), ("[[1]]", 5, 2, 1, false),
+            ("[1,]", 20, 10, 4, false), ("{\"a\":1,\"a\":2}", 30, 1, 4, false),
+            ("1.5e2", 20, 10, 4, true), ("1e9999", 20, 10, 4, true),
+        ] {
+            let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\npush_string {}\ncall Json.parse 1\ncall println 1\npop\nend\n", serde_json::to_string(input).unwrap());
+            let output = run_scalar_json_module(&module, characters, items, depth, 1);
+            assert_eq!(output[0].starts_with("runtime-error\n"), !succeeds, "{input}: {output:?}");
+            assert_eq!(output[1], if succeeds { "2" } else { "1" });
+        }
+        for value in ["1.0", "1e0", "9223372036854775808", "-9223372036854775809"] {
+            let input = format!("{{\"n\":{value}}}");
+            let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\npush_string {}\ncall Json.parse 1\npush_string \"n\"\nsend number: 1\nend\n", serde_json::to_string(&input).unwrap());
+            let output = run_scalar_json_module(&module, 100, 10, 4, 1);
+            assert!(output[0].contains("requires an integer string"), "{output:?}");
+            assert_eq!(output[1], "2");
+        }
+        for (instruction, diagnostic) in [
+            ("push_string \"[1,]\"\ncall Json.parse 1", "trailing comma"),
+            ("push_string \"[]\"\ncall Json.parse 1", "allocation budget exceeded"),
+            ("push_number 1\ncall Json.parse 1", "expected String argument"),
+        ] {
+            let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\npush_string \"{{}}\"\ncall Json.parse 1\nstore_local existing\n{instruction}\nend\n");
+            let output = run_scalar_json_module(&module, 100, 10, 4, 1);
+            assert!(output[0].contains(diagnostic), "{output:?}");
+            assert_eq!(output[1], "2", "{output:?}");
+        }
+        let input = format!("{}0{}", "{\"n\":".repeat(14), "}".repeat(14));
+        let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\npush_string {}\ncall Json.parse 1\nend\n", serde_json::to_string(&input).unwrap());
+        let output = run_scalar_json_module(&module, 1000, 32, 32, 1);
+        assert!(output[0].contains("materialization record budget exceeded"), "{output:?}");
+        assert_eq!(output[1], "1");
+    }
+
+    #[test]
+    fn scalar_json_parse_preserves_numeric_lexemes_and_unicode_keys() {
+        for (input, expected) in [
+            ("-0", "-0"), ("1.00E+02", "1.00E+02"), ("1e9999", "1e9999"),
+            (r#""\ud83d\ude00""#, "\"\u{1f600}\""),
+            (r#"{"\u0061":1,"a":2,"\n":true}"#, r#"{"\n":true,"a":2}"#),
+            (r#"{"nil":null,"fraction":0.25,"big":9223372036854775808}"#, r#"{"big":9223372036854775808,"fraction":0.25,"nil":null}"#),
+        ] {
+            let module = format!("oox-bytecode 1\nmodule test\nentry main\nfn main\npush_string {}\ncall Json.parse 1\nsend encode 0\ncall println 1\npop\nend\n", serde_json::to_string(input).unwrap());
+            let output = run_scalar_json_module(&module, 1000, 10, 4, 1);
+            assert_eq!(output, vec![format!("{expected}\n"), "2".to_string()]);
+        }
+    }
+
     #[test]
     fn oox_json_syntax_parser_runs_as_compiler_produced_scalar_child() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
@@ -18299,6 +22873,7 @@ end
             let settings = HashMap::from([
                 ("test.module".into(), child),
                 ("runtime.max_instruction_steps".into(), "50000000".into()),
+                ("runtime.max_execution_ms".into(), "120000".into()),
             ]);
             let mut source = Runtime::with_options(&runtime, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
             source.run_main().unwrap();
@@ -18464,6 +23039,42 @@ end
             assert!(Runtime::new(&program).run_main().is_err());
             let bytecode = compiler_bytecode_for_host(source).unwrap();
             assert!(execute_bytecode_for_host(&bytecode).is_err());
+        }
+    }
+
+    #[test]
+    fn scalar_string_order_matches_native_unicode_corpus_and_validates_operands() {
+        let mut inputs: Vec<String> = ["", "a", "aa", "prefix-a", "prefix-b", "\0", "\n", "\r\n", "\u{e9}", "e\u{301}", "\u{1f600}", "\u{10ffff}"].into_iter().map(str::to_owned).collect();
+        let mut seed = 42_u64;
+        for _ in 0..32 {
+            let mut input = String::new();
+            for _ in 0..3 {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                if let Some(character) = char::from_u32((seed % 0x110000) as u32) { input.push(character); }
+            }
+            inputs.push(input);
+        }
+        let mut module = "oox-bytecode 1\nmodule ordering\nentry main\nfn main\n".to_string();
+        let mut expected = Vec::new();
+        for (index, left) in inputs.iter().enumerate() {
+            for right in [&inputs[(index + 1) % inputs.len()], left, &inputs[(index + 17) % inputs.len()]] {
+                module.push_str(&format!("push_string {}\npush_string {}\ncall String.compare 2\ncall println 1\npop\n", serde_json::to_string(left).unwrap(), serde_json::to_string(right).unwrap()));
+                expected.push(string_order(left, right).to_string());
+            }
+        }
+        module.push_str("end\n");
+        assert_eq!(execute_bytecode_for_host(&module).unwrap(), expected);
+        let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+        assert_eq!(output, vec![format!("{}\n", expected.join("\n")), "1".to_string()]);
+        for (instructions, diagnostic) in [
+            ("push_number 1\npush_string \"a\"\ncall String.compare 2", "expected String arguments"),
+            ("push_string \"a\"\npush_bool false\ncall String.compare 2", "expected String arguments"),
+            ("push_string \"a\"\ncall String.compare 2", "stack underflow"),
+            ("call String.compare 0", "unsupported scalar call: String.compare 0"),
+        ] {
+            let module = format!("oox-bytecode 1\nmodule ordering\nentry main\nfn main\n{instructions}\nend\n");
+            let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+            assert!(output[0].contains(diagnostic), "{output:?}");
         }
     }
 
@@ -18693,9 +23304,13 @@ end
     #[test]
     fn bytecode_vm_rejects_unbounded_instruction_loops() {
         let bytecode = "bytecode ops=2\nentry main\nfn main\nlabel loop\njump loop\nend";
-
+        let mut vm = BytecodeVm::parse(bytecode, HashMap::new()).unwrap();
+        assert_eq!(vm.max_instruction_steps, MAX_BYTECODE_INSTRUCTIONS);
+        // Isolate the default instruction ceiling from the independent wall-clock limit.
+        vm.instruction_steps = MAX_BYTECODE_INSTRUCTIONS - 2;
+        let function = vm.functions.get("main").unwrap().clone();
         assert!(
-            execute_bytecode_for_host(bytecode)
+            vm.execute_function("main", function, Vec::new(), None)
                 .unwrap_err()
                 .starts_with(&format!(
                     "bytecode instruction budget exceeded (max {MAX_BYTECODE_INSTRUCTIONS})"
@@ -19057,6 +23672,49 @@ end
                 "OBJECTIVE OXIDE"
             ]
         );
+    }
+
+    #[test]
+    fn function_values_invoke_with_checked_selectors_arity_and_ownership() {
+        for (selector, expected) in [("invoke", Some(0)), ("invoke:", Some(1)), ("invoke:with:with:", Some(3)), ("invoke:other:", None), ("invoke:with", None), ("invoked", None)] {
+            assert_eq!(function_invoke_arity(selector), expected);
+        }
+        let source = r#"
+            fn add(a: Number, b: Number) -> Number { return Number.add(a, b); }
+            fn forward(callback: Function) -> Function { return callback; }
+            fn main() { let callback = forward(add); println([callback invoke: 19 with: 23]); }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["42"]);
+        for (body, expected) in [
+            ("let value = \"owned\"; [callback invoke: value]; println(value);", "moved"),
+            ("[callback invoke: value];", "borrowed value"),
+            ("[callback invoke: 1 other: 2];", "does not understand"),
+        ] {
+            let parameter = if body.contains("owned") { "" } else { "value: &String" };
+            let text = format!("fn accept(value: String) {{}} fn main({parameter}) {{ let callback = accept; {body} }}");
+            let program = Parser::new(&text).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&program).unwrap_err().message.contains(expected));
+        }
+        let ir = "oox-bytecode 1\nmodule callbacks\nentry main\nfn target\nparam value\nload_local value\nreturn_value\nend\nfn main\npush_function target\npush_number 42\nsend invoke: 1\ncall println 1\nend\n";
+        assert_eq!(execute_bytecode_for_host(ir).unwrap(), vec!["42"]);
+        for (from, to, expected) in [
+            ("send invoke: 1", "send invoke 1", "expected 0 arguments"),
+            ("send invoke: 1", "send invoke:other: 1", "does not understand"),
+            ("push_number 42\nsend invoke: 1", "send invoke 0", "expected 1 arguments"),
+        ] {
+            assert!(execute_bytecode_for_host(&ir.replace(from, to)).unwrap_err().contains(expected));
+        }
+        let recursive = "oox-bytecode 1\nmodule callbacks\nentry main\nfn main\npush_function main\nsend invoke 0\nend\n";
+        let mut vm = BytecodeVm::parse(recursive, HashMap::new()).unwrap();
+        vm.max_call_depth = 8;
+        assert!(vm.call("main", vec![]).unwrap_err().contains("call depth exceeded"));
+        vm.max_call_depth = 256;
+        vm.max_instruction_steps = 10;
+        assert!(vm.call("main", vec![]).unwrap_err().contains("instruction budget exceeded"));
     }
 
     #[test]
@@ -21048,6 +25706,250 @@ end
                 .message,
             "transfer-encoding is not supported"
         );
+    }
+
+    fn run_language_http_framing(driver: &str) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/http-body-framing.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+        source.output
+    }
+
+    #[test]
+    fn language_http_framing_matches_supported_native_lengths() {
+        let mut driver = String::from("fn main() {");
+        let mut expected = Vec::new();
+        let mut lengths = vec![0, 1, 9, 10, 99, 100, 1024, 65536, i64::MAX];
+        let mut seed = 7_u64;
+        for _ in 0..64 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            lengths.push((seed & i64::MAX as u64) as i64);
+        }
+        for (index, length) in lengths.iter().enumerate() {
+            let value = format!("\t000{length} \t");
+            let headers = format!("POST / HTTP/1.1\r\ncOnTeNt-LeNgTh: {value}\r\nContent-Length: {length}\r\n");
+            let native = request_content_length(&headers).unwrap();
+            driver.push_str(&format!("let f{index} = HttpBodyFraming body: 9223372036854775807 headers: 2 bytes: 256; println([f{index} field: \"cOnTeNt-LeNgTh\" value: {}]); println([f{index} field: \"Content-Length\" value: \"{length}\"]); println(f{index}.length);", serde_json::to_string(&value).unwrap()));
+            expected.extend([String::new(), String::new(), native.to_string()]);
+        }
+        driver.push('}');
+        assert_eq!(run_language_http_framing(&driver), expected);
+    }
+
+    #[test]
+    fn language_http_framing_rejects_invalid_values_transactionally() {
+        let mut cases = vec![
+            ("Content-Length".to_owned(), "".to_owned(), "invalid content-length"),
+            ("Content-Length".into(), "+5".into(), "invalid content-length"),
+            ("Content-Length".into(), "-1".into(), "invalid content-length"),
+            ("Content-Length".into(), "5,5".into(), "invalid content-length"),
+            ("Content-Length".into(), "5 5".into(), "invalid content-length"),
+            ("Content-Length".into(), "\u{a0}5".into(), "invalid content-length"),
+            ("Content-Length".into(), "9223372036854775808".into(), "request body too large"),
+            ("Content-Length".into(), "99999999999999999999".into(), "request body too large"),
+            ("Transfer-Encoding".into(), "identity".into(), "transfer-encoding is not supported"),
+            ("transfer-ENCODING".into(), "chunked".into(), "transfer-encoding is not supported"),
+            (" Content-Length".into(), "5".into(), "invalid request header"),
+            ("Content-Length ".into(), "5".into(), "invalid request header"),
+            ("".into(), "5".into(), "invalid request header"),
+        ];
+        for point in (0..32).chain(std::iter::once(127)) {
+            if point != 9 {
+                cases.push(("X".into(), char::from_u32(point).unwrap().to_string(), "invalid request header"));
+            }
+        }
+        let mut driver = String::from("fn main() {");
+        let mut expected = Vec::new();
+        for (index, (name, value, diagnostic)) in cases.iter().enumerate() {
+            let setup = json_syntax_input_setup(value).replace("input", &format!("value{index}"));
+            driver.push_str(&format!("let f{index} = HttpBodyFraming body: 9223372036854775807 headers: 4 bytes: 256; {setup} println([f{index} field: {} value: value{index}]); println(f{index}.headers); println(f{index}.bytes); println(f{index}.length); println([f{index} field: \"X\" value: \"ok\"]);", serde_json::to_string(name).unwrap()));
+            expected.extend([diagnostic.to_string(), "0".into(), "0".into(), "0".into(), diagnostic.to_string()]);
+        }
+        driver.push('}');
+        assert_eq!(run_language_http_framing(&driver), expected);
+    }
+
+    #[test]
+    fn language_http_framing_enforces_exact_utf8_and_body_limits() {
+        for (value, width) in [("", 0), ("a", 1), ("\u{e9}", 2), ("\u{20ac}", 3), ("\u{1f600}", 4)] {
+            for (bytes, diagnostic, count) in [(width + 4, "", 1), (width + 3, "request headers too large", 0)] {
+                let driver = format!("fn main() {{ let f = HttpBodyFraming body: 0 headers: 1 bytes: {bytes}; {} println([f field: \"X\" value: input]); println(f.headers); println(f.bytes); }}", json_syntax_input_setup(value));
+                assert_eq!(run_language_http_framing(&driver), vec![diagnostic.to_owned(), count.to_string(), if count == 1 { bytes.to_string() } else { "0".into() }]);
+            }
+        }
+        for (body, value, diagnostic) in [(0, "0", ""), (0, "1", "request body too large"), (1024, "1024", ""), (1024, "1025", "request body too large")] {
+            let driver = format!("fn main() {{ let f = HttpBodyFraming body: {body} headers: 1 bytes: 128; println([f field: \"Content-Length\" value: \"{value}\"]); }}");
+            assert_eq!(run_language_http_framing(&driver), vec![diagnostic]);
+        }
+        for profile in ["body: Number.subtract(0, 1) headers: 1 bytes: 128", "body: 0 headers: 0 bytes: 128", "body: 0 headers: 1 bytes: 0"] {
+            let driver = format!("fn main() {{ let f = HttpBodyFraming {profile}; println([f field: \"X\" value: \"\"]); println(f.headers); }}");
+            assert_eq!(run_language_http_framing(&driver), vec!["invalid HTTP framing profile", "0"]);
+        }
+    }
+
+    #[test]
+    fn language_http_framing_runs_inside_language_vm() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/http-body-framing.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = "fn main() { let f = HttpBodyFraming body: 5 headers: 2 bytes: 128; println([f field: \"Content-Length\" value: \"5\"]); println(f.length); println([f field: \"Content-Length\" value: \"6\"]); println(f.headers); }";
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        let summary = compiler_bytecode_summary(&program);
+        let module = format!("oox-bytecode 1\nmodule http-framing\n{}", summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+        let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+        assert_eq!(output[0], "\n5\nrequest body too large\n1\n");
+    }
+
+    fn run_language_http_request_framing(driver: &str) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/http-request-framing.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+        source.output
+    }
+
+    #[test]
+    fn language_http_request_framing_preserves_every_chunk_boundary() {
+        let head = "POST /ask?q=one HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nContent-Length: 002\r\n\r\n";
+        let request = format!("{head}ab");
+        let fields = "Host: localhost\r\nContent-Length: 2\r\nContent-Length: 002\r\n";
+        assert_eq!(request_content_length(head).unwrap(), 2);
+        let mut driver = String::from("fn main() {");
+        let mut expected = Vec::new();
+        for split in 0..=request.len() {
+            driver.push_str(&format!("let f{split} = HttpRequestFraming body: 2 headers: 3 head: {} line: 64; println([f{split} feed: {}]); println([f{split} feed: {}]); println([f{split} finish]); println(f{split}.method); println(f{split}.target); println(f{split}.fields); println(f{split}.headBytes); println(f{split}.bodyBytes); println(f{split}.complete);", head.len(), serde_json::to_string(&request[..split]).unwrap(), serde_json::to_string(&request[split..]).unwrap()));
+            expected.extend([String::new(), String::new(), String::new(), "POST".into(), "/ask?q=one".into(), fields.into(), head.len().to_string(), "2".into(), "true".into()]);
+        }
+        driver.push('}');
+        assert_eq!(run_language_http_request_framing(&driver), expected);
+    }
+
+    #[test]
+    fn language_http_request_framing_rejects_truncation_and_malformed_heads() {
+        let head = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n";
+        let request = format!("{head}ab");
+        let mut driver = String::from("fn main() {");
+        let mut expected = Vec::new();
+        for end in 0..request.len() {
+            let diagnostic = if end < head.len() { "incomplete request headers" } else { "incomplete request body" };
+            driver.push_str(&format!("let f{end} = HttpRequestFraming body: 2 headers: 2 head: 128 line: 64; println([f{end} feed: {}]); println([f{end} finish]); println([f{end} byte: 97]);", serde_json::to_string(&request[..end]).unwrap()));
+            expected.extend([String::new(), diagnostic.into(), diagnostic.into()]);
+        }
+        for (index, (input, diagnostic)) in [
+            ("GET / HTTP/1.1\n", "invalid HTTP line ending"),
+            ("GET / HTTP/1.1\rx", "invalid HTTP line ending"),
+            ("GET\t/ HTTP/1.1\r\n", "malformed request line"),
+            ("GET  / HTTP/1.1\r\n", "malformed request line"),
+            ("GET / HTTP/1.0\r\n", "unsupported HTTP version"),
+            ("GET / HTTP/1.1\r\nMissingColon\r\n", "malformed request header"),
+            ("GET / HTTP/1.1\r\n X: value\r\n", "invalid request header"),
+            ("GET / HTTP/1.1\r\nX : value\r\n", "invalid request header"),
+            ("GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n", "transfer-encoding is not supported"),
+            ("GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n", "conflicting content-length headers"),
+        ].iter().enumerate() {
+            driver.push_str(&format!("let bad{index} = HttpRequestFraming body: 8 headers: 4 head: 256 line: 128; println([bad{index} feed: {}]); println([bad{index} finish]);", serde_json::to_string(input).unwrap()));
+            expected.extend([diagnostic.to_string(), diagnostic.to_string()]);
+        }
+        driver.push('}');
+        assert_eq!(run_language_http_request_framing(&driver), expected);
+    }
+
+    #[test]
+    fn language_http_request_framing_bounds_bytes_and_ignores_binary_body_syntax() {
+        let head = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 256\r\n\r\n";
+        let mut driver = format!("fn main() {{ let f = HttpRequestFraming body: 256 headers: 2 head: {} line: 64; println([f feed: {}]);", head.len(), serde_json::to_string(head).unwrap());
+        for byte in 0..=255 { driver.push_str(&format!("[f byte: {byte}];")); }
+        driver.push_str("println([f finish]); println(f.bodyBytes); println(f.complete); println([f byte: 0]); println(f.bodyBytes); }");
+        assert_eq!(run_language_http_request_framing(&driver), vec!["", "", "256", "true", "unexpected bytes after request", "256"]);
+        let input = "GET / HTTP/1.1\r\nHost:x\r\n\r\n";
+        for (head_limit, line_limit, diagnostic, bytes) in [(input.len(), 14, "", input.len()), (input.len() - 1, 14, "request headers too large", input.len() - 1), (128, 13, "request line budget exceeded", 13)] {
+            let driver = format!("fn main() {{ let f = HttpRequestFraming body: 0 headers: 1 head: {head_limit} line: {line_limit}; println([f feed: {}]); println(f.headBytes); }}", serde_json::to_string(input).unwrap());
+            assert_eq!(run_language_http_request_framing(&driver), vec![diagnostic.to_owned(), bytes.to_string()]);
+        }
+        for (byte, diagnostic) in [(256, "invalid HTTP byte"), (0, "invalid HTTP header byte"), (127, "unsupported HTTP header byte"), (128, "unsupported HTTP header byte"), (255, "unsupported HTTP header byte")] {
+            let driver = format!("fn main() {{ let f = HttpRequestFraming body: 0 headers: 1 head: 128 line: 64; println([f byte: {byte}]); println(f.headBytes); }}");
+            assert_eq!(run_language_http_request_framing(&driver), vec![diagnostic, "0"]);
+        }
+        for profile in ["body: Number.subtract(0, 1) headers: 1 head: 128 line: 64", "body: 0 headers: 0 head: 128 line: 64", "body: 0 headers: 1 head: 0 line: 64", "body: 0 headers: 1 head: 128 line: 0"] {
+            let driver = format!("fn main() {{ let f = HttpRequestFraming {profile}; println([f byte: 71]); println([f finish]); println(f.headBytes); }}");
+            assert_eq!(run_language_http_request_framing(&driver), vec!["invalid HTTP parser profile", "invalid HTTP parser profile", "0"]);
+        }
+        let driver = "fn main() { let f = HttpRequestFraming body: 0 headers: 1 head: 128 line: 64; println([f byte: Number.subtract(0, 1)]); println(f.headBytes); }";
+        assert_eq!(run_language_http_request_framing(driver), vec!["invalid HTTP byte", "0"]);
+    }
+
+    #[test]
+    fn language_http_request_framing_runs_inside_language_vm() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/http-request-framing.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = "fn main() { let f = HttpRequestFraming body: 0 headers: 1 head: 26 line: 14; println([f feed: \"GET / HTTP/1.1\\r\"]); println([f feed: \"\\nHost:x\\r\\n\\r\\n\"]); println([f finish]); println(f.complete); }";
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        let summary = compiler_bytecode_summary(&program);
+        let module = format!("oox-bytecode 1\nmodule http-request-framing\n{}", summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+        let output = run_scalar_json_module(&module, 65536, 1024, 32, 1024);
+        assert_eq!(output[0], "\n\n\ntrue\n");
+    }
+
+    #[test]
+    fn language_http_host_validates_authority_syntax_and_ipv6() {
+        let mut cases: Vec<(String, bool)> = vec![];
+        for valid in ["", ":", ":80", "example.com", "Example.com:443", "example.com:", "example.com:999999999999999999999", "a%20b", "a,b", "a!$&'()*+,;=b", "[::]", "[::1]:", "[2001:db8::1]:80", "[::ffff:192.0.2.1]", "[vF.a:b]"] {
+            cases.push((valid.into(), true));
+        }
+        for invalid in ["a b", "a\tb", "user@host", "host/path", "host?query", "host#fragment", "a%", "a%0", "a%gg", "host:+80", "host:abc", "::1", "[]", "[::", "[::]x", "[1::2::3]", "[:::]", "[1:2:3:4:5:6:7]", "[1:2:3:4:5:6:7:8:9]", "[1:2:3:4:5:6:7:8::]", "[::ffff:192.0.2.256]", "[::ffff:192.00.2.1]", "[fe80::1%25eth0]", "[v.a]", "[v1.]", "[v1.a%20b]"] {
+            cases.push((invalid.into(), false));
+        }
+        let mut seed = 11_u64;
+        for _ in 0..32 {
+            let mut groups = [0_u16; 8];
+            for group in &mut groups {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                *group = (seed >> 32) as u16;
+            }
+            let address = std::net::Ipv6Addr::from(groups);
+            cases.push((format!("[{address}]"), true));
+            for omitted in 1..=8 {
+                let tail = groups[omitted..].iter().map(|group| format!("{group:x}")).collect::<Vec<_>>().join(":");
+                let compressed = format!("::{tail}");
+                assert!(compressed.parse::<std::net::Ipv6Addr>().is_ok());
+                cases.push((format!("[{compressed}]"), true));
+            }
+        }
+        let mut driver = String::from("fn main() { let host = HttpHost characters: 128;");
+        let mut expected = vec![];
+        for (input, valid) in &cases {
+            driver.push_str(&format!("println([host parse: {}]); println(host.value);", serde_json::to_string(input).unwrap()));
+            expected.extend([if *valid { "".into() } else { "invalid Host header".into() }, if *valid { input.clone() } else { "".into() }]);
+        }
+        driver.push('}');
+        assert_eq!(run_language_http_request_framing(&driver), expected);
+    }
+
+    #[test]
+    fn language_http_host_limits_recovery_and_request_admission() {
+        let driver = "fn main() { let host = HttpHost characters: 4; println([host parse: \" x \"]); println(host.value); println([host parse: \" x  \"]); println([host parse: \" x   \"]); println(host.value); println([host parse: \"ok\"]); println(host.value); let zero = HttpHost characters: 0; println([zero parse: \"\"]); let negative = HttpHost characters: Number.subtract(0, 1); println([negative parse: \"x\"]); }";
+        assert_eq!(run_language_http_request_framing(driver), vec!["", "x", "", "Host character budget exceeded", "", "", "ok", "invalid Host profile", "invalid Host profile"]);
+        let cases = [
+            ("GET / HTTP/1.1\r\n\r\n", "missing Host header", "", "0", "", "false"),
+            ("GET / HTTP/1.1\r\nHost: user@host\r\n", "invalid Host header", "", "0", "", "false"),
+            ("GET / HTTP/1.1\r\nHost: x\r\nhOsT: x\r\n", "duplicate Host header", "x", "1", "Host: x\r\n", "true"),
+            ("GET / HTTP/1.1\r\nHost: x\r\nHOST: y\r\n", "duplicate Host header", "x", "1", "Host: x\r\n", "true"),
+        ];
+        for (input, diagnostic, host, count, fields, present) in cases {
+            let driver = format!("fn main() {{ let f = HttpRequestFraming body: 0 headers: 3 head: 128 line: 64; println([f feed: {}]); println(f.host); println(f.framing.headers); println(f.fields); println(f.hasHost); println(f.headersComplete); println(f.complete); println([f byte: 97]); println([f finish]); }}", serde_json::to_string(input).unwrap());
+            assert_eq!(run_language_http_request_framing(&driver), vec![diagnostic, host, count, fields, present, "false", "false", diagnostic, diagnostic]);
+        }
+        let driver = "fn main() { let f = HttpRequestFraming body: 0 headers: 1 head: 128 line: 64; println([f feed: \"GET / HTTP/1.1\\r\\nHost:\\r\\n\\r\\n\"]); println(f.hasHost); println(f.complete); }";
+        assert_eq!(run_language_http_request_framing(driver), vec!["", "true", "true"]);
     }
 
     #[test]

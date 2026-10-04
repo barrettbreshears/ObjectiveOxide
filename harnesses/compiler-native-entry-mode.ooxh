@@ -1,0 +1,5 @@
+name "native-compiler-entry-invalid-mode"
+set compiler.mode "unsupported"
+check conformance ../oox-native.oox
+check bootstrap-vm ../oox-native.oox
+expect-output "compiler-error\nunsupported native compiler mode"

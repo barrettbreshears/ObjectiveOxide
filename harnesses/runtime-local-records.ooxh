@@ -1,0 +1,12 @@
+name "runtime-local-records"
+check conformance ../runtime/local-records-driver.oox
+check bootstrap-vm ../runtime/local-records-driver.oox
+expect-output "nested\nupdated\ncaller\n"
+expect-output "0"
+expect-output "0"
+expect-output "scalar local size metadata invalid"
+expect-output "{\"kind\":\"number\",\"value\":1}"
+expect-output "scalar local character budget exceeded"
+expect-output "{\"kind\":\"number\",\"value\":1}"
+expect-output "nested\nupdated\ncaller\n"
+expect-output "nested\nupdated\ncaller\n"

@@ -1,0 +1,53 @@
+class Node {
+    var count: Number = 0;
+
+    var text: String;
+
+    var next: Node;
+
+    init text: String {
+        self.text = text;
+        self.count = Number.add(self.count, 1);
+        self.next = [self current];
+    }
+
+    msg point node: Node {
+        self.next = node;
+    }
+
+    msg update text: &String {
+        self.text = String.concat(text, "!");
+        self.count = Number.add(self.count, 1);
+    }
+
+    msg value -> String {
+        return self.text;
+    }
+
+    msg readCount -> Number {
+        return self.count;
+    }
+
+    msg current -> Node {
+        return self;
+    }
+}
+
+fn main() {
+    let left = Node text: String.concat("fir", "st");
+    let right = Node text: "second";
+    let alias = [left current];
+    [left point: [right current]];
+    [right point: [left current]];
+    [alias update: "changed"];
+    let remaining = 5000;
+    while Number.isPositive(remaining) {
+        Node text: String.concat("temporary", " payload");
+        remaining = Number.subtract(remaining, 1);
+    }
+    println([right.next value]);
+    println([left.next value]);
+    println([left readCount]);
+    println([right.next readCount]);
+    println([left.next readCount]);
+}

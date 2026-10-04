@@ -1,0 +1,32 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let module = "oox-bytecode 1\nmodule returns\nentry main\nfn main\nend\nfn helper\nreturn_value\nend";
+    println([vm execute: module]);
+    vm.depth = 1;
+    [vm pushNumber: 1];
+    [vm storeLocal: "x" value: "{\"kind\":\"number\",\"value\":1}"];
+    [vm call: "helper 0"];
+    [vm pushUnit];
+    let text = String.concat("\n\"\\", String.concat(String.fromCodepoint(233), String.fromCodepoint(128512)));
+    let value = [vm stringValue: text];
+    let charge = Number.add([vm.valueSizes measure: value ceiling: 1000], 1);
+    [vm push: value];
+    [vm stackLimits: 2 characters: Number.add(charge, 28)];
+    [vm instruction: "return_value"];
+    println(vm.error);
+    println(String.equals(Number.toString(vm.totalStackCharacters), Number.toString(Number.add(charge, 28))));
+    println([vm local: "x"]);
+    println(Number.toString(vm.totalLocalBindings));
+    println(String.equals([vm pop], value));
+    println(Number.toString(vm.stackValues));
+    [vm call: "helper 0"];
+    [vm instruction: "return_value"];
+    println(vm.error);
+    println(Number.toString(vm.depth));
+    println(vm.frames.linked);
+    println([vm stackTrace]);
+    println([vm execute: module]);
+    println(vm.frames.linked);
+}

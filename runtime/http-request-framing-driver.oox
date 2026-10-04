@@ -1,0 +1,22 @@
+import "http-request-framing.oox";
+
+fn main() {
+    let request = HttpRequestFraming body: 8 headers: 4 head: 256 line: 128;
+    println([request feed: "POST /ask?q=one HTTP/1.1\r"]);
+    println([request feed: "\nHost: localhost\r\nContent-Length: 3\r\nContent-Length: 003\r\n\r"]);
+    println([request feed: "\n"]);
+    println(request.headersComplete);
+    println(request.complete);
+    println([request byte: 0]);
+    println([request byte: 255]);
+    println([request byte: 128]);
+    println([request finish]);
+    println(request.method);
+    println(request.target);
+    println(request.bodyBytes);
+    let short = HttpRequestFraming body: 8 headers: 4 head: 256 line: 128;
+    [short feed: "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\na"];
+    println([short finish]);
+    let malformed = HttpRequestFraming body: 8 headers: 4 head: 256 line: 128;
+    println([malformed feed: "GET / HTTP/1.1\n"]);
+}

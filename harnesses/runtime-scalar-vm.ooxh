@@ -3,7 +3,7 @@ name "runtime-scalar-vm"
 check bootstrap-vm ../runtime/scalar-driver.oox
 expect-output "42\n"
 expect-output "42\n"
-expect-output "runtime-error\nunsupported scalar call: File.read 1"
+expect-output "runtime-error\nscalar File: source file not granted"
 expect-output "runtime-error\nscalar instruction budget exceeded"
 expect-output ""
 expect-output "{\"kind\":\"number\",\"value\":42}"

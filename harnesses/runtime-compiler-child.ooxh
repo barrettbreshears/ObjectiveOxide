@@ -1,0 +1,9 @@
+name "runtime-compiler-child"
+set compiler.child.artifact "build/bytecode/ooxc.oox.ooxbc"
+set runtime.max_instruction_steps "200000000"
+set runtime.max_execution_ms "120000"
+set runtime.max_call_depth "256"
+check conformance ../runtime/compiler-child-driver.oox
+check bootstrap-vm ../runtime/compiler-child-driver.oox
+expect-output ""
+expect-output "owned\n"

@@ -1,0 +1,1132 @@
+import "json-string-codec.oox";
+
+class NativeNameTable {
+    var records: TokenBuffer;
+
+    var indices: Json;
+
+    var buckets: Json;
+
+    var bucketNames: String;
+
+    var canonical: Bool;
+
+    init  {
+        self.records = TokenBuffer.new();
+        self.indices = Json.object();
+        self.buckets = Json.object();
+        self.bucketNames = "";
+        self.canonical = true;
+    }
+
+    msg count -> Number {
+        return [self.records count];
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg join -> String {
+        return [self.records join];
+    }
+
+    msg append name: &String {
+        let index = [self.records count];
+        [self.records append: name];
+        if String.contains(name, "\n") {
+            self.canonical = false;
+        }
+        if String.contains(name, "\r") {
+            self.canonical = false;
+        }
+        if self.canonical {
+            if String.isEmpty(name) {
+                return;
+            }
+            let key = String.firstChar(name);
+            let bucket = "\n";
+            if String.contains(self.bucketNames, key) {
+                bucket = [self.buckets string: key];
+            } else {
+                self.bucketNames = String.concat(self.bucketNames, key);
+            }
+            if String.contains(bucket, String.concat("\n", String.concat(name, "\n"))) {
+
+            } else {
+                [self.indices setNumber: name value: index];
+                [self.buckets setString: key value: String.concat(bucket, String.concat(name, "\n"))];
+            }
+        }
+    }
+
+    msg index name: &String -> Number {
+        if self.canonical {
+            if String.isEmpty(name) {
+                return [self linearIndex: name];
+            }
+            if String.contains(name, "\n") {
+                return Number.subtract(0, 1);
+            }
+            if String.contains(name, "\r") {
+                return Number.subtract(0, 1);
+            }
+            let key = String.firstChar(name);
+            if String.contains(self.bucketNames, key) {
+                let bucket = [self.buckets string: key];
+                if String.contains(bucket, String.concat("\n", String.concat(name, "\n"))) {
+                    return [self.indices number: name];
+                }
+            }
+            return Number.subtract(0, 1);
+        }
+        return [self linearIndex: name];
+    }
+
+    msg linearIndex name: &String -> Number {
+        let cursor = TokenCursor.new([self.records join]);
+        let index = 0;
+        while [self not: [cursor isEmpty]] {
+            if String.equals([cursor next], name) {
+                return index;
+            }
+            index = Number.add(index, 1);
+        }
+        return Number.subtract(0, 1);
+    }
+}
+
+class NativeC {
+    var error: String;
+
+    var names: NativeNameTable;
+
+    var constants: TokenBuffer;
+
+    var literalData: TokenBuffer;
+
+    var locals: NativeNameTable;
+
+    var labels: NativeNameTable;
+
+    var classes: NativeNameTable;
+
+    var fields: NativeNameTable;
+
+    var selectors: NativeNameTable;
+
+    var fieldRecords: TokenBuffer;
+
+    var methods: TokenBuffer;
+
+    var initializers: TokenBuffer;
+
+    var configuration: Bool;
+
+    var filesystem: Bool;
+
+    var server: Bool;
+
+    init  {
+        self.error = "";
+        self.names = NativeNameTable;
+        self.constants = TokenBuffer.new();
+        self.literalData = TokenBuffer.new();
+        self.locals = NativeNameTable;
+        self.labels = NativeNameTable;
+        self.classes = NativeNameTable;
+        self.fields = NativeNameTable;
+        self.selectors = NativeNameTable;
+        self.fieldRecords = TokenBuffer.new();
+        self.methods = TokenBuffer.new();
+        self.initializers = TokenBuffer.new();
+        self.configuration = false;
+        self.filesystem = false;
+        self.server = false;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg scanning lines: &TokenCursor ended ended: Bool -> Bool {
+        if ended {
+            return false;
+        }
+        return [self not: [lines isEmpty]];
+    }
+
+    msg fail diagnostic: &String {
+        if String.isEmpty(self.error) {
+            self.error = String.concat("compiler-error\nnative-c: ", diagnostic);
+        }
+    }
+
+    msg word line: &String -> String {
+        let text = String.concat(line, "");
+        let result = "";
+        while [self not: String.isEmpty(text)] {
+            let character = String.firstChar(text);
+            if String.equals(character, " ") {
+                return String.concat(result, "");
+            }
+            result = String.concat(result, character);
+            text = String.afterFirstChar(text);
+        }
+        return String.concat(result, "");
+    }
+
+    msg tail line: &String -> String {
+        let text = String.concat(line, "");
+        while [self not: String.isEmpty(text)] {
+            let character = String.firstChar(text);
+            text = String.afterFirstChar(text);
+            if String.equals(character, " ") {
+                return String.concat(text, "");
+            }
+        }
+        return "";
+    }
+
+    msg at entries: &TokenBuffer index index: Number -> String {
+        let cursor = TokenCursor.new([entries join]);
+        return [cursor tokenAt: index];
+    }
+
+    msg index name: &String table entries: &NativeNameTable -> Number {
+        return [entries index: name];
+    }
+
+    msg append name: &String table entries: &NativeNameTable {
+        [self appendBounded: name table: entries limit: 256];
+    }
+
+    msg appendProgram name: &String table entries: &NativeNameTable {
+        [self appendBounded: name table: entries limit: 512];
+    }
+
+    msg appendBounded name: &String table entries: &NativeNameTable limit limit: Number {
+        if String.isEmpty(name) {
+            [self fail: "empty name"];
+        } else {
+            if Number.isPositive(Number.subtract(0, [self index: name table: entries])) {
+                if Number.isPositive(Number.subtract([entries count], Number.subtract(limit, 1))) {
+                    [self fail: "name table limit exceeded"];
+                } else {
+                    [entries append: name];
+                }
+            }
+        }
+    }
+
+    msg symbol name: &String table entries: &NativeNameTable prefix prefix: &String -> String {
+        let index = [self index: name table: entries];
+        if Number.isPositive(Number.subtract(0, index)) {
+            [self fail: String.concat("unknown name: ", name)];
+            return "invalid";
+        }
+        return String.concat(prefix, Number.toString(index));
+    }
+
+    msg number text: &String -> String {
+        let value = Number.parseOr(text, 0);
+        if [self not: String.equals(Number.toString(value), text)] {
+            [self fail: "noncanonical number"];
+        }
+        if String.equals(text, "-9223372036854775808") {
+            return "INT64_MIN";
+        }
+        if Number.isPositive(Number.subtract(0, value)) {
+            return String.concat("(-INT64_C(", String.concat(String.afterFirstChar(text), "))"));
+        }
+        return String.concat("INT64_C(", String.concat(text, ")"));
+    }
+
+    msg literal record: &String -> String {
+        let kind = [self word: record];
+        let value = [self tail: record];
+        if String.equals(kind, "string") {
+            let codec = JsonStringCodec characters: 1048576;
+            let decoded = [codec decode: value];
+            let diagnostic = [codec diagnostic];
+            if [self not: String.isEmpty(diagnostic)] {
+                [self fail: diagnostic];
+                return "val(0,0)";
+            }
+            let cursor = SourceCursor.new(decoded);
+            let scalars = "0";
+            let count = 0;
+            while [self not: [cursor isEmpty]] {
+                scalars = String.concat(scalars, String.concat(",", Number.toString(String.codepoint([cursor next]))));
+                count = Number.add(count, 1);
+            }
+            let identity = String.concat("u", Number.toString([self.literalData count]));
+            [self.literalData append: String.concat("static const uint32_t ", String.concat(identity, String.concat("[]={", String.concat(scalars, "};\n"))))];
+            return String.concat("literal(", String.concat(identity, String.concat("+1,", String.concat(Number.toString(count), ")"))));
+        }
+        if String.equals(kind, "number") {
+            return String.concat("val(1,", String.concat([self number: value], ")"));
+        }
+        if String.equals(kind, "bool") {
+            if String.equals(value, "true") {
+                return "val(2,1)";
+            }
+            if String.equals(value, "false") {
+                return "val(2,0)";
+            }
+        }
+        [self fail: String.concat("unsupported constant: ", kind)];
+        return "val(0,0)";
+    }
+
+    msg member name: &String lines lines: &TokenCursor terminator terminator: &String -> String {
+        let output = TokenBuffer.new();
+        [output append: String.concat("fn ", name)];
+        [output append: "param self"];
+        let ended = false;
+        while [self scanning: lines ended: ended] {
+            let line = [lines next];
+            if String.equals(line, terminator) {
+                ended = true;
+            } else {
+                [output append: line];
+            }
+        }
+        if [self not: ended] {
+            [self fail: "unterminated class member"];
+        }
+        [output append: "end"];
+        return [output join];
+    }
+
+    msg classBody name: &String lines lines: &TokenCursor -> String {
+        if [self not: Number.isPositive(Number.subtract(0, [self index: name table: self.classes]))] {
+            [self fail: "duplicate class"];
+        }
+        [self append: name table: self.classes];
+        let identity = [self symbol: name table: self.classes prefix: ""];
+        let declared = NativeNameTable;
+        let messages = NativeNameTable;
+        let output = TokenBuffer.new();
+        let initialized = false;
+        let ended = false;
+        while [self scanning: lines ended: ended] {
+            let line = [lines next];
+            if String.equals(line, "end_class") {
+                ended = true;
+            } else {
+                if String.startsWith(line, "field ") {
+                    let field = [self tail: line];
+                    if [self not: Number.isPositive(Number.subtract(0, [self index: field table: declared]))] {
+                        [self fail: "duplicate field"];
+                    }
+                    [self append: field table: declared];
+                    [self append: field table: self.fields];
+                    let value = "val(0,0)";
+                    let next = [lines peek];
+                    if String.startsWith(next, "load_const ") {
+                        [lines next];
+                        value = [self constant: [self tail: next]];
+                        if [self not: String.equals([lines next], String.concat("store_field_default ", field))] {
+                            [self fail: "invalid field default"];
+                        }
+                    } else {
+                        if String.startsWith(next, "push_") {
+                            [lines next];
+                            value = [self fieldDefault: next];
+                            if [self not: String.equals([lines next], String.concat("store_field_default ", field))] {
+                                [self fail: "invalid field default"];
+                            }
+                        }
+                    }
+                    [self.fieldRecords append: String.concat(identity, String.concat(" ", String.concat([self symbol: field table: self.fields prefix: ""], String.concat(" ", value))))];
+                } else {
+                    if String.equals(line, "init") {
+                        if initialized {
+                            [self fail: "duplicate initializer"];
+                        }
+                        initialized = true;
+                        let key = String.concat(name, "::init");
+                        [self.initializers append: String.concat(identity, String.concat(" ", key))];
+                        [output append: [self member: key lines: lines terminator: "end_init"]];
+                    } else {
+                        if String.startsWith(line, "msg ") {
+                            let selector = [self tail: line];
+                            if [self not: Number.isPositive(Number.subtract(0, [self index: selector table: messages]))] {
+                                [self fail: "duplicate selector"];
+                            }
+                            [self appendProgram: selector table: messages];
+                            [self appendProgram: selector table: self.selectors];
+                            let key = String.concat(name, String.concat("::msg::", selector));
+                            [self.methods append: String.concat(identity, String.concat(" ", String.concat([self symbol: selector table: self.selectors prefix: ""], String.concat(" ", key))))];
+                            [output append: [self member: key lines: lines terminator: "end_msg"]];
+                        } else {
+                            if [self not: String.isEmpty(line)] {
+                                [self fail: String.concat("unsupported class record: ", line)];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if [self not: ended] {
+            [self fail: "unterminated class"];
+        }
+        return [output join];
+    }
+
+    msg fieldDefault line: &String -> String {
+        let operation = [self word: line];
+        let kind = "invalid";
+        if String.equals(operation, "push_string") {
+            kind = "string";
+        }
+        if String.equals(operation, "push_number") {
+            kind = "number";
+        }
+        if String.equals(operation, "push_bool") {
+            kind = "bool";
+        }
+        return [self literal: String.concat(kind, String.concat(" ", [self tail: line]))];
+    }
+
+    msg constant text: &String -> String {
+        let index = Number.parseOr(text, Number.subtract(0, 1));
+        if [self not: String.equals(Number.toString(index), text)] {
+            [self fail: "invalid constant index"];
+        }
+        if Number.isPositive(Number.subtract(0, index)) {
+            [self fail: "invalid constant index"];
+        } else {
+            if [self not: Number.isPositive(Number.subtract([self.constants count], index))] {
+                [self fail: "invalid constant index"];
+            }
+        }
+        return String.concat("constants[", String.concat(Number.toString(index), "]"));
+    }
+
+    msg lower module: &String -> String {
+        self.error = "";
+        self.configuration = false;
+        self.filesystem = false;
+        self.server = false;
+        self.names = NativeNameTable;
+        self.constants = TokenBuffer.new();
+        self.literalData = TokenBuffer.new();
+        self.classes = NativeNameTable;
+        self.fields = NativeNameTable;
+        self.selectors = NativeNameTable;
+        self.fieldRecords = TokenBuffer.new();
+        self.methods = TokenBuffer.new();
+        self.initializers = TokenBuffer.new();
+        let scan = TokenCursor.new(module);
+        let declarations = TokenCursor.new(module);
+        while [self not: [declarations isEmpty]] {
+            let declaration = [declarations next];
+            if String.startsWith(declaration, "capability ") {
+                if String.equals(declaration, "capability configuration") {
+                    if self.configuration {
+                        [self fail: "duplicate capability configuration"];
+                    }
+                    self.configuration = true;
+                } else {
+                    if String.equals(declaration, "capability filesystem") {
+                        if self.filesystem {
+                            [self fail: "duplicate capability filesystem"];
+                        }
+                        self.filesystem = true;
+                    } else {
+                        if String.equals(declaration, "capability server") {
+                            if self.server {
+                                [self fail: "duplicate capability server"];
+                            }
+                            self.server = true;
+                        } else {
+                            [self fail: String.concat("unsupported capability: ", declaration)];
+                        }
+                    }
+                }
+            }
+        }
+        [self appendProgram: "append:" table: self.selectors];
+        [self appendProgram: "next" table: self.selectors];
+        [self appendProgram: "reset" table: self.selectors];
+        [self appendProgram: "count" table: self.selectors];
+        [self appendProgram: "isEmpty" table: self.selectors];
+        [self appendProgram: "join" table: self.selectors];
+        [self appendProgram: "text" table: self.selectors];
+        [self appendProgram: "peek" table: self.selectors];
+        [self appendProgram: "remaining" table: self.selectors];
+        [self appendProgram: "tokenAt:" table: self.selectors];
+        [self appendProgram: "callTokens" table: self.selectors];
+        [self appendProgram: "callTokensAfter:" table: self.selectors];
+        [self appendProgram: "setString:value:" table: self.selectors];
+        [self appendProgram: "setNumber:value:" table: self.selectors];
+        [self appendProgram: "setBool:value:" table: self.selectors];
+        [self appendProgram: "setJson:value:" table: self.selectors];
+        [self appendProgram: "appendString:" table: self.selectors];
+        [self appendProgram: "appendNumber:" table: self.selectors];
+        [self appendProgram: "appendJson:" table: self.selectors];
+        [self appendProgram: "encode" table: self.selectors];
+        [self appendProgram: "string:" table: self.selectors];
+        [self appendProgram: "number:" table: self.selectors];
+        [self appendProgram: "bool:" table: self.selectors];
+        [self appendProgram: "object:" table: self.selectors];
+        [self appendProgram: "array:" table: self.selectors];
+        if [self not: String.equals([scan next], "oox-bytecode 1")] {
+            return "compiler-error\nnative-c: expected oox-bytecode 1";
+        }
+        while [self not: [scan isEmpty]] {
+            let line = [scan next];
+            if String.startsWith(line, "constant ") {
+                let constant = [self literal: [self tail: line]];
+                [self.constants append: constant];
+            }
+        }
+        let normalized = TokenBuffer.new();
+        let sourceLines = TokenCursor.new(module);
+        while [self not: [sourceLines isEmpty]] {
+            let line = [sourceLines next];
+            if String.startsWith(line, "class ") {
+                let members = [self classBody: [self tail: line] lines: sourceLines];
+                if [self not: String.isEmpty(members)] {
+                    [normalized append: members];
+                }
+            } else {
+                if [self not: String.isEmpty(line)] {
+                    [normalized append: line];
+                }
+            }
+        }
+        module = [normalized join];
+        scan = TokenCursor.new(module);
+        while [self not: [scan isEmpty]] {
+            let line = [scan next];
+            if String.startsWith(line, "fn ") {
+                let name = [self tail: line];
+                if [self not: Number.isPositive(Number.subtract(0, [self index: name table: self.names]))] {
+                    [self fail: "duplicate function"];
+                }
+                [self appendProgram: name table: self.names];
+            }
+        }
+        let output = TokenBuffer.new();
+        [output append: String.concat("static V constants[", String.concat(Number.toString(Number.add([self.constants count], 1)), "];\n"))];
+        [output append: String.concat("static void mark_constants(void){ for(size_t i=0;i<", String.concat(Number.toString([self.constants count]), ";++i) mark_value(constants[i]); }\n"))];
+        let index = 0;
+        while Number.isPositive(Number.subtract([self.names count], index)) {
+            [output append: String.concat("static V f", String.concat(Number.toString(index), "(V *,int);\n"))];
+            index = Number.add(index, 1);
+        }
+        [output append: [self objectDispatch]];
+        let lines = TokenCursor.new(module);
+        let entry = "";
+        while [self not: [lines isEmpty]] {
+            let line = [lines next];
+            if String.startsWith(line, "fn ") {
+                [output append: [self function: [self tail: line] lines: lines]];
+            } else {
+                if String.startsWith(line, "entry ") {
+                    if [self not: String.isEmpty(entry)] {
+                        [self fail: "duplicate entry"];
+                    }
+                    entry = [self tail: line];
+                } else {
+                    if [self not: String.equals(line, "oox-bytecode 1")] {
+                        if [self not: String.startsWith(line, "module ")] {
+                            if [self not: String.startsWith(line, "import ")] {
+                                if [self not: String.startsWith(line, "debug ")] {
+                                    if [self not: String.startsWith(line, "constant ")] {
+                                        if [self not: String.startsWith(line, "capability ")] {
+                                            [self fail: String.concat("unsupported module record: ", line)];
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        [output append: [self functionDispatch]];
+        let entrySymbol = [self symbol: entry table: self.names prefix: "f"];
+        [output append: "int main(int argc,char **argv){ if(clock_gettime(CLOCK_MONOTONIC,&started)) die(\"clock unavailable\");\n"];
+        if self.server {
+            [output append: "tcp_required=1;\n"];
+        }
+        let configuration = "0";
+        let filesystem = "0";
+        if self.configuration {
+            configuration = "1";
+        }
+        if self.filesystem {
+            filesystem = "1";
+        }
+        [output append: String.concat("host_init(argc,argv,", String.concat(configuration, String.concat(",", String.concat(filesystem, ");\n"))))];
+        index = 0;
+        let constantCursor = TokenCursor.new([self.constants join]);
+        while Number.isPositive(Number.subtract([self.constants count], index)) {
+            [output append: String.concat("constants[", String.concat(Number.toString(index), String.concat("]=", String.concat([constantCursor next], ";\n"))))];
+            index = Number.add(index, 1);
+        }
+        [output append: String.concat("(void)", String.concat(entrySymbol, "(NULL,0); return 0; }\n"))];
+        if String.isEmpty(self.error) {
+            let complete = TokenBuffer.new();
+            [complete append: [self prelude]];
+            [complete append: [self storagePrelude]];
+            [complete append: [self stringPrelude]];
+            [complete append: [self numberPrelude]];
+            [complete append: [self.literalData text]];
+            [complete append: [self objectPrelude]];
+            [complete append: [self bufferPrelude]];
+            [complete append: [self cursorPrelude]];
+            [complete append: [self jsonPrelude]];
+            [complete append: [self capabilityPrelude]];
+            [complete append: [output text]];
+            return [complete text];
+        }
+        return String.concat(self.error, "");
+    }
+
+    msg function name: &String lines lines: &TokenCursor -> String {
+        self.locals = NativeNameTable;
+        self.labels = NativeNameTable;
+        let body = TokenBuffer.new();
+        let parameters = NativeNameTable;
+        let ended = false;
+        let instructions = false;
+        while [self scanning: lines ended: ended] {
+            let line = [lines next];
+            if String.equals(line, "end") {
+                ended = true;
+            } else {
+                if String.startsWith(line, "param ") {
+                    let parameter = [self tail: line];
+                    if instructions {
+                        [self fail: "parameter after instruction"];
+                    }
+                    if [self not: Number.isPositive(Number.subtract(0, [self index: parameter table: parameters]))] {
+                        [self fail: "duplicate parameter"];
+                    }
+                    [parameters append: parameter];
+                    [self append: parameter table: self.locals];
+                } else {
+                    if [self not: String.isEmpty(line)] {
+                        instructions = true;
+                        [body append: line];
+                    }
+                    if String.startsWith(line, "store_local ") {
+                        [self append: [self tail: line] table: self.locals];
+                    }
+                    if String.startsWith(line, "label ") {
+                        let label = [self tail: line];
+                        if [self not: Number.isPositive(Number.subtract(0, [self index: label table: self.labels]))] {
+                            [self fail: "duplicate label"];
+                        }
+                        [self append: label table: self.labels];
+                    }
+                }
+            }
+        }
+        if [self not: ended] {
+            [self fail: "unterminated function"];
+        }
+        let function = [self symbol: name table: self.names prefix: "f"];
+        let output = TokenBuffer.new();
+        [output append: String.concat("static V ", String.concat(function, String.concat("(V *a,int n){ Frame q={0}; V args[257]; if(n!=", String.concat(Number.toString([parameters count]), ") die(\"arity mismatch\"); if(++depth>256) die(\"call depth exceeded\"); enter(&q,args); (void)a; (void)args;\n"))))];
+        let index = 0;
+        let parameterCursor = TokenCursor.new([parameters join]);
+        while Number.isPositive(Number.subtract([parameters count], index)) {
+            let slot = [self symbol: [parameterCursor next] table: self.locals prefix: ""];
+            [output append: String.concat("*binding(&q,", String.concat(slot, String.concat(")=a[", String.concat(Number.toString(index), "];\n"))))];
+            index = Number.add(index, 1);
+        }
+        let instructionsCursor = TokenCursor.new([body join]);
+        while [self not: [instructionsCursor isEmpty]] {
+            [output append: [self instruction: [instructionsCursor next]]];
+        }
+        return String.concat([output text], "return finish(&q,val(0,0)); }\n");
+    }
+
+    msg instruction line: &String -> String {
+        let operation = [self word: line];
+        let operand = [self tail: line];
+        let code = "";
+        if String.equals(operation, "construct") {
+            return [self objectCall: operand receiver: "" constructing: true];
+        }
+        if String.equals(operation, "send") {
+            return [self objectCall: operand receiver: "pop(&q)" constructing: false];
+        }
+        if String.equals(operation, "send_local") {
+            let binding = [self symbol: [self word: operand] table: self.locals prefix: ""];
+            return [self objectCall: [self tail: operand] receiver: String.concat("load(&q,", String.concat(binding, ")")) constructing: false];
+        }
+        if String.equals(operation, "load_field") {
+            return String.concat("tick(); push(&q,field(pop(&q),", String.concat([self symbol: operand table: self.fields prefix: ""], "));\n"));
+        }
+        if String.equals(operation, "store_field") {
+            return String.concat("tick(); { V receiver=pop(&q); V stored=pop(&q); set_field(receiver,", String.concat([self symbol: operand table: self.fields prefix: ""], ",stored); }\n"));
+        }
+        if String.equals(operation, "push_string") {
+            return String.concat("tick(); push(&q,", String.concat([self literal: String.concat("string ", operand)], ");\n"));
+        }
+        if String.equals(operation, "push_number") {
+            return String.concat("tick(); push(&q,", String.concat([self literal: String.concat("number ", operand)], ");\n"));
+        }
+        if String.equals(operation, "push_bool") {
+            return String.concat("tick(); push(&q,", String.concat([self literal: String.concat("bool ", operand)], ");\n"));
+        }
+        if String.equals(operation, "push_function") {
+            let identity = [self symbol: operand table: self.names prefix: ""];
+            let codec = JsonStringCodec characters: 1048576;
+            let name = [self literal: String.concat("string ", [codec quote: operand])];
+            return String.concat("tick(); push(&q,function_reference(", String.concat(identity, String.concat(",", String.concat(name, "));\n"))));
+        }
+        if String.equals(operation, "label") {
+            return String.concat([self symbol: operand table: self.labels prefix: "L"], ": tick();\n");
+        }
+        if String.equals(operation, "jump") {
+            code = String.concat("goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
+            return String.concat("tick(); ", String.concat(code, "\n"));
+        }
+        if String.equals(operation, "jump_if_false") {
+            code = String.concat("if(!boolean(pop(&q))) goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
+            return String.concat("tick(); ", String.concat(code, "\n"));
+        }
+        if String.equals(operation, "load_const") {
+            let index = Number.parseOr(operand, Number.subtract(0, 1));
+            if [self not: String.equals(Number.toString(index), operand)] {
+                [self fail: "invalid constant index"];
+            }
+            if Number.isPositive(Number.subtract(0, index)) {
+                [self fail: "invalid constant index"];
+            } else {
+                if [self not: Number.isPositive(Number.subtract([self.constants count], index))] {
+                    [self fail: "invalid constant index"];
+                } else {
+                    code = String.concat("push(&q,constants[", String.concat(Number.toString(index), "]);"));
+                }
+            }
+            return String.concat("tick(); ", String.concat(code, "\n"));
+        }
+        if String.equals(operation, "load_local") {
+            let slot = [self symbol: operand table: self.locals prefix: ""];
+            code = String.concat("push(&q,load(&q,", String.concat(slot, "));"));
+            return String.concat("tick(); ", String.concat(code, "\n"));
+        }
+        if String.equals(operation, "store_local") {
+            let slot = [self symbol: operand table: self.locals prefix: ""];
+            code = String.concat("{ V stored=pop(&q); *binding(&q,", String.concat(slot, ")=stored; }"));
+            return String.concat("tick(); ", String.concat(code, "\n"));
+        }
+        if String.equals(line, "pop") {
+            return "tick(); (void)pop(&q);\n";
+        }
+        if String.equals(line, "return_value") {
+            return "tick(); return finish(&q,pop(&q));\n";
+        }
+        if String.equals(line, "return_unit") {
+            return "tick(); return finish(&q,val(0,0));\n";
+        }
+        if String.equals(line, "push_unit") {
+            return "tick(); push(&q,val(0,0));\n";
+        }
+        if String.equals(operation, "call") {
+            return String.concat("tick(); ", String.concat([self call: operand], "\n"));
+        }
+        [self fail: String.concat("unsupported instruction: ", line)];
+        return String.concat("tick(); ", String.concat(code, "\n"));
+    }
+
+    msg objectCall operand: &String receiver receiver: &String constructing constructing: Bool -> String {
+        let target = [self word: operand];
+        let arityText = [self tail: operand];
+        let arity = Number.parseOr(arityText, Number.subtract(0, 1));
+        if [self not: String.equals(Number.toString(arity), arityText)] {
+            [self fail: "invalid object call arity"];
+        }
+        if Number.isPositive(Number.subtract(0, arity)) {
+            [self fail: "invalid object call arity"];
+        }
+        if Number.isPositive(Number.subtract(arity, 256)) {
+            [self fail: "object call arity limit exceeded"];
+        }
+        let expression = "";
+        if constructing {
+            expression = String.concat("construct(", String.concat([self symbol: target table: self.classes prefix: ""], String.concat(",args,", String.concat(arityText, ")"))));
+        } else {
+            if String.startsWith(target, "invoke:") {
+                [self appendProgram: target table: self.selectors];
+            } else {
+                if String.equals(target, "invoke") {
+                    [self appendProgram: target table: self.selectors];
+                }
+            }
+            expression = String.concat("message(", String.concat(receiver, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))));
+        }
+        return String.concat("tick(); { arguments(&q,args,", String.concat(arityText, String.concat("); push(&q,", String.concat(expression, "); }\n"))));
+    }
+
+    msg functionDispatch -> String {
+        let output = TokenBuffer.new();
+        [output append: "static V (*const functions[])(V *,int)={"];
+        let index = 0;
+        while Number.isPositive(Number.subtract([self.names count], index)) {
+            [output append: String.concat("f", String.concat(Number.toString(index), ","))];
+            index = Number.add(index, 1);
+        }
+        [output append: "NULL};\nstatic V function_dispatch(unsigned s,V*a,int n){ int arity=-1;\n"];
+        let selectors = TokenCursor.new([self.selectors join]);
+        index = 0;
+        while [self not: [selectors isEmpty]] {
+            let selector = [selectors next];
+            let arity = 0;
+            if String.startsWith(selector, "invoke:") {
+                selector = [self drop: selector count: 7];
+                arity = 1;
+                while String.startsWith(selector, "with:") {
+                    selector = [self drop: selector count: 5];
+                    arity = Number.add(arity, 1);
+                }
+            } else {
+                if String.equals(selector, "invoke") {
+                    selector = "";
+                }
+            }
+            if String.isEmpty(selector) {
+                [output append: String.concat("if(s==", String.concat(Number.toString(index), String.concat(")arity=", String.concat(Number.toString(arity), ";\n"))))];
+            }
+            index = Number.add(index, 1);
+        }
+        [output append: String.concat("if(arity<0)die(\"unknown Function selector\");if(n!=arity+1)die(\"Function selector arity mismatch\");if(a[0].kind!=10||a[0].number<0||a[0].number>=", String.concat(Number.toString([self.names count]), ")die(\"invalid Function target\");return functions[a[0].number](a+1,n-1);}\n"))];
+        return [output join];
+    }
+
+    msg drop text: &String count count: Number -> String {
+        let rest = String.concat(text, "");
+        while Number.isPositive(count) {
+            rest = String.afterFirstChar(rest);
+            count = Number.subtract(count, 1);
+        }
+        return rest;
+    }
+
+    msg objectDispatch -> String {
+        let output = TokenBuffer.new();
+        [output append: "static void initialize_fields(V receiver){ Object *o=object(receiver);"];
+        let records = TokenCursor.new([self.fieldRecords join]);
+        while [self not: [records isEmpty]] {
+            let record = [records next];
+            let identity = [self word: record];
+            let field = [self word: [self tail: record]];
+            let value = [self tail: [self tail: record]];
+            [output append: String.concat("if(o->class_id==", String.concat(identity, String.concat("){o->allowed[", String.concat(field, String.concat("]=1;o->fields[", String.concat(field, String.concat("]=", String.concat(value, ";}"))))))))];
+        }
+        [output append: "}"];
+        [output append: "static V initialize(unsigned c,V *a,int n){"];
+        records = TokenCursor.new([self.initializers join]);
+        while [self not: [records isEmpty]] {
+            let record = [records next];
+            [output append: String.concat("if(c==", String.concat([self word: record], String.concat(")return ", String.concat([self symbol: [self tail: record] table: self.names prefix: "f"], "(a,n);"))))];
+        }
+        [output append: "if(n!=1)die(\"class has no initializer for arguments\");return val(0,0);}"];
+        [output append: "static V dispatch(unsigned c,unsigned s,V *a,int n){"];
+        records = TokenCursor.new([self.methods join]);
+        while [self not: [records isEmpty]] {
+            let record = [records next];
+            [output append: String.concat("if(c==", String.concat([self word: record], String.concat("&&s==", String.concat([self word: [self tail: record]], String.concat(")return ", String.concat([self symbol: [self tail: [self tail: record]] table: self.names prefix: "f"], "(a,n);"))))))];
+        }
+        [output append: "die(\"unknown selector\");return val(0,0);}"];
+        [output append: [self bufferDispatch]];
+        [output append: [self cursorDispatch]];
+        [output append: [self jsonDispatch]];
+        return [output text];
+    }
+
+    msg bufferDispatch -> String {
+        let output = TokenBuffer.new();
+        [output append: "static V buffer_dispatch(unsigned s,V *a,int n){"];
+        [output append: String.concat("if(s==", String.concat([self symbol: "append:" table: self.selectors prefix: ""], "){if(n!=2)die(\"buffer arity mismatch\");return append_buffer(a[0],a[1]);}"))];
+        let operations = TokenCursor.new("next next_buffer(a[0])\nreset reset_buffer(a[0])\ncount val(1,buffer_count(a[0]))\nisEmpty val(2,buffer(a[0])->cursor==0)\njoin buffer_text(a[0],1)\ntext buffer_text(a[0],0)");
+        while [self not: [operations isEmpty]] {
+            let line = [operations next];
+            [output append: String.concat("if(s==", String.concat([self symbol: [self word: line] table: self.selectors prefix: ""], String.concat("){if(n!=1)die(\"buffer arity mismatch\");return ", String.concat([self tail: line], ";}"))))];
+        }
+        [output append: "die(\"unknown buffer selector\");return val(0,0);}"];
+        return [output text];
+    }
+
+    msg cursorDispatch -> String {
+        let output = TokenBuffer.new();
+        [output append: "static V cursor_dispatch(unsigned s,V *a,int n){ Cursor *c=cursor(a[0]);"];
+        let operations = TokenCursor.new("peek cursor_next(a[0],0)\nnext cursor_next(a[0],1)\nisEmpty val(2,c->offset==c->source.length)");
+        while [self not: [operations isEmpty]] {
+            let line = [operations next];
+            [output append: String.concat("if(s==", String.concat([self symbol: [self word: line] table: self.selectors prefix: ""], String.concat("){if(n!=1)die(\"cursor arity mismatch\");return ", String.concat([self tail: line], ";}"))))];
+        }
+        [output append: "if(c->kind!=7)die(\"unknown source cursor selector\");"];
+        operations = TokenCursor.new("remaining cursor_join(c,c->offset,c->source.length)\ncallTokens cursor_call(c,0)");
+        while [self not: [operations isEmpty]] {
+            let line = [operations next];
+            [output append: String.concat("if(s==", String.concat([self symbol: [self word: line] table: self.selectors prefix: ""], String.concat("){if(n!=1)die(\"cursor arity mismatch\");return ", String.concat([self tail: line], ";}"))))];
+        }
+        operations = TokenCursor.new("tokenAt: cursor_token_at(c,number(a[1]))\ncallTokensAfter: cursor_call(c,number(a[1]))");
+        while [self not: [operations isEmpty]] {
+            let line = [operations next];
+            [output append: String.concat("if(s==", String.concat([self symbol: [self word: line] table: self.selectors prefix: ""], String.concat("){if(n!=2)die(\"cursor arity mismatch\");return ", String.concat([self tail: line], ";}"))))];
+        }
+        [output append: "die(\"unknown token cursor selector\");return val(0,0);}"];
+        return [output text];
+    }
+
+    msg jsonDispatch -> String {
+        let output = TokenBuffer.new();
+        [output append: "static V json_dispatch(unsigned s,V *a,int n){"];
+        let operations = TokenCursor.new("setString:value: json_set(a[0],a[1],a[2],3)\nsetNumber:value: json_set(a[0],a[1],a[2],1)\nsetBool:value: json_set(a[0],a[1],a[2],2)\nsetJson:value: json_set(a[0],a[1],a[2],8)");
+        while [self not: [operations isEmpty]] {
+            let line = [operations next];
+            [output append: String.concat("if(s==", String.concat([self symbol: [self word: line] table: self.selectors prefix: ""], String.concat("){if(n!=3)die(\"JSON arity mismatch\");return ", String.concat([self tail: line], ";}"))))];
+        }
+        operations = TokenCursor.new("appendString: json_append(a[0],a[1],3)\nappendNumber: json_append(a[0],a[1],1)\nappendJson: json_append(a[0],a[1],8)\nstring: json_get(a[0],a[1],3)\nnumber: json_get(a[0],a[1],1)\nbool: json_get(a[0],a[1],2)\nobject: json_get(a[0],a[1],8)\narray: json_get(a[0],a[1],9)");
+        while [self not: [operations isEmpty]] {
+            let line = [operations next];
+            [output append: String.concat("if(s==", String.concat([self symbol: [self word: line] table: self.selectors prefix: ""], String.concat("){if(n!=2)die(\"JSON arity mismatch\");return ", String.concat([self tail: line], ";}"))))];
+        }
+        [output append: String.concat("if(s==", String.concat([self symbol: "encode" table: self.selectors prefix: ""], "){if(n!=1)die(\"JSON arity mismatch\");return json_encode(a[0]);}"))];
+        [output append: "die(\"unknown JSON selector\");return val(0,0);}"];
+        return [output text];
+    }
+
+    msg call operand: &String -> String {
+        let target = [self word: operand];
+        let arityText = [self tail: operand];
+        let arity = Number.parseOr(arityText, Number.subtract(0, 1));
+        if [self not: String.equals(Number.toString(arity), arityText)] {
+            [self fail: "invalid call arity"];
+        }
+        if Number.isPositive(Number.subtract(0, arity)) {
+            [self fail: "invalid call arity"];
+        }
+        if Number.isPositive(Number.subtract(arity, 256)) {
+            [self fail: "call arity limit exceeded"];
+        }
+        let expression = [self stringCall: target arity: arityText];
+        if String.isEmpty(expression) {
+            if String.equals(target, "Number.add") {
+                expression = "add(number(args[0]),number(args[1]))";
+                if [self not: String.equals(arityText, "2")] {
+                    [self fail: "Number.add arity"];
+                }
+            } else {
+                if String.equals(target, "Number.subtract") {
+                    expression = "sub(number(args[0]),number(args[1]))";
+                    if [self not: String.equals(arityText, "2")] {
+                        [self fail: "Number.subtract arity"];
+                    }
+                } else {
+                    if String.equals(target, "Number.isPositive") {
+                        expression = "val(2,number(args[0])>0)";
+                        if [self not: String.equals(arityText, "1")] {
+                            [self fail: "Number.isPositive arity"];
+                        }
+                    } else {
+                        if String.equals(target, "println") {
+                            expression = "print_value(args[0])";
+                            if [self not: String.equals(arityText, "1")] {
+                                [self fail: "println arity"];
+                            }
+                        } else {
+                            expression = String.concat([self symbol: target table: self.names prefix: "f"], String.concat("(args,", String.concat(arityText, ")")));
+                        }
+                    }
+                }
+            }
+        }
+        return String.concat("{ arguments(&q,args,", String.concat(arityText, String.concat("); push(&q,", String.concat(expression, "); }"))));
+    }
+
+    msg stringCall target: &String arity arity: &String -> String {
+        let operation = "";
+        let expected = "1";
+        if String.startsWith(target, "Tcp.") {
+            if [self not: self.server] {
+                [self fail: "Tcp call requires capability server"];
+            }
+            if String.equals(target, "Tcp.accept") {
+                operation = "tcp_accept()";
+                expected = "0";
+            }
+            if String.equals(target, "Tcp.port") {
+                operation = "tcp_port()";
+                expected = "0";
+            }
+            if String.equals(target, "Tcp.readByte") {
+                operation = "tcp_read_byte(args[0])";
+            }
+            if String.equals(target, "Tcp.write") {
+                operation = "tcp_write(args[0],args[1])";
+                expected = "2";
+            }
+            if String.equals(target, "Tcp.close") {
+                operation = "tcp_close(args[0])";
+            }
+        }
+        if String.equals(target, "Config.get") {
+            if [self not: self.configuration] {
+                [self fail: "Config.get requires capability configuration"];
+            }
+            operation = "config_get(args[0])";
+        }
+        if String.equals(target, "File.exists") {
+            if [self not: self.filesystem] {
+                [self fail: "File.exists requires capability filesystem"];
+            }
+            operation = "file_exists(args[0])";
+        }
+        if String.equals(target, "File.read") {
+            if [self not: self.filesystem] {
+                [self fail: "File.read requires capability filesystem"];
+            }
+            operation = "file_read(args[0])";
+        }
+        if String.equals(target, "TokenBuffer.new") {
+            operation = "new_buffer()";
+            expected = "0";
+        }
+        if String.equals(target, "SourceCursor.new") {
+            operation = "new_cursor(args[0],6)";
+        }
+        if String.equals(target, "TokenCursor.new") {
+            operation = "new_cursor(args[0],7)";
+        }
+        if String.equals(target, "Json.object") {
+            operation = "new_json(8)";
+            expected = "0";
+        }
+        if String.equals(target, "Json.array") {
+            operation = "new_json(9)";
+            expected = "0";
+        }
+        if String.equals(target, "String.concat") {
+            operation = "concat(args[0],args[1])";
+            expected = "2";
+        }
+        if String.equals(target, "String.equals") {
+            operation = "equal(args[0],args[1])";
+            expected = "2";
+        }
+        if String.equals(target, "String.startsWith") {
+            operation = "prefix(args[0],args[1])";
+            expected = "2";
+        }
+        if String.equals(target, "String.contains") {
+            operation = "contains(args[0],args[1])";
+            expected = "2";
+        }
+        if String.equals(target, "String.compare") {
+            operation = "compare(args[0],args[1])";
+            expected = "2";
+        }
+        if String.equals(target, "String.isEmpty") {
+            operation = "val(2,string(args[0]).length==0)";
+        }
+        if String.equals(target, "String.firstChar") {
+            operation = "character(args[0],0)";
+        }
+        if String.equals(target, "String.afterFirstChar") {
+            operation = "character(args[0],1)";
+        }
+        if String.equals(target, "String.firstLine") {
+            operation = "line(args[0],0)";
+        }
+        if String.equals(target, "String.afterFirstLine") {
+            operation = "line(args[0],1)";
+        }
+        if String.equals(target, "String.codepoint") {
+            operation = "val(1,codepoint(args[0]))";
+        }
+        if String.equals(target, "String.fromCodepoint") {
+            operation = "from_codepoint(number(args[0]))";
+        }
+        if String.equals(target, "String.isDigit") {
+            operation = "classify(args[0],0)";
+        }
+        if String.equals(target, "String.isIdentifierStart") {
+            operation = "classify(args[0],1)";
+        }
+        if String.equals(target, "String.isIdentifierContinue") {
+            operation = "classify(args[0],2)";
+        }
+        if String.equals(target, "String.isWhitespace") {
+            operation = "whitespace(args[0])";
+        }
+        if String.equals(target, "Number.toString") {
+            operation = "number_text(number(args[0]))";
+        }
+        if String.equals(target, "Number.parse") {
+            operation = "parse_number(args[0])";
+        }
+        if String.equals(target, "Number.parseOr") {
+            operation = "parse_number_or(args[0],args[1])";
+            expected = "2";
+        }
+        if String.isEmpty(operation) {
+            return "";
+        }
+        if [self not: String.equals(expected, arity)] {
+            [self fail: String.concat(target, " arity")];
+        }
+        return String.concat(operation, "");
+    }
+
+    msg bufferPrelude -> String {
+        return "typedef struct {int live,marked;int64_t identity;size_t bytes;unsigned head,tail,cursor,count;} Buffer;\ntypedef struct {V token;unsigned next;int live,marked;} Entry;\nstatic Buffer buffers[1025];static Entry entries[65537];static unsigned buffer_hint=1,entry_hint=1;static int64_t buffer_identity;\nstatic Buffer *buffer(V v){if(v.kind!=5)die(\"expected TokenBuffer\");if(!v.owner||v.owner>1024||!buffers[v.owner].live||buffers[v.owner].identity!=v.number)die(\"invalid buffer identity\");return &buffers[v.owner];}\nstatic int64_t buffer_count(V v){return (int64_t)buffer(v)->count;}\nstatic void mark_buffer(V v){buffer(v)->marked=1;}\nstatic void reset_buffers(void){for(unsigned i=1;i<=1024;++i){tick();buffers[i].marked=0;}for(unsigned i=1;i<=65536;++i){tick();entries[i].marked=0;}}\nstatic void trace_buffers(void){for(unsigned i=1;i<=1024;++i){tick();if(buffers[i].live&&buffers[i].marked){for(unsigned e=buffers[i].head;e;e=entries[e].next){tick();entries[e].marked=1;mark_value(entries[e].token);}}}}\nstatic void sweep_buffers(void){for(unsigned i=1;i<=1024;++i){tick();if(buffers[i].live&&!buffers[i].marked)buffers[i].live=0;}for(unsigned i=1;i<=65536;++i){tick();if(entries[i].live&&!entries[i].marked)entries[i].live=0;}}\nstatic V new_buffer(void){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=buffer_hint;if(++buffer_hint>1024)buffer_hint=1;Buffer *b=&buffers[i];if(!b->live){if(buffer_identity==INT64_MAX)die(\"buffer identity limit exceeded\");memset(b,0,sizeof(*b));b->live=1;b->identity=++buffer_identity;V v=val(5,b->identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"buffer budget exceeded\");return val(0,0);}\nstatic unsigned new_entry(void){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<65536;++count){tick();unsigned i=entry_hint;if(++entry_hint>65536)entry_hint=1;if(!entries[i].live){entries[i]=(Entry){val(0,0),0,1,0};return i;}}if(!attempt)collect();}die(\"buffer entry budget exceeded\");return 0;}\nstatic V append_buffer(V receiver,V token){Buffer *b=buffer(receiver);token=string(token);size_t separator=b->count?1:0;if(token.length>8388608||separator>8388608-b->bytes||token.length>8388608-b->bytes-separator)die(\"token buffer byte budget exceeded\");unsigned e=new_entry();entries[e].token=token;if(b->tail)entries[b->tail].next=e;else b->head=e;b->tail=e;if(!b->cursor)b->cursor=e;++b->count;b->bytes+=separator+token.length;return val(0,0);}\nstatic V next_buffer(V receiver){Buffer *b=buffer(receiver);if(!b->cursor){V empty=val(3,0);empty.bytes=arena;return empty;}unsigned e=b->cursor;b->cursor=entries[e].next;return entries[e].token;}\nstatic V reset_buffer(V receiver){Buffer *b=buffer(receiver);b->cursor=b->head;return val(0,0);}\nstatic int buffer_view(Buffer *b,int joined,V *out){if(!b->head)return 0;V first=entries[b->head].token;if(!first.owner||first.owner>65536)return 0;Block *root=&blocks[first.owner];if(!root->used||!root->live)die(\"invalid string owner\");size_t n=joined?b->bytes:b->bytes-(b->count-1);uintptr_t begin=(uintptr_t)(arena+root->offset),address=(uintptr_t)first.bytes;if(address<begin||address-begin>root->size||n>root->size-(address-begin))return 0;size_t offset=0;int initial=1,no_cr=1;for(unsigned e=b->head;e;e=entries[e].next){tick();if(joined&&!initial){if(offset>=n||first.bytes[offset]!=10)return 0;++offset;}initial=0;V token=entries[e].token;no_cr=no_cr&&(token.no_cr||!token.length);if(token.owner!=first.owner||token.bytes!=first.bytes+offset||token.length>n-offset)return 0;offset+=token.length;}if(offset!=n)return 0;*out=first;out->length=n;out->no_cr=no_cr;return 1;}\nstatic V buffer_text(V receiver,int joined){Buffer *b=buffer(receiver);V view;if(buffer_view(b,joined,&view))return view;size_t n=joined?b->bytes:b->bytes-(b->count?b->count-1:0);unsigned char *p=reserve(n);size_t offset=0;int first=1,no_cr=1;for(unsigned e=b->head;e;e=entries[e].next){tick();if(joined&&!first)p[offset++]=10;first=0;V token=entries[e].token;no_cr=no_cr&&(token.no_cr||!token.length);memcpy(p+offset,token.bytes,token.length);offset+=token.length;}V v=span(p,n);v.no_cr=no_cr;return v;}\n";
+    }
+
+    msg cursorPrelude -> String {
+        return "typedef struct {int live,marked,kind;int64_t identity;V source;size_t offset,position,line_offset,line_next,line_length;int line_valid;unsigned look_count;size_t look_position[2],look_offset[2];} Cursor;\nstatic Cursor cursors[1025];static unsigned cursor_hint=1;static int64_t cursor_identity;static unsigned char eof_character;\nstatic Cursor *cursor(V v){if(v.kind!=6&&v.kind!=7)die(\"expected Cursor\");if(!v.owner||v.owner>1024||!cursors[v.owner].live||cursors[v.owner].identity!=v.number||cursors[v.owner].kind!=v.kind)die(\"invalid cursor identity\");return &cursors[v.owner];}\nstatic int64_t cursor_position(V v){return (int64_t)cursor(v)->position;}\nstatic void mark_cursor(V v){cursor(v)->marked=1;}\nstatic void reset_cursors(void){for(unsigned i=1;i<=1024;++i){tick();cursors[i].marked=0;}}\nstatic void trace_cursors(void){for(unsigned i=1;i<=1024;++i){tick();if(cursors[i].live&&cursors[i].marked)mark_value(cursors[i].source);}}\nstatic void sweep_cursors(void){for(unsigned i=1;i<=1024;++i){tick();if(cursors[i].live&&!cursors[i].marked)cursors[i].live=0;}}\nstatic V new_cursor(V source,int kind){source=string(source);for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=cursor_hint;if(++cursor_hint>1024)cursor_hint=1;Cursor *c=&cursors[i];if(!c->live){if(cursor_identity==INT64_MAX)die(\"cursor identity limit exceeded\");*c=(Cursor){1,0,kind,++cursor_identity,source,0,0};V v=val(kind,c->identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"cursor budget exceeded\");return val(0,0);}\nstatic V cursor_empty(void){V v=val(3,0);v.bytes=arena;v.no_cr=1;return v;}\nstatic V cursor_line(Cursor *c,size_t offset,size_t *next){V v=c->source;if(c->line_valid&&c->line_offset==offset){tick();*next=c->line_next;v.bytes+=offset;v.length=c->line_length;return v;}size_t end=offset;while(end<v.length&&v.bytes[end]!=10){tick();++end;}*next=end<v.length?end+1:end;size_t length=end-offset;if(end<v.length&&length&&v.bytes[end-1]==13)--length;c->line_offset=offset;c->line_next=*next;c->line_length=length;c->line_valid=1;v.bytes+=offset;v.length=length;return v;}\nstatic V cursor_next(V receiver,int advance){Cursor *c=cursor(receiver);if(c->offset==c->source.length){V v=cursor_empty();if(c->kind==6){v.bytes=&eof_character;v.length=1;}return v;}size_t next;V v;if(c->kind==6){v=c->source;v.bytes+=c->offset;v.length=width(v.bytes[0]);v.no_cr=v.bytes[0]!=13;next=c->offset+v.length;}else v=cursor_line(c,c->offset,&next);if(advance){c->offset=next;++c->position;}return v;}\nstatic void cursor_remember_offset(Cursor *c,size_t position,size_t offset){if(c->look_count&&c->look_position[0]==position)return;c->look_position[1]=c->look_position[0];c->look_offset[1]=c->look_offset[0];c->look_position[0]=position;c->look_offset[0]=offset;if(c->look_count<2)++c->look_count;}\nstatic size_t cursor_offset(Cursor *c,int64_t distance){size_t offset=c->offset,position=c->position;if(distance<=0)return offset;size_t cached=position,cached_offset=offset;for(unsigned i=0;i<c->look_count;++i){size_t candidate=c->look_position[i];if(candidate>cached&&(uint64_t)(candidate-position)<=(uint64_t)distance){cached=candidate;cached_offset=c->look_offset[i];}}if(cached>position){tick();distance-=(int64_t)(cached-position);position=cached;offset=cached_offset;}while(distance>0&&offset<c->source.length){tick();size_t next;(void)cursor_line(c,offset,&next);offset=next;++position;--distance;}cursor_remember_offset(c,position,offset);return offset;}\nstatic V cursor_token_at(Cursor *c,int64_t distance){size_t offset=cursor_offset(c,distance);if(offset==c->source.length)return cursor_empty();size_t next;return cursor_line(c,offset,&next);}\nstatic V cursor_join(Cursor *c,size_t start,size_t end){if(c->source.no_cr){tick();size_t length=end-start;if(length&&c->source.bytes[end-1]==10)--length;if(length>8388608)die(\"string byte limit exceeded\");V view=c->source;view.bytes+=start;view.length=length;return view;}size_t total=0,count=0;for(size_t offset=start;offset<end;){tick();size_t next;V token=cursor_line(c,offset,&next);total+=token.length+(count?1:0);++count;offset=next;}if(total>8388608)die(\"string byte limit exceeded\");size_t length=end-start;if(length&&c->source.bytes[end-1]==10)--length;if(total==length){V view=c->source;view.bytes+=start;view.length=total;return view;}unsigned char *p=reserve(total);size_t written=0;count=0;for(size_t offset=start;offset<end;){tick();size_t next;V token=cursor_line(c,offset,&next);if(count++)p[written++]=10;memcpy(p+written,token.bytes,token.length);written+=token.length;offset=next;}return span(p,total);}\nstatic int token_spelling(V token,const char *text,size_t length){return token.length==length&&memcmp(token.bytes,text,length)==0;}\nstatic V cursor_call(Cursor *c,int64_t distance){size_t start=cursor_offset(c,distance);if(start==c->source.length)return cursor_empty();size_t next;V token=cursor_line(c,start,&next);if(!token_spelling(token,\"lparen\",6))return cursor_empty();size_t depth=0,end=start;for(size_t offset=start;offset<c->source.length;){tick();token=cursor_line(c,offset,&next);if(token_spelling(token,\"lparen\",6))++depth;if(token_spelling(token,\"rparen\",6)&&depth)--depth;end=next;if(!depth)break;offset=next;}return cursor_join(c,start,end);}\n";
+    }
+
+    msg jsonPrelude -> String {
+        return "typedef struct {int live,marked,kind;int64_t identity;unsigned head,tail;} Json;\ntypedef struct {int live,marked;V key,value;unsigned next;} JsonEntry;\nstatic Json jsons[1025];static JsonEntry json_entries[65537];static unsigned json_hint=1,json_entry_hint=1,json_work[1024],json_work_count;static int64_t json_identity;\nstatic Json *json(V v){if(v.kind!=8&&v.kind!=9)die(\"expected Json\");if(!v.owner||v.owner>1024||!jsons[v.owner].live||jsons[v.owner].identity!=v.number||jsons[v.owner].kind!=v.kind)die(\"invalid JSON identity\");return &jsons[v.owner];}\nstatic void mark_json(V v){Json *j=json(v);if(!j->marked){j->marked=1;if(json_work_count>=1024)die(\"JSON trace overflow\");json_work[json_work_count++]=v.owner;}}\nstatic void reset_jsons(void){json_work_count=0;for(unsigned i=1;i<=1024;++i){tick();jsons[i].marked=0;}for(unsigned i=1;i<=65536;++i){tick();json_entries[i].marked=0;}}\nstatic void trace_jsons(void){for(unsigned i=0;i<json_work_count;++i){for(unsigned e=jsons[json_work[i]].head;e;e=json_entries[e].next){tick();json_entries[e].marked=1;mark_value(json_entries[e].key);mark_value(json_entries[e].value);}}}\nstatic void sweep_jsons(void){for(unsigned i=1;i<=1024;++i){tick();if(jsons[i].live&&!jsons[i].marked)jsons[i].live=0;}for(unsigned i=1;i<=65536;++i){tick();if(json_entries[i].live&&!json_entries[i].marked)json_entries[i].live=0;}}\nstatic V new_json(int kind){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=json_hint;if(++json_hint>1024)json_hint=1;if(!jsons[i].live){if(json_identity==INT64_MAX)die(\"JSON identity limit exceeded\");jsons[i]=(Json){1,0,kind,++json_identity,0,0};V v=val(kind,json_identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"JSON container budget exceeded\");return val(0,0);}\nstatic unsigned new_json_entry(void){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<65536;++count){tick();unsigned i=json_entry_hint;if(++json_entry_hint>65536)json_entry_hint=1;if(!json_entries[i].live){json_entries[i]=(JsonEntry){1,0,val(0,0),val(0,0),0};return i;}}if(!attempt)collect();}die(\"JSON entry budget exceeded\");return 0;}\nstatic V clone_json(V source,unsigned level){if(level>128)die(\"JSON depth budget exceeded\");Json *from=json(source);V roots[2]={source,val(0,0)};Frame q={0};enter(&q,roots);q.arity=2;V result=new_json(from->kind);roots[1]=result;Json *to=json(result);for(unsigned e=from->head;e;e=json_entries[e].next){tick();unsigned copied=new_json_entry();json_entries[copied].key=json_entries[e].key;json_entries[copied].value=json_entries[e].value;if(to->tail)json_entries[to->tail].next=copied;else to->head=copied;to->tail=copied;if(json_entries[e].value.kind==8||json_entries[e].value.kind==9)json_entries[copied].value=clone_json(json_entries[e].value,level+1);}active=q.parent;return result;}\nstatic V json_typed(V value,int kind){if(kind==3)return string(value);if(kind==1){(void)number(value);return value;}if(kind==2){(void)boolean(value);return value;}(void)json(value);return value;}\nstatic V json_set(V receiver,V key,V value,int kind){key=string(key);value=json_typed(value,kind);Json *j=json(receiver);if(j->kind!=8)die(\"JSON setter requires object\");V roots[3]={receiver,key,value};Frame q={0};enter(&q,roots);q.arity=3;if(kind==8)roots[2]=clone_json(value,2);unsigned previous=0,e=j->head;while(e){tick();int64_t order=compare(json_entries[e].key,key).number;if(order>=0)break;previous=e;e=json_entries[e].next;}if(e&&equal(json_entries[e].key,key).number)json_entries[e].value=roots[2];else{unsigned added=new_json_entry();json_entries[added].key=key;json_entries[added].value=roots[2];json_entries[added].next=e;if(previous)json_entries[previous].next=added;else j->head=added;if(!e)j->tail=added;}active=q.parent;return val(0,0);}\nstatic V json_append(V receiver,V value,int kind){value=json_typed(value,kind);Json *j=json(receiver);if(j->kind!=9)die(\"JSON append requires array\");V roots[2]={receiver,value};Frame q={0};enter(&q,roots);q.arity=2;if(kind==8)roots[1]=clone_json(value,2);unsigned e=new_json_entry();json_entries[e].value=roots[1];if(j->tail)json_entries[j->tail].next=e;else j->head=e;j->tail=e;active=q.parent;return val(0,0);}\nstatic void json_byte(unsigned char *p,size_t *n,unsigned char byte){tick();if(*n>=8388608)die(\"JSON encoding byte limit exceeded\");if(p)p[*n]=byte;++*n;}\nstatic void json_string(V v,unsigned char *p,size_t *n){v=string(v);json_byte(p,n,34);for(size_t i=0;i<v.length;++i){unsigned char c=v.bytes[i];if(c==34||c==92){json_byte(p,n,92);json_byte(p,n,c);}else if(c<32){const char *escape=c==8?\"b\":c==9?\"t\":c==10?\"n\":c==12?\"f\":c==13?\"r\":NULL;json_byte(p,n,92);if(escape)json_byte(p,n,(unsigned char)*escape);else{const char *hex=\"0123456789abcdef\";json_byte(p,n,117);json_byte(p,n,48);json_byte(p,n,48);json_byte(p,n,(unsigned char)hex[c>>4]);json_byte(p,n,(unsigned char)hex[c&15]);}}else json_byte(p,n,c);}json_byte(p,n,34);}\nstatic void json_write(V v,unsigned char *p,size_t *n,unsigned level){if((v.kind==8||v.kind==9)&&level>128)die(\"JSON depth budget exceeded\");if(v.kind==3){json_string(v,p,n);return;}if(v.kind==1){char text[32];int count=snprintf(text,sizeof(text),\"%\" PRId64,v.number);if(count<0||count>=(int)sizeof(text))die(\"JSON number formatting failed\");for(int i=0;i<count;++i)json_byte(p,n,(unsigned char)text[i]);return;}if(v.kind==2){const char *s=v.number?\"true\":\"false\";while(*s)json_byte(p,n,(unsigned char)*s++);return;}Json *j=json(v);json_byte(p,n,j->kind==8?123:91);int first=1;for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(!first)json_byte(p,n,44);first=0;if(j->kind==8){json_string(json_entries[e].key,p,n);json_byte(p,n,58);}json_write(json_entries[e].value,p,n,level+1);}json_byte(p,n,j->kind==8?125:93);}\nstatic V json_encode(V v){(void)json(v);size_t n=0;json_write(v,NULL,&n,1);unsigned char *p=reserve(n);size_t written=0;json_write(v,p,&written,1);V result=span(p,n);result.no_cr=1;return result;}\nstatic V json_get(V receiver,V key,int kind){key=string(key);Json *j=json(receiver);for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(j->kind==8&&equal(json_entries[e].key,key).number){V value=json_entries[e].value;if(value.kind!=kind)die(\"JSON field kind mismatch\");if(kind==8)return clone_json(value,1);if(kind==9)return json_encode(value);return value;}}die(\"JSON field missing\");return val(0,0);}\n";
+    }
+
+    msg objectPrelude -> String {
+        return "typedef struct {int live,marked;unsigned class_id;int64_t identity;unsigned char allowed[256];V fields[256];} Object;\nstatic Object objects[1025];static unsigned object_hint=1,work[1024],work_count;static int64_t next_object;\nstatic V function_dispatch(unsigned,V *,int);static V json_dispatch(unsigned,V *,int);static V cursor_dispatch(unsigned,V *,int);static V buffer_dispatch(unsigned,V *,int);static V initialize(unsigned,V *,int);static V dispatch(unsigned,unsigned,V *,int);static void initialize_fields(V);\nstatic Object *object(V v){if(v.kind!=4)die(\"expected Object\");if(!v.owner||v.owner>1024||!objects[v.owner].live||objects[v.owner].identity!=v.number)die(\"invalid object identity\");return &objects[v.owner];}\nstatic void mark_object(V v){Object *o=object(v);if(!o->marked){o->marked=1;if(work_count>=1024)die(\"object trace overflow\");work[work_count++]=v.owner;}}\nstatic void reset_objects(void){work_count=0;for(unsigned i=1;i<=1024;++i){tick();objects[i].marked=0;}}\nstatic void trace_objects(void){for(unsigned i=0;i<work_count;++i){Object *o=&objects[work[i]];for(unsigned f=0;f<256;++f)mark_value(o->fields[f]);}}\nstatic void sweep_objects(void){for(unsigned i=1;i<=1024;++i){tick();if(objects[i].live&&!objects[i].marked)objects[i].live=0;}}\nstatic V allocate_object(unsigned c){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=object_hint;if(++object_hint>1024)object_hint=1;Object *o=&objects[i];if(!o->live){if(next_object==INT64_MAX)die(\"object identity limit exceeded\");memset(o,0,sizeof(*o));o->live=1;o->class_id=c;o->identity=++next_object;V v=val(4,o->identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"object budget exceeded\");return val(0,0);}\nstatic V field(V receiver,unsigned f){Object *o=object(receiver);if(!o->allowed[f])die(\"unknown field\");return o->fields[f];}\nstatic void set_field(V receiver,unsigned f,V v){Object *o=object(receiver);if(!o->allowed[f])die(\"unknown field\");o->fields[f]=v;}\nstatic void receiver_arguments(V receiver,V *a,int n){for(int i=n;i>0;--i)a[i]=a[i-1];a[0]=receiver;}\nstatic V construct(unsigned c,V *a,int n){V receiver=allocate_object(c);receiver_arguments(receiver,a,n);Frame q={0};enter(&q,a);q.arity=(unsigned)n+1;initialize_fields(receiver);(void)initialize(c,a,n+1);active=q.parent;return receiver;}\nstatic V message(V receiver,unsigned selector,V *a,int n){unsigned c=receiver.kind>=5&&receiver.kind<=10?0:object(receiver)->class_id;receiver_arguments(receiver,a,n);Frame q={0};enter(&q,a);q.arity=(unsigned)n+1;V result=receiver.kind==10?function_dispatch(selector,a,n+1):receiver.kind==5?buffer_dispatch(selector,a,n+1):receiver.kind==6||receiver.kind==7?cursor_dispatch(selector,a,n+1):receiver.kind==8||receiver.kind==9?json_dispatch(selector,a,n+1):dispatch(c,selector,a,n+1);active=q.parent;return result;}\n";
+    }
+
+    msg tcpPrelude -> String {
+        return "#include <errno.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <poll.h>\n#include <sys/socket.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\nstatic int tcp_required,tcp_listener=-1,tcp_connection=-1,tcp_bound_port,tcp_failure;\nstatic int64_t tcp_generation,tcp_timeout,tcp_connection_deadline;\nstatic uint64_t tcp_read_bytes,tcp_written_bytes,tcp_connection_read,tcp_connection_written;\nstatic unsigned tcp_input_limit=16777216,tcp_output_limit=16777216;\nstatic const char *tcp_endpoint,*tcp_timeout_text,*tcp_input_text,*tcp_output_text;\nstatic int64_t tcp_now(void){\n struct timespec now;if(clock_gettime(CLOCK_MONOTONIC,&now)||now.tv_sec<0||(uint64_t)now.tv_sec>INT64_MAX/1000-60000)die(\"TCP clock unavailable\");\n return (int64_t)now.tv_sec*1000+now.tv_nsec/1000000;\n}\nstatic unsigned tcp_decimal(const char *text,unsigned maximum,unsigned max_digits){\n if(!*text)die(\"invalid TCP listener grant\");unsigned value=0,digits=0;\n for(;*text;++text){if(++digits>max_digits||*text<'0'||*text>'9'||value>(maximum-(unsigned)(*text-'0'))/10)die(\"invalid TCP listener grant\");value=value*10+(unsigned)(*text-'0');}\n return value;\n}\nstatic void tcp_cleanup(void){if(tcp_connection>=0)close(tcp_connection);if(tcp_listener>=0)close(tcp_listener);tcp_connection=tcp_listener=-1;}\nstatic void tcp_flags(int fd){\n int flags=fcntl(fd,F_GETFL);if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0||fcntl(fd,F_SETFD,FD_CLOEXEC)<0)die(\"TCP descriptor setup failed\");\n#ifdef __APPLE__\n int one=1;if(setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one)))die(\"TCP SIGPIPE protection unavailable\");\n#endif\n}\nstatic void tcp_grant(const char *endpoint,const char *timeout){\n if(!tcp_required)die(\"server capability not declared\");if(tcp_endpoint)die(\"duplicate TCP listener grant\");\n tcp_endpoint=endpoint;tcp_timeout_text=timeout;\n}\nstatic void tcp_byte_grant(const char *input,const char *output){\n if(!tcp_required)die(\"server capability not declared\");if(tcp_input_text)die(\"duplicate TCP connection byte grant\");tcp_input_text=input;tcp_output_text=output;\n}\nstatic void tcp_start(void){\n if(!tcp_required)return;if(!tcp_endpoint)die(\"server capability requires listener grant\");\n char address[64];size_t n=strlen(tcp_endpoint);if(!n||n>=sizeof(address))die(\"invalid TCP listener grant\");\n memcpy(address,tcp_endpoint,n+1);char *colon=strchr(address,':');if(!colon||strchr(colon+1,':'))die(\"invalid TCP listener grant\");*colon++=0;\n unsigned port=tcp_decimal(colon,65535,5);tcp_timeout=tcp_decimal(tcp_timeout_text,60000,5);if(!tcp_timeout)die(\"invalid TCP listener grant\");\n if(tcp_input_text){tcp_input_limit=tcp_decimal(tcp_input_text,16777216,8);tcp_output_limit=tcp_decimal(tcp_output_text,16777216,8);if(!tcp_input_limit||!tcp_output_limit)die(\"invalid TCP connection byte grant\");}\n struct sockaddr_in addr;memset(&addr,0,sizeof(addr));addr.sin_family=AF_INET;addr.sin_port=htons((uint16_t)port);\n if(inet_pton(AF_INET,address,&addr.sin_addr)!=1)die(\"invalid TCP listener grant\");\n if(atexit(tcp_cleanup))die(\"TCP cleanup unavailable\");tcp_listener=socket(AF_INET,SOCK_STREAM,0);if(tcp_listener<0)die(\"TCP socket failed\");tcp_flags(tcp_listener);\n int one=1;if(setsockopt(tcp_listener,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one)))die(\"TCP listener setup failed\");\n if(bind(tcp_listener,(struct sockaddr *)&addr,sizeof(addr))||listen(tcp_listener,16))die(\"TCP listener bind failed\");\n socklen_t length=sizeof(addr);if(getsockname(tcp_listener,(struct sockaddr *)&addr,&length))die(\"TCP listener address unavailable\");tcp_bound_port=ntohs(addr.sin_port);\n}\nstatic int tcp_wait(int fd,short events,int64_t deadline){\n for(;;){tick();int64_t now=tcp_now();int64_t elapsed=now-((int64_t)started.tv_sec*1000+started.tv_nsec/1000000);\n if(elapsed>=180000)die(\"execution deadline exceeded\");int64_t remaining=deadline-now;if(remaining<=0)return 0;\n if(remaining>180000-elapsed)remaining=180000-elapsed;if(remaining>10)remaining=10;\n struct pollfd item={fd,events,0};int result=poll(&item,1,(int)remaining);\n if(result<0){if(errno==EINTR)continue;die(\"TCP poll failed\");}if(result){if(item.revents&POLLNVAL)die(\"invalid TCP descriptor\");return 1;}}\n}\nstatic void tcp_handle(V value){int64_t handle=number(value);if(tcp_connection<0||handle!=tcp_generation)die(\"invalid TCP handle\");}\nstatic int tcp_peer_error(int error){return error==ECONNRESET||error==ECONNABORTED||error==EPIPE||error==ENOTCONN||error==ETIMEDOUT;}\nstatic V tcp_port(void){if(tcp_listener<0)die(\"TCP listener unavailable\");return val(1,tcp_bound_port);}\nstatic V tcp_accept(void){\n if(tcp_listener<0)die(\"TCP listener unavailable\");if(tcp_connection>=0)die(\"TCP connection limit exceeded\");\n if(fflush(stdout))die(\"output write failed\");int64_t deadline=tcp_now()+tcp_timeout;\n for(;;){if(!tcp_wait(tcp_listener,POLLIN,deadline))return val(1,0);\n int fd=accept(tcp_listener,NULL,NULL);if(fd<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK||errno==ECONNABORTED)continue;die(\"TCP accept failed\");}\n tcp_connection=fd;tcp_failure=0;tcp_connection_read=tcp_connection_written=0;tcp_flags(fd);if(tcp_generation==INT64_MAX)die(\"TCP handle generation exhausted\");++tcp_generation;\n tcp_connection_deadline=tcp_now()+tcp_timeout;return val(1,tcp_generation);}\n}\nstatic V tcp_read_byte(V handle){\n tcp_handle(handle);if(tcp_failure)return val(1,-tcp_failure);for(;;){if(tcp_read_bytes==16777216)die(\"TCP input byte limit exceeded\");if(tcp_connection_read==tcp_input_limit){tcp_failure=4;return val(1,-4);}if(!tcp_wait(tcp_connection,POLLIN,tcp_connection_deadline))return val(1,-2);\n unsigned char byte;ssize_t got=recv(tcp_connection,&byte,1,0);if(got==0)return val(1,-1);\n if(got<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;if(tcp_peer_error(errno)){tcp_failure=3;return val(1,-3);}die(\"TCP read failed\");}\n ++tcp_read_bytes;++tcp_connection_read;return val(1,byte);}\n}\nstatic V tcp_write(V handle,V text){\n tcp_handle(handle);text=string(text);if(tcp_failure)return val(2,0);if(text.length>16777216-tcp_written_bytes)die(\"TCP output byte limit exceeded\");if(text.length>tcp_output_limit-tcp_connection_written){tcp_failure=4;return val(2,0);}\n size_t offset=0;while(offset<text.length){if(!tcp_wait(tcp_connection,POLLOUT,tcp_connection_deadline))return val(2,0);\n int flags=0;\n#ifdef MSG_NOSIGNAL\n flags=MSG_NOSIGNAL;\n#endif\n ssize_t sent=send(tcp_connection,text.bytes+offset,text.length-offset,flags);\n if(sent<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;if(tcp_peer_error(errno)){tcp_failure=3;return val(2,0);}die(\"TCP write failed\");}\n if(!sent)return val(2,0);offset+=(size_t)sent;tcp_written_bytes+=(uint64_t)sent;tcp_connection_written+=(uint64_t)sent;}return val(2,1);\n}\nstatic V tcp_close(V handle){tcp_handle(handle);int fd=tcp_connection;tcp_connection=-1;if(close(fd))die(\"TCP close failed\");return val(0,0);}\n";
+    }
+
+    msg capabilityPrelude -> String {
+        return String.concat([self tcpPrelude], "#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#include <unistd.h>\ntypedef struct {V key,value;} Grant;\nstatic Grant config_grants[256],source_grants[256];\nstatic unsigned config_count,source_count;\nstatic size_t config_bytes,source_bytes;\nstatic unsigned char *pending_source;\nstatic int source_adjacent(V a,V b,size_t n){uintptr_t address=(uintptr_t)a.bytes;if(a.length>UINTPTR_MAX-address||(uintptr_t)b.bytes!=address+a.length)return 0;for(unsigned i=0;i<source_count;++i){tick();V source=source_grants[i].value;uintptr_t base=(uintptr_t)source.bytes;if(address>=base&&address-base<=source.length&&n<=source.length-(address-base))return 1;}return 0;}\nstatic V host_span(unsigned char *p,size_t n){V v=val(3,0);v.bytes=p;v.length=n;v.owner=0;return v;}\nstatic void valid_utf8(V v){v=string(v);size_t i=0;while(i<v.length){tick();unsigned c=v.bytes[i++],n=0;uint32_t cp=c,min=0;if(c<128)continue;if(c>=194&&c<=223){n=1;cp=c&31;min=128;}else if(c>=224&&c<=239){n=2;cp=c&15;min=2048;}else if(c>=240&&c<=244){n=3;cp=c&7;min=65536;}else die(\"invalid UTF-8 grant\");if(n>v.length-i)die(\"invalid UTF-8 grant\");while(n--){unsigned b=v.bytes[i++];if((b&192)!=128)die(\"invalid UTF-8 grant\");cp=(cp<<6)|(b&63);}if(cp<min||cp>1114111||(cp>=55296&&cp<=57343))die(\"invalid UTF-8 grant\");}}\nstatic V argument(char *p){V v=host_span((unsigned char *)p,strlen(p));valid_utf8(v);return v;}\nstatic int same_span(V a,V b){return a.length==b.length&&(!a.length||!memcmp(a.bytes,b.bytes,a.length));}\nstatic void valid_source_path(V path){path=string(path);size_t start=0,characters=0;for(size_t i=0;i<=path.length;++i){tick();if(i<path.length){unsigned c=path.bytes[i];if((c&192)!=128&&++characters>4096)die(\"source path character limit exceeded\");if(c<32||c==127||c==':'||c=='\\\\')die(\"unsafe source path\");if(c!='/')continue;}size_t n=i-start;if(!n||(n==1&&path.bytes[start]=='.')||(n==2&&path.bytes[start]=='.'&&path.bytes[start+1]=='.'))die(\"unsafe source path\");start=i+1;}}\nstatic int grant_index(Grant *grants,unsigned count,V key){for(unsigned i=0;i<count;++i){tick();if(same_span(grants[i].key,key))return (int)i;}return -1;}\nstatic V config_get(V key){key=string(key);int i=grant_index(config_grants,config_count,key);if(i<0)die(\"unknown config key\");return config_grants[i].value;}\nstatic V file_exists(V path){valid_source_path(path);return val(2,grant_index(source_grants,source_count,path)>=0);}\nstatic V file_read(V path){valid_source_path(path);int i=grant_index(source_grants,source_count,path);if(i<0)die(\"source file not granted\");return source_grants[i].value;}\nstatic void free_sources(void){free(pending_source);for(unsigned i=0;i<source_count;++i)free(source_grants[i].value.bytes);}\nstatic V source_snapshot(char *locator){int fd=open(locator,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);if(fd<0)die(\"source grant open failed\");struct stat st;if(fstat(fd,&st)||!S_ISREG(st.st_mode)){close(fd);die(\"source grant requires regular file\");}if(st.st_size<0||(uintmax_t)st.st_size>8388608-source_bytes){close(fd);die(\"source grant byte limit exceeded\");}size_t n=(size_t)st.st_size;unsigned char *p=malloc(n+1);if(!p){close(fd);die(\"source grant allocation failed\");}size_t offset=0;while(offset<=n){tick();ssize_t got=read(fd,p+offset,n+1-offset);if(got<0){if(errno==EINTR)continue;free(p);close(fd);die(\"source grant read failed\");}if(!got)break;offset+=(size_t)got;}close(fd);if(offset!=n){free(p);die(\"source grant changed while reading\");}pending_source=p;V v=host_span(p,n);valid_utf8(v);source_bytes+=n;return v;}\nstatic void resource_profile(int argc,char **argv){int seen=0;uint64_t instructions=DEFAULT_INSTRUCTION_LIMIT,output=DEFAULT_OUTPUT_LIMIT;for(int i=1;i<argc;){tick();if(!strcmp(argv[i],\"--resource-profile\")){if(argc-i<2)die(\"missing resource profile\");if(seen++)die(\"duplicate resource profile\");if(!strcmp(argv[i+1],\"compiler\")){instructions=80000000;output=2097152;}else if(strcmp(argv[i+1],\"default\"))die(\"unknown resource profile\");i+=2;}else{if(argc-i<3)die(\"invalid native grant arguments\");if(strcmp(argv[i],\"--config\")&&strcmp(argv[i],\"--source\")&&strcmp(argv[i],\"--listen\")&&strcmp(argv[i],\"--connection-bytes\"))die(\"unknown native grant argument\");i+=3;}}instruction_limit=instructions;output_limit=output;}\nstatic void host_init(int argc,char **argv,int configuration,int filesystem){resource_profile(argc,argv);if(atexit(free_sources))die(\"source grant cleanup unavailable\");for(int i=1;i<argc;){tick();if(!strcmp(argv[i],\"--resource-profile\")){i+=2;continue;}if(argc-i<3)die(\"invalid native grant arguments\");V key=argument(argv[i+1]);if(!strcmp(argv[i],\"--config\")){if(!configuration)die(\"configuration capability not declared\");if(config_count==256)die(\"configuration grant limit exceeded\");V value=argument(argv[i+2]);if(grant_index(config_grants,config_count,key)>=0)die(\"duplicate configuration grant\");if(key.length>8388608-config_bytes||value.length>8388608-config_bytes-key.length)die(\"configuration grant byte limit exceeded\");config_bytes+=key.length+value.length;config_grants[config_count++]=(Grant){key,value};}else if(!strcmp(argv[i],\"--source\")){if(!filesystem)die(\"filesystem capability not declared\");valid_source_path(key);if(source_count==256)die(\"source grant limit exceeded\");if(grant_index(source_grants,source_count,key)>=0)die(\"duplicate source grant\");V locator=argument(argv[i+2]);if(locator.length>16384)die(\"source locator byte limit exceeded\");V value=source_snapshot(argv[i+2]);source_grants[source_count++]=(Grant){key,value};pending_source=NULL;}else if(!strcmp(argv[i],\"--listen\")){tcp_grant(argv[i+1],argv[i+2]);}else if(!strcmp(argv[i],\"--connection-bytes\")){tcp_byte_grant(argv[i+1],argv[i+2]);}else die(\"unknown native grant argument\");i+=3;}if(configuration&&!config_count)die(\"configuration capability requires grants\");if(filesystem&&!source_count)die(\"filesystem capability requires grants\");tcp_start();}\n");
+    }
+
+    msg storagePrelude -> String {
+        return "static unsigned char arena[16777216];\ntypedef struct {uintptr_t bytes;size_t length;unsigned owner;int valid,found;} ContainsCache;\nstatic ContainsCache contains_cache[256][2];\nstatic void clear_contains_cache(void){memset(contains_cache,0,sizeof contains_cache);}\ntypedef struct {size_t offset,size;unsigned next;int used,live,marked;} Block;\nstatic Block blocks[65537];static unsigned last_owner,slot_hint=2,free_hint=1;\nstatic void mark_value(V v){tick();if(v.kind==4){mark_object(v);return;}if(v.kind==5){mark_buffer(v);return;}if(v.kind==6||v.kind==7){mark_cursor(v);return;}if(v.kind==8||v.kind==9){mark_json(v);return;}if((v.kind==3||v.kind==10)&&v.owner){if(v.owner>65536||!blocks[v.owner].used||!blocks[v.owner].live)die(\"invalid string owner\");blocks[v.owner].marked=1;}}\nstatic void collect(void){clear_contains_cache();free_hint=1;reset_objects();reset_buffers();reset_cursors();reset_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();blocks[i].marked=0;}mark_constants();for(unsigned i=0;i<stack_values;++i)mark_value(operands[i]);for(unsigned i=0;i<local_values;++i)mark_value(locals_bank[i]);for(Frame *q=active;q;q=q->parent){tick();for(unsigned i=0;i<q->arity;++i)mark_value(q->args[i]);}trace_objects();trace_buffers();trace_cursors();trace_jsons();sweep_objects();sweep_buffers();sweep_cursors();sweep_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();if(blocks[i].live&&!blocks[i].marked)blocks[i].live=0;}for(unsigned i=1;i;){tick();unsigned next=blocks[i].next;if(next&&!blocks[i].live&&!blocks[next].live){blocks[i].size+=blocks[next].size;blocks[i].next=blocks[next].next;blocks[next].used=0;slot_hint=next;}else i=next;}}\nstatic unsigned descriptor(void){for(unsigned count=0;count<65535;++count){tick();unsigned i=slot_hint;if(++slot_hint>65536)slot_hint=2;if(!blocks[i].used)return i;}return 0;}\nstatic unsigned claim(size_t n){unsigned start=free_hint,i=start;do{tick();Block *b=&blocks[i];if(!b->live&&b->size>=n){if(n>=4096&&b->size>n){unsigned owner=descriptor();if(!owner)return 0;blocks[owner]=(Block){b->offset+b->size-n,n,b->next,1,1,0};b->size-=n;b->next=owner;free_hint=i;return owner;}if(b->size>n){unsigned remainder=descriptor();if(!remainder)return 0;blocks[remainder]=(Block){b->offset+n,b->size-n,b->next,1,0,0};b->next=remainder;b->size=n;}b->live=1;b->marked=0;free_hint=b->next?b->next:1;return i;}i=b->next?b->next:1;}while(i!=start);return 0;}\nstatic unsigned char *reserve(size_t n){if(n>8388608)die(\"string byte limit exceeded\");if(!n){last_owner=0;return arena;}if(!blocks[1].used)blocks[1]=(Block){0,sizeof(arena),0,1,0,0};unsigned owner=claim(n);if(!owner){collect();owner=claim(n);}if(!owner)die(\"string arena exhausted\");last_owner=owner;return arena+blocks[owner].offset;}\n";
+    }
+
+    msg numberPrelude -> String {
+        return "static int integer(V source,int64_t *result){ source=string(source);size_t i=0;int negative=0;if(!source.length)return 0;if(source.bytes[0]==43||source.bytes[0]==45){negative=source.bytes[0]==45;++i;}if(i==source.length)return 0;uint64_t limit=negative?(uint64_t)INT64_MAX+1:(uint64_t)INT64_MAX;uint64_t value=0;for(;i<source.length;++i){tick();unsigned char c=source.bytes[i];if(c<48||c>57)return 0;uint64_t digit=(uint64_t)(c-48);if(value>(limit-digit)/10)return 0;value=value*10+digit;}*result=negative?(value==limit?INT64_MIN:-(int64_t)value):(int64_t)value;return 1;}\nstatic V parse_number(V source){int64_t result;if(!integer(source,&result))die(\"Number.parse requires an integer string\");return val(1,result);}\nstatic V parse_number_or(V source,V fallback){source=string(source);int64_t value=number(fallback);int64_t result;return val(1,integer(source,&result)?result:value);}\n";
+    }
+
+    msg stringPrelude -> String {
+        return "static V span(unsigned char *bytes,size_t length){ V v=val(3,0); v.bytes=bytes; v.length=length; v.owner=last_owner; return v; }\nstatic V string(V v){ if(v.kind!=3) die(\"expected String\"); return v; }\nstatic size_t width(unsigned char c){ return c<128?1:c<224?2:c<240?3:4; }\nstatic size_t encode(uint32_t c,unsigned char *p){ if(c<=127){p[0]=(unsigned char)c;return 1;} if(c<=2047){p[0]=(unsigned char)(192|(c>>6));p[1]=(unsigned char)(128|(c&63));return 2;} if(c<=65535){p[0]=(unsigned char)(224|(c>>12));p[1]=(unsigned char)(128|((c>>6)&63));p[2]=(unsigned char)(128|(c&63));return 3;} p[0]=(unsigned char)(240|(c>>18));p[1]=(unsigned char)(128|((c>>12)&63));p[2]=(unsigned char)(128|((c>>6)&63));p[3]=(unsigned char)(128|(c&63));return 4; }\nstatic V literal(const uint32_t *a,size_t n){ size_t bytes=0;int no_cr=1; for(size_t i=0;i<n;++i){ uint32_t c=a[i];if(c==13)no_cr=0; if(c>1114111||(c>=55296&&c<=57343)) die(\"invalid Unicode scalar\"); bytes+=c<128?1:c<2048?2:c<65536?3:4; if(bytes>8388608) die(\"string byte limit exceeded\"); } unsigned char *p=reserve(bytes); size_t offset=0; for(size_t i=0;i<n;++i) offset+=encode(a[i],p+offset); V v=span(p,bytes);v.no_cr=no_cr;return v; }\nstatic V from_codepoint(int64_t c){ if(c<0||c>1114111||(c>=55296&&c<=57343)) die(\"invalid Unicode scalar\"); uint32_t a=(uint32_t)c; return literal(&a,1); }\nstatic V concat(V a,V b){ a=string(a);b=string(b); if(b.length>8388608||a.length>8388608-b.length) die(\"string byte limit exceeded\"); if(!b.length)return a;if(!a.length)return b; size_t n=a.length+b.length; if(a.owner&&a.owner==b.owner&&a.owner<=65536){Block *block=&blocks[a.owner];uintptr_t base=(uintptr_t)(arena+block->offset),address=(uintptr_t)a.bytes;if(block->used&&block->live&&address>=base&&address-base<=block->size&&n<=block->size-(address-base)&&(uintptr_t)b.bytes==address+a.length){a.length=n;a.no_cr=a.no_cr&&b.no_cr;return a;}} if(!a.owner&&!b.owner&&source_adjacent(a,b,n)){a.length=n;a.no_cr=a.no_cr&&b.no_cr;return a;} unsigned char *p=reserve(n); memcpy(p,a.bytes,a.length); memcpy(p+a.length,b.bytes,b.length); V v=span(p,n);v.no_cr=(a.no_cr||!a.length)&&(b.no_cr||!b.length);return v; }\nstatic V equal(V a,V b){ a=string(a);b=string(b); return val(2,a.length==b.length&&memcmp(a.bytes,b.bytes,a.length)==0); }\nstatic V prefix(V a,V b){ a=string(a);b=string(b); return val(2,a.length>=b.length&&memcmp(a.bytes,b.bytes,b.length)==0); }\nstatic V contains(V a,V b){ a=string(a);b=string(b); if(!b.length)return val(2,1); if(b.length>a.length)return val(2,0);if(b.length==1&&b.bytes[0]==13&&a.no_cr){tick();return val(2,0);}if(b.length==1){ContainsCache *rows=contains_cache[b.bytes[0]];for(unsigned k=0;k<2;++k){tick();if(rows[k].valid&&rows[k].bytes==(uintptr_t)a.bytes&&rows[k].length==a.length&&rows[k].owner==a.owner){ContainsCache hit=rows[k];if(k){rows[1]=rows[0];rows[0]=hit;}return val(2,hit.found);}}int found=0;for(size_t i=0;i<a.length;++i){tick();tick();if(a.bytes[i]==b.bytes[0]){found=1;break;}}rows[1]=rows[0];rows[0]=(ContainsCache){(uintptr_t)a.bytes,a.length,a.owner,1,found};return val(2,found);} if(b.length>=4&&a.length>=64){size_t skip[256]={0};size_t last=b.length-1;for(size_t j=0;j<last;++j){tick();skip[b.bytes[j]]=last-j;}size_t end=last;while(end<a.length){tick();size_t j=0;while(j<b.length){tick();if(a.bytes[end-j]!=b.bytes[last-j])break;++j;}if(j==b.length)return val(2,1);size_t advance=skip[a.bytes[end]];if(!advance)advance=b.length;if(advance>a.length-1-end)break;end+=advance;}return val(2,0);} for(size_t i=0;i<=a.length-b.length;++i){tick();size_t j=0;while(j<b.length){tick();if(a.bytes[i+j]!=b.bytes[j])break;++j;}if(j==b.length)return val(2,1);}return val(2,0); }\nstatic V compare(V a,V b){ a=string(a);b=string(b); size_t n=a.length<b.length?a.length:b.length; int c=memcmp(a.bytes,b.bytes,n); return val(1,c<0?-1:c>0?1:a.length<b.length?-1:a.length>b.length?1:0); }\nstatic V character(V a,int after){ a=string(a); size_t n=a.length?width(a.bytes[0]):0; if(after){a.bytes+=n;a.length-=n;}else{a.no_cr=!n||a.bytes[0]!=13;a.length=n;}return a; }\nstatic V line(V a,int after){ a=string(a);size_t n=0;while(n<a.length&&a.bytes[n]!=10)++n; if(after){size_t start=n<a.length?n+1:n;a.bytes+=start;a.length-=start;return a;} size_t end=n; if(n<a.length&&end&&a.bytes[end-1]==13)--end;a.length=end;return a; }\nstatic uint32_t scalar_at(const unsigned char *p){ size_t n=width(p[0]); if(n==1)return p[0]; uint32_t c=p[0]&(n==2?31:n==3?15:7);for(size_t i=1;i<n;++i)c=(c<<6)|(p[i]&63);return c; }\nstatic uint32_t codepoint(V a){ a=string(a);if(!a.length||width(a.bytes[0])!=a.length)die(\"expected one Unicode scalar\");return scalar_at(a.bytes); }\nstatic V classify(V a,int mode){ a=string(a); if(a.length!=1)return val(2,0);unsigned char c=a.bytes[0];int digit=c>=48&&c<=57;int start=(c>=65&&c<=90)||(c>=97&&c<=122)||c==95;return val(2,mode==0?digit:mode==1?start:start||digit); }\nstatic int space(uint32_t c){return(c>=9&&c<=13)||c==32||c==133||c==160||c==5760||(c>=8192&&c<=8202)||c==8232||c==8233||c==8239||c==8287||c==12288;}\nstatic V whitespace(V a){a=string(a);if(!a.length)return val(2,0);for(size_t i=0;i<a.length;i+=width(a.bytes[i]))if(!space(scalar_at(a.bytes+i)))return val(2,0);return val(2,1);}\nstatic V number_text(int64_t n){char text[32];int count=snprintf(text,sizeof(text),\"%\" PRId64,n);if(count<0||count>=(int)sizeof(text))die(\"number formatting failed\");unsigned char *p=reserve((size_t)count);memcpy(p,text,(size_t)count);V v=span(p,(size_t)count);v.no_cr=1;return v;}\n";
+    }
+
+    msg prelude -> String {
+        return "#define _POSIX_C_SOURCE 200809L\n#ifdef __APPLE__\n#define _DARWIN_C_SOURCE 1\n#endif\n#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#include <string.h>\ntypedef struct { int kind; int64_t number; unsigned char *bytes; size_t length; unsigned owner; int no_cr; } V;\ntypedef struct Frame { unsigned size,locals,slots[256]; struct Frame *parent; V *args; unsigned arity; } Frame;\nstatic int source_adjacent(V,V,size_t);\nstatic Frame *active; static void mark_constants(void); static void mark_object(V); static void reset_objects(void); static void trace_objects(void); static void sweep_objects(void); static void collect(void); static void mark_buffer(V); static void reset_buffers(void); static void trace_buffers(void); static void sweep_buffers(void); static int64_t buffer_count(V); static void mark_cursor(V); static void reset_cursors(void); static void trace_cursors(void); static void sweep_cursors(void); static int64_t cursor_position(V); static void mark_json(V); static void reset_jsons(void); static void trace_jsons(void); static void sweep_jsons(void); static V json_encode(V);\nstatic void enter(Frame *q,V *args){q->parent=active;q->args=args;active=q;}\nstatic V operands[1024],locals_bank[1024];\n#define DEFAULT_INSTRUCTION_LIMIT 50000000\n#define DEFAULT_OUTPUT_LIMIT 65536\nstatic uint64_t instruction_limit=DEFAULT_INSTRUCTION_LIMIT,output_limit=DEFAULT_OUTPUT_LIMIT;\nstatic unsigned depth,stack_values,local_values; static uint64_t steps,output_bytes; static struct timespec started;\nstatic void die(const char *message){ fprintf(stderr,\"native-error: %s\\n\",message); exit(1); }\nstatic V val(int kind,int64_t number){ V v={kind,number,NULL,0,0,0}; return v; }\nstatic V function_reference(unsigned id,V name){name.kind=10;name.number=id;return name;}\nstatic void tick(void){ if(++steps>instruction_limit) die(\"instruction budget exceeded\"); if((steps&1023)==0){ struct timespec now; if(clock_gettime(CLOCK_MONOTONIC,&now)) die(\"clock unavailable\"); if(now.tv_sec-started.tv_sec>180||(now.tv_sec-started.tv_sec==180&&now.tv_nsec>=started.tv_nsec)) die(\"execution deadline exceeded\"); } }\nstatic void push(Frame *q,V v){ if(stack_values>=1024) die(\"stack budget exceeded\"); operands[stack_values++]=v; ++q->size; q->arity=0; }\nstatic V pop(Frame *q){ if(!q->size) die(\"stack underflow\"); --stack_values; --q->size; return operands[stack_values]; }\nstatic V *binding(Frame *q,unsigned index){ if(!q->slots[index]){ if(local_values>=1024) die(\"local budget exceeded\"); q->slots[index]=++local_values; ++q->locals; } return &locals_bank[q->slots[index]-1]; }\nstatic V load(Frame *q,unsigned index){ if(!q->slots[index]) die(\"unbound local\"); return locals_bank[q->slots[index]-1]; }\nstatic V finish(Frame *q,V v){ stack_values-=q->size; local_values-=q->locals; active=q->parent; --depth; return v; }\nstatic void arguments(Frame *q,V *a,int n){ q->args=a;q->arity=(unsigned)n;for(int i=n;i>0;--i) a[i-1]=pop(q); }\nstatic int64_t number(V v){ if(v.kind!=1) die(\"expected Number\"); return v.number; }\nstatic int boolean(V v){ if(v.kind!=2) die(\"expected Bool\"); return v.number!=0; }\nstatic V add(int64_t a,int64_t b){ if(b>0&&a>INT64_MAX-b) return val(1,INT64_MAX); if(b<0&&a<INT64_MIN-b) return val(1,INT64_MIN); return val(1,a+b); }\nstatic V sub(int64_t a,int64_t b){ if(b<0&&a>INT64_MAX+b) return val(1,INT64_MAX); if(b>0&&a<INT64_MIN+b) return val(1,INT64_MIN); return val(1,a-b); }\nstatic V print_value(V v){ if(v.kind==10){ if(v.length>output_limit||output_limit-v.length<12||output_bytes>output_limit-v.length-12)die(\"output budget exceeded\");output_bytes+=v.length+12;if(fwrite(\"<Function \",1,10,stdout)!=10||fwrite(v.bytes,1,v.length,stdout)!=v.length||fwrite(\">\\n\",1,2,stdout)!=2)die(\"output write failed\");return val(0,0); } if(v.kind==8||v.kind==9)return print_value(json_encode(v)); if(v.kind==3){ if(v.length>=output_limit||output_bytes>output_limit-v.length-1) die(\"output budget exceeded\"); output_bytes+=v.length+1; if(fwrite(v.bytes,1,v.length,stdout)!=v.length||fputc(10,stdout)==EOF) die(\"output write failed\"); return val(0,0); } char text[32]; int n; if(v.kind==1) n=snprintf(text,sizeof(text),\"%\" PRId64 \"\\n\",v.number); else if(v.kind==6||v.kind==7) n=snprintf(text,sizeof(text),\"<%sCursor %\" PRId64 \">\\n\",v.kind==6?\"Source\":\"Token\",cursor_position(v)); else if(v.kind==5) n=snprintf(text,sizeof(text),\"<TokenBuffer %\" PRId64 \">\\n\",buffer_count(v)); else if(v.kind==4) n=snprintf(text,sizeof(text),\"<Object #%\" PRId64 \">\\n\",v.number); else if(v.kind==2) n=snprintf(text,sizeof(text),\"%s\\n\",v.number?\"true\":\"false\"); else n=snprintf(text,sizeof(text),\"()\\n\"); if(n<0||n>=(int)sizeof(text)) die(\"output formatting failed\"); if(output_bytes>output_limit-(uint64_t)n) die(\"output budget exceeded\"); output_bytes+=(uint64_t)n; if(fwrite(text,1,(size_t)n,stdout)!=(size_t)n) die(\"output write failed\"); return val(0,0); }\n";
+    }
+}
+
+fn main() -> String {
+    return "";
+}

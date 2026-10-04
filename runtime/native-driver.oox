@@ -1,0 +1,8 @@
+import "native-c.oox";
+
+fn main() -> String {
+    let backend = NativeC;
+    let source = [backend lower: File.read(Config.get("native.input"))];
+    println(source);
+    return source;
+}

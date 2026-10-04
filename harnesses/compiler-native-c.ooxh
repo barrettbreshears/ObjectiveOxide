@@ -1,0 +1,11 @@
+name "compiler-native-c"
+check conformance ../runtime/native-conformance.oox
+check bootstrap-vm ../runtime/native-conformance.oox
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "compiler-error\nnative-c: unknown name: absent"
+expect-output "true"
+expect-output "true"
+expect-output "compiler-error\nnative-c: unknown name: absent"
+expect-output "true"

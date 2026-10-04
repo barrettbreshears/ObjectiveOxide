@@ -1,0 +1,7 @@
+fn greeting(text: &String) -> String {
+    return String.concat(text, "");
+}
+fn main() -> Result<String, String> {
+    greeting();
+    return Result.ok("ok");
+}

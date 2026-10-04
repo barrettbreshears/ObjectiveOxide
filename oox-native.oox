@@ -1,0 +1,44 @@
+import "compiler/ooxc.oox";
+
+import "runtime/native-c.oox";
+
+fn main() -> String {
+    let mode = Config.get("compiler.mode");
+    if String.equals(mode, "lower") {
+        let emitter = NativeC;
+        let lowered = [emitter lower: File.read(Config.get("native.input"))];
+        println(String.concat(lowered, ""));
+        return lowered;
+    }
+    if String.isEmpty(mode) {
+
+    } else {
+        if String.equals(mode, "compile") {
+
+        } else {
+            if String.equals(mode, "bytecode") {
+
+            } else {
+                let diagnostic = "compiler-error\nunsupported native compiler mode";
+                println(String.concat(diagnostic, ""));
+                return diagnostic;
+            }
+        }
+    }
+    let compiler = OxCompiler target: "oox-ir";
+    let bytecode = [compiler bytecodeText: Config.get("compiler.input")];
+    if String.equals(mode, "bytecode") {
+        println(String.concat(bytecode, ""));
+        return bytecode;
+    } else {
+        if String.startsWith(bytecode, "oox-bytecode 1\n") {
+            let backend = NativeC;
+            let source = [backend lower: bytecode];
+            println(String.concat(source, ""));
+            return source;
+        } else {
+            println(String.concat(bytecode, ""));
+            return bytecode;
+        }
+    }
+}

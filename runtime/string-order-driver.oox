@@ -1,0 +1,14 @@
+import "string-order.oox";
+
+fn main() {
+    println(String.compare("", ""));
+    println(compareUnicodeStrings("", "a"));
+    println(String.compare("a", ""));
+    println(compareUnicodeStrings("a", "aa"));
+    println(String.compare(String.fromCodepoint(0), "\n"));
+    println(compareUnicodeStrings("z", String.fromCodepoint(233)));
+    println(String.compare(String.fromCodepoint(233), String.fromCodepoint(128512)));
+    println(compareUnicodeStrings(String.fromCodepoint(128512), String.fromCodepoint(128512)));
+    println(String.compare("prefix-b", "prefix-a"));
+    println(compareUnicodeStrings("\n", String.fromCodepoint(0)));
+}

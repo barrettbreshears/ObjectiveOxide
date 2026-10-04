@@ -1,0 +1,6 @@
+name "compiler-bootstrap-generic-function-arity"
+set compiler.input "fixtures/compiler-bootstrap-generic-function-arity.oox"
+set compiler.mode "bytecode"
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "function greeting expects 1 arguments, got 0"

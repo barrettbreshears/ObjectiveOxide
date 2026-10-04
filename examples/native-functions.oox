@@ -1,0 +1,65 @@
+class CallbackSlot {
+    var callback: Function;
+
+    init callback: Function {
+        self.callback = callback;
+    }
+
+    msg replace callback: Function {
+        self.callback = callback;
+    }
+
+    msg current -> Function {
+        return self.callback;
+    }
+
+    msg execute -> Object {
+        return [self.callback invoke];
+    }
+}
+
+fn forward(callback: Function) -> Function {
+    return callback;
+}
+
+fn first() -> String {
+    return "first body";
+}
+
+fn main() {
+    let slot = CallbackSlot callback: forward(first);
+    let remaining = 5000;
+    while Number.isPositive(remaining) {
+        CallbackSlot callback: later;
+        remaining = Number.subtract(remaining, 1);
+    }
+    println([slot current]);
+    println([slot execute]);
+    [slot replace: forward(later)];
+    println([slot current]);
+    println([slot execute]);
+    println(forward(main));
+    println(first());
+    println(later());
+    let callback = forward(sum);
+    println([callback invoke: 19 with: 23]);
+    let retained = forward(retain);
+    println([retained invoke: String.concat("kept", " string")]);
+}
+
+fn sum(left: Number, right: Number) -> Number {
+    return Number.add(left, right);
+}
+
+fn retain(value: String) -> String {
+    let remaining = 5000;
+    while Number.isPositive(remaining) {
+        CallbackSlot callback: later;
+        remaining = Number.subtract(remaining, 1);
+    }
+    return value;
+}
+
+fn later() -> String {
+    return "later body";
+}

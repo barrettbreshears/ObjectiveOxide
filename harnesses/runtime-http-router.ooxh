@@ -1,0 +1,16 @@
+name "runtime-http-router"
+
+check conformance ../runtime/http-router-driver.oox
+check bootstrap-vm ../runtime/http-router-driver.oox
+expect-output ""
+expect-output "200"
+expect-output "item"
+expect-output "/items/hello%20world"
+expect-output "q=one?two"
+expect-output "hello%20world"
+expect-output "405"
+expect-output "GET, HEAD, OPTIONS"
+expect-output "204"
+expect-output "item"
+expect-output "invalid request target"
+expect-output ""

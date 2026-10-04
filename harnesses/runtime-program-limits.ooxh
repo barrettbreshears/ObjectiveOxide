@@ -1,0 +1,11 @@
+name "runtime-program-limits"
+check conformance ../runtime/program-limits-driver.oox
+check bootstrap-vm ../runtime/program-limits-driver.oox
+expect-output "runtime-error\nscalar program record budget exceeded"
+expect-output "1"
+expect-output "runtime-error\nscalar module character budget exceeded"
+expect-output "0"
+expect-output "runtime-error\nscalar program character budget exceeded"
+expect-output "0"
+expect-output ""
+expect-output "2"

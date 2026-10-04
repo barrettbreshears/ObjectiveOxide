@@ -1,0 +1,8 @@
+name "compiler-bootstrap-borrowed-message-arguments"
+check conformance ../fixtures/compiler-bootstrap-borrowed-message-arguments.oox
+check bootstrap-vm ../fixtures/compiler-bootstrap-borrowed-message-arguments.oox
+expect-output "true"
+expect-output "nested"
+expect-output "value"
+expect-output "field"
+expect-output "local"

@@ -1,0 +1,11 @@
+name "runtime-buffer-records"
+check conformance ../runtime/buffer-records-driver.oox
+check bootstrap-vm ../runtime/buffer-records-driver.oox
+expect-output "a\nb\nx\na\nb\na\n"
+expect-output "a\nb\nx\na\nb\na\n"
+expect-output "runtime-error\nscalar buffer character budget exceeded"
+expect-output "a\nb\nx\na\nb\na\n"
+expect-output "a\nb\nx\na\nb\na\n"
+expect-output "runtime-error\nscalar buffer allocation budget exceeded"
+expect-output "0\n"
+expect-output "0\n"

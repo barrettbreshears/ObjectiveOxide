@@ -1,0 +1,19 @@
+name "runtime-http-request-framing"
+
+check conformance ../runtime/http-request-framing-driver.oox
+
+check bootstrap-vm ../runtime/http-request-framing-driver.oox
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output "true"
+expect-output "false"
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output "POST"
+expect-output "/ask?q=one"
+expect-output "3"
+expect-output "incomplete request body"
+expect-output "invalid HTTP line ending"

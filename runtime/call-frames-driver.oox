@@ -1,0 +1,36 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let module = "oox-bytecode 1\nmodule frames\nentry main\nfn main\nend\nfn helper\nreturn_unit\nend";
+    println([vm execute: module]);
+    let code = "push_string \"caller\"\nreturn_value";
+    vm.code = TokenCursor.new(code);
+    vm.codeSize = 2;
+    vm.pc = 1;
+    vm.instructionPc = 0;
+    vm.currentFunction = "main";
+    vm.depth = 1;
+    let number = "{\"kind\":\"number\",\"value\":1}";
+    [vm storeLocal: "x" value: number];
+    [vm push: number];
+    [vm call: "helper 0"];
+    let frame = [vm callerFrames];
+    println(frame.linked);
+    println(String.equals([frame.code remaining], code));
+    println(Number.toString(vm.totalLocalBindings));
+    [vm finish: "{\"kind\":\"unit\"}"];
+    println(String.equals([vm.code remaining], code));
+    println(Number.toString(vm.pc));
+    println([vm local: "x"]);
+    println(Number.toString(vm.stackValues));
+    println(vm.frames.linked);
+    [vm call: "helper 0"];
+    vm.frames = ScalarCallFrame;
+    [vm finish: "{\"kind\":\"unit\"}"];
+    println(vm.error);
+    println(Number.toString(vm.depth));
+    println(Number.toString(vm.totalLocalBindings));
+    println([vm execute: module]);
+    println(vm.frames.linked);
+}

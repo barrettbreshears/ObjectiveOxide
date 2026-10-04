@@ -1,0 +1,21 @@
+fn main() {
+    let source = SourceCursor.new(String.concat("A", String.fromCodepoint(128512)));
+    println(String.codepoint([source peek]));
+    println(String.codepoint([source next]));
+    println(String.codepoint([source next]));
+    println([source isEmpty]);
+    println(String.codepoint([source next]));
+    let tokens = TokenCursor.new("prefix\r\nlparen\nlparen\nrparen\nrparen\ntail\n");
+    println([tokens next]);
+    println([tokens tokenAt: 3]);
+    println(String.equals([tokens callTokens], "lparen\nlparen\nrparen\nrparen"));
+    println([tokens peek]);
+    let remaining = 1500;
+    while Number.isPositive(remaining) {
+        SourceCursor.new(Number.toString(remaining));
+        TokenCursor.new(Number.toString(remaining));
+        remaining = Number.subtract(remaining, 1);
+    }
+    println([tokens next]);
+    println([tokens isEmpty]);
+}

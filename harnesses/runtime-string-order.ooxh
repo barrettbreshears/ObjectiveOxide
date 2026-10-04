@@ -1,0 +1,15 @@
+name "runtime-string-order"
+
+check conformance ../runtime/string-order-driver.oox
+
+check bootstrap-vm ../runtime/string-order-driver.oox
+expect-output "0"
+expect-output "-1"
+expect-output "1"
+expect-output "-1"
+expect-output "-1"
+expect-output "-1"
+expect-output "-1"
+expect-output "0"
+expect-output "1"
+expect-output "1"

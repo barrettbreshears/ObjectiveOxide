@@ -1,0 +1,8 @@
+name "native-constructor-statements"
+check conformance ../examples/native-constructor-statements.oox
+check bootstrap-vm ../examples/native-constructor-statements.oox
+expect-output "1"
+expect-output "0"
+expect-output "bare"
+expect-output "bare"
+expect-output "after"

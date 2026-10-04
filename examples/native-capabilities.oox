@@ -1,0 +1,6 @@
+fn main() {
+    println(Config.get("native.mode"));
+    println(File.exists("examples/hello.oox"));
+    println(File.exists("examples/native-missing.oox"));
+    println(String.startsWith(File.read("examples/hello.oox"), "fn main()"));
+}

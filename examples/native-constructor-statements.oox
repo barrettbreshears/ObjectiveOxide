@@ -1,0 +1,29 @@
+class Tick {
+    init value: Number {
+        println(value);
+    }
+}
+
+class Bare {
+    init  {
+        println("bare");
+    }
+}
+
+fn shadow(Bare: Bare) {
+    Bare;
+}
+
+fn main() {
+    let remaining = 2;
+    while Number.isPositive(remaining) {
+        Tick value: Number.subtract(remaining, 1);
+        remaining = Number.subtract(remaining, 1);
+    }
+    if true {
+        Bare;
+    }
+    let item = Bare;
+    shadow(item);
+    println("after");
+}
