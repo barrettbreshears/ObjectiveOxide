@@ -16,21 +16,491 @@ zero-Rust or production-ready until the completion criteria below are met.
 
 ## Current Boundary
 
+Checked callback invocation is now implemented as `Function.invokeAs` with a
+named static contract, exact runtime signature matching, and ordinary ownership
+checks. Source/bootstrap harnesses and compiler-emitted native C execution pass,
+including ASan/UBSan. Shared HTTP returned-response dispatch is still pending.
+The first package build with these edits exceeded the combined-entry instruction
+budget; contract parsing now reuses the existing balanced argument scanner and
+callback dispatch follows common intrinsic cases. The unchanged-budget rebuild
+still fails during source-line debug metadata emission after code generation.
+The build log is `/private/tmp/oxide-invoke-as-build.log`. The source-aware release audit
+reports nine stale/missing evidence failures. Fresh native-image and release
+acceptance are required before treating this revision as accepted.
+
+The following direct-return evidence describes the prior verified revision;
+its compiler/backend source hashes do not cover the callback edits above.
+
+The compiler now lowers direct dotted factory returns before class constructor
+syntax: `return Response.text("ok");` works with a declared/imported provider.
+Prior image `build/install/native-returned-factories-2026-10-06` passed all 20
+native bootstrap stages, exact two-generation regeneration and then-current-source
+hash checks without invoking a Rust launcher. Evidence:
+`/private/tmp/oxide-returned-bootstrap.json`. This image supersedes the earlier
+large-span image for that compiler revision; physical-resource acceptance
+remains false.
+
+Native response direct-return/rejection proofs and relocated compiler-image
+smoke pass normal/ASan/UBSan execution. Release verification and its source-aware
+audit pass 329 package checks, exact reproduction, benchmarks and installed
+launcher checks. Six host load requests pass with hydration skipped. The initial
+full engine run had one 180-second lexer deadline failure; that test passed alone
+in 97 seconds without changing its limit. See the current production-readiness
+entry for proof paths and the uncompleted gates.
+
+Returned-response server integration exposed a separate type-system boundary:
+`Function.invoke` is statically `Object`, which cannot safely be consumed as
+nominal `Response`. A checked typed callback-result mechanism is required before
+extending the shared application's handler admission and dispatch. The attempted
+integration was removed; borrowed request/reply callbacks remain the actual
+implemented HTTP application contract. Do not count direct factory returns as
+returned-response dispatch or production listener migration.
+
+The prior independent small/bulk string placement restored native acceptance
+without moving pointers or changing quotas. Image
+`build/install/native-large-span-2026-10-06` passes all 20 exact native bootstrap
+stages, two-generation combined-entry regeneration and relocated self-build
+without a Rust launcher. Native public Response and callback/rooting checks
+passed normal/ASan/UBSan builds; proof hashes matched that accepted revision.
+The larger callback compiler fixture uses the existing compiler profile and
+explicitly verifies default output-bound rejection; applications keep defaults.
+Current regressions pass 412 engine tests, 64 CLI tests, 88 tooling tests and
+329 package checks. These accepted results supersede historical budget and
+fragmentation failures below. Physical-resource/Linux/staging acceptance and
+the remaining Response/file/returned-response/server/error-containment
+migration requirements are not complete.
+Final beta release and source-aware audit also pass: 140-source build/typechecking,
+exact reproduction, benchmarks, isolated installed-launcher verification and
+six zero-failure host load requests with model hydration skipped. The temporary
+listener is stopped. See the latest production-readiness section for evidence.
+
+The prior dispatch-only compiler consolidated Response signature lookup and
+static dispatch
+without changing public behavior or production quotas. Expanded focused checks
+cover all six host-only targets/signatures and partial-name rejection. Final
+regressions pass 412 engine tests, 64 CLI tests, 88 tooling tests and 329 package
+checks. Actual native combined-entry compilation passed the unchanged
+80-million-instruction gate (79,635,721 in the diagnostic profile), but native
+self-lowering failed from arena fragmentation: a 2,013,359-byte request could not
+fit the largest 1,815,917-byte free span despite 14,616,779 free bytes. No
+native image was accepted for that revision. The large-span acceptance above
+supersedes this failure.
+For that revision, beta release and source-aware audit passed, including exact reproduction,
+benchmarks and isolated installation checks. Six compiled-host load requests
+passed with model hydration skipped and the listener stopped; native fragmentation
+and accepted-image checks remained open until the large-span acceptance above.
+
+Public text/HTML/JSON/status/redirect factories bind to language-owned functions
+when Response is explicitly declared/imported, in source, host bytecode and the
+language compiler. Missing providers (including file) and wrong signatures are
+rejected; programs without the class retain host behavior. Automatic loading,
+files/streams, returned-response server dispatch and request-local containment
+remain open. A changed compiler requires fresh native bootstrap acceptance.
+
+Current binding revision passes 412 engine tests, 64 CLI tests and 88 tooling
+tests. Native bootstrap remains unaccepted: combined-entry compilation exceeds
+the unchanged 80-million-instruction limit (80,179,114 in a diagnostic-only exact
+reproduction). Native collector root-retention/reuse checks pass normal and
+ASan/UBSan builds from explicit seeds, not an accepted compiler image. Historical
+native acceptance below does not apply to this revision.
+
+Current beta release verification and its final audit pass: 140 sources, 329
+package checks, exact reproduction, benchmarks and isolated installed-launcher
+checks. Six fresh host load requests pass. These are host-release results, not
+acceptance of the changed native image or completion of the zero-Rust goal.
+
+Language-owned status/redirect factories now raise `Runtime.fail` on invalid
+input, preserving the public diagnostic and preventing invalid returned values.
+Source/VM and native normal/ASan/UBSan checks cover thirteen failure cases.
+The low-level Response value still retains constructor/cookie/framing diagnostics.
+Public factory binding and request-local error containment remain open; native
+failure currently terminates the process. This provider change does not alter
+the accepted native compiler/backend image.
+
+Verification passes 411 engine tests, 64 CLI tests (two engine diagnostics
+ignored), 88 tooling tests, 140-source builds/typechecks and 329 package checks.
+Final-source native proof, six zero-failure host load requests, exact artifact
+reproduction, benchmarks, isolated installation and release audit all pass.
+The temporary listener is stopped. See the latest production-readiness section
+for evidence paths and remaining production boundaries.
+
+Runtime.fail supplies the execution-failure primitive needed by public factory
+binding, with compiler, source/VM, language ScalarVm and native support. It does
+not itself bind public Response calls or complete listener migration. Compiler
+and native backend changes invalidate historical native compiler acceptance;
+fresh image `build/install/native-runtime-fail-2026-10-05` now passes all 20
+exact native bootstrap stages without a Rust launcher, relocated image checks,
+and normal/ASan/UBSan diagnostic tests. Physical-resource and Linux/staging
+acceptance remain open. See `docs/runtime-fail.md`.
+
+This milestone passes 410 engine and 64 CLI tests (two ignored diagnostics),
+88 tooling tests, all 140 source builds/typechecks and 329 package checks.
+Exact artifact reproduction, benchmarks, isolated installation and final release
+audit pass. The initial ONNX readiness probe crashed; an unchanged direct retry
+and full release retry passed, but readiness stability remains an open concern.
+Native failure is process-fatal, not request-local error containment.
+
+Text/HTML/JSON/status/redirect factory bodies now exist as internal `.oox`
+functions in the Response provider. Redirect construction matches the host's
+local absolute path/CRLF policy, with differential coverage for 135 targets.
+The native driver executes these bodies and frames redirects without Rust.
+Public factory spelling, compiler binding, provider loading and conversion of
+error-bearing values to public errors remain open. This is factory-body progress,
+not completion of the static factory or production listener migration.
+Current evidence passes 409 engine and 64 CLI tests (two intentionally ignored
+diagnostics, four test threads), 88 tooling tests, 138-source build/typechecking,
+325 package checks, exact reproduction, benchmarks, isolated install and release
+audit. Native normal/ASan/UBSan proofs match the four final provider/driver source
+hashes; six compiled-host load requests pass and the temporary host is stopped.
+
+An actual explicitly imported `Response` class now owns text values, independent
+cookie snapshots and conversion to bounded language-owned HTTP framers. Strict
+host/source/VM tests match ASCII cookie policy, and native normal/sanitized
+execution passes without a Rust launcher. Factory syntax/provider loading,
+public redirect binding, files/streams, returned-response dispatch and production
+listener migration remain open; see `docs/http-public-response.md`.
+This value milestone passes 408 engine and 64 CLI tests (two intentionally
+ignored diagnostics, four test threads), 88 tooling tests, all 138 source
+typechecks/builds and 325 package checks, exact bytecode reproduction, benchmarks,
+isolated installation and release audit. Six fresh compiled-host load requests
+pass, and the temporary host is stopped. Final native proof hashes match all
+four Response provider/driver sources; the compiler image is unchanged.
+
+The native response encoder's nine-code restriction is removed: it accepts
+100 through 599, supports redirects/application statuses, and enforces bodyless
+1xx/204/205/304 plus HEAD framing. Source/VM and native response oracles cover
+the full 500-code range. This is a prerequisite for public Response migration,
+not factory binding or returned-response/listener integration. See the latest
+production-readiness section for verification and standards references.
+The current prerequisite passes 323 package checks, exact bytecode reproduction,
+64 CLI tests, 88 tooling tests, native framing/TCP sanitizer checks and six
+compiled-host load requests. All 407 non-ignored engine tests passed across the
+concurrent run and an isolated unchanged-limit lexer retry; the first full run
+had a lexer execution-deadline failure and must not be described as green.
+Release verification, isolated install execution/self-reproduction/host ABI,
+and the source-digest-aware release audit also pass for this prerequisite.
+
+The actual language-owned `Request` class now exists in
+`runtime/http-public-request.oox`, with all eight public String-returning
+selectors. Source/VM differential checks match the host helpers, and a native
+owned/borrowed Request driver passes normal and ASan/UBSan execution without a
+Rust launcher. This uses explicit imports and framing construction: the default
+production listener still constructs Rust RequestValue, and public Response/Api
+factories and dispatch remain unmigrated. See the latest production-readiness
+section for current evidence; older HTTP source-hash reports are historical.
+Current verification passes 406 engine tests, 64 CLI tests, 136-source
+typechecking/build, 323 package checks, exact compiler/package reproduction,
+isolated install execution/self-reproduction/host ABI, six load requests and
+release audit. Fresh native framing and TCP sanitizer reports cover the changed
+body-octet class; all 17 TCP source hashes match the worktree. Default public API
+lowering still fails without provider imports; the temporary host is stopped.
+
+Native request handlers now have the legacy-shaped `form:` String selector plus
+typed `formValue:bytes:` diagnostics, while strict `form:bytes:` remains unchanged.
+The request adapter normalizes raw UTF-8 before percent decoding, matching Rust's
+HTTP reader. Focused Rust/source/VM parity and 133-source typechecking pass.
+This implements native request form compatibility; it does not migrate the
+Rust-owned `Request` type or production `Api`/`Response` providers.
+
+**Package compilation budget gate is cleared:** arity memoization, imported-main
+scan simplification and source-snapshot signature-tail caching preserve lookup
+semantics without raising quotas or removing fixtures. All 133 sources build.
+The fresh self-hosted regression compiles both the combined native entrypoint
+and full HTTP application under the unchanged 50-million limit. Signature cache
+parity and reset tests and all 88 tooling tests pass. Full engine/CLI verification
+passes 404 engine tests
+and 64 CLI tests, with two ignored diagnostics. Fresh release passes 320 package
+checks, exact artifact reproduction and isolated install execution,
+self-reproduction and host ABI checks. Current load (six requests, zero failures)
+and release audit pass; the temporary host is stopped.
+After consolidating all five identical signature searches, fresh native
+bootstrap passes all 20 stages at the unchanged profiles and exports
+`build/install/native-shared-signature-2026-10-05`. Relocated empty-environment
+CLI and callback/function-value sanitizer checks pass. The diagnostic combined
+cost is 79,236,587 charged instructions; acceptance comes from the separate
+unmodified production-profile verifier, not its diagnostic budget. Final-state
+release/install, current load and audit pass. The fresh image passes 547
+compatibility cases, 278 strict-form cases, all six HTTP corpora, and TCP
+69-case routing/23-case compatibility/276-request lifecycle checks under
+sanitizers. Reported source hashes match the worktree and the temporary host is
+stopped. Physical-resource, Linux/staging and provider migration gates stay open.
+Final native evidence passes 547 compatibility cases, 278 strict-form cases,
+all six HTTP corpora and 23 compatibility wire cases under sanitizers. The
+69-case TCP corpus passes 276-request lifecycle sequences and shutdown/rebinding.
+
+The bounded `HttpLegacyUrlCodec` compatibility core is implemented in `.oox`:
+literal malformed escapes, lossy UTF-8 and first-match form fields match the
+current Rust helper in source/VM differential tests. All 283 native compatibility
+cases and 278 strict-form regressions pass with sanitizers; admission harnesses
+pass natively and in source/VM. The strict request contract remains unchanged.
+At that earlier core milestone, next was native request integration and migration of the actual legacy
+`Request.form:`/`Api` surface, not a claim that introducing a separate codec
+has removed those Rust providers. See [the migration boundary](http-form.md#migration-boundary).
+The fresh 132-source release passes 318 package checks, exact artifact
+reproduction and isolated installed-launcher execution/self-reproduction/host
+ABI verification. Native TCP lifecycle regressions and the six-request
+compiled-host load check also pass; no temporary listener remains.
+
+Native `HttpForm` and request `form:bytes:` provide bounded, strict form decoding,
+media/charset admission, atomic failure and duplicate-aware typed lookups.
+Source/bootstrap-VM admission, 129-source typechecking, 87 script tests, 20 exact
+native bootstrap stages and all 278 native/sanitized corpus cases pass. This
+does not replace permissive Rust-backed `Request.form:`; its compatibility
+adapter/policy, old `Api` and AI/job provider migration remain required work.
+See [the form contract](http-form.md) for the explicit difference and limits.
+Final native profile admission and nine live form cases pass, as do 184-request
+default/service sequences under sanitizers. Final release passes 316 package
+checks, exact artifact reproduction and isolated install/self-reproduction/host
+ABI verification. The refreshed release audit passes. These are bounded native
+form proofs, not completion of legacy `Api` or production provider migration.
+
+Version-3 native images add source `serve` with separate compiler/application
+grants, an explicit listener, service-only application resource selection and
+interruption cleanup. The packaged `runtime/native-server.oox` exercises the
+language-owned lifecycle. The image passes 20 exact bootstrap stages and
+relocated command/self-build verification; all 87 script tests and 127-source
+typechecking pass. This does not migrate the existing manifest `Api` application
+or its AI/job providers; those remain non-negotiable zero-Rust requirements.
+Real native `serve` root/health/HEAD/404 responses, launcher cancellation and
+listener rebinding pass; non-server/legacy `Api` sources fail closed. The final
+package release passes 314 checks and isolated install/self-reproduction/host
+ABI verification, and final release audit passes. The native image is still
+separate from the Rust-backed package launcher, not a production replacement.
+
+Explicit native service executables now drain an active bounded exchange on
+SIGINT/SIGTERM and close the listener before accepting another connection.
+The language-owned server returns `stopped`; default/compiler signal dispositions
+are preserved. Real idle/drain/rebind and sanitizer checks pass. A fragment-based
+final C assembly fix restores all 20 exact native bootstrap stages without
+raising quotas, including two combined-compiler generations. All 81 script
+tests, six native HTTP sanitizer corpora and focused native backend tests pass.
+Final release passes 314 package checks, exact artifact reproduction and isolated
+installation/self-reproduction/host ABI verification; final release audit passes.
+See the latest evidence in [production readiness](production-readiness.md).
+Production `serve`, AI/CLI/provider migration, escalation, concurrency and
+physical/indefinite-lifetime acceptance remain open; the full goal is unchanged.
+
+The reusable `.oox` `HttpServer` now owns sequential accept/exchange/close and
+pre-accept application/transport admission, with independently optional request
+and consecutive-idle limits. It closes connections on normal exchange failures
+and returns per-run counters. Source/bootstrap-VM admission and package typecheck
+pass, including minimum-integer request/idle and response-limit rejection.
+Native wire verification passes 148 requests per profile normally and under
+sanitizers, unlimited-request-count serving with idle termination and read-timeout
+recovery. Eighty script tests, 20 exact native bootstrap stages, 314 final package
+checks and six compiled host requests pass. Final package release verification
+passes exact artifact reproduction, isolated installation, self-reproduction and
+host ABI checks; the refreshed release audit passes current digests. This is
+not a Rust `serve` replacement; the later signal milestone above is separate.
+
+Native server applications now have an explicit `service` profile for bounded
+accept epochs rather than cumulative process-wide instruction/time/stdout/TCP
+ceilings. It performs root-preserving collection and retains all quota sizes,
+capability/listener admission, connection byte grants and handle generations.
+Two bootstrap attempts exposed final-emission arena fragmentation, not a total
+live-byte overflow. Releasing the normalization buffer after its join resolves
+the failure under unchanged limits. Image
+`build/install/native-service-epoch-final-2026-10-05` passes 20 exact native
+bootstrap stages and two combined-entry generations. TCP checks pass 148
+same-process requests in both profiles and service transfers beyond the default
+cumulative ceiling; all six HTTP corpora pass normally and under sanitizers.
+The final formatted-source fingerprint matches the bootstrap report; relocated
+native commands, self-build, focused backend tests, 79 script tests, 312 package
+checks and six compiled-host requests pass. Final package release verification
+passes exact artifact reproduction, isolated installation and host ABI checks;
+the refreshed release audit passes current source/artifact digests.
+This is not production `serve` migration, resource-fault recovery, concurrency,
+shutdown or indefinite-lifetime acceptance. See
+[the epoch contract](native-c-backend.md#service-request-epochs).
+
+Current-class `self` sends now have declaration-order-independent selector arity
+checking, with source/compiler regressions for forward methods, labelled calls,
+initializer bodies and unrelated-class signatures. Signature indexing shares
+the initializer scan and uses direct exact lookup to preserve fixed resource
+limits. Fresh image `build/install/native-self-selector-direct-2026-10-05`
+passes all 20 native bootstrap stages, relocated native command checks, six
+normal/sanitized HTTP corpora and 148 same-process TCP requests per build. Its
+portable entry is 746,090 bytes. The package build passes 124 sources and all
+312 package checks pass. Final release, isolated install verification and release
+audit pass, as do six refreshed compiled-host HTTP requests with hydration
+skipped and the listener stopped. The full engine/CLI rerun with two test threads
+passes 398/64 tests with two existing ignored diagnostics. A prior fully parallel
+lexer-child deadline failure remains recorded separately; its isolated rerun
+also passed without changing limits. Ordinary
+local/field receiver selector lookup remains global, so this is not a claim of
+complete receiver-specific dispatch validation. See
+[the self-selector milestone](production-readiness.md#class-scoped-self-selector-arity).
+
+Declared dotted argument fields now resolve against their owning class,
+including nested paths on function-returned locals and a local field alias.
+Positive/negative regression fixtures and the restored Content-Type integration
+pass. Fresh image `build/install/native-field-inference-2026-10-05` passes
+20-stage executable bootstrap regeneration and relocated native command checks;
+its portable entry is 738,228 bytes. All six native HTTP corpora and normal/
+sanitized TCP checks pass. Package checks total 309; 398 engine and 64 CLI tests
+pass with two existing ignored diagnostics, alongside 79 script tests.
+This does not close general inference, selector arity, production serving,
+provider migration or long-lived resource acceptance. See
+[the compiler milestone](production-readiness.md#class-scoped-argument-field-types).
+The header/bootstrap snapshot below is historical.
+
+Native request Content-Type metadata now has a language-owned bounded parser and
+an explicit UTF-8 charset admission helper. Normal/ASan/UBSan verification covers
+36 grammar/resource vectors, all 256 quoted codepoints, five real handler cases
+and 148 same-process requests. The reusable connection exchange remains the
+transport boundary. This does not migrate production serving/providers, implement
+automatic body policy or forms, or establish indefinite request reclamation.
+See [the metadata contract](native-http-application.md#content-type-metadata).
+The header/bootstrap evidence below predates these application additions.
+
+Language-owned request header queries now preserve duplicate order and distinguish
+missing, empty and ambiguous singleton values. A real native integration failure
+also exposed and fixed global-function precedence over local bare identifiers in
+nested call arguments. Fresh image `build/install/native-header-query-2026-10-05`
+passes 20-stage executable bootstrap regeneration, native command/self-build and
+the isolated shadowing regression; the portable entry is 735,004 bytes. Normal
+and sanitized HTTP corpora pass 33 header vectors and 256 query codepoints; TCP
+passes 51 transactions, 32 routing cases and five header-query cases per build.
+Current-source hash checks and reports are retained in
+`build/native-header-query-{bootstrap,image,tcp,framing}.json`.
+The full parallel suite passes 398 engine and 64 CLI tests with two existing
+ignored diagnostics; 76 script tests and 302 package checks pass. Release
+verification includes 118-source typechecking, exact artifact reproduction and
+isolated launcher/self-reproduction/host ABI checks; release audit and six
+compiled host requests pass, with hydration skipped and the listener stopped.
+Header lookup does not parse content types/forms/cookies or replace the production
+server/providers. Physical/cross-platform acceptance and request resource scopes
+remain open. See [header queries](production-readiness.md#language-owned-header-queries).
+The evidence below predates this compiler and header milestone.
+
+Bootstrap persisted workers now use generation tokens to fence claim, progress
+and completion against numeric job-ID reuse. A forced same-ID/timestamp
+regression demonstrates the previous defect; the final parallel suite passes
+398 engine and 64 CLI tests (two existing ignored diagnostics), including legacy
+state compatibility and the native compiler fixture. All 74 script tests pass.
+Release verification passes 298 package checks, exact artifact reproduction and
+isolated launcher/self-reproduction/host ABI checks; release audit passes.
+This is transitional hardening, not AI/provider migration or proof of the exact
+historical model-job failure cause. See
+[worker fencing](production-readiness.md#detached-worker-generation-fencing).
+
+Body payloads now have explicit strict UTF-8 decoding with independent
+value/error/offset results, no partial text on failure and no raw-payload mutation.
+Source/VM decoding regressions, 396 engine and 64 CLI tests serially (two existing
+ignored diagnostics), and all 74 script tests pass. Native normal/sanitized
+corpora cover 37 vectors and 256 single-octet inputs; TCP verifies seven text
+cases per build, 46 transactions and 27 routing cases. Release verification
+passes 298 package checks, 115-source typechecking, exact artifact reproduction,
+benchmarking over 892,038 source bytes and isolated launcher/self-reproduction
+and host ABI checks. Release audit and six compiled HTTP requests pass with
+hydration skipped; the listener was stopped. Content-Type/form handling,
+packed bytes, generic Result parity and request resource scopes remain open.
+See [the text milestone](production-readiness.md#strict-native-body-text-decoding).
+The retained-payload evidence below precedes these text-decoding edits.
+
+Native HTTP framing now retains bounded numeric body octets and gives handlers
+detached payload snapshots, with lossless byte access and numeric JSON encoding.
+Source/VM payload regressions and the full serial suite (396 engine, 64 CLI,
+two existing ignored diagnostics) pass, as do all 72 script tests. Native TCP
+checks retain all 256 payload octets in normal/sanitized handlers across 39
+transactions and 20 routing cases per build; framing checks verify payloads at
+88 splits and 87 truncated prefixes. These use the integrity-verified admission
+image with unchanged compiler/backend sources. Release verification passes
+298 package checks, 115-source typechecking, exact artifact reproduction,
+benchmarking over 884,050 source bytes and isolated launcher/self-reproduction
+and host ABI checks. Release audit and six compiled HTTP requests pass with
+hydration skipped; the listener was stopped. The earlier parallel model-job
+fixture failure remains unresolved. Storage/indexing remains record-based and linear; packed buffers,
+text/form decoding, binary responses and request resource scopes remain open.
+See [the payload milestone](production-readiness.md#bounded-native-request-payloads).
+The admission evidence below precedes these payload edits.
+
+The HTTP binder now queries declared function signatures without executing
+callbacks and rejects wrong request/response/void contracts before mutation.
+The transport stops before publishing a port or calling `Tcp.accept` on admission
+failure; native grant initialization may already bind the OS listener. Combined
+entry admission uses 49,469,945 of 50,000,000 instructions (530,055 headroom).
+On 2026-10-05, source/VM/native sanitizer regressions, 396 engine and 64 CLI
+tests (serial; two existing ignored diagnostics), and 72 script tests pass.
+An earlier parallel model-job connection-refusal failure passes in isolation;
+its cause and parallel-suite reliability remain unresolved. Fresh image
+`build/install/native-handler-admission-2026-10-05` passes 20-stage exact
+regeneration, relocated commands/self-build and normal/sanitized HTTP/TCP checks,
+including invalid-handler rejection before acceptance. Its portable entry
+artifact is 735,305 bytes. Release verification passes 298 checks, 115-source
+typechecking, exact compiler/package artifact reproduction, benchmarking over
+878,609 source bytes, isolated installation/launcher self-reproduction and host
+ABI checks. The final release audit and six-request compiled host HTTP smoke
+pass; model hydration was skipped and the listener was stopped. See
+[the admission milestone](production-readiness.md#http-handler-signature-admission).
+The image and release results below describe the preceding milestone.
+
+The native transport now dispatches retained function callbacks through
+language-owned request/response objects instead of hard-coded string-handler
+branches. Its borrowed invocation path rejects owning/unannotated targets before
+body execution and preserves caller ownership in source checking. See
+[the application contract](native-http-application.md). Registration-time
+signature admission was open at this preceding milestone; full host API parity,
+request body retention and production listener migration remain open. Historical image
+`build/install/native-http-handlers-2026-10-04` passes 20-stage exact regeneration,
+relocated commands/self-build, framing/TCP and sanitizer checks. Its wire suite
+passes 38 transactions and 19 normal/sanitized routing cases. Verification passes
+395 engine and 64 CLI tests, 72 script tests, 115-source typechecking, 298 package
+checks, exact reproduction, isolated installation, six compiled HTTP requests
+with hydration skipped, and release audit. Combined-entry admission is
+49,331,367 of 50,000,000 instructions, leaving 668,633 headroom after eliminating
+redundant lexer checks without weakening general symbol validation. See
+[the milestone evidence](production-readiness.md#native-callable-http-handlers).
+The signature image/results below describe the preceding milestone, not these
+edits. Full zero-Rust and physical/cross-platform acceptance remain incomplete.
+
+Declared callback metadata now preserves named free-function types
+and adds pre-body argument and return validation in native lowering and the
+bootstrap VM. Static `Function` return types remain erased. ScalarVm admits the
+metadata but still lacks function-reference execution. The fresh native image is
+`build/install/native-callback-signatures-2026-10-03`, with 20-stage exact
+regeneration, relocated commands/self-build, HTTP/TCP and sanitizer checks.
+Final verification on 2026-10-04 passes 394 engine and 64 CLI tests, 72 script
+tests, 113-source typechecking, 296 package checks, exact reproduction, isolated
+installation and release audit. The compiled Rust-host smoke passes six requests
+with hydration skipped. Compiler admission uses 49,919,890 of 50,000,000
+instructions, leaving only 80,110 headroom. Earlier image/release results below
+are historical. Static callback typing, generic reification, native application
+handlers, provider removal and physical/cross-platform acceptance remain open.
+See [the signature milestone](production-readiness.md#declared-callback-signatures).
+
+The bootstrap HTTP decoder now preserves UTF-8 and avoids character-boundary
+panics on malformed percent escapes in query/form/route parameters. Its source
+and bytecode handler behavior is covered by regression tests; this fix does not
+move URI decoding or application handlers into the native server. See
+[request-decoding hardening](production-readiness.md#utf-8-request-decoding).
+
 Native named function values now lower from the compiler's existing
 `push_function` contract. They retain checked module-local identities and traced
 display names through parameters, returns, locals and object fields. The
 callback-retention probe also required fixing standalone constructor statements:
 initializers are now actually emitted, with arity checks and class-name shadowing
 preserved. See [the native function-value contract](native-c-backend.md#function-values).
-Checked indirect invocation and native callable Api/Request/Response wiring are
-still open; this is not handler execution or zero-Rust completion.
+Checked `invoke` messages now execute references through existing call frames and
+budgets, including argument roots during collection. Direct bindings and bare
+function returns now use the correct identifier resolution, preserving parameter
+shadowing. `Function` is still erased, returning `Object`; static typed signatures and
+native callable Api/Request/Response wiring remain open. This is not application
+handler execution or zero-Rust completion.
 
-Current native image: `build/install/native-callback-values-2026-10-03`, with fresh
+Last verified native image before signature changes: `build/install/native-callback-invocation-final-2026-10-03`, with fresh
 20-stage exact regeneration, relocated command/self-build, native HTTP/TCP and
-sanitizer evidence. The unchanged package compiler gate now uses 49,860,462 of
-50,000,000 instructions, leaving 139,538. Local release verification passes
-389 engine tests, 64 CLI tests, 72 native-script tests and 296 package checks over
-113 sources. Physical acceptance and the remaining completion gates are still open.
+sanitizer evidence, including three installed runtime invocation rejection cases.
+The unchanged package compiler gate now uses 49,781,298 of 50,000,000 instructions,
+leaving 218,702 after removing redundant source-scan work. The latest local engine
+run passes 392 engine tests and 64 CLI tests; all 72 native-script tests pass.
+Fresh release verification passes 296 package checks over 113 sources (857,098
+bytes), exact reproduction, benchmarks, isolated installation and release audit;
+the compiled Rust-host smoke completes six requests with no failures, with model
+hydration skipped.
+See [the invocation milestone](production-readiness.md#checked-indirect-function-invocation)
+for package/release evidence. Physical acceptance and the remaining completion
+gates are still open.
 
 The native driver selects through a bounded `.oox` route table: path/query
 separation, raw parameters, method-aware dispatch keys, explicit HEAD precedence

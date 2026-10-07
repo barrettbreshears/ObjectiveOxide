@@ -19,6 +19,7 @@ test('response corpus remains independently bounded and deterministic', () => {
   assert.ok(Buffer.byteLength(corpus.output.join('\n')) < 65536);
   assert.equal(corpus.coverage.utf8AndNulBoundaryCases, 44);
   assert.equal(corpus.coverage.rejectedResponseHeaderValues, 34);
+  assert.equal(corpus.coverage.completeStatusRange, 500);
 });
 
 test('response oracle distinguishes octets, HEAD and bodyless statuses', () => {
@@ -27,7 +28,11 @@ test('response oracle distinguishes octets, HEAD and bodyless statuses', () => {
   assert.ok(output.includes('HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\u0000'));
   assert.ok(output.includes('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n'));
   assert.ok(output.includes('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n'));
-  for (const error of ['response body too large', 'invalid response header', 'response framing header is reserved', 'response headers too large', 'unsupported response status', '204 response must be empty', 'invalid HTTP response profile']) assert.ok(output.includes(error));
+  assert.ok(output.includes('HTTP/1.1 303 See Other\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));
+  assert.ok(output.includes('HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));
+  assert.ok(output.includes('HTTP/1.1 599 \r\nContent-Length: 0\r\nConnection: close\r\n\r\n'));
+  assert.ok(output.includes('HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n'));
+  for (const error of ['response body too large', 'invalid response header', 'response framing header is reserved', 'response headers too large', 'response status must be 100 through 599', '204 response must be empty', '205 response must be empty', '304 response must be empty', 'invalid HTTP response profile']) assert.ok(output.includes(error));
 });
 
 test('routing corpus is independently bounded and covers request isolation', () => {
@@ -49,6 +54,9 @@ test('native HTTP corpus covers full splits, truncations and octets', () => {
   assert.ok(source.includes(`let splits = ${coverage.chunkBoundaries};`));
   assert.ok(source.includes(`let prefixes = ${coverage.truncatedPrefixes};`));
   assert.ok(source.includes('let octets = 256;'));
+  assert.ok(source.includes('println([f.body json]);'));
+  assert.ok(source.includes('println([binary.body json]);'));
+  assert.ok(framingCorpus().output.includes(JSON.stringify(Array.from({ length: 256 }, (_, i) => i))));
 });
 
 test('native HTTP oracle includes sticky failures and transactional limits', () => {

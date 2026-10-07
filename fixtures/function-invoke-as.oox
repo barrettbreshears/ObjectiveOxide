@@ -1,0 +1,49 @@
+class InvocationValue {
+    var text: String;
+
+    init text: String {
+        self.text = text;
+    }
+}
+
+fn invocationContract(text: String) -> InvocationValue {
+    Runtime.fail("contract body executed");
+    return InvocationValue text: text;
+}
+
+fn invocationTarget(text: String) -> InvocationValue {
+    return InvocationValue text: String.concat("returned:", text);
+}
+
+fn invocationEmptyContract() -> InvocationValue {
+    Runtime.fail("contract body executed");
+    return InvocationValue text: "";
+}
+
+fn invocationEmpty() -> InvocationValue {
+    return InvocationValue text: "empty";
+}
+
+fn invocationBorrowContract(text: &String) -> InvocationValue {
+    Runtime.fail("contract body executed");
+    return InvocationValue text: String.concat(text, "");
+}
+
+fn invocationBorrow(text: &String) -> InvocationValue {
+    return InvocationValue text: String.concat("borrowed:", text);
+}
+
+fn invocationForward(callback: Function, text: String) -> InvocationValue {
+    return Function.invokeAs(callback, invocationContract, text);
+}
+
+fn main() {
+    let result = invocationForward(invocationTarget, "owned");
+    println(result.text);
+    result = Function.invokeAs(invocationEmpty, invocationEmptyContract);
+    println(result.text);
+    let text = "retained";
+    result = Function.invokeAs(invocationBorrow, invocationBorrowContract, text);
+    println(result.text);
+    println(text);
+}

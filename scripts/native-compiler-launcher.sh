@@ -5,7 +5,7 @@ export PATH
 umask 077
 
 usage() {
-    printf '%s\n' 'usage: oox {bytecode|compile|lower} <input> [native grants/options]' '       oox build <source> <new-directory> [native grants/options]' '       oox run <source> [compiler grants/options] [-- application grants/options]'
+    printf '%s\n' 'usage: oox {bytecode|compile|lower} <input> [native grants/options]' '       oox build <source> <new-directory> [native grants/options]' '       oox run <source> [compiler grants/options] [-- application grants/options]' '       oox serve <source> [compiler grants/options] -- --listen <endpoint> <timeout-ms> [application grants]'
 }
 fail() {
     printf 'oox-native: %s\n' "$1" >&2
@@ -17,7 +17,7 @@ if [ "${1-}" = --help ]; then
 fi
 command=${1-}
 case "$command" in
-    bytecode|compile|lower|build|run) ;;
+    bytecode|compile|lower|build|run|serve) ;;
     *) usage >&2; exit 64 ;;
 esac
 [ "$#" -ge 2 ] || { usage >&2; exit 64; }
@@ -70,7 +70,28 @@ scan_run_options() {
         esac
     done
 }
-[ "$command" != run ] || scan_run_options "$@"
+case "$command" in run|serve) scan_run_options "$@" ;; esac
+validate_serve_options() {
+    skip=$application_offset
+    while [ "$skip" -gt 0 ]; do shift; skip=$((skip - 1)); done
+    listener=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --listen)
+                [ "$#" -ge 3 ] || { usage >&2; exit 64; }
+                listener=$((listener + 1))
+                shift 3
+                ;;
+            --config|--source|--connection-bytes)
+                [ "$#" -ge 3 ] || { usage >&2; exit 64; }
+                shift 3
+                ;;
+            *) fail 'serve application options must be grants; service profile is selected by serve' ;;
+        esac
+    done
+    [ "$listener" -eq 1 ] || fail 'serve requires exactly one explicit --listen grant after --'
+}
+[ "$command" != serve ] || validate_serve_options "$@"
 child=
 stop() {
     trap '' HUP INT TERM
@@ -136,7 +157,7 @@ expected='#define _POSIX_C_SOURCE 200809L'
 [ "$first" = "$expected" ] || fail 'native compiler returned an invalid output envelope'
 }
 case "$command" in
-    build|run)
+    build|run|serve)
         native_stage bytecode "$logical" "$input" "$scratch/program.ooxbc" "$@"
         native_stage lower program.ooxbc "$scratch/program.ooxbc" "$scratch/source.c" "$@"
         ;;
@@ -144,7 +165,7 @@ case "$command" in
 esac
 case "$command" in
     bytecode|compile|lower) cat "$scratch/source.c" ;;
-    build|run)
+    build|run|serve)
         run_child /usr/bin/cc -std=c11 -O2 "$scratch/source.c" -o "$scratch/program"
         if [ "$command" = build ]; then
             # Exclusive creation also refuses destinations appearing during compilation.
@@ -155,7 +176,11 @@ case "$command" in
                 shift
                 application_offset=$((application_offset - 1))
             done
-            run_child /usr/bin/env -i "$scratch/program" "$@"
+            if [ "$command" = serve ]; then
+                run_child /usr/bin/env -i "$scratch/program" --resource-profile service "$@"
+            else
+                run_child /usr/bin/env -i "$scratch/program" "$@"
+            fi
         fi
         ;;
 esac

@@ -7,6 +7,21 @@ dispatch loop and does not load or call the Rust VM. The C value operations and
 guards are emitted by the `.oox` backend, not supplied by a separate handwritten
 native interpreter. Initial compilation/emission still uses the Rust bootstrap.
 
+## Current Compiler Gate
+
+The shared-signature compiler builds all 133 sources and passes all 20 fresh
+native bootstrap stages at unchanged production profiles. The exported image
+`build/install/native-shared-signature-2026-10-05` passes relocated,
+empty-environment CLI, exact reproduction and callback/function-value sanitizer
+checks. Diagnostic combined-entry cost is 79,236,587 charged instructions;
+acceptance is from the separate production-profile verifier. Final-state host
+release/install, load and audit pass. Fresh-image HTTP corpora and TCP routing,
+admission and service lifecycle regressions pass under ASan/UBSan. The full suite
+passes 404 engine tests and 64 CLI tests, with two ignored diagnostics.
+Physical-resource and Linux or authenticated staging acceptance remain
+unproven; production Request/Api/Response and provider migration are still open. See
+[production readiness](production-readiness.md#shared-function-lookup-native-bootstrap-budget-gate-cleared).
+
 ## Run The Example
 
 From the repository root, with a C11 compiler installed:
@@ -87,6 +102,11 @@ supported. Function names use the existing JSON codec and Unicode-scalar literal
 encoder, including quotes, backslashes, non-ASCII text and long names.
 
 A reference retains its module-local identity and an arena-owned display name.
+Object collection reset/sweep scans stop at the highest slot ever allocated,
+rather than visiting all 1,024 slots on every collection. The high-water index
+never shrinks and is updated on allocation before the object is exposed; slot
+reuse, identity validation, root tracing and the 1,024-object limit are unchanged.
+After all slots have been used, collection scans the original full range.
 The collector traces that name wherever a reference is rooted, including operand
 stacks, locals, active call arguments, and reachable object fields. Construction
 uses the existing arena/string limits; it does not introduce an unbounded callback
@@ -120,12 +140,62 @@ inside an invoked callback. Negative native tests run under ASan/UBSan.
 The existing `Function` type is erased: invocation has static result type `Object`,
 not an inferred concrete return type. Owning arguments move conservatively in the
 source ownership checker, and borrowed arguments cannot be passed to this erased
-owning contract. Callee value operations check kinds dynamically; this is not
-whole-signature runtime validation, typed function generics, closures, borrowed
-callback signatures, or a replacement for the existing `Object` ownership model.
+owning contract. `invokeBorrowed` and `invokeBorrowed:with:` instead retain caller
+ownership and dynamically require declared metadata with all parameters marked
+borrowed. Generated native wrappers reject owning/unannotated targets before
+entering their bodies; regular calls retain their existing behavior. This does
+not establish static typed function inference or mutable-alias checking. See
+[native application dispatch](native-http-application.md) for its use in handlers.
+Named free functions now carry a function-level record before
+their parameter records:
+
+```text
+signature {"parameters":"Number\n&String","result":"String"}
+```
+
+`[callback signature]` reads that canonical record without executing the target.
+It has no arguments and returns `String`; unannotated bytecode returns an empty
+string. Source/VM queries reconstruct canonical metadata from declared types;
+native lowering emits an immutable signature-query function table. Unknown
+identities and invalid selector arity are rejected. User-class message shadowing
+is preserved. HTTP registration compares the full request/response/void contract
+before changing its route table; this is not static typed callback inference or
+capability authentication.
+
+The two JSON string fields retain canonical declared types, including generic
+and borrow spelling; omitted return types use `()` so a class named `Unit`
+remains nominally distinct from a void return. Native callees validate
+argument kinds before executing the body and validate explicit and implicit
+returns. Declared classes require exact nominal identity. Supported native types
+are Unit, Number, Bool, String, Function, Object, Json, TokenBuffer, SourceCursor,
+TokenCursor and declared nongeneric classes. Unsupported types fail lowering;
+generic provider types are not silently accepted. This is runtime validation,
+not typed function generics, closures, borrow enforcement or a replacement for
+the existing `Object` ownership model.
+
+Native metadata decoding uses the existing `.oox` JSON string codec, not
+`Json.parse`. It admits only the canonical compact two-field spelling emitted
+above, including field order and escaping, and rejects extra fields or trailing
+data by reconstructing and comparing the complete record. The codec bounds each
+decoded string to 32,768 Unicode scalars. The bootstrap VM's separate metadata
+parser accepts JSON formatting variations and has a 32,768-byte aggregate cap;
+these are not identical resource profiles.
+
+The bootstrap guards currently support recursive Result payloads, bare Result
+values, string-valued Job handles and nongeneric nominal classes. Other
+parameterized class/provider types are rejected by dynamic guard validation;
+their runtime reification remains a migration requirement, not a completed
+generic callback contract.
+
+Legacy hand-authored bytecode without a signature retains its previous unchecked
+declaration behavior. The normal compiler emits signatures for named free
+functions, not class methods or initializers. The bootstrap VM checks the same
+metadata on calls and supports recursive Result payload checks and the current
+string-valued Job representation. ScalarVm validates and accounts for retained
+signature records but does not yet implement function-reference invocation.
 
 This is indirect dispatch, not callable `Api.get:use:` completion. Handler
-signature validation, native Request/Response integration and application handler
+registration-time handler validation, native Request/Response integration and application handler
 execution remain required. No API, Tool or Job callback is claimed to execute
 natively by this change.
 
@@ -267,6 +337,20 @@ call capture materialize normalized newline-joined text within the string bound.
 Input views pin their original allocation; fragmentation and compiler-scale
 memory/cost acceptance remain open.
 
+String allocations of at least 4 KiB prefer a cached large free span and split
+from its tail. Collection selects the largest span during its existing bounded
+coalescing pass; it does not add a full-list best-fit scan to each allocation.
+Bulk claims leave the small-allocation cursor unchanged, so subsequent tiny
+roots can occupy leading holes rather than pinning the preferred bulk span.
+Splitting that span for a small claim updates the cached descriptor to its free
+remainder. An unavailable/undersized preferred span falls back to the existing
+bounded search. Strings never move, identities and rooted views are unchanged,
+and descriptor, 8 MiB string and 16 MiB arena limits remain fixed. This placement
+policy does not guarantee that every fragmented free-total allocation can fit.
+Direct emitted-runtime sanitizer coverage checks preferred-span selection,
+independent small placement, cached-span splitting, zero-size claims, rooted
+views, exact-fit descriptor exhaustion and full coalescing.
+
 Token buffers use 1024 non-moving buffer slots and 65536 shared token-entry
 slots. Unreachable buffers and entries are reclaimed rather than charged for
 the process lifetime; live exhaustion fails explicitly. Each buffer admits at
@@ -370,7 +454,7 @@ acceptance remain open.
 
 ### Native Compiler Commands
 
-Version-2 images include `bin/oox`, with no Rust fallback. The launcher translates
+Version-2 and version-3 images include `bin/oox`, with no Rust fallback. The launcher translates
 arguments into the existing `.oox` entrypoint's explicit mode/config/source
 contract. It does not implement parsing, imports, type checking or lowering.
 `bytecode` emits IR, `compile` emits C, `lower` consumes IR and emits C, `build`
@@ -390,7 +474,7 @@ reused, and failure state resets for the next compilation. This is truncated-bod
 hardening, not proof of complete syntax-parser parity or balanced-delimiter
 validation for every malformed grammar form.
 
-`build` and `run` execute source-to-IR and IR-to-C as separate checked native
+`build`, `run` and version-3 `serve` execute source-to-IR and IR-to-C as separate checked native
 invocations, then link. Intermediate IR stays in private scratch storage and is
 never forwarded as application output. Each invocation retains its resource
 profile and deadline; there is no mid-execution budget reset or increased quota.
@@ -429,7 +513,7 @@ application, and application files are not granted to the compiler.
   --source assets/page.txt /absolute/path/to/assets/page.txt
 ```
 
-Only `run` supports application forwarding. With `build`, invoke
+`run` and version-3 `serve` support application forwarding. With `build`, invoke
 `new-build/program` with explicit native `--config`/`--source`/`--listen` grants
 and optional `--connection-bytes` allowances. Application
 arguments are validated by the compiled runtime before language entry, including
@@ -437,6 +521,46 @@ capability declarations, duplicate grants, source confinement and budgets.
 Configuration values travel in process arguments; this interface is not a
 secure secret-delivery provider. Do not treat it as encrypted credential storage
 or protection against host process-argument inspection.
+
+### Native Serve Command
+
+Version-3 images add `serve <source> [compiler options] -- <application grants>`.
+The command selects the service profile only for the compiled application and
+requires exactly one explicit `--listen` grant after the separator. Application
+profile overrides, missing/duplicate listener grants, incomplete grant triples
+and unknown grant flags fail before compilation. Endpoint, timeout, capability
+and byte-budget admission remain the generated runtime's responsibility.
+No package scanning, automatic import grants, model hydration or Rust VM
+fallback is supplied. Existing version-1/2 images remain verifiable and do not
+advertise this command.
+
+The packaged `runtime/native-server.oox` uses the language-owned HTTP server
+for `/` and JSON `/health`, including inherited HEAD and method/error handling:
+
+```sh
+image="$PWD/build/install/native-serve-2026-10-05"
+set -- --resource-profile compiler
+for name in http-server http-transport http-application http-request-framing \
+  http-body-framing http-host http-response-framing http-router \
+  http-header-fields http-media-type http-form http-url-encoding http-legacy-url; do
+  set -- "$@" --source "$name.oox" "$PWD/runtime/$name.oox"
+done
+"$image/bin/oox" serve "$PWD/runtime/native-server.oox" "$@" \
+  -- --listen 127.0.0.1:3000 1000
+```
+
+The first stdout line is the bound port. Normal application exit preserves its
+status. Launcher SIGINT/SIGTERM cancellation sends SIGTERM to its current child,
+waits for that child to exit and removes private build scratch. The launcher
+exits 130/143 respectively; a started service can drain and report `stopped`.
+Normalization avoids inherited ignored SIGINT in POSIX background children
+before their handler is installed. Cancellation during compilation terminates
+that stage instead of starting a listener. Further signals are ignored during
+cleanup; forced escalation still belongs to an external supervisor.
+
+This is a native source-serving entrypoint, not migration of the existing
+Rust-owned `Api`/`Request`/`Response`, AI/job providers or manifest `serve` app.
+That application remains a required zero-Rust migration gate.
 Compiler and application executions
 have empty environments; the C linker uses `/usr/bin/cc -std=c11 -O2` with its
 temporary directory explicitly set to the private staging directory. Signals
@@ -455,6 +579,10 @@ grant and raw-byte reads; request admission and response construction stay in
 migrate the production `serve` command or make the native profile a long-lived
 server. Final C assembly uses the existing TokenBuffer builder instead of
 repeatedly concatenating complete output prefixes; arena quotas are unchanged.
+The normalization buffer is released after its joined module is retained, and
+final assembly releases fragment buffers after retaining their text. This
+shortens emitter root lifetimes without moving owned strings or changing limits;
+the arena can still fail a large allocation when its free space is fragmented.
 
 After native C seeds and package IR have been refreshed, a development binary can
 be built without invoking the Rust launcher:
@@ -486,6 +614,50 @@ cannot be selected through Config or environment. Missing/unknown/duplicate
 profiles fail preflight before source acquisition; the flag may precede, follow
 or separate grant triples. Physical resource and cross-platform acceptance are
 still open.
+
+### Service Request Epochs
+
+Generated server executables also accept `--resource-profile service`. It must
+be selected explicitly by the host, requires a declared server capability and
+the existing explicit listener grant, and is not selectable through Config or
+environment variables. Pass it to the application, not the compiler invocation:
+
+```sh
+./build/site --resource-profile service --listen 127.0.0.1:3000 1000
+```
+
+The application still owns its accept loop. Immediately before each accept
+attempt, with the previous connection closed, this profile renews the instruction,
+180-second time, stdout and aggregate TCP-byte counters. It runs root-preserving
+collection in the new epoch; collection itself is charged to that epoch.
+The limits stay at 50 million instructions, 64 KiB stdout, 16 MiB TCP input/output,
+the fixed 16 MiB arena and existing object/buffer/cursor/JSON quotas. Connection
+byte grants, handle generations and live application values are not reset.
+An accept attempt is the boundary, not a parsed HTTP request; multiple requests
+on one connection would share an epoch. Idle accept timeouts also renew only
+when the application explicitly calls accept again.
+
+Default/compiler profiles remain process-scoped. Accepting with an open handle
+still fails before renewal. Resource exhaustion remains process-fatal; this is
+not request-fault isolation, a supervisor, concurrency, or
+migration of the production `serve` command. Physical and indefinite-lifetime
+acceptance remain separate gates.
+
+Explicit service executables install SIGINT/SIGTERM handlers after listener
+admission. The handler only sets a volatile `sig_atomic_t` stop flag. Listener
+polling observes it; active connection reads/writes retain their original
+deadline and quotas so an exchange can drain. The next closed-handle accept
+closes the listener and returns Number `-1`, including repeated stopped accepts.
+It does not hide an accept with a live handle. Default/compiler signal handlers
+are unchanged. There is no automatic second-signal force exit or supervisor.
+
+Native C assembly now transfers literal/body buffer fragments directly into the
+final buffer instead of materializing two large intermediate strings. Generation
+returns before final text assembly, and borrowed name/return-type metadata is
+released. The public `lower` result remains a single String with identical
+ordering and diagnostics; arena, string, instruction and output limits are not
+increased. Exact combined compiler bootstrap is the regression gate for this
+allocation-lifetime change.
 
 The native bootstrap verifier records eight uninstrumented execution samples
 across seed and regenerated binaries: compiler self-compilation, backend-driver

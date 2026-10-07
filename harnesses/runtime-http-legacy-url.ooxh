@@ -1,0 +1,16 @@
+name "runtime-http-legacy-url"
+check conformance ../runtime/http-legacy-url-driver.oox
+check bootstrap-vm ../runtime/http-legacy-url-driver.oox
+expect-output "true"
+expect-output "1"
+expect-output ""
+expect-output "true"
+expect-output "0"
+expect-output "HTTP URL byte limit"
+expect-output "invalid HTTP URL profile"
+expect-output ""
+expect-output "true"
+expect-output "invalid HTTP body storage"
+expect-output "invalid HTTP body octet"
+expect-output "invalid HTTP body octet"
+expect-output "0"

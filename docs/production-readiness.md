@@ -1,6 +1,1484 @@
 # Production Readiness
 
-Current compiler gate (2026-10-03): the executable `.oox` compiler reproduces
+### Checked Callback Contract In Progress
+
+`Function.invokeAs(callback, contract, ...arguments)` supplies a typed dynamic
+invocation boundary. The contract is an unshadowed global function identifier;
+its parameter and return types govern static checking, including ownership.
+Its body is not executed. Source and host bytecode execution compare the full
+callback signature before running the target. Metadata-free bytecode contracts
+are rejected. The native backend emits the equivalent signature guard.
+
+The two-check `harnesses/function-invoke-as.ooxh` suite passes source and bootstrap
+execution, and the focused engine test passes type, ownership, signature mismatch
+and recovery cases. Compiler regression coverage also checks that a missing
+contract cannot scan into the next call. Compiler-emitted bytecode executes in
+the host VM and lowers through the current `.oox` native backend; generated C
+passes normal and ASan/UBSan execution with the expected four output lines.
+All six callback/public-response/application harness checks pass. Fresh
+bootstrap-image and release verification are still required.
+Returned-response HTTP dispatch is not integrated yet.
+
+The first complete package build exceeded the unchanged 50-million-instruction
+limit while compiling the combined `oox-native.oox` entry. Contract validation
+now reuses the existing balanced argument scanner instead of duplicating it;
+the new static dispatch cases also follow existing common intrinsic cases.
+Both focused engine tests remain green after these changes. The package rebuild
+still exhausts the same budget, now in `bytecodeDebugSourceLines:path:line:`
+after code generation. This revision is not package/release accepted. The build
+log is `/private/tmp/oxide-invoke-as-build.log`; no quota was raised and debug
+metadata remains enabled. The source-aware release audit correctly
+rejects nine stale/missing evidence checks after the source changes; report:
+`/private/tmp/oxide-invoke-as-release-audit.log`.
+
+### Direct Returned Response Factories
+
+The `.oox` compiler previously treated `return Response.text(...)` as constructor
+syntax when the actual `Response` class was declared. Return dispatch now checks
+function/static-call forms before keyword constructors, matching local-expression
+dispatch. Provider signature validation and missing-provider rejection remain
+unchanged. Focused regression tests execute all six declared provider targets
+(file uses a test-only provider); the public response driver exercises the five
+implemented factories directly returned from typed functions.
+
+Prior compiler image `build/install/native-returned-factories-2026-10-06` passed
+all 20 native bootstrap stages, exact compiler/backend and two-generation
+combined-entry regeneration without a Rust launcher. All five source hashes
+matched the files at verification (`/private/tmp/oxide-returned-bootstrap.json`).
+The callback compiler/backend edits above supersede those source hashes. Initial
+C seeds remain explicit bootstrap inputs, not an eliminated dependency.
+
+The attempted shared HTTP returned-response integration exposed a second gate:
+dynamic `Function.invoke` has static result `Object`. General Object-to-Response
+assignability was not weakened. Integration changes were removed; a checked typed
+callback-result boundary must precede native public handler dispatch. Existing
+borrowed handlers remain unchanged. File responses, production listener migration,
+request-local error containment, physical resource acceptance and Linux/staging
+verification remain incomplete.
+
+The initial full engine run passed 411 tests but timed out the lexer child stress
+test at its unchanged 180-second deadline. The same test passed alone in 97 seconds;
+64 CLI tests, 88 tooling tests, the four targeted HTTP source/bootstrap checks and
+the 140-source package build passed. Logs are retained as
+`/private/tmp/oxide-returned-{engine,lexer-retry,cli,tooling-final,http-tests,build}.log`.
+
+Final native response verification passes normal and ASan/UBSan variants,
+including direct factory returns, 13 invalid status/redirect returns, seven
+missing/mismatched provider bindings and object/root retention. All four response
+proof hashes match current provider/framer/driver files. Relocated image smoke
+passes exact bytecode/C reproduction, installed-command self-build, callback
+rooting/rejection/recovery and normal/sanitized execution. Reports:
+`/private/tmp/oxide-returned-response.json` and
+`/private/tmp/oxide-returned-image-smoke.json`.
+
+Final release verification passes 329 package checks, exact compiler/package
+bytecode reproduction, 140-source benchmarks, isolated installed-launcher
+execution/self-reproduction and host ABI verification. The source-aware release
+audit passes. Six host load requests pass with zero failures and model hydration
+explicitly skipped; the temporary listener is stopped. Evidence:
+`/private/tmp/oxide-returned-{release,release-audit,load}.log`. These checks do not
+prove model hydration, zero-Rust production serving or the remaining production
+acceptance gates.
+
+### Prior Native Large-Span Placement
+
+Native string allocation now caches a preferred large free span during the
+existing collection/coalescing pass, places bulk allocations at its tail, and
+keeps the small-allocation cursor independent. Small splits update the preferred
+descriptor; fallback remains bounded. No pointers move and no production quota,
+identity contract or verifier deadline changes.
+
+A diagnostic variant that shared the small cursor with the preferred span still
+failed self-lowering and was not merged. The independent-cursor variant lowered
+the exact previously failing combined entry with byte-identical C output under
+the unchanged compiler profile. This isolated placement experiment is not native
+image acceptance. Expanded ASan/UBSan allocator/rooting checks, full regressions,
+release verification and fresh two-generation bootstrap must verify the final
+backend source. Evidence: `/private/tmp/oxide-large-span-variant.err` and
+`/private/tmp/oxide-large-span-independent-variant.json`.
+
+Final-source acceptance now passes all 20 native bootstrap stages, exact
+compiler/backend and combined-entry reproduction in two generations, with no
+Rust launcher invoked. Accepted image:
+`build/install/native-large-span-2026-10-06`. All five bootstrap source hashes
+matched that accepted revision. Relocated empty-environment execution, installed-command
+self-build, native compile/bytecode/lower/run/build, callback argument/object
+rooting through 5,000 temporary allocations, deterministic rejection/recovery
+and normal/ASan/UBSan checks pass. The enlarged callback C fixture is explicitly
+rejected by the default 64 KiB compiler-output bound, then compiled under the
+existing compiler profile; its application still executes under defaults.
+No output/instruction/arena limit was increased.
+
+Native public Response proof also passes normal and ASan/UBSan variants,
+thirteen invalid factory calls, five rejected provider bindings and collector
+root retention/reuse. All four provider/framer/driver hashes match current
+files. Focused emitted-runtime sanitizer coverage, 412 engine tests, 64 CLI
+tests (two engine diagnostics intentionally ignored), all 88 tooling tests and
+all 329 package checks pass. Evidence: `/private/tmp/oxide-large-span-contract.log`,
+`/private/tmp/oxide-large-span-engine.log`,
+`/private/tmp/oxide-large-span-tooling-final.log`,
+`/private/tmp/oxide-large-span-bootstrap.json`,
+`/private/tmp/oxide-large-span-response.json`, and
+`/private/tmp/oxide-large-span-image-smoke-final.json`.
+
+Final beta release and source-digest-aware audit pass for the same revision:
+140-source build/typechecking, exact compiler/package artifact reproduction,
+benchmarks, isolated installed-launcher execution/self-reproduction and host ABI
+reporting. Six fresh compiled-host load requests pass with zero failures and
+the temporary listener stopped; model hydration was explicitly skipped, not
+verified. Evidence: `/private/tmp/oxide-large-span-release.log`,
+`/private/tmp/oxide-large-span-release-audit.log`, and
+`/private/tmp/oxide-large-span-load.log`.
+
+This supersedes the failed historical native images below, not the remaining
+production requirements. Physical-resource and Linux/staging acceptance,
+automatic Response providers, files/streams, returned-response server dispatch
+and request-local native error containment remain open. The default production
+listener is still Rust-owned; native Runtime.fail still terminates the process.
+
+### Native Bootstrap Budget Recovery
+
+The compiler shares its bounded six-factory map between host-only and declared
+Response dispatch, and consolidates the four identical owned-String parameter
+signatures through its existing exact-name lookup. Missing providers, wrong
+signatures and default host-only targets retain their contracts. Focused tests
+check all six targets/signatures, partial-name rejection and reused compiler
+state. No production quota or verifier deadline was raised.
+
+The signature-only intermediate revision measured 80,137,330 native instructions
+and was not accepted. Its verifier stopped on a C compiler timeout while building
+the regenerated compiler, before combined-entry verification; the subsequent
+retry/release were stopped before dispatch revision. An interrupted final-source
+release/regression run also ended mid-run and is not complete evidence.
+
+The final dispatch diagnostic reproduces the combined-entry artifact exactly at
+79,635,721 instructions against the unchanged 80,000,000 limit. This diagnostic
+alone is not native acceptance; full final-source bootstrap, release and native
+Response/image checks must complete. Evidence:
+`/private/tmp/oxide-response-binding-dispatch-contract.log`,
+`/private/tmp/oxide-response-binding-compact-bootstrap.err`, and
+`/private/tmp/oxide-response-binding-dispatch-native-cost.json`.
+
+Final-source regressions pass 412 engine tests, 64 CLI tests (two engine
+diagnostics intentionally ignored), 88 tooling tests and all 329 package checks.
+The real native verifier now passes combined-entry compilation at the unchanged
+instruction limit, then fails `lower:entry-again.ooxbc` with string-arena
+exhaustion. No accepted image was exported; accepted-image Response and relocation
+proofs remain outstanding. Diagnostic-only allocation instrumentation reports
+`need=2013359 live=2160437 free=14616779 largest=1815917 blocks=29177`: total space
+is ample, but no contiguous free span fits the request. This is fragmentation,
+not evidence that the 16 MiB arena should be enlarged. Evidence:
+`/private/tmp/oxide-response-binding-dispatch-engine-final.log`,
+`/private/tmp/oxide-response-binding-dispatch-tooling-final.log`,
+`/private/tmp/oxide-response-binding-dispatch-bootstrap-final.err`, and
+`/private/tmp/oxide-response-binding-dispatch-arena-profile.json`.
+
+Final beta release verification and release audit pass for this source revision:
+140-source build/typechecking, exact compiler/package bytecode reproduction,
+benchmarks, isolated installed-launcher execution/self-reproduction and host ABI
+reporting. Six fresh compiled-host load requests pass with model hydration
+explicitly skipped; the temporary listener is stopped. That load check does not
+prove model hydration readiness. Evidence:
+`/private/tmp/oxide-response-binding-dispatch-release-final.log`,
+`/private/tmp/oxide-response-binding-dispatch-release-audit-final.log`, and
+`/private/tmp/oxide-response-binding-dispatch-load.log`. These host-release
+results do not accept the native image or complete zero-Rust/production readiness.
+
+### Explicit-Provider Public Factory Binding
+
+Public `Response.text/html/json/status/redirect` calls now lower to their `.oox`
+provider functions when a Response class is declared/imported. Source execution,
+host bytecode emission and the language compiler agree. Without the class, host
+behavior is unchanged; with it, missing factories and mismatched parameter,
+borrow or return signatures fail instead of falling back to Rust. The missing
+file provider is explicitly rejected. The public Response driver now uses these
+spellings, not direct internal function calls.
+
+Automatic provider loading, file/streaming implementation, returned-response
+server dispatch and request-local native failure containment remain open. Native
+factory failures still exit the process. These bindings alone do not make the
+current production listener zero-Rust or accept a language Response object at
+the host server boundary. The changed compiler requires fresh native bootstrap
+acceptance; historical image results do not prove this compiler revision.
+
+The first release/full-suite attempt exceeded the unchanged 50-million-instruction
+combined-entry gate. A diagnostic-only profile measured 50,048,828 instructions;
+that expanded diagnostic run is not acceptance. Reusing the existing bounded
+function-token lookup and compacting the fixed factory map restores the actual
+gate at 49,958,244 instructions (HTTP application: 20,697,628), with no production
+quota change (`/private/tmp/oxide-response-binding-cost-profile.log` and
+`/private/tmp/oxide-response-binding-budget-gate-final.log`). Focused binding and
+signature-rejection tests pass after both changes. The initial native verifier
+captured historical bytecode before rebuilding; its mismatch is not accepted
+as reproduction evidence. Fresh snapshots and seeds are required for the retry.
+
+The intermediate compact implementation introduced `Json.parse`, which the
+native C backend cannot lower. Native verification rejected its error output;
+the intermediate release/regression runs were stopped before source revision.
+The final compiler uses a bounded cursor mapping and the existing structured
+signature serializer instead. Focused binding checks pass and the unchanged
+combined-entry gate passes at 49,953,884 instructions; HTTP application remains
+20,697,628 (`/private/tmp/oxide-response-binding-contract-native.log` and
+`/private/tmp/oxide-response-binding-budget-native.log`). No native Json parser
+or Rust fallback was introduced to bypass this constraint.
+
+The final native bootstrap attempt still rejected combined-entry compilation
+at the unchanged 80-million-instruction native profile. Diagnostic-only exact
+reproduction measured 80,266,249 instructions, then 80,236,478 after removal of
+three unused debug fields. Neither result is acceptance. The backend now bounds
+object reset/sweep by the highest slot ever allocated, retaining the 1,024-slot
+cap, identities, roots and full-range behavior after all slots are used. A new
+normal/sanitized native test retains a heap String through low-occupancy String
+collection, 3,000 temporary objects and later collection. Final bootstrap and
+release gates must verify this revision before accepting its image.
+
+Final-source regression coverage passes 412 engine tests, 64 CLI tests and all
+88 tooling tests (two engine diagnostics remain intentionally ignored). The
+release run passes 140-source build/typechecking and all 329 package checks.
+The unchanged native bootstrap gate still rejects combined-entry compilation:
+diagnostic-only exact reproduction measures 80,179,114 instructions against the
+80,000,000 limit. No new accepted image was exported. The collector's focused
+root-retention/reuse program passes normal and ASan/UBSan builds using current
+explicit C seeds; this is not accepted-image public-factory verification.
+Evidence: `/private/tmp/oxide-response-binding-engine-gc.log`,
+`/private/tmp/oxide-response-binding-tooling-gc.log`,
+`/private/tmp/oxide-response-binding-bootstrap-gc.err`,
+`/private/tmp/oxide-response-binding-native-cost-gc.json`, and
+`/private/tmp/oxide-response-binding-gc-seed-test.json`. Native-image Response
+proof, relocation checks and full native acceptance remain outstanding.
+
+The final beta release and source-digest-aware release audit both pass, including
+exact compiler/package bytecode reproduction, benchmarks, isolated installed
+launcher execution/self-reproduction and host ABI reporting. Six fresh host load
+requests pass with zero failures; the temporary listener is stopped. Evidence:
+`/private/tmp/oxide-response-binding-release-gc.log`,
+`/private/tmp/oxide-response-binding-release-audit-gc.log`, and
+`/private/tmp/oxide-response-binding-load-gc.log`. These beta host results do not
+override the failed native bootstrap budget gate or prove a zero-Rust server.
+
+### Response Factory Failure Semantics
+
+The language-owned status and redirect factories now call `Runtime.fail` on
+invalid input instead of returning invalid Response values. Valid metadata and
+wire output are preserved. Low-level constructors, cookie snapshots and framers
+retain their explicit diagnostic contracts. Source and bytecode tests cover six
+invalid statuses (including signed integer extremes) and seven invalid redirects,
+requiring the host diagnostic and no output from subsequent code. The native
+verifier runs the same thirteen failures in normal and ASan/UBSan executables,
+requiring exit 1, byte-exact stderr and empty stdout.
+
+This closes the factory-body failure mismatch, not public `Response.*` binding,
+automatic provider loading or production listener migration. Native failure is
+still process-fatal; request-local containment is a separate required gate.
+The compiler/backend image is unchanged by these provider edits.
+
+Focused source/VM tests and the complete regression suite pass: 411 engine tests,
+64 CLI tests and two intentionally ignored diagnostics, with unchanged limits
+and four test threads. Tooling passes all 88 tests. Final native normal/sanitized
+proofs match all four current provider/framer/driver source hashes. Six fresh
+compiled-host load requests pass with zero failures; the temporary host is
+stopped (`/private/tmp/oxide-response-failure-engine.log`,
+`/private/tmp/oxide-response-failure-tooling.log`,
+`/private/tmp/oxide-response-failure-native-final.json`, and
+`/private/tmp/oxide-response-failure-load-final.log`).
+
+Final release verification passes 140-source build/typechecking, all 329 package
+checks, exact compiler/package bytecode reproduction, benchmarks and isolated
+installed-launcher execution/self-reproduction/host ABI reporting. Release audit
+passes with matching current-source digests and load/security evidence
+(`/private/tmp/oxide-response-failure-release-final.log` and
+`/private/tmp/oxide-response-failure-release-audit.log`). The first attempt stopped
+at canonical formatting; only the provider needed formatting, after which native
+proof and load evidence were refreshed. No gate was bypassed. ONNX readiness
+passed this run; the prior observed probe crash remains a stability concern.
+
+### Language-Owned Runtime Failure Contract
+
+`Runtime.fail(String)` now has compiler validation/emission, source/bytecode
+error-channel support, a language-owned ScalarVm implementation and native
+length-delimited diagnostic/exit support. Nonempty UTF-8/NUL messages retain
+their bytes; empty diagnostics become `runtime failure`. It cannot return to
+unreachable code. This is the missing failure primitive needed to bind Response
+factory bodies without changing public construction failures into error-bearing
+values. See `docs/runtime-fail.md` for scope and verification commands.
+
+Native failure is process-fatal; it does not establish request-local handler
+error containment or parity with the host server's caught-error responses.
+Response static factory binding, automatic provider loading, files/streams and
+production returned-response/listener migration remain open. The previous native
+image is historical after this compiler/backend change. Fresh image
+`build/install/native-runtime-fail-2026-10-05` passes all 20 native bootstrap
+stages, including exact two-generation compiler/backend/combined entry
+regeneration and nested execution without a Rust launcher. All five source hashes
+match the final worktree (`/private/tmp/oxide-runtime-fail-bootstrap.json`).
+Physical-resource acceptance and Linux/staging gates remain incomplete.
+
+Full regressions pass 410 engine and 64 CLI tests, with two intentionally ignored
+diagnostics and unchanged runtime limits (four test threads). Tooling passes all
+88 tests. All 140 package sources build/typecheck. Native failure verification
+passes five byte-exact diagnostic cases and four rejected-call cases in normal
+and ASan/UBSan execution; relocated native image checks and the Response provider
+normal/sanitized proof also pass on the fresh image
+(`/private/tmp/oxide-runtime-fail-engine.log`,
+`/private/tmp/oxide-runtime-fail-native.json`,
+`/private/tmp/oxide-runtime-fail-image-smoke.json`, and
+`/private/tmp/oxide-runtime-fail-response-native.json`).
+
+The initial release run failed the existing ONNX image-model readiness probe
+with a C++ recursive-mutex crash. Its unchanged direct retry passed; the full
+release gate was rerun rather than bypassed. This observed readiness instability
+remains a production-hardening concern (`/private/tmp/oxide-runtime-fail-release.log`
+and `/private/tmp/oxide-runtime-fail-onnx-retry.log`). Fresh compiled-host load
+passes six requests with zero failures and the temporary listener is stopped
+(`/private/tmp/oxide-runtime-fail-load.log`).
+
+The full release retry passes all 329 package checks, exact compiler/package
+bytecode reproduction, 140-source benchmarks and isolated install launcher
+execution, self-reproduction and host ABI verification. The final release audit
+passes with matching package/source digests, zero load failures and zero failing
+security checks (`/private/tmp/oxide-runtime-fail-release-retry.log` and
+`/private/tmp/oxide-runtime-fail-release-audit.log`). These packaging gates do
+not close the native production boundary or the observed ONNX stability concern.
+
+### Language-Owned Response Factory Bodies
+
+The public Response provider now contains language-owned implementations for
+text, HTML, JSON, status and redirect construction. These internal function
+targets preserve status/content-type/body semantics, including unparsed JSON,
+and implement the host's local absolute redirect policy with 303/empty content.
+The package driver executes their bodies and frames a valid redirect; invalid
+redirects produce no wire output. Source/VM differential tests compare 135
+redirect targets with the host helper, including all ASCII characters, and
+cover status boundaries and signed integer extremes.
+
+This advances the implementation side of factory migration, not its compiler
+binding: `Response.text(...)` and the other existing public spellings still
+resolve to hardcoded host behavior. Internal error-bearing values must also be
+translated to public error behavior when bound. Automatic provider loading,
+files/streaming, returned-response dispatch and production listener migration
+remain open. Do not count these bodies as completed static-factory migration.
+
+Verification for these bodies passes 409 engine tests and 64 CLI tests, with
+two intentionally ignored diagnostics, four test threads and unchanged limits
+(`/private/tmp/oxide-response-factory-engine.log`). Tooling passes all 88 tests.
+Native normal and ASan/UBSan execution uses the unchanged accepted compiler
+image; all four provider/framer/driver hashes match the final sources
+(`/private/tmp/oxide-response-factory-native.json`). Fresh compiled-host load
+passes six requests with zero failures, and the temporary listener is stopped
+(`/private/tmp/oxide-response-factory-load.log`).
+The final release passes all 138-source builds, 325 package checks, exact
+compiler/package reproduction, benchmarks and isolated install
+execution/self-reproduction/host ABI reporting. Release audit passes with
+matching current-source digests (`/private/tmp/oxide-response-factory-release.log`
+and `/private/tmp/oxide-response-factory-release-audit.log`). The failed initial
+differential test encoded controls using unsupported JSON string escapes;
+the final test uses language codepoint construction and passes without excluding
+any target or changing runtime limits.
+
+### Language-Owned Public Response Value
+
+`runtime/http-public-response.oox` now supplies an explicitly imported `Response`
+class with status, text body, content type, Location and cookie state. Snapshots
+copy string fields; `withCookie:value:` preserves its receiver and matches host
+cookie policy and outermost-first order. Fresh bounded framers validate all
+headers and propagate failures without partial wire output. Source/VM differential
+tests cover every ASCII cookie character, empty/Unicode rejection, integer
+extremes and 422 HEAD framing. Native normal and ASan/UBSan execution passes
+without a Rust launcher using the unchanged accepted compiler image.
+
+See `docs/http-public-response.md` for the explicit intermediate contract.
+Public factory syntax/automatic provider binding, public redirect binding, files/streams,
+returned-response dispatch and the production listener remain unmigrated.
+The class alone does not complete public Response migration or zero-Rust.
+
+Verification evidence:
+
+- Full regressions pass 408 engine tests and 64 CLI tests, with two intentionally
+  ignored diagnostics, using four test threads and unchanged runtime budgets
+  (`/private/tmp/oxide-public-response-engine.log`). Tooling passes all 88 tests
+  (`/private/tmp/oxide-public-response-tooling.log`).
+- The explicit Response driver passes native normal and ASan/UBSan execution;
+  all four reported source hashes match the final worktree. Compiler image
+  `build/install/native-shared-signature-2026-10-05` is unchanged
+  (`/private/tmp/oxide-public-response-native.json`).
+- All 138 sources typecheck. Fresh compiled-host load passes six requests with
+  zero failures, and the temporary listener is stopped
+  (`/private/tmp/oxide-public-response-load.log`).
+- The complete release run passes all 325 package checks, 138-source build and
+  benchmarks, exact compiler/package bytecode reproduction, and isolated install
+  execution/self-reproduction/host ABI reporting. Final release audit passes
+  with current source digests (`/private/tmp/oxide-public-response-release.log`
+  and `/private/tmp/oxide-public-response-release-audit.log`). Initial provider
+  and driver ownership errors were corrected before this final run; no limits
+  were increased and ownership verification was not bypassed.
+
+### Public Response Status Encoding Prerequisite
+
+The native language-owned response framer previously accepted only nine status
+codes. It now accepts the same 100-through-599 range as the public
+`Response.status` factory, including 303 redirects and 422 application errors.
+Known statuses have descriptive phrases; other valid codes use an empty reason
+phrase while preserving the required separating space. This is permitted by
+[RFC 9112 section 4](https://www.rfc-editor.org/rfc/rfc9112.html#section-4).
+Existing supported-status output remains unchanged.
+
+1xx, 204, 205, and 304 reject nonempty content, including on HEAD, with sticky
+diagnostics and no partial encoded response. Content-Length is omitted for 1xx,
+204, and 304; empty 205 uses Content-Length: 0. HEAD still reports the byte length
+of an ordinary response while omitting content. See
+[RFC 9112 section 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3) and
+[RFC 9110 section 15.3.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6).
+The framer cannot supply the selected-representation length for a 304, so it
+does not fabricate that optional header. Encoding informational responses alone
+does not implement an interim/final exchange or protocol upgrade.
+
+The response oracle checks all 500 accepted codes with bounded loop-generated
+input, descriptive/empty reason phrases, HEAD, bodyless failures, UTF-8/NUL byte
+lengths, and existing transactional header/budget failures. The focused source/VM
+test also rejects the signed 64-bit extremes without arithmetic overflow.
+The package fixture includes redirect Location, 422 HEAD, 304, and sticky 205
+rejection. Factory binding, the actual language-owned Response representation,
+returned-response dispatch, and production listener migration remain open.
+
+Verification for this prerequisite:
+
+- The focused source/VM status test passes. The engine run passed 406 tests but
+  timed out in the existing nested lexer stress test at its 180-second deadline
+  during concurrent verification. An isolated retry passed in 97.71 seconds
+  with unchanged limits: all 407 non-ignored engine tests have passed across
+  these runs, but the initial full run was not green. Two diagnostics remain
+  intentionally ignored. CLI regression tests pass all 64 cases
+  (`/private/tmp/oxide-response-status-engine.log`,
+  `/private/tmp/oxide-response-status-lexer-retry.log`, and
+  `/private/tmp/oxide-response-status-cli.log`).
+- Tooling tests pass all 88 cases. Fresh native HTTP framing passes the full
+  500-code corpus, 56 known-status/HEAD cases, nine bodyless rejection cases,
+  and ASan/UBSan checks. Native TCP passes routing, legacy-form wire cases,
+  and normal/sanitized lifecycle checks. All seven framing source hashes and
+  17 TCP source hashes match the worktree
+  (`/private/tmp/oxide-response-status-native-framing.json` and
+  `/private/tmp/oxide-response-status-tcp.json`).
+- All 136 package sources typecheck/build and all 323 package checks pass;
+  compiler and package bytecode reproduce exactly. Compiled-host load passes
+  six requests with zero failures; the temporary host is stopped
+  (`/private/tmp/oxide-response-status-release.log` and
+  `/private/tmp/oxide-response-status-load.log`).
+- Release verification finishes successfully, including 136-source benchmarks,
+  isolated installed-launcher execution, self-reproduction and host ABI reporting.
+  Release audit passes with matching package source digests
+  (`/private/tmp/oxide-response-status-release-audit.log`). These package gates
+  do not establish zero-Rust or production readiness.
+
+### Language-Owned Public Request
+
+`runtime/http-public-request.oox` implements the actual `Request` class and its
+public String-returning selectors: `method`, `path`, `body`, `header:`, `cookie:`,
+`query:`, `param:`, and `form:`. Its constructor takes a request-framing snapshot
+and the router's flat String-valued, percent-encoded parameter map. It preserves
+the full target including query, raw-body lossy UTF-8 normalization before form
+decoding, comma-combined duplicate headers, first-match cookies/query/form fields,
+missing-field empty strings, and percent-decoded parameters. Cookie part trimming
+uses the existing Unicode-whitespace primitive.
+
+The request/body adapter adds bounded `HttpBodyOctets.appendUtf8:` implemented in
+the language. Source/VM differential tests compare the provider with the current
+host helpers, including malformed percent escapes, literal/escaped UTF-8 mixtures,
+raw invalid UTF-8 bodies, NUL, and Unicode encoding boundaries. The package
+driver exercises both owned and borrowed `Request` function parameters.
+
+`node scripts/native-public-request-smoke.mjs <native-image>` snapshots and hashes
+the provider/import graph, compiles it using the unchanged compiler profile,
+and verifies exact harness output in normal and ASan/UBSan executables. It passes
+with `build/install/native-shared-signature-2026-10-05`
+(`/private/tmp/oxide-language-request-native.json`). No Rust launcher is invoked
+by that proof. The compiler image itself is unchanged.
+
+**Migration remains incomplete:** the provider must currently be explicitly
+imported and constructed; the default production listener still constructs the
+Rust `RequestValue`. The unmodified public API fixture therefore remains a
+failing default-provider native gate. `Response` factory binding, returned-response
+dispatch, `Api` registration/listening, files/streaming and the remaining platform,
+resource, AI/job and package gates are not completed by this class implementation.
+Prior HTTP native reports containing the old request-framing source hash are
+historical until rerun against this added UTF-8 method.
+
+Final verification for this milestone:
+
+- 406 engine tests and 64 CLI tests passed; two diagnostics remain intentionally
+  ignored (`/private/tmp/oxide-language-request-engine.log`).
+- All 136 sources typecheck/build; all 323 package checks pass. Compiler/package
+  bytecode reproduces exactly, benchmarks complete, and isolated installation
+  verifies launcher execution, self-reproduction, and host ABI reporting
+  (`/private/tmp/oxide-language-request-release.log`).
+- Native HTTP framing and native TCP checks were rerun against the new framing
+  source. TCP passes 69 routing cases, 23 legacy-form wire cases and 276-request
+  normal/sanitized lifecycle sequences, including shutdown/drain/rebinding
+  (`/private/tmp/oxide-language-request-framing.json` and
+  `/private/tmp/oxide-language-request-tcp.json`). All 17 TCP source hashes and
+  all 11 Request smoke source hashes match the final worktree.
+- Compiled-host load passes six requests with zero failures; the temporary host
+  is stopped, and release audit passes
+  (`/private/tmp/oxide-language-request-load.log` and
+  `/private/tmp/oxide-language-request-release-audit.log`).
+- The default public API probe still exits 1 with unsupported Request signature
+  lowering (`/private/tmp/oxide-language-request-default-api-probe.json`).
+
+These results do not constitute physical-resource or Linux/staging acceptance,
+or production-provider migration. No compiler/resource quota was increased.
+
+### Public HTTP API Migration Contract
+
+`fixtures/runtime-conformance-http-api.oox` now records the production-facing
+`Api`, `Request`, and `Response` surface, rather than the separate native
+`HttpApplication` callback interface. The focused engine test
+`public_http_api_contract_matches_source_and_bytecode` verifies eight registered
+routes, zero-argument and single-request handlers, case-insensitive header lookup,
+cookies, first-match query/form decoding, malformed percent escapes, lossy UTF-8,
+response status/content types, redirects, and secure response cookies against
+literal expectations in both host runtimes. Invalid status and cookie argument
+types must be rejected. The package harness also checks source/VM conformance.
+
+This exposed a host typechecker mismatch: `Response.withCookie:value:` was
+implemented by both runtimes and their compiler signature table, but absent from
+the ordinary typechecker's parameter and result tables. Those tables now agree.
+
+The accepted native image's direct compilation probe still exits with status 1:
+`native-c: unsupported function signature type: Request`
+(`/private/tmp/oxide-public-http-native.err`). This is an unresolved migration
+gate, not a successful native API check. Native handlers currently take borrowed
+request/response objects and return Unit; production handlers return Response
+and accept zero or one Request. Factory binding, request/response representation,
+and returned-response dispatch must migrate without changing existing site code.
+File responses, streaming, and live production listener integration remain
+additional gates; this fixture alone does not cover or complete them.
+
+Repeat the lowering gate with
+`node scripts/native-public-http-api-probe.mjs <native-image>`.
+It verifies image integrity, snapshots and hashes the fixture, invokes the native
+launcher with an empty environment, and emits a JSON report. Failed lowering,
+timeouts, signals, diagnostics, or empty output give a nonzero exit status.
+Even successful lowering leaves execution and production-listener acceptance
+explicitly unverified. The current report is
+`/private/tmp/oxide-public-http-native-probe.json`.
+
+Verification after rebuilding the release host CLI:
+
+- Engine/CLI regressions: 405 engine tests and 64 CLI tests passed; two diagnostic
+  tests remain intentionally ignored (`/private/tmp/oxide-public-http-engine.log`).
+- Package release: 134 sources, four models, 321 passing checks, exact compiler
+  and package bytecode reproduction, benchmarks, and isolated-install launcher
+  execution/self-reproduction/host ABI verification passed
+  (`/private/tmp/oxide-public-http-release-fixed.log`).
+- Compiled host load check: six requests, zero failures; temporary listener
+  stopped (`/private/tmp/oxide-public-http-load.log`).
+- Release audit passed (`/private/tmp/oxide-public-http-release-audit.log`).
+
+The initial release attempt used the stale prebuilt host executable and rejected
+the cookie selector; rebuilding with `cargo build --locked --release` resolved
+that verification failure. These are host/package results, not evidence that
+native Request/Response/Api providers or remaining production gates are complete.
+
+### Shared Function Lookup: Native Bootstrap Budget Gate Cleared
+
+Function-token and both legacy parameter lookups now share the signature-tail
+cache instead of rescanning the same source independently. Their existing
+parsers, first-match behavior, missing results and snapshot invalidation remain
+unchanged. The uncached scanner checks cursor exhaustion directly. Focused tests
+compare all five lookup selectors with the reference scanner and compare old/new
+cursor continuation. The 3,000-token cold scan drops from 63,051 to 54,050
+instructions; a warm shared tail lookup takes 44
+(`/private/tmp/oxide-shared-signature-tests.log`). No quota was increased.
+
+The initial exhaustion-only change passed host tests but still failed native
+combined compilation. Its diagnostic cost was 80,057,244 charged instructions.
+Sharing the duplicate searches reduces that diagnostic cost to 79,236,587 with
+exact output (`/private/tmp/oxide-shared-signature-native-cost.json`). Unlike that
+diagnostic measurement, the fresh native verifier passes all 20 stages at the
+unchanged production profiles, including exact two-generation regeneration and
+nested source execution (`/private/tmp/oxide-shared-signature-native-bootstrap.json`).
+It invokes no Rust launcher and exports
+`build/install/native-shared-signature-2026-10-05`.
+
+The exported image passes relocated, empty-environment commands, exact artifact
+and C reproduction, isolated self-build, field/self-selector checks and
+function-value/callback sanitizer regressions
+(`/private/tmp/oxide-shared-signature-image-smoke.json`). All 133 sources build,
+all 88 tooling tests pass, and the full suite passes 404 engine and 64 CLI tests
+with two ignored diagnostics (`/private/tmp/oxide-shared-signature-engine-suite.log`).
+Release passes 320 package checks, exact compiler/package reproduction,
+benchmarks and isolated installed execution, self-reproduction and host ABI
+checks (`/private/tmp/oxide-shared-signature-release.log`). Current-release load
+passes six requests with zero failures, and release audit passes
+(`/private/tmp/oxide-shared-signature-{load,release-audit}.log`). The temporary
+port-3000 listener is stopped.
+
+Fresh-image HTTP verification passes 547 compatibility cases (264 raw-body
+normalization cases), 278 strict-form cases and all six HTTP corpora under
+ASan/UBSan. TCP passes 69 routing cases, 23 compatibility wire cases, admission
+checks and 276-request default/service sequences, including shutdown drain and
+listener rebinding. Reports are
+`/private/tmp/oxide-shared-signature-{legacy-url,strict-form,framing,tcp}.json`.
+All 17 reported HTTP source hashes and compiler/backend/entry snapshots match
+the current worktree. These native runs invoke no Rust launcher.
+
+Physical-resource acceptance and Linux or authenticated staging evidence are
+not established. Initial C seeds and the installed host CLI remain explicit
+bootstrap dependencies. Rust-owned Request,
+production Api/Response, AI/job providers and package execution migration remain
+open; this is not production or zero-Rust readiness.
+
+### Signature Lookup Cache: Package Budget Gate Cleared
+
+Parameter-name and parameter-type lookup now share a language-owned signature
+tail cache keyed by function name and the exact source snapshot. Source changes
+and compilation reset invalidate it. Missing declarations are cached too;
+first duplicate declarations retain precedence and line-breaking query keys use
+the original scanner. Signature parsing and diagnostics are unchanged.
+
+Focused parity covers truncated, parenthesized and bare signatures, mutable
+references, duplicate declarations, misses, changed sources, CRLF, NUL, Unicode
+and compilation reset. A warm 3,000-token lookup takes 44 instructions versus
+63,051 for the scan (`/private/tmp/oxide-parameter-tail-reset-test.log`).
+
+The full 133-source package build passes
+(`/private/tmp/oxide-parameter-tail-build.log`). The fresh self-hosted regression
+now checks both the combined entrypoint (49,901,898 instructions) and the full
+HTTP application (21,843,638 instructions), independently under the unchanged
+50-million limit (`/private/tmp/oxide-parameter-tail-both-bootstrap-gates.log`).
+All 88 script unit tests pass (`/private/tmp/oxide-parameter-tail-script-tests.log`).
+The full engine/CLI suite passes 403 engine tests and 64 CLI tests, with two
+ignored diagnostics (`/private/tmp/oxide-parameter-tail-engine-suite.log`).
+Release verification passes 320 package checks, exact compiler/package artifact
+reproduction, benchmarks and isolated installed-launcher execution,
+self-reproduction and host ABI checks (`/private/tmp/oxide-parameter-tail-release.log`).
+The fresh compiled-host load check passes six requests with zero failures;
+release audit passes after that refresh
+(`/private/tmp/oxide-parameter-tail-{load,release-audit}.log`). The temporary
+port-3000 listener is stopped. These host-release gates do not establish native
+compiler-image, production or zero-Rust readiness.
+
+Native bootstrap verification does **not** pass for this compiler state. After
+refreshing both C seeds, it rejects combined-entry compilation at the unchanged
+80-million-instruction compiler profile
+(`/private/tmp/oxide-parameter-tail-native-bootstrap.err`). A separate diagnostic
+binary reproduces the exact artifact at 80,047,811 charged instructions
+(`/private/tmp/oxide-parameter-tail-native-combined-cost.json`). Its expanded
+diagnostic budget is not acceptance and no fresh image was exported. The next
+native target is removing redundant lookup-loop work; production quotas remain
+unchanged. Earlier native image reports do not verify this compiler revision.
+
+### Fresh Combined Bootstrap Budget Gate Restored
+
+Profiling the freshly self-hosted combined entrypoint measured 50,005,508
+instructions, including 2,506,815 in imported `main` stripping. Moving its
+skip bookkeeping into the `fn` branch preserves nested declarations and avoids
+that work on ordinary tokens. No production quota changed.
+
+The fresh combined-entry regression now passes at **49,787,619 instructions**
+(`/private/tmp/oxide-library-main-combined-gate.log`). A direct old/new scan test
+passes 72 token comparisons including CRLF, truncated declarations, multiple
+top-level mains and nested mains. Its 3,000-token fixture drops from 105,200 to
+96,195 instructions (`/private/tmp/oxide-library-main-parity-cost.log`). Existing
+normalization and arity-memo tests also pass.
+
+The full package still exceeds the 50-million-instruction cap on the expanded
+HTTP application (`/private/tmp/oxide-library-main-package-build.log`). Release
+audit rejects eight stale-evidence checks
+(`/private/tmp/oxide-library-main-release-audit.log`). Full release/install and
+fresh native-image bootstrap acceptance have not been rerun successfully.
+The next compiler target is the actual HTTP application, not another quota or
+fixture change. The production-readiness and zero-Rust goal remains incomplete.
+
+The existing ignored diagnostic profiler now accepts `OOX_COMPILER_PROFILE_INPUT`
+to profile the real failing fixture. With that input it completes at 50,300,437
+instructions (`/private/tmp/oxide-library-main-application-profile.log`). Parameter
+name/type scans each account for 9,869,596 exclusive instructions, and their
+`hasNextLookupToken` helper accounts for another 11,500,695. Reducing those
+repeated scans is the next measured target. The diagnostic's expanded budget is
+not production acceptance; package and release limits remain unchanged.
+
+### Compiler Arity Lookup: Budget Gate Still Open
+
+The language compiler now memoizes exact and transient arity lookups separately,
+including misses. Each memo is checked against its bucket's current contents;
+bucket mutation, transient precedence and compilation reset retain their prior
+semantics. A first-record fast path avoids memo overhead for singleton buckets.
+The original cursor scan remains the reference and fallback for line-breaking
+keys. No compiler or runtime quota was increased.
+
+Focused bootstrap-VM parity covers empty and unterminated records, duplicate
+selectors, CRLF, embedded NUL and Unicode. A warm lookup at the end of a
+300-record bucket uses 189 instructions versus 5,707 for the reference scan
+(`/private/tmp/oxide-arity-first-record-test.log`). This measurement establishes
+a local improvement, not whole-program compilation acceptance.
+
+The fresh package build passes the combined native entrypoint but still exceeds
+50,000,000 instructions while compiling `runtime/http-application-driver.oox`
+(`/private/tmp/oxide-arity-first-record-build.log`). Release audit still rejects
+eight stale-evidence checks (`/private/tmp/oxide-arity-first-record-release-audit.log`).
+Full release/install and native bootstrap verification must be rerun after a
+successful package build. The release and zero-Rust gates remain open.
+
+The compiler-filtered engine regression run finishes with 116 passes, one failure
+and two ignored diagnostics (`/private/tmp/oxide-arity-compiler-regressions.log`).
+The failure is `compiler_combined_entry_compiles_within_package_instruction_budget`:
+its freshly self-hosted compiler exceeds the same cap during debug-line mapping.
+Thus the package build's combined-entry result does not establish acceptance of
+that stricter bootstrap path. Both compilation gates still need work.
+
+### Native Request Form Compatibility: Release Gate Open
+
+`HttpApplicationRequest` now owns the legacy-shaped `form:` String selector,
+alongside unchanged strict `form:bytes:`. `formValue:bytes:` exposes explicit
+byte admission and zero/one presence counts. Missing fields and admission errors
+collapse to an empty String only in the legacy-shaped wrapper. Compatibility
+lookup ignores media metadata and keeps the first duplicate.
+
+Inspection of Rust `read_http_request` exposed an important boundary: raw body
+UTF-8 is normalized before percent decoding. `HttpLegacyUrlCodec.requestField:name:`
+now reproduces that order with a detached `HttpBodyOctets.lossySnapshot`. A raw
+C3 byte followed by `%A9` gives two replacements, not an accented character.
+Scratch storage is bounded by three times the checked raw count, and original
+body records remain unchanged. `lossyUtf8` now reuses normalization plus strict
+decoding instead of duplicating its UTF-8 classifier; storage diagnostics retain
+their offsets. All existing runtime/compiler quotas are unchanged.
+
+Focused source/VM request and strict/legacy harnesses pass (six checks); the Rust
+differential tests pass 264 raw-body cases and the previous URL/form corpus.
+All 133 package sources typecheck and all 88 script unit tests pass. Objective
+Oxide formatting and diff checks pass. The full engine/CLI suites were not rerun.
+The full application source/bootstrap-VM harness also passes two checks in
+`/private/tmp/oxide-request-form-application-gate.log`. Those VM tests use
+host-generated bytecode; they are not proof that the persisted `.oox` compiler
+can emit the same large import surface under its package-build instruction cap.
+
+Final native evidence passes all 547 compatibility cases (including 264 raw-body
+normalization cases), 278 strict-form cases, both admission harnesses and all six
+HTTP regression corpora normally and under ASan/UBSan. The expanded TCP corpus
+passes 23 compatibility cases, 69 routing cases and 276-request default/service
+sequences, including sanitizer runs, signal drain and listener rebinding.
+No Rust launcher is used for those native checks; no temporary port-3000 listener
+remains. Accepted current-source reports are
+`/private/tmp/oxide-request-form-corpus-accepted.json`,
+`/private/tmp/oxide-request-form-tcp-shared.json`,
+`/private/tmp/oxide-request-form-strict-shared.json` and
+`/private/tmp/oxide-request-form-framing-shared.json`. Focused source/VM and Rust
+parity logs are `/private/tmp/oxide-request-form-harness-shared.log` and
+`/private/tmp/oxide-request-form-{rust-parity-final,url-parity-final}.log`.
+
+Release is **not accepted** for this state. The initial overlapping attempt
+passed 320 checks but rejected stale body-framing artifacts after the boundary
+fix (`/private/tmp/oxide-request-form-release.log`). A fresh attempt then failed
+at package build because the expanded `runtime/http-application-driver.oox`
+exceeds the unchanged 50,000,000-instruction bootstrap compiler budget
+(`/private/tmp/oxide-request-form-release-final.log`). Consolidating UTF-8 code
+preserved parity but did not eliminate that build failure
+(`/private/tmp/oxide-request-form-shared-build.log`).
+Direct final-source `vm-artifact runtime/http-application-driver.oox` reproduces
+the same 50-million-instruction failure during message-arity validation in
+`/private/tmp/oxide-request-form-artifact-gate.log`. This is the persisted
+language compiler path used by package build, not the host-generated VM harness.
+The fresh release audit rejects old 132-source release/install/benchmark/load
+evidence with eight failures
+(`/private/tmp/oxide-request-form-release-audit.log`); none is current acceptance.
+Next is profiling and reducing compiler work for this real expanded import
+surface, then rebuilding/reverifying the full release without raising quotas or
+removing its fixture. The actual Rust-owned `Request` type, production
+`Api`/`Response`, package execution and AI/job provider migration remain open.
+
+### Legacy URL Compatibility Core
+
+The separate language-owned `HttpLegacyUrlCodec` now implements bytewise
+percent decoding, literal malformed escapes, plus-to-space conversion, lossy
+UTF-8 by maximal invalid subpart, and first-match form lookup. Encoded byte
+budgets and storage diagnostics are checked before lookup; zero and minimum
+integer budget cases are explicit. Strict native forms retain their existing
+media/charset, escape, UTF-8 and duplicate rejection policies. Both codecs share
+the small hex primitive in `runtime/http-url-encoding.oox`.
+
+The focused engine differential test compares source and bootstrap VM results
+directly with the existing Rust `url_decode` and `form_value` helpers. Native
+verification passes 283 compatibility cases and 278 strict-form regression cases
+in bounded batches, normally and under ASan/UBSan, with unchanged runtime quotas.
+Both packaged admission harnesses pass in source/VM and natively. All 132 package
+sources typecheck, all 87 script unit tests pass, and all six native HTTP corpora
+pass normally and under sanitizers. The framing verifier now admits supported
+version-3 images as well as version 2; an earlier attempt rejected version 3
+before compiling, rather than finding a runtime failure.
+
+Reports are `/private/tmp/oxide-legacy-url-native-final.json`,
+`/private/tmp/oxide-legacy-url-strict-native.json`,
+`/private/tmp/oxide-legacy-url-framing-final.json`, and
+`/private/tmp/oxide-legacy-url-{harness-final,scripts-final,typecheck-final}.log`.
+The native compiler image is `build/install/native-http-form-2026-10-05`.
+Fresh TCP regression evidence in `/private/tmp/oxide-legacy-url-tcp.json`
+passes 184-request default/service sequences, sanitizer checks, shutdown drain
+and listener rebinding. The compiled-host load check passes six requests with
+zero failures; its temporary listener is stopped and port 3000 is clear.
+`/private/tmp/oxide-legacy-url-load.log` is the current load evidence.
+Fresh release verification passes all 318 package checks, exact compiler and
+package-bytecode reproduction, and isolated installed-launcher execution,
+self-reproduction and host ABI verification. Its benchmark covers 132 sources
+and 955,095 bytes. The log is `/private/tmp/oxide-legacy-url-release.log`.
+The refreshed audit in `/private/tmp/oxide-legacy-url-release-audit.log` passes
+with zero failures. Objective Oxide formatting and diff checks pass.
+See [the compatibility contract](http-form.md#migration-boundary).
+This core is not yet wired into native request handlers or the old
+Rust-backed `Request.form:` surface. Existing `Api`, package execution,
+AI/job providers, physical/Linux and production deployment gates remain open.
+The full engine/CLI suites were not rerun. Workspace-wide Rust formatting has
+existing unrelated differences; no broad formatting rewrite was applied.
+Production readiness and the actual zero-Rust end state remain unproven.
+
+### Native Form Decoding
+
+`runtime/http-form.oox` and native request selector `form:bytes:` now own bounded
+form-body decoding, with explicit media/charset admission, encoded-byte and pair
+limits, strict percent/UTF-8 handling, duplicate-aware lookup and atomic failure.
+Alternating raw name/value token entries preserve NUL and newline data without
+serialization ambiguity or unsupported native `Json.parse`. Missing fields and
+present empty fields are distinct. The contract and remaining legacy compatibility
+decision are documented in [native HTTP forms](http-form.md).
+
+The focused source/bootstrap-VM harness passes and all 129 package sources
+typecheck. All 87 script tests and 20 fresh exact native bootstrap stages pass.
+The 278-case native corpus covers every single percent-encoded octet, Unicode,
+controls, malformed/incomplete decoding and repeated lookup under ASan/UBSan.
+An initial monolithic corpus hit the unchanged compiler instruction ceiling;
+nine bounded compilation batches retain all cases without raising quotas.
+An early native attempt exposed unsupported `Json.parse`; that dependency was
+removed instead of adding a Rust fallback. An overlapping release attempt passed
+316 checks but rejected stale artifacts after the source fix; its failed log is
+retained separately as `/private/tmp/oxide-http-form-release.log`.
+
+This is the explicit strict native request contract, not migration of Rust-backed
+`Request.form:` semantics: the latter still returns the first duplicate, treats
+malformed percent escapes literally and uses lossy UTF-8. Existing `Api`, AI/job,
+package launcher, physical/Linux and production-provider gates remain open.
+
+Accepted evidence uses image `build/install/native-http-form-2026-10-05`.
+`/private/tmp/oxide-http-form-corpus-accepted.json` also verifies the packaged
+profile harness natively; the form source hash is
+`3bbc991d7cda3f186a793de224dc8c1fdc783ca4946250cdd18749cc9a85b734`.
+`/private/tmp/oxide-http-form-tcp-accepted.json` passes nine form wire cases,
+including raw UTF-8, and 184-request sequences in default/service profiles,
+normally and under ASan/UBSan. Final release passes all 316 package checks,
+exact compiler/package-bytecode reproduction, isolated installed-launcher
+execution/self-reproduction and host ABI verification. The benchmark covers
+129 sources and 943,345 bytes. Final logs are
+`/private/tmp/oxide-http-form-release-final.log` and
+`/private/tmp/oxide-http-form-audit-final.log`; the audit has zero failures.
+Fresh compiled-host load completes six requests with no failures; its temporary
+listener is stopped and port 3000 is clear. Formatting and diff checks pass.
+The full engine/CLI suites were not rerun for these library/fixture changes;
+focused source/VM harnesses, native corpus/TCP checks and package/release suites
+are the current-turn evidence. Full production readiness remains unproven.
+
+### Native Source Serve Entrypoint
+
+Version-3 native compiler images expose `serve`, which runs checked native
+source-to-bytecode and bytecode-to-C stages, links a private executable and
+selects the service profile for that executable only. A separate application
+grant boundary requires exactly one listener and rejects profile overrides.
+Compiler grants never leak into application grants. Launcher interruption sends
+SIGTERM to the child, waits for exit, removes scratch, and returns 130/143 for
+incoming SIGINT/SIGTERM. Normalizing cancellation avoids a POSIX background
+child's inherited ignored SIGINT before native signal-handler installation.
+Version-1/2 image validation remains supported without advertising `serve`.
+
+The packaged `runtime/native-server.oox` uses `HttpServer`, callable routes,
+bounded framing and explicit listener admission. This native source-serving
+contract is separate from the manifest's existing Rust-owned `Api` application;
+there is no Rust fallback, automatic package/import discovery or AI/job provider
+migration. See [the command and explicit-grant recipe](native-c-backend.md#native-serve-command).
+
+Image `build/install/native-serve-2026-10-05` passes all 20 exact native bootstrap
+stages and relocated image command/self-build checks. All 87 script tests pass,
+including compiler/application grant separation, listener preflight, service
+profile selection, signal normalization, application reaping and scratch removal.
+All 127 package sources typecheck. The existing compiled host's six-request
+regression passes with zero failures, and the temporary listener is stopped.
+Reports are `/private/tmp/oxide-native-serve-{bootstrap,image}.json`,
+`/private/tmp/oxide-native-serve-scripts-final.log` and
+`/private/tmp/oxide-native-serve-load.log`. Full production readiness, Linux,
+physical acceptance and the remaining Rust-owned provider migration are open.
+
+Final relocated TCP verification checks exact root/JSON health/HEAD/404 responses
+through native `serve`, incoming launcher SIGINT/SIGTERM shutdown and listener
+rebinding. Non-server and legacy `Api` applications fail closed without executing
+their main or opening a listener; no Rust fallback is used. Existing bounded
+148-request lifecycle, direct-service drain and sanitizer regressions pass.
+Evidence is `/private/tmp/oxide-native-serve-tcp-final.json`; its packaged server
+source hash is `8deffcda9da4fd1045638156c78d175ba5532f4d345d78d03ee2d83b9e488f28`.
+Release passes all 314 package checks, exact artifact reproduction, isolated
+installed-launcher execution/self-reproduction and host ABI verification. The
+benchmark covers 127 sources and 932,472 bytes. Final release/audit logs are
+`/private/tmp/oxide-native-serve-release.log` and
+`/private/tmp/oxide-native-serve-audit-final.log`; the audit has zero failures.
+Formatting and diff checks pass. Full engine/CLI suites were not rerun for these
+launcher, image, example and verifier changes; package and native image/TCP
+checks are the current-turn evidence. The version-3 image remains separate from
+the Rust-backed installed package launcher.
+
+### Native Service Stop And Assembly Lifetime
+
+The explicit native service profile now handles SIGINT/SIGTERM by setting a
+signal-safe flag, draining the active exchange within its original bounds, and
+closing the listener at the next closed-handle accept. `HttpServer` returns
+reason `stopped` without an idle-timeout increment. Default/compiler signal
+dispositions remain unchanged. This is not production `serve` migration,
+forced escalation, concurrency, fatal-resource recovery or indefinite acceptance.
+
+Combined compiler lowering initially failed arena fragmentation with roughly
+14 MiB free but no contiguous 2 MiB block. Returning generation fragments before
+final assembly, releasing borrowed generation metadata and transferring literal
+and body fragments directly avoids the intermediate flattened copies. No quota
+was raised. Image `build/install/native-service-stop-fragments-2026-10-05` passes
+all 20 exact native bootstrap stages, including two combined-entry generations;
+the combined artifact is 748,754 bytes.
+
+Fresh evidence in `/private/tmp/oxide-service-stop-fragments-` reports includes
+`bootstrap.json`, `image.json`, `framing.json` and `tcp.json`. Real idle and active
+SIGINT/SIGTERM shutdown, active draining under ASan/UBSan, exact listener rebinding
+and default-profile signal exits pass. The acceptance marker is injected only
+into the draining test's generated C to synchronize signal delivery after accept;
+its hash is separate from the uninstrumented idle fixture and bootstrap seeds.
+All six HTTP corpora pass sanitizers, the library's 148-request sequences pass,
+all 81 script tests pass, and the focused native backend test passes. All 126
+sources typecheck. Six compiled-host requests pass with no failures; the temporary
+host is stopped and port 3000 is clear. Full production readiness is not claimed.
+
+Final release verification passes 314 package checks, exact compiler/package
+artifact reproduction, isolated installed-launcher execution, self-reproduction
+and host ABI verification. The benchmark records 126 sources and 931,249 bytes.
+Logs are `/private/tmp/oxide-service-stop-fragments-release.log` and
+`/private/tmp/oxide-service-stop-fragments-audit-final.log`; the final audit has
+zero failures. An earlier audit while installation was still running rejected
+the previous release's package digest and is retained separately as `audit.log`.
+Formatting and diff checks pass. The full engine/CLI suites were not rerun for
+this milestone; the focused native backend test and package suites are the
+current-turn evidence. Linux and physical deployment acceptance remain open.
+
+### Language-Owned HTTP Server Lifecycle
+
+`runtime/http-server.oox` now owns sequential accept/exchange/close, pre-accept
+router and transport/response profile admission, request and consecutive-idle
+limits, and independent per-run result counters. Zero disables either limit;
+negative limits return an admission error before accepting. Accepted connections
+are closed after both successful writes and normal transport failures. The
+application/transport move into the server rather than remaining caller-owned.
+See [the lifecycle contract](native-http-application.md#language-owned-server-loop).
+
+The new source/bootstrap-VM admission harness and package typechecking pass.
+Minimum signed integers in request/idle and response body/header limits return
+admission errors without negation overflow. The native verifier compiles the
+library through image `build/install/native-service-epoch-final-2026-10-05` and
+passes admission in both profiles, 148 requests per profile normally and under
+ASan/UBSan, 148 unlimited-request-count exchanges ending at an explicit idle
+limit, two-idle termination and read-timeout recovery followed by a successful
+exchange. Its server source fingerprint at that milestone was:
+`81358c7301388f1c1a1b4f823131409eb2c02012863aa7df7425d7d5b28ef501`.
+All 80 script tests, 20 exact native bootstrap stages and six compiled-host
+requests pass. The temporary host is stopped and port 3000 is clear. Evidence
+is in `/private/tmp/oxide-http-server-{tcp-final,bootstrap}.json` and
+`/private/tmp/oxide-http-server-{scripts-final,typecheck-final,load-final}.log`.
+Two in-flight release attempts rejected stale bytecode after boundary fixes;
+the final immutable-source release passes all 314 package checks, exact
+compiler/package artifact reproduction, isolated installed-launcher execution,
+self-reproduction and host ABI verification. Its benchmark covers 126 sources
+and 929,370 bytes. The refreshed release audit passes current source/artifact
+digests. Final release/audit logs are
+`/private/tmp/oxide-http-server-release-accepted.log` and
+`/private/tmp/oxide-http-server-audit-final.log`.
+At that milestone, signal-driven shutdown, production `serve` migration, concurrency,
+process-fatal resource recovery and indefinite-lifetime acceptance remain open.
+
+### Native Service Request Epochs
+
+An explicit server-only `service` profile renews execution, stdout and TCP-byte
+accounting at closed-handle accept boundaries and performs root-preserving
+collection charged to the new epoch. Default/compiler profiles and all quota
+sizes remain unchanged. See [the contract](native-c-backend.md#service-request-epochs).
+The focused native engine regression passes unchanged-limit checks, live-root
+preservation and reclamation over 32 MiB of transient allocation within the
+16 MiB arena. The package build passes 124 sources and all 79 script tests pass.
+
+Initial exact bootstrap verification failed with string arena exhaustion while
+emitting the combined native entry. Releasing final fragment roots alone did not
+fix it. A diagnostic build found a 1,990,195-byte allocation with 13,220,654 bytes
+free but a largest free block of only 1,898,961 bytes. The emitter now releases
+the normalization buffer immediately after joining it, avoiding obsolete roots
+that fragment the fixed arena. No allocation or instruction quotas were raised.
+
+Final formatted-source image `build/install/native-service-epoch-final-2026-10-05` passes all 20
+exact bootstrap stages and two combined-entry generations. Its entry artifact
+is 746,730 bytes. Real TCP verification passes 148 same-process requests in each
+profile, normally and under ASan/UBSan. Service mode transfers 16,777,217 bytes
+across three connections while default mode still rejects the third write at
+its unchanged cumulative ceiling. Both profiles reject an open-handle second
+accept, double close and stale handles. All six native HTTP corpora pass normally
+and under sanitizers. Reports are retained in
+`/private/tmp/oxide-service-epoch-{bootstrap,tcp,framing,image}-final.json`.
+The backend source fingerprint is
+`cd589a8705914530796b0440b17abe9d1f47aa7ce299dba96a0a7b9a01b5ae68`.
+Relocated native commands and installed self-build pass with an empty environment.
+The final focused native engine regression and all 79 script tests pass. The
+preceding full two-thread engine run passed 398 engine and 64 CLI tests, with
+two ignored; the normalization-root change is subsequently covered by the
+focused test, exact bootstrap and package checks, not that earlier full run.
+All 312 final package checks and the six-request compiled-host load test pass;
+the temporary host is stopped and port 3000 is clear. Final package release
+verification passes exact compiler/package artifact reproduction, a 124-source
+benchmark totaling 923,927 bytes, isolated installed-launcher execution,
+self-reproduction and host ABI checks. The refreshed release audit passes all
+current digest checks. Release/load logs are retained in
+`/private/tmp/oxide-service-epoch-{release,load,audit}-final.log`.
+This does not prove production serving, graceful shutdown, concurrency,
+resource-fault recovery or indefinite operation.
+
+### Class-Scoped Self Selector Arity
+
+The compiler now checks `self` message arity against the current class's complete
+declarations, including later methods, rather than whichever unrelated class
+published a matching selector first. The prepass reuses the existing signature
+parser, streams declarations, and retains initializer tokens for subsequent
+emission. Exact selectors use direct class-local lookup; missing-argument prefix
+diagnostics search only that class. Calls on ordinary local/field receivers still
+use the older global lookup and remain a separate compiler gate.
+
+The old native field-inference image rejects the positive regression with
+`message parse expects 1 arguments, got 0`. Source/executable-compiler harnesses
+now execute forward zero-argument and labelled calls, nested initializer calls,
+and separate class scopes. A negative fixture rejects a missing argument even
+when another class supplies a zero-argument selector. Native installed-image
+verification includes both fixtures.
+
+Initial implementations failed the existing 50-million-instruction combined
+compiler budget and class-collection cost test. The final implementation fuses
+signature indexing with initializer collection and avoids eagerly indexing
+selector prefixes. The class-collection ceiling remains unchanged and passes;
+the final package build passes all 124 sources. On 2026-10-05, fresh image
+`build/install/native-self-selector-direct-2026-10-05` passes all 20 bootstrap
+stages, exact native-entry regeneration and relocated installed-command checks.
+Its portable entry is 746,090 bytes. The compiler source hash in the report
+matches the current source. All six native HTTP corpora pass normally and under
+ASan/UBSan; TCP checks pass 57 transactions and 148 same-process requests per
+build. All 79 script tests and 312 package checks pass. Reports are retained in
+`/private/tmp/oxide-self-selector-{bootstrap-direct,image,framing,tcp}.json`.
+
+The fully parallel engine suite passed 397 tests but its lexer-child check hit
+the unchanged 180-second deadline while other verification was running. The
+same check passed unchanged in isolation (96.92 seconds). The full rerun with
+two test threads passes 398 engine tests and 64 CLI tests, with two existing
+ignored diagnostics and unchanged per-test resource limits. This is not evidence
+that the earlier fully parallel deadline failure has been eliminated.
+
+Final release verification passes 124-source typechecking, exact compiler/package
+artifact reproduction, benchmarks over 923,308 source bytes, and isolated
+installed-launcher execution, self-reproduction and host ABI verification.
+Release audit passes. Six refreshed compiled-host requests pass with hydration
+skipped; the temporary host was stopped and port 3000 is clear. Logs are retained
+in `/private/tmp/oxide-self-selector-{release,audit,load}.log`. This does not
+complete ordinary receiver typing, production serving/provider migration,
+long-lived resource reclamation or physical/Linux acceptance.
+
+### Class-Scoped Argument Field Types
+
+On 2026-10-05, the compiler now resolves dotted argument fields against their
+declaring class rather than reporting the local receiver's class. Focused
+fixtures cover function-returned objects, nested fields, same-named fields in
+unrelated classes, a local field alias, and rejection of a Number passed to
+`String.isEmpty`. The previous native image rejects the positive fixture; the
+fresh `build/install/native-field-inference-2026-10-05` image executes it and
+rejects the negative fixture with the expected type diagnostic.
+
+All five focused checks, 309 package checks, 398 engine tests and 64 CLI tests
+pass, with two existing ignored diagnostics. All 79 script tests pass. Fresh
+native bootstrap passes all 20 stages, including exact regeneration of two
+entry generations. Relocated installed native commands and all six native HTTP
+corpora pass; normal/sanitized TCP checks also pass. Reports are retained in
+`/private/tmp/oxide-field-inference-{bootstrap,image,framing,tcp}.json`.
+
+Final release verification passes 123-source typechecking, exact compiler/package
+artifact reproduction, benchmarking over 916,858 source bytes, and isolated
+installed-launcher execution, self-reproduction and host ABI checks. Release
+audit and diff checks pass. Six refreshed compiled-host requests pass with model
+hydration skipped; the temporary host was stopped and port 3000 is clear.
+The release log is `/private/tmp/oxide-field-inference-release.log`.
+
+This covers declared field paths on inferred locals, not complete generic,
+return-expression or arbitrary alias inference. Class-scoped selector arity,
+production server/provider migration, long-lived resource reclamation and
+physical/Linux acceptance remain open. Full production readiness is not claimed.
+
+### Bounded Content-Type Metadata
+
+Native requests now expose language-owned `contentType` metadata and an explicit
+`utf8Error` admission helper. Type/subtype and parameter names are normalized;
+quoted values are unescaped without changing their case. Duplicate header fields
+and parameter names remain errors. Missing fields differ from empty fields.
+Construction is bounded to 1,024 characters and 32 parameters and publishes no
+partial essence/parameters on error. See
+[the contract](native-http-application.md#content-type-metadata).
+
+On 2026-10-05, source/VM fixtures pass. Normal/ASan/UBSan corpora pass 36
+grammar/budget vectors and 256 quoted codepoints. Native TCP passes 57 wire
+transactions, 37 routing cases, five Content-Type handler cases and 148
+same-process requests per build. Reports/source hashes are retained in
+`/private/tmp/oxide-media-type-{framing,tcp}-final.json`; both reports' source
+hashes match current files. All 79 script tests and the full
+parallel 398-engine/64-CLI suite pass, with two existing ignored diagnostics.
+
+Integration exposed two compiler limitations. The field-argument defect is
+fixed by the subsequent class-scoped milestone above, and the metadata fixture
+again exercises `String.isEmpty` on result fields. Selector arity lookup can
+still choose an unrelated class's `parse` signature; the internal parser uses
+the distinct `parseMediaType` selector. The subsequent self-selector milestone
+above fixes this for `self` sends; ordinary local/field receiver lookup remains
+open.
+The native verifier now gives installed-command compilation its own bounded
+startup deadline, then retains the 15-second socket-test deadline. The parameter
+oracle uses the language JSON encoder's canonical key order. A stale driver
+artifact caused an exact-reproduction failure after a source-order edit; a fresh
+release run rebuilt it and passed exact reproduction without relaxing checks.
+
+Final release verification passes 306 package checks, 122-source typechecking,
+exact compiler/package artifact reproduction, benchmarking over 913,951 source
+bytes and isolated launcher/self-reproduction/host ABI checks. Release audit,
+language formatting and `git diff --check` pass. Six refreshed compiled-host HTTP
+requests pass with model hydration skipped; the host was stopped and port 3000
+is clear. Logs are retained in
+`/private/tmp/oxide-media-type-{cargo,scripts-final,release-final,audit,load}.log`.
+
+Automatic payload policy/decompression, JSON/form/cookie parsing, production
+server/provider migration, indefinite resource recovery and physical/Linux
+acceptance remain open. This is not production-readiness acceptance.
+
+### Reusable Language-Owned HTTP Transport
+
+The one-shot native driver now uses `runtime/http-transport.oox` rather than
+embedding its read/framing/dispatch/write loop. `HttpTransport.exchange` keeps
+request/response state inside a call and returns an independent small result
+with admitted body bytes, write outcome and transport error. The caller owns
+and closes the handle; the API never retries a failed/possibly partial write.
+See [the contract](native-http-application.md#reusable-connection-exchange).
+
+On 2026-10-05, source/bootstrap VM fixtures verify profile fields and detached
+results. Current native sources pass 52 wire transactions, explicit output-limit
+write-failure reporting, peer-reset recovery, and 128 requests in one process,
+normally and under ASan/UBSan. The report and source/C hashes are retained in
+`/private/tmp/oxide-transport-api-final.json`. The full parallel suite passes
+398 engine and 64 CLI tests, with two existing ignored diagnostics. All 77 script
+tests pass. Release verification passes 304 package checks, 120-source
+typechecking, exact compiler/package artifact reproduction, benchmarking over
+904,343 source bytes and isolated installed-launcher/self-reproduction/host ABI
+checks. The fresh release audit, language formatting and `git diff --check` pass.
+The audit initially rejected stale load-report source identity; six refreshed
+compiled-host requests pass with hydration skipped. The server was stopped and
+port 3000 is clear before the successful audit rerun.
+Logs are retained in `/private/tmp/oxide-transport-api-{cargo,scripts,release,audit}.log`.
+This moves connection policy into reusable language code; it does
+not add immediate request reclamation, reset execution budgets, replace the
+production server/providers, or prove indefinite/cross-platform operation.
+
+### Same-Process Native HTTP Regression
+
+On 2026-10-05, the native TCP verifier passes 128 sequential requests against
+one process/listener with router initialization outside the connection loop,
+normally and under ASan/UBSan. Four passes over the 32-case wire corpus cover
+valid requests following rejected targets, malformed UTF-8 and ambiguous
+headers, alongside binary payloads, methods and routing. Every response is
+byte-exact; all writes/closes and clean termination are asserted. Source and
+generated C hashes are retained in `/private/tmp/oxide-repeated-http.json`.
+All 77 script tests pass, including fixture-generation invariants.
+Release verification also passes 302 package checks, 118-source typechecking,
+exact compiler/package artifact reproduction, benchmarking and isolated
+installed-launcher/self-reproduction checks. The fresh release audit and
+`git diff --check` pass. Logs are retained in
+`/private/tmp/oxide-repeated-http-{scripts,release,audit}.log`.
+
+This adds lifecycle regression evidence, not a production server implementation.
+The shipped transport driver is still one-shot. Per-request reclamation,
+indefinite execution/resource budget policy, concurrency, shutdown and provider
+migration remain open; this does not complete zero-Rust acceptance.
+
+### Language-Owned Header Queries
+
+Native application requests now expose duplicate-preserving `headers` queries
+and ambiguity-reporting singleton `header` queries, with case-insensitive names,
+OWS trimming, count-based missing/empty distinction and detached results. Raw
+retained fields are unchanged. Malformed stored fields fail without partial
+matches. See [the contract](native-http-application.md#header-queries).
+
+Real native handler testing also exposed a compiler defect: nested call argument
+emission preferred a global function name over an identically named local or
+parameter. The emitter now delegates bare identifiers to the existing local-first
+`bytecodePush` lookup. A regression covers nested static calls, parameters, local
+values and constructor parameters. This fixes the actual compiler path rather
+than renaming the HTTP handler to evade the collision.
+
+On 2026-10-05, source/VM header, request-snapshot and shadowing harnesses pass.
+The old native image fails the isolated shadowing regression; fresh image
+`build/install/native-header-query-2026-10-05` passes it and all 20 bootstrap
+stages, exact regeneration, relocation and installed command self-build. Its
+portable combined entry is 735,004 bytes. Stale C seeds were detected by exact
+bootstrap comparison and regenerated from fresh bytecode with the previously
+verified native backend before rerunning; no reproduction assertion was relaxed.
+
+Normal/ASan/UBSan corpora pass 33 header vectors and all 256 query codepoints,
+alongside existing framing/response/routing/UTF-8 checks. Native TCP passes
+51 transactions and 32 routing cases, including five header-query cases per
+build. Reports are retained in `build/native-header-query-{bootstrap,image,tcp,framing}.json`;
+their compiler/backend/HTTP source hashes match current files. The full parallel
+suite passes 398 engine and 64 CLI tests (two existing ignored diagnostics), and
+all 76 script tests pass. Release verification passes 302 package checks,
+118-source typechecking, exact artifact reproduction, benchmarking over 902,878
+source bytes and isolated launcher/self-reproduction/host ABI checks. Release
+audit, language formatting and `git diff --check` pass. Six compiled host HTTP
+requests pass with hydration skipped; the listener was stopped and port 3000 is
+clear. Repository-wide Rust formatting differences remain as previously noted.
+
+Content-type/form/cookie parsing, provider/production
+server migration, resource recovery and physical/cross-platform acceptance remain
+open. This is not production-readiness acceptance.
+
+### Detached Worker Generation Fencing
+
+Persisted bootstrap jobs now carry a private random 128-bit generation token.
+Worker claim, progress and completion compare it under the existing process and
+file admission locks before changing persisted state. A delayed worker cannot
+claim or complete a replacement job just because cleanup reused its numeric ID;
+matching creation timestamps and names are not sufficient identity. Public job
+JSON remains unchanged. Older files without a token still load and round-trip;
+newly admitted workers always receive a token. Persistence uses structured JSON
+encoding. The shared-store async/durable example tests also take the existing
+test-store lock.
+
+A deterministic regression failed before fencing and passes afterward. It
+forces same-ID, same-name, same-timestamp replacement and covers stale claim,
+progress and failure completion, followed by successful current-worker updates.
+This proves the stale-worker defect, not the exact cause of the historical
+parallel model-provider failure. Two full parallel runs passed; the final run
+includes 398 engine and 64 CLI tests with two existing ignored diagnostics and
+the native compiler/sanitizer fixture. All 74 script tests pass. Legacy-file
+compatibility is covered separately and in the final suite. On 2026-10-05,
+release verification passes 298 package checks, 115-source typechecking, exact
+artifact reproduction, benchmarking over 892,038 source bytes and isolated
+launcher execution/self-reproduction/host ABI checks. Release audit and
+`git diff --check` pass. Verification logs are retained as
+`/private/tmp/oxide-worker-generation-{final-parallel,scripts,release,audit}.log`.
+Rust formatting checks still report pre-existing
+repository-wide differences; no unrelated formatting rewrite was made.
+It does not migrate providers into language code, make
+numeric IDs globally unique, fence external provider side effects, or complete
+the zero-Rust production gate.
+
+### Strict Native Body Text Decoding
+
+`HttpBodyOctets.utf8` now decodes numeric payload records in language code and
+returns an independent value/error/detection-offset object. It preserves NUL,
+BOM and valid Unicode scalars without normalization or replacement characters,
+rejects malformed/overlong/surrogate/out-of-range sequences, and never returns
+partial text on failure. Payload records/counts/errors remain unchanged. The
+demo native handler echoes valid text and returns 400 for explicit decode errors;
+binary handlers are unaffected. See
+[the decoding contract](native-http-application.md#explicit-utf-8-decoding).
+
+Source/VM fixtures pass 26 decoding boundary/failure/repeat checks plus storage
+error propagation. A separate corpus includes 37 vectors and all 256 single-byte
+inputs, with vector admission cross-checked by Node's strict TextDecoder.
+On 2026-10-05, native normal/ASan/UBSan checks pass all 37 vectors and 256
+single-octet inputs. Native TCP passes seven text-handler cases per build,
+46 transactions and 27 routing cases, retaining binary-body behavior and explicit
+400 decode failures. The full serial suite passes 396 engine and 64 CLI tests
+(two existing ignored diagnostics), and all 74 script tests pass. Release
+verification passes 298 package checks, 115-source typechecking, exact artifact
+reproduction, benchmarking over 892,038 source bytes and isolated launcher
+execution/self-reproduction/host ABI checks. Release audit and six compiled host
+HTTP requests pass with hydration skipped; the listener was stopped.
+Reports are retained in `build/native-body-utf8-{tcp,framing}.json`;
+these compile current HTTP sources with the accepted admission image, whose
+compiler/backend sources are unchanged.
+This does not add packed bytes, generic Result runtime parity, content-type/form
+parsing, request recovery/resource scopes, production server migration or AI
+providers. Physical/cross-platform acceptance and the earlier parallel model-job
+fixture failure remain open. Payload/admission evidence below is historical.
+
+### Bounded Native Request Payloads
+
+The language-owned HTTP framing path now retains admitted body octets, and
+application handlers receive detached `HttpBodyOctets` snapshots. Numeric byte
+access and JSON array encoding preserve all 256 values without assuming UTF-8.
+Source/VM regressions cover snapshot isolation, empty/exact limits, wrong octets,
+rejected lengths, bounds and sticky/post-completion errors. On 2026-10-05,
+normal/ASan/UBSan native TCP checks verify all 256 octets through a handler,
+39 transactions and 20 routing cases per build. Native framing verifies exact
+retained bodies at 88 splits and 87 truncated prefixes. Reports are retained in
+`build/native-body-retention-{tcp,framing}.json`. These compile the current HTTP
+sources using the integrity-verified admission image; compiler/backend sources
+are unchanged, so the image's 20-stage regeneration evidence remains applicable.
+The full serial suite passes 396 engine and 64 CLI tests (two existing ignored
+diagnostics), and all 72 script tests pass. Release verification passes 298
+package checks, 115-source typechecking, exact compiler/package reproduction,
+benchmarking over 884,050 source bytes, isolated installed-launcher execution,
+self-reproduction and host ABI checks. Release audit and the six-request compiled
+host HTTP smoke pass; model hydration was skipped and the listener was stopped.
+The earlier parallel model-job fixture failure remains unresolved.
+
+Storage uses the existing TokenBuffer's numeric records; indexed access is
+linear, and snapshots/JSON allocate additional storage. Existing global native
+resource exhaustion is still fatal. Packed byte buffers, text/form decoding,
+binary responses and long-lived request resource scopes remain open, as do
+production server and AI/provider migration, physical and cross-platform gates.
+The verified admission results below precede these payload edits.
+
+### HTTP Handler Signature Admission
+
+`Function.signature` now provides a canonical, non-executing declaration query
+in source, bootstrap VM and native lowering. Void `()` stays distinct from nominal
+`Unit`; borrow markers and nested type spelling survive the query. Missing
+bytecode metadata returns an empty string. Ordinary class message shadowing
+remains intact; the query is not a capability-authentication mechanism.
+
+The HTTP binder now requires exactly `&HttpApplicationRequest` and
+`&mut HttpApplicationResponse`, in order, with void return before attaching a
+callback. Rejection preserves route count, byte accounting and the previously
+admitted callback, does not run the handler, and preserves sticky error behavior.
+The transport returns with its diagnostic before port publication/`Tcp.accept`
+when registration fails. The explicitly granted native OS listener may already
+be opened during host initialization; this is not a pre-bind guard or structured
+nonzero startup failure status.
+
+Focused source/VM and native sanitizer tests cover metadata queries and admission;
+six invalid declarations cover ownership, read-only response, order, arity,
+return and nominal type. Compiler admission passes at 49,469,945 of the unchanged
+50,000,000 instructions, emitting 735,680 bytes with absolute source/debug paths.
+On 2026-10-05, the full serial Rust suite passes 396 engine and 64 CLI tests
+(two existing opt-in diagnostics ignored). The earlier parallel run had one
+model-job connection-refusal failure; an isolated rerun passes, but its cause is
+not established and parallel-suite reliability remains unresolved. All 72 script
+tests pass. Fresh image `build/install/native-handler-admission-2026-10-05`
+passes all 20 exact native regeneration stages without invoking Rust; its
+portable combined-entry artifact is 735,305 bytes. Physical resource acceptance
+remains false. Relocated commands/self-build and normal/ASan/UBSan framing and
+TCP checks pass. TCP verifies 38 transactions and 19 routing cases per build,
+including rejection of an owning handler before language-level acceptance.
+Reports are retained in `build/native-handler-admission-{bootstrap,image,framing,tcp}.json`.
+Release verification passes 298 package checks, 115-source typechecking and
+exact compiler/package bytecode reproduction. Benchmarking covers 878,609 source
+bytes; isolated installed-launcher execution, self-reproduction and host ABI
+checks pass. The final release audit and six-request compiled Rust-host HTTP
+smoke pass with zero failures. Model hydration was skipped and the listener was
+stopped. Preceding milestone results below are historical. See
+[the application contract](native-http-application.md). Static typed inference,
+mutable-alias/lifetime enforcement, ScalarVm indirect execution, full HTTP API
+parity, body retention, request recovery, production listener and AI/provider
+migration, physical resources and cross-platform acceptance remain open.
+
+### Native Callable HTTP Handlers
+
+The native transport's bounded router now retains function callbacks on route
+entries and invokes them with `.oox` request/response objects. Transport policy
+no longer dispatches application behavior through string comparisons. Complete,
+error-free requests alone reach callbacks; HEAD/OPTIONS/405, malformed targets,
+unbound routes and invalid profiles preserve explicit failure behavior.
+Callbacks mutate status/body and the existing bounded response encoder.
+
+The erased consuming invocation contract initially exposed a real response
+ownership error. `invokeBorrowed` now supplies a checked non-consuming path:
+the source checker borrows its arguments, while source/bytecode/native execution
+reject owning targets before running their bodies. Native and VM calls require
+declared metadata. This is not static callback inference or full alias/lifetime
+checking. Registration-time signature validation is still open.
+
+Combined-entry admission initially failed at the unchanged 50-million limit;
+diagnostic profiling measured 50,091,368 instructions. Removing redundant lexer
+checks for characters already proven to be single scalars restores admission
+at 49,331,367 instructions, producing 733,840 bytes with absolute source/debug
+paths. General symbol lookup retains exact membership/empty/multi-character
+guards. Lexer regression cases retain punctuation, comment/arrow behavior and
+rejection of standalone slash, dash and unknown symbols. The limit was not raised.
+
+See [the application contract](native-http-application.md) for the source/VM,
+native sanitizer and real-wire verification paths. Final verification on
+2026-10-04 passes 395 engine tests (two existing opt-in diagnostics ignored),
+64 CLI tests, 72 script tests, 115-source typechecking and 298 package checks.
+Release reproduces compiler/package artifacts exactly, benchmarks 875,509 source
+bytes and verifies isolated installed-launcher execution, self-reproduction and
+host ABI. The six-request compiled Rust-host smoke and release audit pass;
+model hydration was skipped and the listener was stopped.
+
+The fresh image `build/install/native-http-handlers-2026-10-04` passes all 20
+native regeneration stages, relocated commands/self-build, framing corpora and
+ASan/UBSan. Live TCP verification passes 38 transactions, including 19 routing
+wire cases in both normal and sanitized builds, callable POST request snapshots,
+custom 201/header responses, peer recovery, deadlines and byte budgets. Reports
+are retained in `build/native-http-handlers-{image,framing,tcp}.json` and the image
+manifest. The portable combined-entry artifact is 733,465 bytes. No Rust
+launcher participates in those native checks; physical acceptance remains false.
+
+Preceding milestone evidence below is historical. Production `serve`, host
+`Api`/`Request`/`Response` parity, request
+body retention, URI decoding, per-request recovery/resource scopes, AI/provider
+removal and cross-platform/physical acceptance remain open.
+
+### Declared Callback Signatures
+
+Named free-function bytecode now retains canonical declared parameter and return
+types in a two-field JSON `signature` record. Source callback invocation and the
+bootstrap VM reject mismatched arguments before body execution and mismatched
+results before returning to the caller. Native lowering emits entry and return
+guards, including exact nominal class checks, and rejects unsupported native
+signature types. Legacy unannotated bytecode retains its previous behavior.
+ScalarVm stores, validates and accounts for metadata; indirect execution there
+remains open. Static `Function` results are still erased to `Object`.
+Omitted returns use `()` so a nominal class named `Unit` remains distinct;
+source, bytecode and native regressions cover both valid returns and rejection
+of void where the class is required. Bare Result values remain supported, and
+the bootstrap guards support recursive Result payloads and string-valued Job
+handles. Other parameterized class/provider guards still require reification.
+
+The new metadata initially pushed combined-entry compilation to 50,695,096
+instructions at the unchanged 50-million acceptance limit. Symbol lookup and
+mutually exclusive argument dispatch were optimized without increasing
+quotas. The final fixed-budget regression passes at 49,919,890 instructions,
+producing 731,957 bytes with absolute source/debug paths. This leaves only
+80,110 instructions of headroom. Symbol fallback, native-compatible table
+initialization, declaration dispatch and string termination behavior are retained.
+The diagnostic profiler now bootstraps its artifact from current source
+instead of relying on a potentially stale build. Its expanded diagnostic quota
+is not release acceptance. Earlier native images and release results below
+predate these compiler/backend changes and are not current-source verification.
+
+See [the signature contract](native-c-backend.md#function-values). Full native
+regeneration now passes all 20 stages in the fresh image
+`build/install/native-callback-signatures-2026-10-03`: compiler, driver and
+combined-entry bytecode/C reproduce exactly without the Rust launcher. Relocated
+commands, self-build, three installed invocation rejection cases, HTTP framing
+and router corpora, live TCP/recovery/byte budgets, and ASan/UBSan checks pass on
+macOS ARM64. Native decoding uses the existing language-owned JSON string codec,
+not unsupported native Json.parse. A seed emitted before final artifact building
+correctly failed exact C regeneration and was replaced with a fresh seed; that
+failed run is not acceptance evidence.
+
+Final verification completed on 2026-10-04: 394 engine tests and 64 CLI tests
+pass, with two existing opt-in diagnostics ignored; all 72 script tests pass.
+All 113 package sources typecheck, 296 package checks pass, and release verifies
+exact compiler/package reproduction, benchmarks over 868,157 source bytes,
+isolated installed-launcher execution/self-reproduction/host ABI and release
+audit. A compiled Rust-host HTTP smoke completes six requests with zero failures
+and model hydration explicitly skipped; its listener was stopped afterward.
+The model-registry mock previously closed after four requests and failed in both
+parallel and serial suites while passing alone. It now serves bounded readiness
+checks until the required generation/embedding operations complete and asserts
+their exact order; the final full suite passes without disabling tests.
+
+Static callback signatures, ScalarVm indirect execution, generic reification,
+native Api/Request/Response handlers, Rust provider removal, physical resource
+acceptance and cross-platform/staging evidence remain incomplete. The narrow
+compiler headroom is an ongoing risk. This is not full production readiness.
+
+Previous accepted compiler gate (2026-10-03, before signature changes): the executable `.oox` compiler reproduces
 its persisted bytecode and all package bytecode exactly under the unchanged
 native VM limits. Full package/release commands, isolated installed-bundle
 verification, a six-request compiled HTTP smoke, and release audit pass.
@@ -1325,6 +2803,99 @@ This is a callback-value prerequisite, not indirect invocation or callable
 resource scopes, production `serve`, remaining AI/providers, Linux/staging and
 physical-resource acceptance remain open. The installed package CLI still uses
 Rust; production readiness and zero-Rust completion are not claimed.
+
+### UTF-8 Request Decoding
+
+The shared bootstrap request decoder now percent-decodes into octets before
+converting the result to UTF-8. Previously, `%` followed by a non-ASCII character
+could slice inside a UTF-8 character and panic request processing; valid raw and
+percent-encoded Unicode was also corrupted by byte-to-character conversion.
+The regression test reproduced the panic on `%` followed by U+20AC before the fix.
+
+Query keys/values, form keys/values and captured route parameters share this
+decoder. Valid UTF-8 is preserved, `+` retains its existing space semantics,
+malformed/truncated escapes remain literal, and decoding happens once (`%252F`
+becomes `%2F`, not `/`). Invalid decoded UTF-8 uses replacement characters rather
+than panicking. Embedded NUL handling and route/path validation are unchanged;
+decoding is not a filesystem authorization or canonicalization step.
+
+Focused tests cover all 256 escaped octets in upper/lower-case hex, mixed Unicode
+and malformed escapes, multi-octet UTF-8, invalid/truncated sequences, duplicate
+keys and single-pass decoding. Source and bytecode API handlers are checked for
+identical query/form/route-parameter results and successful recovery on subsequent
+requests. This is bootstrap HTTP hardening, not migration of URI decoding into
+the native `.oox` server. Native typed callback signatures and public
+Api/Request/Response integration remain open.
+
+Verification on 2026-10-03: 392 engine tests and 64 CLI tests pass, with two
+optional diagnostics ignored; all 72 native-script tests pass. A temporary
+compiled API served six regression/recovery POST requests with exact UTF-8
+response bodies and byte-counted Content-Length, including the formerly crashing
+input. The package's separate six-request compiled load smoke also passes with
+zero failures; model hydration was skipped and both listeners were stopped.
+The first release attempt failed at an ONNX executor `recursive_mutex` crash
+during doctor. A fresh doctor run passed without changing or bypassing the
+executor; that intermittent failure remains a reliability concern.
+The complete release retry subsequently passed all 296 package checks over
+113 sources (857,098 bytes), exact compiler/package-bytecode reproduction,
+benchmarks and isolated installed-launcher execution/self-reproduction/host-ABI
+verification. Final release audit passes. No checks, limits or model requirements
+were bypassed. The existing
+native image's integrity was rechecked; no new native bootstrap image was needed
+or regenerated for this Rust-host-only change.
+
+### Checked Indirect Function Invocation
+
+Function values now execute through `invoke`, `invoke:` and repeated `with:`
+messages in source, bytecode and generated native C. Native dispatch uses a
+checked module-local identity and immutable function table; it verifies selector
+shape, selector arity and target bounds before entering the callee's existing
+arity/depth/frame path. Callback boundaries do not reset instruction or output
+budgets. Arguments remain collector roots during nested allocation.
+See [the invocation contract](native-c-backend.md#function-values).
+
+The expanded fixture checks stored callbacks, zero/two-argument calls, direct
+function bindings, bare function returns, reassignment, parameter shadowing, and
+a dynamically allocated String retained during 5,000 allocations inside a
+callback. The installed-image rejection probe exposed incorrect local loads for
+direct function bindings and bare returns; both now reuse the compiler's existing
+identifier resolver. Local/parameter bindings still take precedence over global
+functions. A declared class named `Function` retains normal class-message typing.
+
+The expanded combined entry initially exceeded the unchanged 50,000,000 limit.
+The compiler now avoids resetting a library-main skip flag for every token and
+does not test declaration keywords on identifier tokens in static-call scanning.
+Existing cross-function/message/initializer diagnostic tests and a repeated-main
+normalization case cover these changes. Final fixed-limit admission is 49,781,298
+instructions and 718,363 output bytes (absolute-path debug metadata), leaving
+218,702 instructions. The larger diagnostic run was investigation, not acceptance.
+
+Final verification on 2026-10-03 (macOS ARM64): 390 engine tests and 64 CLI tests
+pass, with two optional diagnostics ignored; all 72 native-script tests pass.
+Release passes 296 package checks over 113 sources (857,098 bytes), exact
+compiler/package-artifact reproduction, benchmarks and isolated installed-launcher
+execution, self-reproduction and host-ABI verification. Release audit passes.
+A fresh compiled Rust-host smoke completes six requests with zero failures,
+model hydration explicitly skipped; the server is stopped afterward.
+
+The final native image is
+`build/install/native-callback-invocation-final-2026-10-03`. All 20 exact native
+regeneration stages pass from refreshed explicit C seeds. Relocated compile,
+bytecode, lower, run, build and compiler self-build checks pass, including ordinary
+and ASan/UBSan callback execution and three runtime invocation rejections.
+All HTTP corpora and 35 native wire transactions pass, including 16 routing
+transactions under sanitizers. Rolling evidence is retained in
+`build/native-bootstrap-verification.json`, `build/native-command-verification.json`,
+`build/native-http-framing-verification.json` and `build/native-tcp-verification.json`;
+source, seed, artifact and image fingerprints are rechecked after release.
+
+`Function` remains erased, with static invocation result `Object`. Owning
+arguments move conservatively; borrowed callback signatures, typed function
+generics and whole-signature runtime validation are not implemented. Value
+operations continue to check kinds dynamically. Native Api/Request/Response
+wiring, actual application handlers, long-lived request scopes, remaining
+AI/providers, Linux/staging and physical-resource acceptance remain open.
+This does not establish production readiness or the full zero-Rust end state.
 
 ### Language-Owned HTTP Routing
 

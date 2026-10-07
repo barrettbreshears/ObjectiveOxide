@@ -1,0 +1,88 @@
+import "http-application.oox";
+
+class HttpTransportResult {
+    var bodyBytes: Number = 0;
+
+    var written: Bool = false;
+
+    var error: String = "";
+
+    init  {
+
+    }
+}
+
+class HttpTransport {
+    var maxBody: Number;
+
+    var maxHeaders: Number;
+
+    var maxHead: Number;
+
+    var maxLine: Number;
+
+    init body: Number, headers: Number, head: Number, line: Number {
+        self.maxBody = body;
+        self.maxHeaders = headers;
+        self.maxHead = head;
+        self.maxLine = line;
+    }
+
+    msg exchange connection: Number application application: &HttpApplication -> HttpTransportResult {
+        let result = HttpTransportResult;
+        let request = HttpRequestFraming body: self.maxBody headers: self.maxHeaders head: self.maxHead line: self.maxLine;
+        let reading = true;
+        while reading {
+            let byte = Tcp.readByte(connection);
+            if String.equals(Number.toString(byte), "-4") {
+                result.error = "connection byte limit";
+                reading = false;
+            } else {
+                if String.equals(Number.toString(byte), "-3") {
+                    result.error = "peer failed";
+                    reading = false;
+                } else {
+                    if String.equals(Number.toString(byte), "-2") {
+                        result.error = "read timeout";
+                        reading = false;
+                    } else {
+                        if String.equals(Number.toString(byte), "-1") {
+                            [request finish];
+                            reading = false;
+                        } else {
+                            [request byte: byte];
+                            if request.complete {
+                                reading = false;
+                            }
+                            if String.isEmpty(request.error) {
+
+                            } else {
+                                reading = false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        result.bodyBytes = request.bodyBytes;
+        if String.isEmpty(result.error) {
+            let response = [application dispatch: request];
+            let encoded = [response encode: String.equals(request.method, "HEAD")];
+            if String.isEmpty(response.framing.error) {
+                result.written = Tcp.write(connection, encoded);
+                if result.written {
+
+                } else {
+                    result.error = "response write failed";
+                }
+            } else {
+                result.error = response.framing.error;
+            }
+        }
+        return result;
+    }
+}
+
+fn main() {
+
+}

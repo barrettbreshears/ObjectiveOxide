@@ -1,0 +1,10 @@
+import "scalar-vm.oox";
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let start = "oox-bytecode 1\nmodule failure.oox\nentry main\nfn main\n";
+    let end = "call Runtime.fail 1\npush_string \"unreachable\"\ncall println 1\nreturn_unit\nend\n";
+    println([vm execute: String.concat(start, String.concat("push_string \"language-owned failure\"\n", end))]);
+    println([vm execute: String.concat(start, String.concat("push_string \"\"\n", end))]);
+    println([vm execute: String.concat(start, String.concat("push_number 1\n", end))]);
+}

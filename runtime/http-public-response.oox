@@ -1,0 +1,131 @@
+import "http-response-framing.oox";
+
+class Response {
+    var status: Number;
+
+    var contentType: String;
+
+    var body: String;
+
+    var location: String = "";
+
+    var cookies: String = "";
+
+    var error: String = "";
+
+    var syntax: HttpBodyFraming;
+
+    init status: Number, body: String, contentType: String {
+        self.status = status;
+        self.body = body;
+        self.contentType = contentType;
+        self.syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+        if Number.isPositive(Number.subtract(100, status)) {
+            self.error = "Response.status code must be 100 through 599";
+        }
+        if Number.isPositive(Number.subtract(status, 599)) {
+            self.error = "Response.status code must be 100 through 599";
+        }
+    }
+
+    msg snapshot -> Response {
+        let result = Response status: self.status body: String.concat(self.body, "") contentType: String.concat(self.contentType, "");
+        result.location = String.concat(self.location, "");
+        result.cookies = String.concat(self.cookies, "");
+        result.error = String.concat(self.error, "");
+        return result;
+    }
+
+    msg token text: &String alphabet alphabet: &String -> Bool {
+        if String.isEmpty(text) {
+            return false;
+        }
+        let cursor = SourceCursor.new(text);
+        while [self.syntax not: [cursor isEmpty]] {
+            if [self.syntax not: [self.syntax contains: alphabet character: [cursor next]]] {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    msg withCookie name: &String value value: &String -> Response {
+        let result = [self snapshot];
+        if String.isEmpty(result.error) {
+            if [self.syntax not: [self token: name alphabet: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"]] {
+                result.error = "cookie name must contain only letters, numbers, `_`, or `-`";
+            } else {
+                if [self.syntax not: [self token: value alphabet: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"]] {
+                    result.error = "cookie value must contain only letters, numbers, `.`, `_`, or `-`";
+                } else {
+                    let cookie = String.concat(name, String.concat("=", String.concat(value, "; Path=/; HttpOnly; Secure; SameSite=Lax")));
+                    result.cookies = String.concat(cookie, String.concat("\n", result.cookies));
+                }
+            }
+        }
+        return result;
+    }
+
+    msg framing body: Number headers headers: Number head head: Number -> HttpResponseFraming {
+        let result = HttpResponseFraming body: body headers: headers head: head;
+        if [self.syntax not: String.isEmpty(self.error)] {
+            result.error = String.concat(self.error, "");
+        } else {
+            [result field: "Content-Type" value: self.contentType];
+            if [self.syntax not: String.isEmpty(self.location)] {
+                [result field: "Location" value: self.location];
+            }
+            let cursor = TokenCursor.new(self.cookies);
+            while [self.syntax not: [cursor isEmpty]] {
+                [result field: "Set-Cookie" value: [cursor next]];
+            }
+        }
+        return result;
+    }
+}
+
+fn httpResponseText(body: String) -> Response {
+    return Response status: 200 body: body contentType: "text/plain; charset=utf-8";
+}
+
+fn httpResponseHtml(body: String) -> Response {
+    return Response status: 200 body: body contentType: "text/html; charset=utf-8";
+}
+
+fn httpResponseJson(body: String) -> Response {
+    return Response status: 200 body: body contentType: "application/json";
+}
+
+fn httpResponseStatus(status: Number, body: String) -> Response {
+    let response = Response status: status body: body contentType: "application/json";
+    if String.isEmpty(response.error) {
+
+    } else {
+        Runtime.fail(response.error);
+    }
+    return response;
+}
+
+fn httpResponseRedirect(target: String) -> Response {
+    let response = Response status: 303 body: "" contentType: "text/plain; charset=utf-8";
+    let valid = String.startsWith(target, "/");
+    if String.startsWith(target, "//") {
+        valid = false;
+    }
+    if String.contains(target, "\r") {
+        valid = false;
+    }
+    if String.contains(target, "\n") {
+        valid = false;
+    }
+    if valid {
+        response.location = target;
+    } else {
+        Runtime.fail("redirect target must be a local absolute path without line breaks");
+    }
+    return response;
+}
+
+fn main() {
+
+}

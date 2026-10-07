@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { verifyCompilerImage } from './native-compiler-image.mjs';
 import { responseCorpus } from './native-http-response-corpus.mjs';
 import { routerCorpus } from './native-http-router-corpus.mjs';
+import { utf8BodyCorpus } from './native-body-utf8-corpus.mjs';
+import { headerCorpus } from './native-http-header-corpus.mjs';
+import { mediaCorpus } from './native-http-media-corpus.mjs';
 
 export function framingCorpus() {
   const lines = ['import "http-request-framing.oox"; fn main() {'];
@@ -23,22 +26,24 @@ export function framingCorpus() {
       println([f feed: prefix]); println([f feed: suffix]); println([f finish]);
       println(f.method); println(f.target); println(f.fields); println(f.host);
       println(f.headBytes); println(f.bodyBytes); println(f.complete);
+      println([f.body json]);
       prefix = String.concat(prefix, String.firstChar(suffix)); suffix = String.afterFirstChar(suffix);
       splits = Number.subtract(splits, 1);
     }`, []);
   for (let split = 0; split <= request.length; split++) {
-    expected.push('', '', '', 'POST', '/ask?q=one', 'Host: localhost\r\nContent-Length: 2\r\nContent-Length: 002\r\n', 'localhost', String(head.length), '2', 'true');
+    expected.push('', '', '', 'POST', '/ask?q=one', 'Host: localhost\r\nContent-Length: 2\r\nContent-Length: 002\r\n', 'localhost', String(head.length), '2', 'true', '[97,98]');
   }
   emit(`let partial = ""; let rest = ${JSON.stringify(request)}; let prefixes = ${request.length};
     while Number.isPositive(prefixes) {
       let f = HttpRequestFraming body: 2 headers: 3 head: ${head.length} line: 64;
       println([f feed: partial]); println([f finish]); println([f byte: 97]); println(f.complete);
+      println([f.body json]);
       partial = String.concat(partial, String.firstChar(rest)); rest = String.afterFirstChar(rest);
       prefixes = Number.subtract(prefixes, 1);
     }`, []);
   for (let end = 0; end < request.length; end++) {
     const error = end < head.length ? 'incomplete request headers' : 'incomplete request body';
-    expected.push('', error, error, 'false');
+    expected.push('', error, error, 'false', end > head.length ? '[97]' : '[]');
   }
   const malformed = [
     ['GET / HTTP/1.1\n', 'invalid HTTP line ending'],
@@ -68,7 +73,8 @@ export function framingCorpus() {
     println([binary feed: ${JSON.stringify(binaryHead)}]); let octet = 0; let octets = 256;
     while Number.isPositive(octets) { [binary byte: octet]; octet = Number.add(octet, 1); octets = Number.subtract(octets, 1); }
     println([binary finish]); println(binary.bodyBytes); println(binary.complete);
-    println([binary byte: 0]); println(binary.bodyBytes);`, ['', '', 256, true, 'unexpected bytes after request', 256]);
+    println([binary.body json]);
+    println([binary byte: 0]); println(binary.bodyBytes); println(binary.body.count);`, ['', '', 256, true, JSON.stringify(Array.from({ length: 256 }, (_, i) => i)), 'unexpected bytes after request', 256, 256]);
   const smallHead = 'GET / HTTP/1.1\r\nHost:x\r\n\r\n';
   for (const [headLimit, lineLimit, error, bytes] of [[smallHead.length, 14, '', smallHead.length], [smallHead.length - 1, 14, 'request headers too large', smallHead.length - 1], [128, 13, 'request line budget exceeded', 13]]) {
     const f = `f${index++}`;
@@ -127,7 +133,7 @@ export function framingCorpus() {
 export function verifyNativeHttpFraming(imageDirectory) {
   const original = resolve(imageDirectory);
   const manifest = verifyCompilerImage(original);
-  assert.equal(manifest.formatVersion, 2, 'HTTP verification requires the installed native command interface');
+  assert.ok([2, 3].includes(manifest.formatVersion), 'HTTP verification requires the installed native command interface');
   const scratch = mkdtempSync(join(tmpdir(), 'oxide-native-http-'));
   const digest = data => createHash('sha256').update(data).digest('hex');
   const run = (command, args, env = {}) => {
@@ -144,7 +150,7 @@ export function verifyNativeHttpFraming(imageDirectory) {
     verifyCompilerImage(image);
     const sourceHashes = {};
     const grants = [];
-    for (const name of ['http-request-framing.oox', 'http-body-framing.oox', 'http-host.oox', 'http-response-framing.oox', 'http-router.oox']) {
+    for (const name of ['http-request-framing.oox', 'http-body-framing.oox', 'http-host.oox', 'http-response-framing.oox', 'http-router.oox', 'http-header-fields.oox', 'http-media-type.oox']) {
       const content = readFileSync(new URL(`../runtime/${name}`, import.meta.url));
       const path = join(scratch, name);
       writeFileSync(path, content);
@@ -154,8 +160,9 @@ export function verifyNativeHttpFraming(imageDirectory) {
     const launcher = join(image, manifest.commandEntrypoint);
     const responses = responseCorpus();
     const router = routerCorpus();
-    const corpora = [framingCorpus(), { source: `import "http-response-framing.oox"; fn main() {\n${responses.source}\n}`, output: `${responses.output.join('\n')}\n`, coverage: responses.coverage }, { source: `import "http-router.oox"; fn main() {\n${router.source}\n}`, output: `${router.output.join('\n')}\n`, coverage: router.coverage }];
+    const corpora = [framingCorpus(), { source: `import "http-response-framing.oox"; fn main() {\n${responses.source}\n}`, output: `${responses.output.join('\n')}\n`, coverage: responses.coverage }, { source: `import "http-router.oox"; fn main() {\n${router.source}\n}`, output: `${router.output.join('\n')}\n`, coverage: router.coverage }, utf8BodyCorpus(), headerCorpus()];
     const reports = [];
+    corpora.push(mediaCorpus());
     const sanitizerEnvironment = { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1' };
     for (const [index, corpus] of corpora.entries()) {
       const source = join(scratch, `HTTP framing corpus ${index}.oox`);
@@ -177,8 +184,8 @@ export function verifyNativeHttpFraming(imageDirectory) {
       reports.push({ corpusSha256: digest(corpus.source), irSha256: digest(ir), cSha256: digest(c), outputSha256: digest(output), coverage: corpus.coverage });
       rmSync(build, { recursive: true, force: true });
     }
-    return { platform: process.platform, architecture: process.arch, manifestSha256: digest(readFileSync(join(image, 'manifest.json'))),
-      sourceHashes, ...reports[0], responseFraming: reports[1], routing: reports[2], relocated: true, environment: 'empty',
+    return { mediaType: reports[5], platform: process.platform, architecture: process.arch, manifestSha256: digest(readFileSync(join(image, 'manifest.json'))),
+      sourceHashes, ...reports[0], responseFraming: reports[1], routing: reports[2], bodyUtf8: reports[3], headerFields: reports[4], relocated: true, environment: 'empty',
       sanitizerEnvironment, nativeBuildVerified: true, addressAndUndefinedSanitizersVerified: true, rustLauncherInvoked: false,
       liveListenerVerified: false, physicalResourceAcceptance: false };
   } finally { rmSync(scratch, { recursive: true, force: true }); }

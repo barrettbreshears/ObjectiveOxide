@@ -1,0 +1,31 @@
+import "http-server.oox";
+
+fn health(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = "{\"status\":\"ok\"}";
+    [response.framing field: "Content-Type" value: "application/json"];
+}
+
+fn home(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = "Objective Oxide native server\n";
+    [response.framing field: "Content-Type" value: "text/plain; charset=utf-8"];
+}
+
+fn main() {
+    let router = HttpRouter routes: 2 target: 1024 handler: 32 bytes: 128;
+    [router bind: "GET" path: "/" callback: home];
+    [router bind: "GET" path: "/health" callback: health];
+    let application = HttpApplication router: router body: 4096 headers: 4 head: 1024;
+    let transport = HttpTransport body: 4096 headers: 32 head: 8192 line: 2048;
+    let server = HttpServer application: application transport: transport;
+    let admission = [server admission];
+    if String.isEmpty(admission) {
+        println(Tcp.port());
+        let result = [server run: 0 idle: 0];
+        println(result.reason);
+        println(result.accepted);
+        println(result.written);
+        println(result.failed);
+    } else {
+        println(admission);
+    }
+}

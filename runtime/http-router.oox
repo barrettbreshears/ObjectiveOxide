@@ -5,6 +5,10 @@ class HttpRouteMatch {
 
     var handler: String = "";
 
+    var callback: Function;
+
+    var callable: Bool = false;
+
     var path: String = "";
 
     var query: String = "";
@@ -30,6 +34,10 @@ class HttpRouteEntry {
     var path: String;
 
     var handler: String;
+
+    var callback: Function;
+
+    var callable: Bool = false;
 
     var segments: TokenBuffer;
 
@@ -288,6 +296,23 @@ class HttpRouter {
         return "";
     }
 
+    msg bind method: &String path path: &String callback callback: Function -> String {
+        if String.isEmpty(self.error) {
+            if String.equals([callback signature], "{\"parameters\":\"&HttpApplicationRequest\\n&mut HttpApplicationResponse\",\"result\":\"()\"}") {
+
+            } else {
+                self.error = "invalid HTTP handler signature";
+                return self.error;
+            }
+        }
+        let error = [self add: method path: path handler: "callback"];
+        if String.isEmpty(error) {
+            self.first.callback = callback;
+            self.first.callable = true;
+        }
+        return error;
+    }
+
     msg match segments: &TokenBuffer path path: &TokenBuffer -> HttpRouteMatch {
         let result = HttpRouteMatch;
         if [self.sizes not: String.equals(Number.toString([segments count]), Number.toString([path count]))] {
@@ -383,6 +408,10 @@ class HttpRouter {
                     if [self.sizes not: Number.isPositive(Number.subtract(priority, rank))] {
                         priority = rank;
                         result.handler = entry.handler;
+                        result.callable = entry.callable;
+                        if entry.callable {
+                            result.callback = entry.callback;
+                        }
                         result.params = candidate.params;
                     }
                 }

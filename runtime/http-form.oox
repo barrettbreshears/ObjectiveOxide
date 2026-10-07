@@ -1,0 +1,216 @@
+import "http-request-framing.oox";
+
+import "http-media-type.oox";
+
+import "http-url-encoding.oox";
+
+class HttpFormValue {
+    var value: String = "";
+
+    var count: Number = 0;
+
+    var error: String = "";
+
+    init  {
+
+    }
+}
+
+class HttpForm {
+    var records: TokenBuffer;
+
+    var count: Number = 0;
+
+    var maxFields: Number;
+
+    var maxBytes: Number;
+
+    var encoding: HttpUrlEncoding;
+
+    var error: String = "";
+
+    init body: &HttpBodyOctets, media: &HttpMediaType, fields: Number, bytes: Number {
+        self.records = TokenBuffer.new();
+        self.encoding = HttpUrlEncoding;
+        self.maxFields = fields;
+        self.maxBytes = bytes;
+        if Number.isPositive(fields) {
+
+        } else {
+            self.error = "invalid HTTP form profile";
+        }
+        if String.startsWith(Number.toString(bytes), "-") {
+            self.error = "invalid HTTP form profile";
+        }
+        if String.isEmpty(self.error) {
+            self.error = [media utf8Error];
+        }
+        if String.isEmpty(self.error) {
+            if String.equals(media.essence, "application/x-www-form-urlencoded") {
+
+            } else {
+                self.error = "unsupported HTTP form media type";
+            }
+        }
+        if String.isEmpty(self.error) {
+            self.error = String.concat(body.error, "");
+        }
+        if String.isEmpty(self.error) {
+            if String.startsWith(Number.toString(body.count), "-") {
+                self.error = "invalid HTTP form body";
+            }
+            if String.equals(Number.toString(body.count), Number.toString([body.records count])) {
+
+            } else {
+                self.error = "invalid HTTP form body";
+            }
+        }
+        if String.isEmpty(self.error) {
+            if Number.isPositive(Number.subtract(body.count, bytes)) {
+                self.error = "HTTP form byte limit";
+            }
+        }
+        if String.isEmpty(self.error) {
+            [self parse: body];
+        }
+        if String.isEmpty(self.error) {
+
+        } else {
+            self.records = TokenBuffer.new();
+            self.count = 0;
+        }
+    }
+
+    msg hex octet: Number -> Number {
+        return [self.encoding hex: octet];
+    }
+
+    msg pair key: &HttpBodyOctets value value: &HttpBodyOctets separated separated: Bool {
+        if separated {
+
+        } else {
+            self.error = "invalid HTTP form pair";
+            return;
+        }
+        if Number.isPositive(Number.subtract(self.maxFields, self.count)) {
+
+        } else {
+            self.error = "HTTP form field limit";
+            return;
+        }
+        let name = [key utf8];
+        let decoded = [value utf8];
+        self.error = name.error;
+        if String.isEmpty(self.error) {
+            self.error = decoded.error;
+        }
+        if String.isEmpty(self.error) {
+            [self.records append: name.value];
+            [self.records append: decoded.value];
+            self.count = Number.add(self.count, 1);
+        }
+    }
+
+    msg parse body: &HttpBodyOctets {
+        let cursor = TokenCursor.new([body.records join]);
+        let remaining = body.count;
+        let key = HttpBodyOctets limit: self.maxBytes;
+        let value = HttpBodyOctets limit: self.maxBytes;
+        let separated = false;
+        let present = false;
+        while Number.isPositive(remaining) {
+            if String.isEmpty(self.error) {
+
+            } else {
+                return;
+            }
+            let octet = Number.parseOr([cursor next], Number.subtract(0, 1));
+            remaining = Number.subtract(remaining, 1);
+            if String.equals(Number.toString(octet), "38") {
+                if present {
+                    [self pair: key value: value separated: separated];
+                }
+                key = HttpBodyOctets limit: self.maxBytes;
+                value = HttpBodyOctets limit: self.maxBytes;
+                separated = false;
+                present = false;
+            } else {
+                present = true;
+                if String.equals(Number.toString(octet), "61") {
+                    if separated {
+                        self.error = [value append: octet];
+                    } else {
+                        separated = true;
+                    }
+                } else {
+                    if String.equals(Number.toString(octet), "43") {
+                        octet = 32;
+                    } else {
+                        if String.equals(Number.toString(octet), "37") {
+                            if Number.isPositive(Number.subtract(2, remaining)) {
+                                self.error = "invalid HTTP form escape";
+                                return;
+                            }
+                            let high = [self hex: Number.parseOr([cursor next], Number.subtract(0, 1))];
+                            let low = [self hex: Number.parseOr([cursor next], Number.subtract(0, 1))];
+                            remaining = Number.subtract(remaining, 2);
+                            if String.startsWith(Number.toString(high), "-") {
+                                self.error = "invalid HTTP form escape";
+                                return;
+                            }
+                            if String.startsWith(Number.toString(low), "-") {
+                                self.error = "invalid HTTP form escape";
+                                return;
+                            }
+                            let twice = Number.add(high, high);
+                            let four = Number.add(twice, twice);
+                            let eight = Number.add(four, four);
+                            octet = Number.add(Number.add(eight, eight), low);
+                        }
+                    }
+                    if separated {
+                        self.error = [value append: octet];
+                    } else {
+                        self.error = [key append: octet];
+                    }
+                }
+            }
+        }
+        if String.isEmpty(self.error) {
+            if present {
+                [self pair: key value: value separated: separated];
+            }
+        }
+    }
+
+    msg one name: &String -> HttpFormValue {
+        let result = HttpFormValue;
+        result.error = String.concat(self.error, "");
+        if String.isEmpty(result.error) {
+            [self.records reset];
+            let remaining = self.count;
+            while Number.isPositive(remaining) {
+                let key = [self.records next];
+                let value = [self.records next];
+                if String.equals(key, name) {
+                    if Number.isPositive(result.count) {
+
+                    } else {
+                        result.value = String.concat(value, "");
+                    }
+                    result.count = Number.add(result.count, 1);
+                }
+                remaining = Number.subtract(remaining, 1);
+            }
+            if Number.isPositive(Number.subtract(result.count, 1)) {
+                result.error = "ambiguous HTTP form field";
+                result.value = "";
+            }
+        }
+        return result;
+    }
+}
+
+fn main() {
+
+}

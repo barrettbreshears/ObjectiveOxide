@@ -35,6 +35,27 @@ try {
   assert.deepEqual(cSource, readFileSync(join(image, 'share/native-entry.c')), 'relocated compiler C differs');
   const hello = join(scratch, 'hello.oox');
   writeFileSync(hello, 'fn main() { println("Hello from Objective Oxide"); }\n');
+  const shadow = join(scratch, 'local-function-shadow.oox');
+  writeFileSync(shadow, readFileSync(new URL('../fixtures/compiler-function-local-shadow.oox', import.meta.url)));
+  const fieldArguments = join(scratch, 'field-arguments.oox');
+  writeFileSync(fieldArguments, readFileSync(new URL('../fixtures/compiler-field-argument-type.oox', import.meta.url)));
+  const rejectedField = join(scratch, 'field-reject.oox');
+  writeFileSync(rejectedField, readFileSync(new URL('../fixtures/compiler-field-argument-reject.oox', import.meta.url)));
+  const selfSelectors = join(scratch, 'self-selectors.oox');
+  writeFileSync(selfSelectors, readFileSync(new URL('../fixtures/compiler-self-selector-scope.oox', import.meta.url)));
+  const rejectedSelfSelector = join(scratch, 'self-selector-reject.oox');
+  writeFileSync(rejectedSelfSelector, readFileSync(new URL('../fixtures/compiler-self-selector-reject.oox', import.meta.url)));
+  assert.deepEqual(run(binary, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
+    '--config', 'compiler.input', 'self-selector-reject.oox', '--source', 'self-selector-reject.oox', rejectedSelfSelector]),
+    Buffer.from('compiler-error\nmessage parse expects 1 arguments, got 0\n'));
+  assert.deepEqual(run(binary, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
+    '--config', 'compiler.input', 'field-reject.oox', '--source', 'field-reject.oox', rejectedField]),
+    Buffer.from('compiler-error\nfunction String.isEmpty argument expects String but got Number\n'));
+  if (manifest.commandEntrypoint) {
+    assert.deepEqual(run(join(image, manifest.commandEntrypoint), ['run', shadow]), Buffer.from('8\n7\n4\n8\n'));
+    assert.deepEqual(run(join(image, manifest.commandEntrypoint), ['run', fieldArguments]), Buffer.from('false\ntrue\n8\nok!\nok\n'));
+    assert.deepEqual(run(join(image, manifest.commandEntrypoint), ['run', selfSelectors]), Buffer.from('local\nlocal\nleftright\nargument\n'));
+  }
   const helloC = run(binary, ['--config', 'compiler.mode', 'compile',
     '--config', 'compiler.input', 'hello.oox', '--source', 'hello.oox', hello]);
   assert.ok(helloC.toString().startsWith('#define _POSIX_C_SOURCE'), 'compiler did not emit C');
@@ -45,7 +66,7 @@ try {
   assert.deepEqual(run(executable, []), Buffer.from('Hello from Objective Oxide\n'));
   const commandChecks = [];
   let functionValues = null;
-  if (manifest.formatVersion === 2) {
+  if (manifest.formatVersion >= 2) {
     const launcher = join(image, manifest.commandEntrypoint);
     const callbackSource = readFileSync(new URL('../examples/native-functions.oox', import.meta.url));
     const callback = join(scratch, 'callbacks.oox');
@@ -53,7 +74,7 @@ try {
     const callbackCPath = join(scratch, 'callbacks.c');
     const callbackBinary = join(scratch, 'callbacks');
     const callbackSanitizer = join(scratch, 'callbacks-sanitizer');
-    const callbackExpected = Buffer.from('<Function first>\nfirst body\n<Function later>\nlater body\n<Function main>\nfirst body\nlater body\n42\nkept string\n');
+    const callbackExpected = Buffer.from('<Function first>\nfirst body\n<Function later>\nlater body\n<Function main>\nfirst body\nlater body\n42\nlater body\nkept string\nfirst body\n');
     writeFileSync(callback, callbackSource);
     const callbackIR = run(launcher, ['bytecode', callback]);
     for (const name of ['first', 'later', 'main']) {
@@ -62,8 +83,16 @@ try {
     assert.ok(callbackIR.includes(Buffer.from('push_function later\nconstruct CallbackSlot 1\npop\n')),
       'temporary constructor statements must not be silently dropped');
     writeFileSync(callbackIRPath, callbackIR);
-    const callbackC = run(launcher, ['lower', callbackIRPath]);
-    assert.deepEqual(run(launcher, ['compile', callback]), callbackC);
+    const defaultLower = spawnSync(launcher, ['lower', callbackIRPath],
+      { cwd: scratch, env: {}, timeout: 240000 });
+    assert.ifError(defaultLower.error);
+    assert.equal(defaultLower.signal, null);
+    assert.equal(defaultLower.status, 1);
+    assert.equal(defaultLower.stdout.length, 0);
+    assert.ok(defaultLower.stderr.toString().includes('native-error: output budget exceeded'));
+    const callbackC = run(launcher, ['lower', callbackIRPath, '--resource-profile', 'compiler']);
+    assert.ok(callbackC.length > 65536, 'callback fixture must exercise the default compiler-output ceiling');
+    assert.deepEqual(run(launcher, ['compile', callback, '--resource-profile', 'compiler']), callbackC);
     writeFileSync(callbackCPath, callbackC);
     run('/usr/bin/cc', ['-std=c11', '-O2', callbackCPath, '-o', callbackBinary], process.env);
     assert.deepEqual(run(callbackBinary, []), callbackExpected);
@@ -71,7 +100,7 @@ try {
       '-fno-sanitize-recover=all', '-fno-omit-frame-pointer', callbackCPath, '-o', callbackSanitizer], process.env);
     assert.deepEqual(run(callbackSanitizer, [], { PATH: '/usr/bin:/bin',
       UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1' }), callbackExpected);
-    assert.deepEqual(run(launcher, ['run', callback]), callbackExpected);
+    assert.deepEqual(run(launcher, ['run', callback, '--resource-profile', 'compiler']), callbackExpected);
     for (const name of ['absent', 'println', 'String.concat', 'later extra']) {
       writeFileSync(callbackIRPath, callbackIR.toString().replaceAll('push_function later\n', `push_function ${name}\n`));
       const failure = spawnSync(launcher, ['lower', callbackIRPath],
@@ -84,14 +113,14 @@ try {
       assert.ok(failure.stderr.toString().includes(`unknown name: ${name}`));
     }
     writeFileSync(callbackIRPath, callbackIR);
-    assert.deepEqual(run(launcher, ['lower', callbackIRPath]), callbackC);
+    assert.deepEqual(run(launcher, ['lower', callbackIRPath, '--resource-profile', 'compiler']), callbackC);
     const invalidCallback = join(scratch, 'invalid-callback.oox');
     for (const [expression, diagnostic] of [
       ['[callback invoke]', 'arity mismatch'],
       ['[callback invoke: 1 other: 2]', 'unknown Function selector'],
-      ['[callback invoke: "bad"]', 'expected Number'],
+      ['[callback invoke: "bad"]', 'Function parameter type mismatch'],
     ]) {
-      writeFileSync(invalidCallback, `fn target(value: Number) -> Number { return Number.add(value, 1); }\nfn main() { let callback = target; ${expression}; }\n`);
+      writeFileSync(invalidCallback, `fn target(value: Number) -> Number { println("body ran"); return Number.add(value, 1); }\nfn main() { let callback = target; ${expression}; }\n`);
       const failure = spawnSync(launcher, ['run', invalidCallback],
         { cwd: scratch, env: {}, timeout: 240000 });
       assert.ifError(failure.error);
@@ -100,7 +129,7 @@ try {
       assert.equal(failure.stdout.length, 0);
       assert.ok(failure.stderr.toString().includes(`native-error: ${diagnostic}`), failure.stderr.toString());
     }
-    assert.deepEqual(run(launcher, ['run', callback]), callbackExpected);
+    assert.deepEqual(run(launcher, ['run', callback, '--resource-profile', 'compiler']), callbackExpected);
     functionValues = {
       sourceSha256: createHash('sha256').update(callbackSource).digest('hex'),
       bytecodeSha256: createHash('sha256').update(callbackIR).digest('hex'),
@@ -110,6 +139,8 @@ try {
       collectionChurn: 5000, rejectionCases: 4, deterministicRecovery: true,
       addressSanitizer: true, undefinedBehaviorSanitizer: true, cleanDiagnostics: true,
       indirectInvocation: true, argumentCollectionChurn: 5000, invocationRejectionCases: 3,
+      compilerResourceProfile: 'compiler', applicationResourceProfile: 'default',
+      defaultCompilerOutputLimitRejected: true,
     };
     assert.deepEqual(run(launcher, ['compile', hello]), helloC);
     commandChecks.push('compile');
@@ -239,6 +270,9 @@ try {
     exactBytecodeReproduction: true, exactCReproduction: true, sourceToCExecution: true,
     nativeCommandsVerified: commandChecks, compilerFailureStatusVerified: commandChecks.length > 0,
     bareFunctionExecutionVerified: commandChecks.length > 0,
+    localFunctionArgumentPrecedenceVerified: commandChecks.length > 0,
+    classScopedFieldArgumentTypesVerified: commandChecks.length > 0,
+    classScopedSelfSelectorArityVerified: commandChecks.length > 0,
     installedCommandSelfBuildVerified: commandChecks.length > 0,
     isolatedApplicationGrantsVerified: commandChecks.length > 0,
     truncatedBlockRejectionVerified: commandChecks.length > 0,

@@ -1,0 +1,216 @@
+import "http-legacy-url.oox";
+
+import "http-header-fields.oox";
+
+import "json-string-codec.oox";
+
+class Request {
+    var requestMethod: String;
+
+    var requestPath: String;
+
+    var requestBody: String;
+
+    var requestHeaders: Json;
+
+    var headerNames: String = "\n";
+
+    var requestParams: Json;
+
+    var bodyOctets: HttpBodyOctets;
+
+    var syntax: HttpBodyFraming;
+
+    init framing: &HttpRequestFraming, params: Json {
+        self.requestMethod = String.concat(framing.method, "");
+        self.requestPath = String.concat(framing.target, "");
+        let normalized = [framing.body lossySnapshot];
+        let text = [normalized utf8];
+        self.requestBody = text.value;
+        self.bodyOctets = normalized;
+        self.requestParams = params;
+        self.requestHeaders = Json.object();
+        self.syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+        let fields = HttpHeaderFields raw: framing.fields;
+        let cursor = TokenCursor.new(framing.fields);
+        while [self.syntax not: [cursor isEmpty]] {
+            let line = [cursor next];
+            let key = "";
+            let value = "";
+            let colon = false;
+            let characters = SourceCursor.new(line);
+            while [self.syntax not: [characters isEmpty]] {
+                let character = [characters next];
+                if colon {
+                    value = String.concat(value, character);
+                } else {
+                    if String.equals(character, ":") {
+                        colon = true;
+                    } else {
+                        key = String.concat(key, character);
+                    }
+                }
+            }
+            if colon {
+                let folded = [fields fold: key];
+                let needle = String.concat("\n", String.concat(folded, "\n"));
+                let trimmed = [fields trim: value];
+                if String.contains(self.headerNames, needle) {
+                    trimmed = String.concat([self.requestHeaders string: folded], String.concat(",", trimmed));
+                } else {
+                    self.headerNames = String.concat(self.headerNames, String.concat(folded, "\n"));
+                }
+                [self.requestHeaders setString: folded value: trimmed];
+            }
+        }
+    }
+
+    msg method -> String {
+        return String.concat(self.requestMethod, "");
+    }
+
+    msg path -> String {
+        return String.concat(self.requestPath, "");
+    }
+
+    msg body -> String {
+        return String.concat(self.requestBody, "");
+    }
+
+    msg header name: &String -> String {
+        let fields = HttpHeaderFields raw: "";
+        let folded = [fields fold: name];
+        if String.isEmpty(folded) {
+            return "";
+        }
+        if String.contains(self.headerNames, String.concat("\n", String.concat(folded, "\n"))) {
+            return [self.requestHeaders string: folded];
+        }
+        return "";
+    }
+
+    msg form name: &String -> String {
+        let codec = HttpLegacyUrlCodec bytes: self.bodyOctets.count;
+        let field = [codec field: self.bodyOctets name: name];
+        return field.value;
+    }
+
+    msg textOctets text: &String -> HttpBodyOctets {
+        let size = [self.syntax byteSize: text ceiling: 1048576];
+        let result = HttpBodyOctets limit: size;
+        [result appendUtf8: text];
+        return result;
+    }
+
+    msg query name: &String -> String {
+        let cursor = SourceCursor.new(self.requestPath);
+        let query = TokenBuffer.new();
+        let started = false;
+        while [self.syntax not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if started {
+                [query append: character];
+            } else {
+                if String.equals(character, "?") {
+                    started = true;
+                }
+            }
+        }
+        let bytes = [self textOctets: [query text]];
+        let codec = HttpLegacyUrlCodec bytes: bytes.count;
+        let field = [codec field: bytes name: name];
+        return field.value;
+    }
+
+    msg param name: &String -> String {
+        let strings = JsonStringCodec characters: 1048576;
+        if [self.syntax not: String.contains([self.requestParams encode], String.concat([strings quote: name], ":"))] {
+            return "";
+        }
+        let bytes = [self textOctets: [self.requestParams string: name]];
+        let codec = HttpLegacyUrlCodec bytes: bytes.count;
+        let decoded = [codec decode: bytes];
+        return decoded.value;
+    }
+
+    msg whitespace character: &String -> Bool {
+        return String.isWhitespace(character);
+    }
+
+    msg trim text: &String -> String {
+        let cursor = SourceCursor.new(text);
+        let output = TokenBuffer.new();
+        let pending = TokenBuffer.new();
+        let started = false;
+        while [self.syntax not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if [self whitespace: character] {
+                if started {
+                    [pending append: character];
+                }
+            } else {
+                [output append: [pending text]];
+                pending = TokenBuffer.new();
+                [output append: character];
+                started = true;
+            }
+        }
+        return [output text];
+    }
+
+    msg cookie name: &String -> String {
+        if String.isEmpty(name) {
+            return "";
+        }
+        let valid = SourceCursor.new(name);
+        while [self.syntax not: [valid isEmpty]] {
+            let character = [valid next];
+            if [self.syntax not: [self.syntax contains: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" character: character]] {
+                return "";
+            }
+        }
+        let cursor = SourceCursor.new([self header: "cookie"]);
+        let part = TokenBuffer.new();
+        let running = true;
+        while running {
+            let character = ";";
+            if [cursor isEmpty] {
+                running = false;
+            } else {
+                character = [cursor next];
+            }
+            if String.equals(character, ";") {
+                let text = [self trim: [part text]];
+                let pieces = SourceCursor.new(text);
+                let key = TokenBuffer.new();
+                let value = TokenBuffer.new();
+                let separated = false;
+                while [self.syntax not: [pieces isEmpty]] {
+                    let next = [pieces next];
+                    if separated {
+                        [value append: next];
+                    } else {
+                        if String.equals(next, "=") {
+                            separated = true;
+                        } else {
+                            [key append: next];
+                        }
+                    }
+                }
+                if separated {
+                    if String.equals([key text], name) {
+                        return [value text];
+                    }
+                }
+                part = TokenBuffer.new();
+            } else {
+                [part append: character];
+            }
+        }
+        return "";
+    }
+}
+
+fn main() {
+
+}

@@ -1,0 +1,47 @@
+import "http-public-request.oox";
+
+fn requestSummary(request: &Request) -> String {
+    let text = String.concat([request method], "|");
+    text = String.concat(text, String.concat([request path], "|"));
+    text = String.concat(text, String.concat([request body], "|"));
+    text = String.concat(text, String.concat([request header: "X-TEST"], "|"));
+    text = String.concat(text, String.concat([request cookie: "session"], "|"));
+    text = String.concat(text, String.concat([request query: "q"], "|"));
+    text = String.concat(text, String.concat([request param: "name"], "|"));
+    return String.concat(text, [request form: "q"]);
+}
+
+fn requestOwnedSummary(request: Request) -> String {
+    return requestSummary(request);
+}
+
+fn main() {
+    let framing = HttpRequestFraming body: 4096 headers: 16 head: 4096 line: 4096;
+    framing.method = "POST";
+    framing.target = "/echo/caf%C3%A9?q=%FF&q=later";
+    framing.fields = "X-Test: first\r\nx-test: last\r\nCookie: other=x; session=token; session=later\r\n";
+    [framing.body appendUtf8: "q=caf%C3%A9&q=later"];
+    let params = Json.object();
+    [params setString: "name" value: "caf%C3%A9"];
+    let request = Request framing: framing params: params;
+    let expected = String.concat("POST|/echo/caf%C3%A9?q=%FF&q=later|q=caf%C3%A9&q=later|first,last|token|", String.concat(String.fromCodepoint(65533), String.concat("|caf", String.concat(String.fromCodepoint(233), String.concat("|caf", String.fromCodepoint(233))))));
+    println(String.equals(requestSummary(request), expected));
+    println([request header: "Cookie"]);
+    println([request trim: " session=token "]);
+    println([request header: "missing"]);
+    println([request cookie: "invalid.name"]);
+    println([request query: "absent"]);
+    println([request param: "absent"]);
+    println([request form: "absent"]);
+    let octets = HttpBodyOctets limit: 32;
+    let unicode = String.concat("A", String.concat(String.fromCodepoint(233), String.concat(String.fromCodepoint(8364), String.concat(String.fromCodepoint(128512), String.concat(String.fromCodepoint(1114111), String.fromCodepoint(0))))));
+    [octets appendUtf8: unicode];
+    println([octets json]);
+    let text = [octets utf8];
+    println(String.equals(text.value, unicode));
+    println(text.error);
+    let limited = HttpBodyOctets limit: 2;
+    println([limited appendUtf8: String.fromCodepoint(8364)]);
+    println(limited.count);
+    println(String.equals(requestOwnedSummary(request), expected));
+}

@@ -1,0 +1,15 @@
+name "runtime-http-server"
+check conformance ../runtime/http-server-driver.oox
+check bootstrap-vm ../runtime/http-server-driver.oox
+expect-output "true"
+expect-output "invalid HTTP server profile"
+expect-output "0"
+expect-output "invalid HTTP server profile"
+expect-output "invalid HTTP server profile"
+expect-output "invalid HTTP server profile"
+expect-output "invalid HTTP response profile"
+expect-output "invalid HTTP response profile"
+expect-output "invalid HTTP parser profile"
+expect-output "invalid HTTP response profile"
+expect-output "0"
+expect-output "true"

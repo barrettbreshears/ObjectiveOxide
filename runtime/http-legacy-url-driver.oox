@@ -1,0 +1,46 @@
+import "http-legacy-url.oox";
+
+fn legacyBody(records: &String) -> HttpBodyOctets {
+    let result = HttpBodyOctets limit: 4096;
+    let cursor = TokenCursor.new(records);
+    let syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+    while [syntax not: [cursor isEmpty]] {
+        [result append: Number.parse([cursor next])];
+    }
+    return result;
+}
+
+fn main() {
+    let body = legacyBody("97\n61\n37\n69\n50\n37\n56\n50\n38\n97\n61\n108\n97\n116\n101\n114");
+    let codec = HttpLegacyUrlCodec bytes: 16;
+    let field = [codec field: body name: "a"];
+    println(String.equals(field.value, String.fromCodepoint(65533)));
+    println(field.count);
+    println(field.error);
+    let again = [codec field: body name: "a"];
+    println(String.equals(field.value, again.value));
+    let missing = [codec field: body name: "absent"];
+    println(missing.count);
+    let short = HttpLegacyUrlCodec bytes: 15;
+    let limited = [short decode: body];
+    println(limited.error);
+    let negative = HttpLegacyUrlCodec bytes: Number.parse("-9223372036854775808");
+    let invalid = [negative field: body name: "a"];
+    println(invalid.error);
+    let empty = legacyBody("");
+    let zero = HttpLegacyUrlCodec bytes: 0;
+    let accepted = [zero decode: empty];
+    println(accepted.error);
+    println(String.isEmpty(accepted.value));
+    body.count = 18;
+    let inconsistent = [codec decode: body];
+    println(inconsistent.error);
+    let bad = legacyBody("97");
+    bad.records = TokenBuffer.new();
+    [bad.records append: "256"];
+    let octet = [codec decode: bad];
+    println(octet.error);
+    let lossy = [bad lossyUtf8];
+    println(lossy.error);
+    println(lossy.offset);
+}

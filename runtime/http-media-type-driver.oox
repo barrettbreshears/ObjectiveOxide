@@ -1,0 +1,52 @@
+import "http-media-type.oox";
+
+fn media(raw: String) -> HttpMediaType {
+    let values = HttpHeaderValues error: "";
+    let field = HttpHeaderValue values: values;
+    field.count = 1;
+    field.value = raw;
+    return HttpMediaType field: field;
+}
+
+fn main() {
+    let valid = media("Text/Plain; Charset=\"UTF-8\"; boundary=\"a; b\\\"c\"");
+    println(valid.essence);
+    println([valid.parameters string: "boundary"]);
+    println(valid.charset);
+    println(valid.charsetPresent);
+    println([valid utf8Error]);
+    let emptySegments = media("text/plain;; ;");
+    println([emptySegments utf8Error]);
+    let latin = media("text/plain;charset=latin1");
+    println([latin utf8Error]);
+    let emptyCharset = media("text/plain;charset=\"\"");
+    println([emptyCharset utf8Error]);
+    let duplicate = media("text/plain;charset=utf-8;CHARSET=utf-8");
+    println(duplicate.error);
+    let beforeEquals = media("text/plain;a =b");
+    println(beforeEquals.error);
+    let afterEquals = media("text/plain;a= b");
+    println(afterEquals.error);
+    let space = media("text /plain");
+    println(space.error);
+    let quote = media("text/plain;a=\"unterminated");
+    println(quote.error);
+    let broken = media("text/plain;a=b;a=c");
+    println(String.isEmpty(broken.essence));
+    println([broken.parameters encode]);
+    let absent = HttpHeaderValues error: "";
+    let field = HttpHeaderValue values: absent;
+    let missing = HttpMediaType field: field;
+    println(missing.count);
+    println(String.isEmpty(missing.error));
+    println([missing utf8Error]);
+    field.count = 2;
+    field.value = "text/plain";
+    let ambiguous = HttpMediaType field: field;
+    println(ambiguous.error);
+    field.count = 1;
+    field.error = "invalid stored HTTP fields";
+    let badStorage = HttpMediaType field: field;
+    println(badStorage.error);
+    println(valid.essence);
+}

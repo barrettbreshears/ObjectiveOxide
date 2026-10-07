@@ -1,0 +1,38 @@
+import "http-server.oox";
+
+fn makeServer(line: Number, head: Number, body: Number, headers: Number) -> HttpServer {
+    let router = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    let application = HttpApplication router: router body: body headers: headers head: head;
+    let transport = HttpTransport body: 1024 headers: 4 head: 256 line: line;
+    let server = HttpServer application: application transport: transport;
+    return server;
+}
+
+fn main() {
+    let server = makeServer(128, 256, 1024, 1);
+    println(String.isEmpty([server admission]));
+    let negativeRequests = [server run: Number.subtract(0, 1) idle: 1];
+    println(negativeRequests.error);
+    println(negativeRequests.accepted);
+    let negativeIdle = [server run: 1 idle: Number.subtract(0, 1)];
+    println(negativeIdle.error);
+    let minimum = Number.parse("-9223372036854775808");
+    let minimumRequests = [server run: minimum idle: 1];
+    println(minimumRequests.error);
+    let minimumIdle = [server run: 1 idle: minimum];
+    println(minimumIdle.error);
+    let minimumBody = makeServer(128, 256, minimum, 1);
+    println([minimumBody admission]);
+    let minimumHeaders = makeServer(128, 256, 1024, minimum);
+    println([minimumHeaders admission]);
+    let invalidTransport = makeServer(0, 256, 1024, 1);
+    println([invalidTransport admission]);
+    let invalidApplication = makeServer(128, 0, 1024, 1);
+    println([invalidApplication admission]);
+    let first = HttpServerResult;
+    let second = HttpServerResult;
+    first.accepted = 9;
+    first.lastError = "failed";
+    println(second.accepted);
+    println(String.isEmpty(second.lastError));
+}

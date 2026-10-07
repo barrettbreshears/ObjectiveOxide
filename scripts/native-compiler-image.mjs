@@ -10,7 +10,8 @@ const legacyFiles = ['bin/oox-native', 'share/native-entry.c',
   'share/bootstrap-verification.json', 'share/compiler.ooxbc',
   ...imageSources.map(path => `src/${path}`)].sort();
 const expectedFiles = [...legacyFiles, 'bin/oox'].sort();
-const commands = ['bytecode', 'compile', 'lower', 'build', 'run'];
+const legacyCommands = ['bytecode', 'compile', 'lower', 'build', 'run'];
+const commands = [...legacyCommands, 'serve'];
 const directories = ['bin', 'share', 'src', 'src/compiler', 'src/runtime'];
 
 function digest(bytes) {
@@ -82,7 +83,7 @@ export function writeCompilerImage(destination, { binary, cSource, artifact, sou
       });
     }
     const manifest = {
-      formatVersion: 2, kind: 'objective-oxide-native-compiler',
+      formatVersion: 3, kind: 'objective-oxide-native-compiler',
       platform: report.platform, architecture: report.architecture,
       entrypoint: 'bin/oox-native', modes: ['bytecode', 'lower', 'compile'],
       commandEntrypoint: 'bin/oox', commands,
@@ -117,14 +118,14 @@ export function verifyCompilerImage(destination) {
   for (const path of directories) regular(join(destination, path), true);
   regular(join(destination, 'manifest.json'));
   const manifest = JSON.parse(readFileSync(join(destination, 'manifest.json'), 'utf8'));
-  assert.ok(manifest.formatVersion === 1 || manifest.formatVersion === 2, 'unsupported compiler image format');
+  assert.ok([1, 2, 3].includes(manifest.formatVersion), 'unsupported compiler image format');
   assert.equal(manifest.kind, 'objective-oxide-native-compiler');
   assert.equal(manifest.entrypoint, 'bin/oox-native');
   assert.equal(manifest.installedRustCommandReplaced, false);
   assert.deepEqual(manifest.modes, ['bytecode', 'lower', 'compile']);
-  if (manifest.formatVersion === 2) {
+  if (manifest.formatVersion >= 2) {
     assert.equal(manifest.commandEntrypoint, 'bin/oox');
-    assert.deepEqual(manifest.commands, commands);
+    assert.deepEqual(manifest.commands, manifest.formatVersion === 2 ? legacyCommands : commands);
   } else {
     assert.equal(manifest.commandEntrypoint, undefined);
     assert.equal(manifest.commands, undefined);

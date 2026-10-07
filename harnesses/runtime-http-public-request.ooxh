@@ -1,0 +1,19 @@
+name "runtime-http-public-request"
+
+check conformance ../runtime/http-public-request-driver.oox
+check bootstrap-vm ../runtime/http-public-request-driver.oox
+
+expect-output "true"
+expect-output "other=x; session=token; session=later"
+expect-output "session=token"
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output ""
+expect-output "[65,195,169,226,130,172,240,159,152,128,244,143,191,191,0]"
+expect-output "true"
+expect-output ""
+expect-output "HTTP body storage limit exceeded"
+expect-output "2"
+expect-output "true"

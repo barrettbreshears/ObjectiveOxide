@@ -1,0 +1,6 @@
+name "compiler-self-selector-reject"
+set compiler.input "fixtures/compiler-self-selector-reject.oox"
+set compiler.mode "bytecode"
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "message parse expects 1 arguments, got 0"

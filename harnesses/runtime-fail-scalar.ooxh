@@ -1,0 +1,7 @@
+name "runtime-fail-scalar"
+
+check conformance ../runtime/runtime-fail-driver.oox
+check bootstrap-vm ../runtime/runtime-fail-driver.oox
+expect-output "runtime-error\nlanguage-owned failure"
+expect-output "runtime-error\nruntime failure"
+expect-output "runtime-error\nRuntime.fail expected String"

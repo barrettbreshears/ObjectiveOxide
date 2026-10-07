@@ -56,8 +56,20 @@ test('compiler image round trip preserves fixed payload and native modes', t => 
   const manifest = verifyCompilerImage(image);
   assert.equal(manifest.files.length, 9);
   assert.equal(manifest.commandEntrypoint, 'bin/oox');
+  assert.equal(manifest.formatVersion, 3);
+  assert.deepEqual(manifest.commands, ['bytecode', 'compile', 'lower', 'build', 'run', 'serve']);
   assert.deepEqual(manifest.modes, ['bytecode', 'lower', 'compile']);
   assert.equal(manifest.installedRustCommandReplaced, false);
+}));
+
+test('version two images remain verifiable without advertising serve', t => withImage(t, image => {
+  changeManifest(image, manifest => {
+    manifest.formatVersion = 2;
+    manifest.commands = ['bytecode', 'compile', 'lower', 'build', 'run'];
+  });
+  assert.equal(verifyCompilerImage(image).formatVersion, 2);
+  changeManifest(image, manifest => manifest.commands.push('serve'));
+  assert.throws(() => verifyCompilerImage(image));
 }));
 
 test('legacy compiler-only image remains verifiable without claiming command support', t => withImage(t, image => {

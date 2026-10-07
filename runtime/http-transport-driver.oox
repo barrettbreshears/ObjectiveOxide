@@ -1,0 +1,20 @@
+import "http-transport.oox";
+
+fn main() {
+    let transport = HttpTransport body: 1024 headers: 4 head: 256 line: 128;
+    println(transport.maxBody);
+    println(transport.maxHeaders);
+    println(transport.maxHead);
+    println(transport.maxLine);
+    let first = HttpTransportResult;
+    let second = HttpTransportResult;
+    println(first.bodyBytes);
+    println(first.written);
+    println(String.isEmpty(first.error));
+    first.bodyBytes = 3;
+    first.written = true;
+    first.error = "failed";
+    println(second.bodyBytes);
+    println(second.written);
+    println(String.isEmpty(second.error));
+}

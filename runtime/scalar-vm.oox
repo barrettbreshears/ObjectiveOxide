@@ -818,6 +818,22 @@ class ScalarVm {
     }
 
     msg call target: &String {
+        if String.equals(target, "Runtime.fail 1") {
+            let operand = Json.parse([self pop]);
+            if String.isEmpty(self.error) {
+                if String.equals([operand string: "kind"], "string") {
+                    let message = [operand string: "value"];
+                    if String.isEmpty(message) {
+                        [self fail: "runtime failure"];
+                    } else {
+                        [self fail: message];
+                    }
+                } else {
+                    [self fail: "Runtime.fail expected String"];
+                }
+            }
+            return;
+        }
         if String.equals(target, "File.read 1") {
             [self fileCall: true];
             return;
@@ -3064,11 +3080,19 @@ class ScalarVm {
         let instructions = TokenBuffer.new();
         let parameters = TokenBuffer.new();
         let bodyStarted = false;
+        let signature = "";
+        let signatureArity = 0;
         self.labels = "";
         self.codeSize = 0;
         while [self not: [lines isEmpty]] {
             let bodyLine = [lines next];
             if String.equals(bodyLine, terminator) {
+                if [self not: String.isEmpty(signature)] {
+                    if [self not: String.equals(Number.toString(signatureArity), Number.toString([parameters count]))] {
+                        [self fail: "scalar function signature arity mismatch"];
+                        return;
+                    }
+                }
                 let bodyCode = [instructions join];
                 self.code = TokenCursor.new(bodyCode);
                 [self validateBranches];
@@ -3080,6 +3104,9 @@ class ScalarVm {
                 [declaration setString: "name" value: name];
                 [declaration setString: "labels" value: self.labels];
                 [declaration setString: "parameters" value: [parameters join]];
+                if [self not: String.isEmpty(signature)] {
+                    [declaration setString: "signature" value: signature];
+                }
                 [declaration setNumber: "size" value: self.codeSize];
                 let framed = String.concat(name, String.concat("\n", String.concat([declaration encode], "\n")));
                 if [self not: [self admitProgram: framed]] {
@@ -3109,6 +3136,44 @@ class ScalarVm {
                 [self fail: "unterminated scalar function"];
                 return;
             }
+            if String.startsWith(bodyLine, "signature ") {
+                if bodyStarted {
+                    [self fail: "scalar function signature after instruction"];
+                    return;
+                }
+                if Number.isPositive([parameters count]) {
+                    [self fail: "scalar function signature after parameter"];
+                    return;
+                }
+                if [self not: String.isEmpty(signature)] {
+                    [self fail: "duplicate scalar function signature"];
+                    return;
+                }
+                signature = [self tail: bodyLine];
+                let metadata = Json.parse(signature);
+                let types = [metadata string: "parameters"];
+                let result = [metadata string: "result"];
+                let canonical = Json.object();
+                [canonical setString: "parameters" value: types];
+                [canonical setString: "result" value: result];
+                if [self not: String.equals([metadata encode], [canonical encode])] {
+                    [self fail: "invalid scalar function signature metadata"];
+                    return;
+                }
+                if String.isEmpty(result) {
+                    [self fail: "empty scalar function result type"];
+                    return;
+                }
+                let typeCursor = TokenCursor.new(types);
+                while [self not: [typeCursor isEmpty]] {
+                    if String.isEmpty([typeCursor next]) {
+                        [self fail: "empty scalar function parameter type"];
+                        return;
+                    }
+                    signatureArity = Number.add(signatureArity, 1);
+                }
+                bodyLine = "";
+            }
             if String.startsWith(bodyLine, "param ") {
                 if bodyStarted {
                     [self fail: "scalar parameter after instruction"];
@@ -3128,21 +3193,23 @@ class ScalarVm {
                 }
                 [parameters append: declaredParameter];
             } else {
-                bodyStarted = true;
-                if String.startsWith(bodyLine, "label ") {
-                    let declaredLabel = [self tail: bodyLine];
-                    if String.isEmpty(declaredLabel) {
-                        [self fail: "empty scalar label"];
-                    } else {
-                        if [self missingLabel: declaredLabel] {
-                            self.labels = String.concat(declaredLabel, String.concat("\n", String.concat(Number.toString(self.codeSize), String.concat("\n", self.labels))));
+                if [self not: String.isEmpty(bodyLine)] {
+                    bodyStarted = true;
+                    if String.startsWith(bodyLine, "label ") {
+                        let declaredLabel = [self tail: bodyLine];
+                        if String.isEmpty(declaredLabel) {
+                            [self fail: "empty scalar label"];
                         } else {
-                            [self fail: String.concat("duplicate scalar label: ", declaredLabel)];
+                            if [self missingLabel: declaredLabel] {
+                                self.labels = String.concat(declaredLabel, String.concat("\n", String.concat(Number.toString(self.codeSize), String.concat("\n", self.labels))));
+                            } else {
+                                [self fail: String.concat("duplicate scalar label: ", declaredLabel)];
+                            }
                         }
                     }
+                    [instructions append: bodyLine];
+                    self.codeSize = Number.add(self.codeSize, 1);
                 }
-                [instructions append: bodyLine];
-                self.codeSize = Number.add(self.codeSize, 1);
             }
         }
         [self fail: "unterminated scalar function"];

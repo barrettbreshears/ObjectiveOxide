@@ -36,7 +36,179 @@ export function routingWireCases() {
     ['GET', '//', responses.missing],
     ['GET', '/items/%00', response(200, 'OK', '%00')],
     ['GET', '/items/%0d%0a', response(200, 'OK', '%0d%0a')],
-  ].map(([method, target, response]) => ({ method, target, request: `${method} ${target} HTTP/1.1\r\nHost:x\r\n\r\n`, response }));
+    ['POST', '/inspect/key?hello=world', response(201, 'Created', 'POST|/inspect/key|hello=world|x|3|key').replace('Connection: close', 'X-App: native\r\nConnection: close'), 'abc'],
+    ['GET', '/inspect/key', response(405, 'Method Not Allowed', '', 'POST, OPTIONS')],
+    ['OPTIONS', '/inspect/key', response(204, 'No Content', '', 'POST, OPTIONS')],
+    ['POST', '/octets', response(200, 'OK', JSON.stringify(Array.from({ length: 256 }, (_, i) => i))), Buffer.from(Array.from({ length: 256 }, (_, i) => i))],
+    ['POST', '/utf8', response(200, 'OK', 'a\u0000\u00e9\u{1f600}\ufeff\u{10ffff}'), Buffer.from('a\u0000\u00e9\u{1f600}\ufeff\u{10ffff}')],
+    ...[[192, 128], [237, 160, 128], [244, 144, 128, 128], [255], [226, 40, 161]].map(bytes =>
+      ['POST', '/utf8', response(400, 'Bad Request', 'invalid UTF-8 body'), Buffer.from(bytes)]),
+    ['POST', '/utf8', response(400, 'Bad Request', 'incomplete UTF-8 body'), Buffer.from([240, 144, 128])],
+    ['GET', '/headers', response(200, 'OK', '0|||[]')],
+    ['GET', '/headers', response(200, 'OK', '1||Text/Plain; Charset="UTF-8"|[]'), '', ['cOnTeNt-TyPe:\t Text/Plain; Charset="UTF-8"\t ']],
+    ['GET', '/headers', response(400, 'Bad Request', '2|ambiguous HTTP header||[]'), '', ['Content-Type:text/plain', 'CONTENT-TYPE:text/html']],
+    ['GET', '/headers', response(200, 'OK', '0|||["a, b","c \\t d"]'), '', ['X-Field: a, b', 'x-FIELD:\tc \t d\t ']],
+    ['GET', '/headers', response(200, 'OK', '0|||["",""]'), '', ['X-Field:', 'x-field:\t ']],
+    ['GET', '/media', response(200, 'OK', '|||missing Content-Type')],
+    ['GET', '/media', response(200, 'OK', 'text/plain||UTF-8|'), '', ['Content-Type:Text/Plain; Charset="UTF-8"']],
+    ['GET', '/media', response(400, 'Bad Request', '|duplicate Content-Type parameter||duplicate Content-Type parameter'), '', ['Content-Type:text/plain;charset=utf-8;CHARSET=utf-8']],
+    ['GET', '/media', response(400, 'Bad Request', '|ambiguous HTTP header||ambiguous HTTP header'), '', ['Content-Type:text/plain', 'Content-Type:text/plain']],
+    ['GET', '/media', response(200, 'OK', 'text/plain||latin1|unsupported Content-Type charset'), '', ['Content-Type:text/plain;charset=latin1']],
+    ['POST', '/form', response(200, 'OK', '\u00e9&=+ '), 'text=%c3%a9%26%3d%2b+', ['Content-Type:application/x-www-form-urlencoded']],
+    ['POST', '/form', response(200, 'OK', '\u00e9'), 'text=\u00e9', ['Content-Type:application/x-www-form-urlencoded']],
+    ['POST', '/form', response(200, 'OK', ''), 'text=', ['Content-Type:application/x-www-form-urlencoded']],
+    ['POST', '/form', response(400, 'Bad Request', 'ambiguous HTTP form field'), 'text=a&text=b', ['Content-Type:application/x-www-form-urlencoded']],
+    ['POST', '/form', response(400, 'Bad Request', 'invalid HTTP form escape'), 'text=%GG', ['Content-Type:application/x-www-form-urlencoded']],
+    ['POST', '/form', response(400, 'Bad Request', 'invalid UTF-8 body'), 'text=%C0%AF', ['Content-Type:application/x-www-form-urlencoded']],
+    ['POST', '/form', response(400, 'Bad Request', 'unsupported Content-Type charset'), 'text=a', ['Content-Type:application/x-www-form-urlencoded;charset=latin1']],
+    ['POST', '/form', response(400, 'Bad Request', 'unsupported HTTP form media type'), 'text=a', ['Content-Type:text/plain']],
+    ['POST', '/form', response(400, 'Bad Request', 'missing Content-Type'), 'text=a'],
+    ['POST', '/legacy-form', response(200, 'OK', 'first'), 'text=first&text=second'],
+    ['POST', '/legacy-form', response(200, 'OK', '%GG%2%'), 'text=%GG%2%'],
+    ['POST', '/legacy-form', response(200, 'OK', '\ufffd'), 'text=%E2%82'],
+    ['POST', '/legacy-form', response(200, 'OK', '\ufffd\ufffd\ufffd'), 'text=%ED%A0%80'],
+    ['POST', '/legacy-form', response(200, 'OK', '\u00e9'), 'text=\u00e9'],
+    ['POST', '/legacy-form', response(200, 'OK', '\ufffdA'), Buffer.concat([Buffer.from('text='), Buffer.from([240, 144, 128, 65])])],
+    ['POST', '/legacy-form', response(200, 'OK', 'a'), 'text=a', ['Content-Type:application/x-www-form-urlencoded;charset=latin1']],
+    ['POST', '/legacy-form', response(200, 'OK', 'a'), 'text=a', ['Content-Type:text/plain']],
+    ['POST', '/legacy-form', response(200, 'OK', 'a'), 'text=a', ['Content-Type:text/plain', 'Content-Type:text/html']],
+    ['POST', '/legacy-form', response(200, 'OK', ''), 'text='],
+    ['POST', '/legacy-form', response(200, 'OK', ''), 'other=x'],
+    ['POST', '/legacy-form?text=query', response(200, 'OK', '')],
+    ['POST', '/legacy-form', response(200, 'OK', 'value'), '%74ext=value'],
+    ['POST', '/legacy-form', response(200, 'OK', '\u0000\r\n'), 'text=%00%0d%0a'],
+    ['POST', '/legacy-form', response(200, 'OK', '%\u20ac'), 'text=%\u20ac'],
+    ['POST', '/legacy-form', response(200, 'OK', 'value'), 'ignored&text=value'],
+    ['POST', '/legacy-form', response(200, 'OK', 'a=b c'), 'text=a=b+c'],
+    ['POST', '/legacy-form', response(200, 'OK', '\ufeff'), 'text=%EF%BB%BF'],
+    ['POST', '/legacy-form', response(200, 'OK', '\ufffd\ufffd'), Buffer.concat([Buffer.from('text='), Buffer.from([195]), Buffer.from('%A9')])],
+    ['POST', '/legacy-field', response(200, 'OK', '0||'), 'other=x'],
+    ['POST', '/legacy-field', response(200, 'OK', '1||'), 'text='],
+    ['POST', '/legacy-field', response(200, 'OK', '1||abc'), 'text=abc'],
+    ['POST', '/legacy-field', response(200, 'OK', '0|HTTP URL byte limit|'), 'text=abcd'],
+  ].map(([method, target, response, body = '', headers = []]) => {
+    const head = `${method} ${target} HTTP/1.1\r\nHost:x\r\n${body.length ? `Content-Length:${Buffer.byteLength(body)}\r\n` : ''}${headers.map(field => field + '\r\n').join('')}\r\n`;
+    return { method, target, request: Buffer.isBuffer(body) ? Buffer.concat([Buffer.from(head), body]) : head + body, response };
+  });
+}
+
+export function repeatedHttpSource(source, count) {
+  assert.ok(Number.isSafeInteger(count) && count > 0);
+  assert.equal(source.lastIndexOf('fn '), source.indexOf('fn main()'), 'fixture main must be the final function');
+  const accept = '    let connection = Tcp.accept();';
+  assert.equal(source.split(accept).length, 2);
+  assert.match(source, /\n}\s*$/);
+  return source.replace(accept, `    let remaining = ${count};\n    while Number.isPositive(remaining) {\n${accept}`)
+    .replace(/\n}\s*$/, '\n    remaining = Number.subtract(remaining, 1);\n    }\n}\n');
+}
+
+export function serverHttpSource(source, count, idle = 1) {
+  assert.ok(Number.isSafeInteger(count) && count >= 0);
+  assert.ok(Number.isSafeInteger(idle) && idle >= 0);
+  assert.equal(source.lastIndexOf('fn '), source.indexOf('fn main()'), 'fixture main must be the final function');
+  const accept = '    let connection = Tcp.accept();';
+  assert.equal(source.split(accept).length, 2);
+  assert.ok(source.startsWith('import "http-transport.oox";'));
+  return source.slice(0, source.indexOf(accept)).replace('import "http-transport.oox";', 'import "http-server.oox";') +
+    `    let server = HttpServer application: application transport: transport;\n    let result = [server run: ${count} idle: ${idle}];\n    println(result.accepted);\n    println(result.written);\n    println(result.failed);\n    println(result.timeouts);\n    println(result.error);\n    println(result.reason);\n}\n`;
+}
+
+export function observeAcceptedConnection(source) {
+  const boundary = 'tcp_connection_deadline=tcp_now()+tcp_timeout;return val(1,tcp_generation);';
+  assert.equal(source.split(boundary).length, 2, 'unique accepted-connection boundary required');
+  return source.replace(boundary, 'tcp_connection_deadline=tcp_now()+tcp_timeout;fputs("accepted\\n",stderr);fflush(stderr);return val(1,tcp_generation);');
+}
+
+async function verifyServiceShutdown(program, cwd, signal, { drain = false, service = true, env = {} } = {}) {
+  const server = await startServer(program, cwd, 5000, env, service ? ['--resource-profile', 'service'] : []);
+  let socket, acknowledgementTimer;
+  try {
+    let response = Promise.resolve(Buffer.alloc(0));
+    if (drain) {
+      const accepted = new Promise((resolve, reject) => {
+        let text = '';
+        const observe = data => {
+          text += data;
+          if (text.includes('accepted\n')) {
+            clearTimeout(acknowledgementTimer);
+            server.child.stderr.off('data', observe);
+            resolve();
+          }
+        };
+        server.child.stderr.on('data', observe);
+        acknowledgementTimer = setTimeout(() => reject(new Error('accept observation timed out')), 3000);
+      });
+      socket = await connect(server.port);
+      response = new Promise((resolve, reject) => {
+        const chunks = [];
+        socket.on('data', data => chunks.push(data));
+        socket.once('error', reject);
+        socket.once('end', () => socket.end());
+        socket.once('close', () => resolve(Buffer.concat(chunks)));
+      });
+      socket.write('POST / HTTP/1.1\r\nHost:x\r\nContent-Length:3\r\n\r\na');
+      await accepted;
+    }
+    assert.equal(server.child.kill(signal), true);
+    if (drain) socket.end('bc');
+    const bytes = await response;
+    const result = await server.closed;
+    if (service) {
+      assert.equal(result.signal, null);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, drain ? 'accepted\n' : '');
+      assert.deepEqual(bytes, drain ? Buffer.from(responses.ok) : Buffer.alloc(0));
+      const count = drain ? 1 : 0;
+      assert.equal(result.stdout.split('\n').slice(1).join('\n'), `${count}\n${count}\n0\n0\n\nstopped\n`);
+    } else {
+      assert.equal(result.signal, signal);
+      assert.equal(result.status, null);
+    }
+    const rebound = createServer();
+    await new Promise((resolve, reject) => { rebound.once('error', reject); rebound.listen(server.port, '127.0.0.1', resolve); });
+    await new Promise((resolve, reject) => rebound.close(error => error ? reject(error) : resolve()));
+  } finally {
+    clearTimeout(acknowledgementTimer);
+    socket?.destroy();
+    if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGKILL');
+    await server.closed;
+  }
+}
+
+async function verifyRepeatedHttp(program, cwd, cases, env = {}, service = false, serverLoop = false, finishOnIdle = false) {
+  const server = await startServer(program, cwd, 2000, env, service ? ['--resource-profile', 'service'] : []);
+  let socket;
+  try {
+    for (const fixture of cases) {
+      socket = await connect(server.port);
+      const parts = [];
+      const received = new Promise((resolve, reject) => {
+        socket.on('data', data => parts.push(data));
+        socket.once('error', reject);
+        socket.once('end', () => socket.end());
+        socket.once('close', resolve);
+      });
+      socket.end(fixture.request);
+      await received;
+      assert.deepEqual(Buffer.concat(parts), Buffer.from(fixture.response), `${fixture.method} ${fixture.target}`);
+      socket = undefined;
+    }
+    const result = await server.closed;
+    assert.equal(result.signal, null);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    if (serverLoop) {
+      assert.equal(result.stdout.split('\n').slice(1).join('\n'), `${cases.length}\n${cases.length}\n0\n${finishOnIdle ? 1 : 0}\n\n${finishOnIdle ? 'idle limit' : 'request limit'}\n`);
+    } else {
+      assert.equal(result.stdout.split('\n').filter(line => line === 'closed').length, cases.length);
+      assert.equal(result.stdout.split('\n').filter(line => line === 'true').length, cases.length);
+    }
+    assert.ok(!result.stdout.includes('timeout'), result.stdout);
+  } finally {
+    socket?.destroy();
+    if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
+    await server.closed;
+  }
 }
 
 function run(command, args, cwd, env = {}) {
@@ -56,7 +228,7 @@ async function startServer(program, cwd, deadline = 1000, env = {}, grants = [])
     child.once('error', reject);
     child.once('close', (status, signal) => resolve({ status, signal, get stdout() { return stdout; }, get stderr() { return stderr; } }));
   });
-  const timer = setTimeout(() => child.kill('SIGTERM'), 15000);
+  let timer = setTimeout(() => child.kill('SIGTERM'), 240000);
   closed.then(() => clearTimeout(timer), () => clearTimeout(timer));
   child.stdout.on('data', data => { stdout += data.toString(); });
   child.stderr.on('data', data => { stderr += data.toString(); });
@@ -71,6 +243,8 @@ async function startServer(program, cwd, deadline = 1000, env = {}, grants = [])
     child.stdout.on('data', inspect);
     closed.then(() => reject(new Error(`native listener exited before port: ${stdout}, ${stderr}`)), reject);
   });
+  clearTimeout(timer);
+  timer = setTimeout(() => child.kill('SIGTERM'), 15000);
   return { child, port, closed };
 }
 
@@ -122,6 +296,83 @@ async function verifyRecovery(program, cwd, expectedOutput, env = {}, request = 
     assert.equal(result.stdout.split('\n').slice(1).join('\n'), expectedOutput);
   } finally {
     second?.destroy();
+    if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
+    await server.closed;
+  }
+}
+
+async function verifyServerTimeoutRecovery(program, cwd, request, service) {
+  const server = await startServer(program, cwd, 1000, {}, service ? ['--resource-profile', 'service'] : []);
+  let socket;
+  try {
+    socket = await connect(server.port);
+    const first = [];
+    await new Promise((resolve, reject) => {
+      socket.on('data', data => first.push(data));
+      socket.once('error', reject);
+      socket.once('end', () => socket.end());
+      socket.once('close', resolve);
+    });
+    assert.equal(Buffer.concat(first).length, 0);
+    socket = await connect(server.port);
+    const second = [];
+    const received = new Promise((resolve, reject) => {
+      socket.on('data', data => second.push(data));
+      socket.once('error', reject);
+      socket.once('end', () => socket.end());
+      socket.once('close', resolve);
+    });
+    socket.end(request);
+    await received;
+    assert.deepEqual(Buffer.concat(second), Buffer.from(responses.ok));
+    const result = await server.closed;
+    assert.equal(result.signal, null);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout.split('\n').slice(1).join('\n'), '2\n1\n1\n0\n\nrequest limit\n');
+  } finally {
+    socket?.destroy();
+    if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
+    await server.closed;
+  }
+}
+
+async function verifyServeCommand(launcher, source, compilerOptions, cwd, signal) {
+  const server = await startServer([launcher, 'serve', source, ...compilerOptions, '--'], cwd);
+  let socket;
+  try {
+    const body = '{"status":"ok"}';
+    const home = 'Objective Oxide native server\n';
+    for (const [method, path, expected] of [
+      ['GET', '/', `HTTP/1.1 200 OK\r\nContent-Length: ${home.length}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${home}`],
+      ['GET', '/health', `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n${body}`],
+      ['HEAD', '/health', `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n`],
+      ['GET', '/missing', responses.missing],
+    ]) {
+      socket = await connect(server.port);
+      const parts = [];
+      const received = new Promise((resolve, reject) => {
+        socket.on('data', data => parts.push(data));
+        socket.once('error', reject);
+        socket.once('end', () => socket.end());
+        socket.once('close', resolve);
+      });
+      socket.end(`${method} ${path} HTTP/1.1\r\nHost:localhost\r\n\r\n`);
+      await received;
+      assert.deepEqual(Buffer.concat(parts), Buffer.from(expected));
+      socket = undefined;
+    }
+    server.child.kill(signal);
+    const result = await server.closed;
+    assert.equal(result.signal, null);
+    assert.equal(result.status, signal === 'SIGINT' ? 130 : 143, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout.split('\n').slice(1).join('\n'), 'stopped\n4\n4\n0\n');
+    const rebound = createServer();
+    await new Promise((resolve, reject) => { rebound.once('error', reject); rebound.listen(server.port, '127.0.0.1', resolve); });
+    await new Promise((resolve, reject) => rebound.close(error => error ? reject(error) : resolve()));
+  } finally {
+    socket?.destroy();
     if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
     await server.closed;
   }
@@ -190,11 +441,11 @@ async function verifyByteBudget(fixture, cwd, env = {}) {
   }
 }
 
-async function verifyCumulativeOutput(program, cwd, env = {}) {
-  const server = await startServer(program, cwd, 5000, env, ['--connection-bytes', '2', '8388608']);
+async function verifyCumulativeOutput(program, cwd, env = {}, service = false) {
+  const server = await startServer(program, cwd, 5000, env, [...(service ? ['--resource-profile', 'service'] : []), '--connection-bytes', '2', '8388608']);
   let socket;
   try {
-    for (const expected of [8388608, 8388608, 0]) {
+    for (const expected of [8388608, 8388608, service ? 1 : 0]) {
       socket = await connect(server.port);
       let bytes = 0;
       const received = new Promise((resolve, reject) => {
@@ -211,8 +462,8 @@ async function verifyCumulativeOutput(program, cwd, env = {}) {
     }
     const result = await server.closed;
     assert.equal(result.signal, null);
-    assert.equal(result.status, 1);
-    assert.equal(result.stderr, 'native-error: TCP output byte limit exceeded\n');
+    assert.equal(result.status, service ? 0 : 1);
+    assert.equal(result.stderr, service ? '' : 'native-error: TCP output byte limit exceeded\n');
     assert.equal(result.stdout.split('\n').slice(1).join('\n'), 'true\ntrue\n');
   } finally {
     socket?.destroy();
@@ -234,7 +485,7 @@ export async function verifyNativeTcp(imageDirectory) {
     const launcher = join(image, manifest.commandEntrypoint);
     const sourceHashes = {};
     const grants = [];
-    for (const name of ['runtime/native-http-transport-driver.oox', 'runtime/http-request-framing.oox', 'runtime/http-body-framing.oox', 'runtime/http-host.oox', 'runtime/http-response-framing.oox', 'runtime/http-router.oox']) {
+    for (const name of ['runtime/native-http-transport-driver.oox', 'runtime/http-transport.oox', 'runtime/http-application.oox', 'runtime/http-request-framing.oox', 'runtime/http-body-framing.oox', 'runtime/http-host.oox', 'runtime/http-response-framing.oox', 'runtime/http-router.oox', 'runtime/http-header-fields.oox', 'runtime/http-media-type.oox', 'runtime/http-server.oox', 'runtime/http-server-driver.oox', 'runtime/http-form.oox', 'runtime/http-url-encoding.oox', 'runtime/http-legacy-url.oox', 'runtime/http-request-form-driver.oox']) {
       const content = readFileSync(new URL(`../${name}`, import.meta.url));
       const path = join(scratch, name.replaceAll('/', '__'));
       writeFileSync(path, content);
@@ -255,10 +506,52 @@ export async function verifyNativeTcp(imageDirectory) {
       return { program, cPath, ir, c };
     };
     const compiled = compile('runtime/native-http-transport-driver.oox', grants, 'HTTP transport');
+    const formAdmission = compile('runtime/http-request-form-driver.oox', grants, 'HTTP request form admission');
+    const formHarness = readFileSync(new URL('../harnesses/runtime-http-request-form.ooxh', import.meta.url), 'utf8');
+    const formExpected = Buffer.from(formHarness.split('\n').filter(line => line.startsWith('expect-output ')).map(line => JSON.parse(line.slice('expect-output '.length)) + '\n').join(''));
+    assert.deepEqual(run(formAdmission.program, [], scratch), formExpected);
+    const formSanitized = join(scratch, 'HTTP request form admission sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', formAdmission.cPath, '-o', formSanitized], scratch, process.env);
+    assert.deepEqual(run(formSanitized, [], scratch, { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }), formExpected);
+    const serverAdmission = compile('runtime/http-server-driver.oox', grants, 'HTTP server admission');
+    for (const profile of ['default', 'service']) {
+      assert.equal(run(serverAdmission.program, ['--resource-profile', profile, '--listen', '127.0.0.1:0', '100'], scratch).toString(),
+        'true\ninvalid HTTP server profile\n0\ninvalid HTTP server profile\ninvalid HTTP server profile\ninvalid HTTP server profile\ninvalid HTTP response profile\ninvalid HTTP response profile\ninvalid HTTP parser profile\ninvalid HTTP response profile\n0\ntrue\n');
+    }
+    assert.ok(compiled.ir.toString().includes('send_local callback invokeBorrowed:with: 2\n'));
+    for (const name of ['health', 'item', 'inspect']) assert.ok(compiled.ir.toString().includes(`push_function ${name}\n`));
     const get = 'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n';
     const rootSource = grants[2];
     const aliases = grants.slice(3).map((value, index) => index % 3 === 1 ? value.slice('runtime/'.length) : value);
+    const admittedSource = readFileSync(rootSource, 'utf8');
+    const rejectedSource = admittedSource.replace('fn inspect(request: &HttpApplicationRequest', 'fn inspect(request: HttpApplicationRequest');
+    assert.notEqual(rejectedSource, admittedSource);
+    const rejectedPath = join(scratch, 'invalid-handler.oox');
+    writeFileSync(rejectedPath, rejectedSource);
+    const rejectedHandler = compile('runtime/invalid-handler.oox', ['--source', 'runtime/invalid-handler.oox', rejectedPath, ...grants.slice(3)], 'invalid handler');
+    assert.equal(run(rejectedHandler.program, ['--listen', '127.0.0.1:0', '100'], scratch).toString(), 'invalid HTTP handler signature\n');
     const compilerOptions = ['--resource-profile', 'compiler', ...aliases];
+    if (manifest.formatVersion >= 3) {
+      const serveSource = join(scratch, 'native-server.oox');
+      const serveContent = readFileSync(new URL('../runtime/native-server.oox', import.meta.url));
+      sourceHashes['runtime/native-server.oox'] = hash(serveContent);
+      writeFileSync(serveSource, serveContent);
+      for (const signal of ['SIGINT', 'SIGTERM']) await verifyServeCommand(launcher, serveSource, compilerOptions, scratch, signal);
+      for (const [name, content, diagnostic] of [
+        ['non-server', 'fn main() { println("must not run"); }', 'service profile requires server capability'],
+        ['legacy-api', 'fn main() { let app = Api.new(); [app listen: 3000]; }', 'Api'],
+      ]) {
+        const path = join(scratch, `${name}.oox`);
+        writeFileSync(path, content);
+        const denied = spawnSync(launcher, ['serve', path, '--', '--listen', '127.0.0.1:0', '100'],
+          { cwd: scratch, env: {}, timeout: 240000 });
+        assert.ifError(denied.error);
+        assert.equal(denied.signal, null);
+        assert.equal(denied.status, 1);
+        assert.equal(denied.stdout.length, 0);
+        assert.ok(denied.stderr.toString().includes(diagnostic), denied.stderr.toString());
+      }
+    }
     const installedBuild = join(scratch, 'installed TCP build');
     assert.deepEqual(run(launcher, ['build', rootSource, installedBuild, ...compilerOptions], scratch), Buffer.alloc(0));
     await exchange(join(installedBuild, 'program'), scratch, [get], responses.ok);
@@ -363,19 +656,67 @@ export async function verifyNativeTcp(imageDirectory) {
       let third = Tcp.accept(); Tcp.write(third, "x"); }`);
     const cumulative = compile('cumulative-output.oox', ['--source', 'cumulative-output.oox', cumulativePath], 'cumulative-output');
     await verifyCumulativeOutput(cumulative.program, scratch);
+    await verifyCumulativeOutput(cumulative.program, scratch, {}, true);
     await exchange(compiled.program, scratch, [get], '', { grants: ['--connection-bytes', '00000001', '00001000'] });
+    const deniedResponse = await exchange(compiled.program, scratch, [get], '', { grants: ['--connection-bytes', '1000', '1'] });
+    assert.ok(deniedResponse.endsWith('response write failed\n0\nclosed\n'), deniedResponse);
     await exchange(compiled.program, scratch, [get], responses.ok,
       { grants: ['--connection-bytes', '16777216', '16777216'] });
     await exchange([launcher, 'run', rootSource, ...compilerOptions, '--'], scratch, [get], '',
       { grants: ['--connection-bytes', '1', '1000'] });
     // The acknowledgement proves acceptance before RST; a second client shares this exact listener/process.
     const driverSource = readFileSync(rootSource, 'utf8');
+    const repeatedCases = Array.from({ length: 4 }, () => routeCases).flat();
+    const repeatedSource = repeatedHttpSource(driverSource, repeatedCases.length);
+    const repeatedPath = join(scratch, 'HTTP repeated.oox');
+    writeFileSync(repeatedPath, repeatedSource);
+    const repeated = compile('runtime/repeated.oox', ['--source', 'runtime/repeated.oox', repeatedPath, ...grants.slice(3)], 'HTTP repeated');
+    await verifyRepeatedHttp(repeated.program, scratch, repeatedCases);
+    await verifyRepeatedHttp(repeated.program, scratch, repeatedCases, {}, true);
+    const serverSource = serverHttpSource(driverSource, repeatedCases.length);
+    const serverPath = join(scratch, 'HTTP server.oox');
+    writeFileSync(serverPath, serverSource);
+    const lifecycle = compile('runtime/server.oox', ['--source', 'runtime/server.oox', serverPath, ...grants.slice(3)], 'HTTP server');
+    for (const service of [false, true]) await verifyRepeatedHttp(lifecycle.program, scratch, repeatedCases, {}, service, true);
+    const shutdownSource = serverHttpSource(driverSource, 0, 0);
+    const shutdownPath = join(scratch, 'HTTP shutdown.oox');
+    writeFileSync(shutdownPath, shutdownSource);
+    const shutdown = compile('runtime/shutdown.oox', ['--source', 'runtime/shutdown.oox', shutdownPath, ...grants.slice(3)], 'HTTP shutdown');
+    const drainingC = observeAcceptedConnection(shutdown.c.toString());
+    const drainingPath = join(scratch, 'HTTP draining.c');
+    const draining = join(scratch, 'HTTP draining');
+    writeFileSync(drainingPath, drainingC);
+    run('/usr/bin/cc', ['-std=c11', '-O2', drainingPath, '-o', draining], scratch, process.env);
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      await verifyServiceShutdown(shutdown.program, scratch, signal);
+      await verifyServiceShutdown(draining, scratch, signal, { drain: true });
+      await verifyServiceShutdown(shutdown.program, scratch, signal, { service: false });
+    }
+    const unlimitedPath = join(scratch, 'HTTP unlimited.oox');
+    writeFileSync(unlimitedPath, serverHttpSource(driverSource, 0, 1));
+    const unlimitedLifecycle = compile('runtime/unlimited.oox', ['--source', 'runtime/unlimited.oox', unlimitedPath, ...grants.slice(3)], 'HTTP unlimited');
+    for (const service of [false, true]) await verifyRepeatedHttp(unlimitedLifecycle.program, scratch, repeatedCases, {}, service, true, true);
+    const idlePath = join(scratch, 'HTTP idle.oox');
+    writeFileSync(idlePath, serverHttpSource(driverSource, 0, 2));
+    const idleLifecycle = compile('runtime/idle.oox', ['--source', 'runtime/idle.oox', idlePath, ...grants.slice(3)], 'HTTP idle');
+    for (const service of [false, true]) {
+      const idleServer = await startServer(idleLifecycle.program, scratch, 100, {}, service ? ['--resource-profile', 'service'] : []);
+      const result = await idleServer.closed;
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.signal, null);
+      assert.equal(result.stderr, '');
+      assert.equal(result.stdout.split('\n').slice(1).join('\n'), '0\n0\n0\n2\n\nidle limit\n');
+    }
+    const serverRecoveryPath = join(scratch, 'HTTP server recovery.oox');
+    writeFileSync(serverRecoveryPath, serverHttpSource(driverSource, 2));
+    const lifecycleRecovery = compile('runtime/server-recovery.oox', ['--source', 'runtime/server-recovery.oox', serverRecoveryPath, ...grants.slice(3)], 'HTTP server recovery');
+    for (const service of [false, true]) await verifyServerTimeoutRecovery(lifecycleRecovery.program, scratch, get, service);
     const recoverySource = driverSource.replace('    let connection = Tcp.accept();',
       `    let remaining = 2;
     while Number.isPositive(remaining) {
     let connection = Tcp.accept();
     if String.equals(Number.toString(remaining), "2") { Tcp.write(connection, "ready"); }`)
-      .replace('println("peer failed");', 'println("peer failed"); println(Tcp.readByte(connection)); println(Tcp.write(connection, ""));')
+      .replace('println(result.error);', 'println(result.error); println(Tcp.readByte(connection)); println(Tcp.write(connection, ""));')
       .replace(/\n}\s*$/, '\n    remaining = Number.subtract(remaining, 1);\n    }\n}\n');
     assert.notEqual(recoverySource, driverSource);
     const recoveryPath = join(scratch, 'HTTP recovery.oox');
@@ -400,26 +741,28 @@ export async function verifyNativeTcp(imageDirectory) {
     ];
     for (const [name, body, error, secondConnection] of handleCases) {
       const program = compileSnippet(name, `fn main() { println(Tcp.port()); ${body} }`);
-      const server = await startServer(program, scratch);
-      let first, second;
-      try {
-        first = await connect(server.port);
-        first.on('error', () => {});
-        first.on('end', () => first.end());
-        if (secondConnection) {
-          await new Promise(resolve => first.once('close', resolve));
-          second = await connect(server.port);
-          second.on('error', () => {});
-          second.on('end', () => second.end());
+      for (const service of [false, true]) {
+        const server = await startServer(program, scratch, 1000, {}, service ? ['--resource-profile', 'service'] : []);
+        let first, second;
+        try {
+          first = await connect(server.port);
+          first.on('error', () => {});
+          first.on('end', () => first.end());
+          if (secondConnection) {
+            await new Promise(resolve => first.once('close', resolve));
+            second = await connect(server.port);
+            second.on('error', () => {});
+            second.on('end', () => second.end());
+          }
+          const result = await server.closed;
+          assert.equal(result.signal, null);
+          assert.equal(result.status, 1);
+          assert.ok(result.stderr.includes(error), result.stderr);
+        } finally {
+          first?.destroy(); second?.destroy();
+          if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
+          await server.closed;
         }
-        const result = await server.closed;
-        assert.equal(result.signal, null);
-        assert.equal(result.status, 1);
-        assert.ok(result.stderr.includes(error), result.stderr);
-      } finally {
-        first?.destroy(); second?.destroy();
-        if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
-        await server.closed;
       }
     }
     const writeTimeout = compileSnippet('write-timeout', `fn main() { println(Tcp.port()); let handle = Tcp.accept();
@@ -461,8 +804,26 @@ export async function verifyNativeTcp(imageDirectory) {
     run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
       '-fno-omit-frame-pointer', compiled.cPath, '-o', sanitized], scratch, process.env);
     const sanitizerEnvironment = { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'print_stacktrace=1:halt_on_error=1' };
+    const repeatedSanitized = `${repeated.program}-sanitized`;
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+      '-fno-omit-frame-pointer', repeated.cPath, '-o', repeatedSanitized], scratch, process.env);
+    await verifyRepeatedHttp(repeatedSanitized, scratch, repeatedCases, sanitizerEnvironment);
+    await verifyRepeatedHttp(repeatedSanitized, scratch, repeatedCases, sanitizerEnvironment, true);
+    const lifecycleSanitized = `${lifecycle.program}-sanitized`;
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', lifecycle.cPath, '-o', lifecycleSanitized], scratch, process.env);
+    for (const service of [false, true]) await verifyRepeatedHttp(lifecycleSanitized, scratch, repeatedCases, sanitizerEnvironment, service, true);
+    const drainingSanitized = `${draining}-sanitized`;
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', drainingPath, '-o', drainingSanitized], scratch, process.env);
+    for (const signal of ['SIGINT', 'SIGTERM']) await verifyServiceShutdown(drainingSanitized, scratch, signal, { drain: true, env: sanitizerEnvironment });
+    const rejectedSanitized = `${rejectedHandler.program}-sanitized`;
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+      '-fno-omit-frame-pointer', rejectedHandler.cPath, '-o', rejectedSanitized], scratch, process.env);
+    assert.equal(run(rejectedSanitized, ['--listen', '127.0.0.1:0', '100'], scratch, sanitizerEnvironment).toString(), 'invalid HTTP handler signature\n');
     await exchange(sanitized, scratch, [binaryHead, Buffer.from([...Array(256).keys()])], responses.ok, { env: sanitizerEnvironment });
     await exchange(sanitized, scratch, [headRequest], headResponse, { env: sanitizerEnvironment });
+    const sanitizedDeniedResponse = await exchange(sanitized, scratch, [get], '',
+      { env: sanitizerEnvironment, grants: ['--connection-bytes', '1000', '1'] });
+    assert.ok(sanitizedDeniedResponse.endsWith('response write failed\n0\nclosed\n'), sanitizedDeniedResponse);
     for (const fixture of routeCases) await exchange(sanitized, scratch, [fixture.request], fixture.response, { env: sanitizerEnvironment });
     const sanitizedResponse = `${responseWire.program}-sanitized`;
     run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
@@ -487,14 +848,32 @@ export async function verifyNativeTcp(imageDirectory) {
     run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
       '-fno-omit-frame-pointer', cumulative.cPath, '-o', cumulativeSanitized], scratch, process.env);
     await verifyCumulativeOutput(cumulativeSanitized, scratch, sanitizerEnvironment);
+    await verifyCumulativeOutput(cumulativeSanitized, scratch, sanitizerEnvironment, true);
     return { platform: process.platform, architecture: process.arch, manifestSha256: hash(readFileSync(join(image, 'manifest.json'))),
       sourceHashes, irSha256: hash(compiled.ir), cSha256: hash(compiled.c), relocated: true, environment: 'empty', sanitizerEnvironment,
-      wireTransactionsVerified: 19 + routeCases.length, wireRequestCasesVerified: 18 + routeCases.length, emptyReadDeadlineCases: 1,
+      wireTransactionsVerified: 20 + routeCases.length, wireRequestCasesVerified: 19 + routeCases.length, emptyReadDeadlineCases: 1,
       languageOwnedRoutingVerified: true, routingWireCases: routeCases.length, sanitizerRoutingWireCases: routeCases.length,
+      languageOwnedCallableHandlersVerified: true,
+      sameProcessHttpRequestsVerified: repeatedCases.length, sanitizerSameProcessHttpRequestsVerified: repeatedCases.length,
+      repeatedHttpFixtureHashes: { source: hash(repeatedSource), c: hash(repeated.c) },
+      transportWriteFailureResultVerified: true, sanitizerTransportWriteFailureResultVerified: true,
+      retainedBodyOctetsVerified: 256, sanitizerRetainedBodyOctetsVerified: 256,
+      strictUtf8BodyCasesVerified: 7, sanitizerStrictUtf8BodyCasesVerified: 7,
+      headerQueryCasesVerified: 5, sanitizerHeaderQueryCasesVerified: 5,
+      contentTypeCasesVerified: 5, sanitizerContentTypeCasesVerified: 5,
+      formWireCasesVerified: 9, sanitizerFormWireCasesVerified: 9,
+      legacyFormWireCasesVerified: 23, sanitizerLegacyFormWireCasesVerified: 23,
+      requestFormAdmissionVerified: true, sanitizerRequestFormAdmissionVerified: true,
+      requestFormAdmissionHarnessSha256: hash(formHarness),
+      handlerAdmissionBeforeAcceptVerified: true, sanitizerHandlerAdmissionBeforeAcceptVerified: true,
+      rejectedHandlerFixtureHashes: { source: hash(rejectedSource), c: hash(rejectedHandler.c) },
       languageOwnedResponseEncoderVerified: true, headResponseVerified: true, sanitizerHeadResponseVerified: true,
       responseUtf8AndNulWireVerified: true, sanitizerResponseUtf8AndNulWireVerified: true,
       responseWireFixtureHashes: { source: hash(responseSource), c: hash(responseWire.c), bytes: hash(responseBytes) },
       installedBuildVerified: true, isolatedRunListenerGrantVerified: true,
+      installedServeSignalsVerified: manifest.formatVersion >= 3 ? ['SIGINT', 'SIGTERM'] : [],
+      installedServeServiceProfileVerified: manifest.formatVersion >= 3,
+      installedServeUnsupportedApplicationsRejected: manifest.formatVersion >= 3,
       malformedRequestsRejected: rejected, binaryBodyOctets: 256, invalidGrantsRejected: invalidGrants.length,
       readDeadlineVerified: true, acceptDeadlineVerified: true, writeDeadlineVerified: true, checkedHandleCases: handleCases.length,
       undeclaredListenerRejected: true, listenerCleanupVerified: true, sanitizerWireExecutionVerified: true,
@@ -505,6 +884,22 @@ export async function verifyNativeTcp(imageDirectory) {
       connectionByteGrantBoundariesVerified: true,
       cumulativeOutputCeilingVerified: true, sanitizerCumulativeOutputCeilingVerified: true,
       cumulativeOutputBytesVerified: 16777216, cumulativeOutputFixtureC: hash(cumulative.c),
+      serviceRequestEpochOutputBytesVerified: 16777217,
+      sanitizerServiceRequestEpochOutputBytesVerified: 16777217,
+      serviceSameProcessHttpRequestsVerified: repeatedCases.length,
+      sanitizerServiceSameProcessHttpRequestsVerified: repeatedCases.length,
+      serviceCheckedHandleCases: handleCases.length,
+      languageOwnedServerLoopRequestsVerified: repeatedCases.length,
+      sanitizerLanguageOwnedServerLoopRequestsVerified: repeatedCases.length,
+      languageOwnedServerProfilesVerified: ['default', 'service'],
+      serverIdleLimitVerified: true, serverReadTimeoutRecoveryVerified: true,
+      serverUnlimitedRequestsVerified: repeatedCases.length,
+      serverNativeAdmissionVerified: true,
+      serviceShutdownSignalsVerified: ['SIGINT', 'SIGTERM'],
+      serviceActiveExchangeDrainVerified: true, sanitizerServiceActiveExchangeDrainVerified: true,
+      serviceStoppedListenerRebindVerified: true, defaultSignalExitVerified: true,
+      shutdownFixtureHashes: { source: hash(shutdownSource), c: hash(shutdown.c), observedC: hash(drainingC) },
+      serverFixtureHashes: { source: hash(serverSource), c: hash(lifecycle.c) },
       rustLauncherInvoked: false, productionListenerMigrated: false, physicalResourceAcceptance: false };
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }

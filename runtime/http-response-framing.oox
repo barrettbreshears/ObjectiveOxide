@@ -121,7 +121,24 @@ class HttpResponseFraming {
             return "";
         }
         let code = Number.toString(status);
+        if Number.isPositive(Number.subtract(100, status)) {
+            self.error = "response status must be 100 through 599";
+            return "";
+        }
+        if Number.isPositive(Number.subtract(status, 599)) {
+            self.error = "response status must be 100 through 599";
+            return "";
+        }
         let reason = "";
+        if String.equals(code, "100") {
+            reason = "Continue";
+        }
+        if String.equals(code, "101") {
+            reason = "Switching Protocols";
+        }
+        if String.equals(code, "103") {
+            reason = "Early Hints";
+        }
         if String.equals(code, "200") {
             reason = "OK";
         }
@@ -130,6 +147,54 @@ class HttpResponseFraming {
         }
         if String.equals(code, "204") {
             reason = "No Content";
+        }
+        if String.equals(code, "202") {
+            reason = "Accepted";
+        }
+        if String.equals(code, "205") {
+            reason = "Reset Content";
+        }
+        if String.equals(code, "206") {
+            reason = "Partial Content";
+        }
+        if String.equals(code, "301") {
+            reason = "Moved Permanently";
+        }
+        if String.equals(code, "302") {
+            reason = "Found";
+        }
+        if String.equals(code, "303") {
+            reason = "See Other";
+        }
+        if String.equals(code, "304") {
+            reason = "Not Modified";
+        }
+        if String.equals(code, "307") {
+            reason = "Temporary Redirect";
+        }
+        if String.equals(code, "308") {
+            reason = "Permanent Redirect";
+        }
+        if String.equals(code, "401") {
+            reason = "Unauthorized";
+        }
+        if String.equals(code, "403") {
+            reason = "Forbidden";
+        }
+        if String.equals(code, "409") {
+            reason = "Conflict";
+        }
+        if String.equals(code, "422") {
+            reason = "Unprocessable Content";
+        }
+        if String.equals(code, "429") {
+            reason = "Too Many Requests";
+        }
+        if String.equals(code, "503") {
+            reason = "Service Unavailable";
+        }
+        if String.equals(code, "504") {
+            reason = "Gateway Timeout";
         }
         if String.equals(code, "400") {
             reason = "Bad Request";
@@ -149,22 +214,30 @@ class HttpResponseFraming {
         if String.equals(code, "501") {
             reason = "Not Implemented";
         }
-        if String.isEmpty(reason) {
-            self.error = "unsupported response status";
-            return "";
-        }
         let size = [self.sizes byteSize: body ceiling: self.maxBody];
         if Number.isPositive(Number.subtract(0, size)) {
             self.error = "response body too large";
             return "";
         }
         let length = String.concat("Content-Length: ", String.concat(Number.toString(size), "\r\n"));
+        let bodyless = Number.isPositive(Number.subtract(200, status));
         if String.equals(code, "204") {
+            bodyless = true;
+        }
+        if String.equals(code, "205") {
+            bodyless = true;
+        }
+        if String.equals(code, "304") {
+            bodyless = true;
+        }
+        if bodyless {
             if [self.sizes not: String.isEmpty(body)] {
-                self.error = "204 response must be empty";
+                self.error = String.concat(code, " response must be empty");
                 return "";
             }
-            length = "";
+            if [self.sizes not: String.equals(code, "205")] {
+                length = "";
+            }
         }
         let prefix = String.concat("HTTP/1.1 ", String.concat(code, String.concat(" ", String.concat(reason, "\r\n"))));
         let fixed = String.concat(prefix, String.concat(length, "Connection: close\r\n\r\n"));

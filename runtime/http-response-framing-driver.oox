@@ -8,4 +8,15 @@ fn main() {
     println([invalid field: "cOnTeNt-LeNgTh" value: "0"]);
     println([invalid encode: 200 body: "ok" head: false]);
     println(invalid.headers);
+    let redirect = HttpResponseFraming body: 0 headers: 1 head: 256;
+    println([redirect field: "Location" value: "/plain?q=one"]);
+    println([redirect encode: 303 body: "" head: false]);
+    let status = HttpResponseFraming body: 32 headers: 0 head: 128;
+    println([status encode: 422 body: "error" head: true]);
+    let notModified = HttpResponseFraming body: 0 headers: 0 head: 128;
+    println([notModified encode: 304 body: "" head: false]);
+    let bodyless = HttpResponseFraming body: 8 headers: 0 head: 128;
+    println([bodyless encode: 205 body: "bad" head: true]);
+    println(bodyless.error);
+    println([bodyless encode: 205 body: "" head: false]);
 }

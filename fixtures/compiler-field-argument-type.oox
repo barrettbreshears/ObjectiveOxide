@@ -1,0 +1,45 @@
+class Other {
+    var text: Number = 9;
+
+    init  {
+
+    }
+}
+
+class Details {
+    var text: String = "";
+
+    var count: Number = 7;
+
+    init  {
+
+    }
+}
+
+class FieldOutcome {
+    var text: String = "ok";
+
+    var details: Details;
+
+    init details: Details {
+        self.details = details;
+    }
+}
+
+fn make() -> FieldOutcome {
+    return FieldOutcome details: Details;
+}
+
+fn take(text: String) {
+    println(text);
+}
+
+fn main() {
+    let result = make();
+    println(String.isEmpty(result.text));
+    println(String.isEmpty(result.details.text));
+    println(Number.add(result.details.count, 1));
+    let alias = result.text;
+    println(String.concat(alias, "!"));
+    take(result.text);
+}

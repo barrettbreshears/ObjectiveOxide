@@ -1,0 +1,170 @@
+import "http-form.oox";
+
+class HttpLegacyUrlCodec {
+    var maxBytes: Number;
+
+    var encoding: HttpUrlEncoding;
+
+    init bytes: Number {
+        self.maxBytes = bytes;
+        self.encoding = HttpUrlEncoding;
+    }
+
+    msg admission body: &HttpBodyOctets -> String {
+        if String.startsWith(Number.toString(self.maxBytes), "-") {
+            return "invalid HTTP URL profile";
+        }
+        if String.isEmpty(body.error) {
+
+        } else {
+            return String.concat(body.error, "");
+        }
+        if String.startsWith(Number.toString(body.count), "-") {
+            return "invalid HTTP body storage";
+        }
+        if String.equals(Number.toString(body.count), Number.toString([body.records count])) {
+
+        } else {
+            return "invalid HTTP body storage";
+        }
+        if Number.isPositive(Number.subtract(body.count, self.maxBytes)) {
+            return "HTTP URL byte limit";
+        }
+        return "";
+    }
+
+    msg decode body: &HttpBodyOctets -> HttpBodyText {
+        let error = [self admission: body];
+        if String.isEmpty(error) {
+
+        } else {
+            return HttpBodyText value: "" error: error offset: Number.subtract(0, 1);
+        }
+        let cursor = TokenCursor.new([body.records join]);
+        let decoded = HttpBodyOctets limit: self.maxBytes;
+        let index = 0;
+        while Number.isPositive(Number.subtract(body.count, index)) {
+            let octet = Number.parseOr([cursor tokenAt: index], Number.subtract(0, 1));
+            if String.equals(Number.toString(octet), "43") {
+                octet = 32;
+            } else {
+                if String.equals(Number.toString(octet), "37") {
+                    if Number.isPositive(Number.subtract(body.count, Number.add(index, 2))) {
+                        let high = [self.encoding hex: Number.parseOr([cursor tokenAt: Number.add(index, 1)], Number.subtract(0, 1))];
+                        let low = [self.encoding hex: Number.parseOr([cursor tokenAt: Number.add(index, 2)], Number.subtract(0, 1))];
+                        if String.startsWith(Number.toString(high), "-") {
+
+                        } else {
+                            if String.startsWith(Number.toString(low), "-") {
+
+                            } else {
+                                let twice = Number.add(high, high);
+                                let four = Number.add(twice, twice);
+                                let eight = Number.add(four, four);
+                                octet = Number.add(Number.add(eight, eight), low);
+                                index = Number.add(index, 2);
+                            }
+                        }
+                    }
+                }
+            }
+            [decoded append: octet];
+            index = Number.add(index, 1);
+        }
+        return [decoded lossyUtf8];
+    }
+
+    msg match key: &HttpBodyOctets value value: &HttpBodyOctets name name: &String separated separated: Bool -> HttpFormValue {
+        let result = HttpFormValue;
+        if separated {
+            let decodedKey = [self decode: key];
+            result.error = decodedKey.error;
+            if String.isEmpty(result.error) {
+                if String.equals(decodedKey.value, name) {
+                    let decodedValue = [self decode: value];
+                    result.error = decodedValue.error;
+                    if String.isEmpty(result.error) {
+                        result.count = 1;
+                        result.value = decodedValue.value;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    msg requestField body: &HttpBodyOctets name name: &String -> HttpFormValue {
+        let result = HttpFormValue;
+        result.error = [self admission: body];
+        if String.isEmpty(result.error) {
+            let normalized = [body lossySnapshot];
+            let codec = HttpLegacyUrlCodec bytes: normalized.count;
+            result = [codec field: normalized name: name];
+        }
+        return result;
+    }
+
+    msg field body: &HttpBodyOctets name name: &String -> HttpFormValue {
+        let result = HttpFormValue;
+        result.error = [self admission: body];
+        let running = String.isEmpty(result.error);
+        let cursor = TokenCursor.new("");
+        if running {
+            cursor = TokenCursor.new([body.records join]);
+        }
+        let index = 0;
+        let key = HttpBodyOctets limit: self.maxBytes;
+        let value = HttpBodyOctets limit: self.maxBytes;
+        let separated = false;
+        while running {
+            let end = Number.isPositive(Number.subtract(body.count, index));
+            let octet = 38;
+            if end {
+                octet = Number.parseOr([cursor next], Number.subtract(0, 1));
+                index = Number.add(index, 1);
+            }
+            if String.equals(Number.toString(octet), "38") {
+                result = [self match: key value: value name: name separated: separated];
+                if Number.isPositive(result.count) {
+                    running = false;
+                }
+                if String.isEmpty(result.error) {
+
+                } else {
+                    running = false;
+                }
+                if end {
+                    key = HttpBodyOctets limit: self.maxBytes;
+                    value = HttpBodyOctets limit: self.maxBytes;
+                    separated = false;
+                } else {
+                    running = false;
+                }
+            } else {
+                if String.equals(Number.toString(octet), "61") {
+                    if separated {
+                        result.error = [value append: octet];
+                    } else {
+                        separated = true;
+                    }
+                } else {
+                    if separated {
+                        result.error = [value append: octet];
+                    } else {
+                        result.error = [key append: octet];
+                    }
+                }
+                if String.isEmpty(result.error) {
+
+                } else {
+                    running = false;
+                }
+            }
+        }
+        return result;
+    }
+}
+
+fn main() {
+
+}

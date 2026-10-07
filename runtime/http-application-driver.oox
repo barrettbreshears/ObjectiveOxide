@@ -1,0 +1,259 @@
+import "http-application.oox";
+
+fn applicationItem(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    println(request.method);
+    println(request.path);
+    println(request.query);
+    println(request.host);
+    println(request.bodyBytes);
+    response.body = [request.params string: "id"];
+    response.status = 201;
+    [response.framing field: "X-Handler" value: "item"];
+}
+
+fn applicationHead(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    println("explicit head");
+    response.body = "head";
+}
+
+fn applicationOctets(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    println(request.body.count);
+    println([request.body byte: 0]);
+    println([request.body byte: 128]);
+    println([request.body byte: 255]);
+    println([request.body byte: Number.subtract(0, 1)]);
+    println([request.body byte: 256]);
+    response.body = [request.body json];
+}
+
+fn applicationUtf8Check(records: &String, expected: &String, error: &String, offset: Number) -> Bool {
+    let body = HttpBodyOctets limit: 64;
+    let cursor = TokenCursor.new(records);
+    let reading = true;
+    while reading {
+        if [cursor isEmpty] {
+            reading = false;
+        } else {
+            [body append: Number.parse([cursor next])];
+        }
+    }
+    let before = [body json];
+    let decoded = [body utf8];
+    if String.equals(decoded.value, expected) {
+
+    } else {
+        return false;
+    }
+    if String.equals(decoded.error, error) {
+
+    } else {
+        return false;
+    }
+    if String.equals(Number.toString(decoded.offset), Number.toString(offset)) {
+
+    } else {
+        return false;
+    }
+    let repeated = [body utf8];
+    if String.equals(repeated.value, decoded.value) {
+
+    } else {
+        return false;
+    }
+    if String.equals(repeated.error, decoded.error) {
+
+    } else {
+        return false;
+    }
+    return String.equals(before, [body json]);
+}
+
+fn applicationOwned(request: HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    println("invalid handler ran");
+}
+
+fn applicationReadonly(request: &HttpApplicationRequest, response: &HttpApplicationResponse) {
+    println("invalid handler ran");
+}
+
+fn applicationReversed(response: &mut HttpApplicationResponse, request: &HttpApplicationRequest) {
+    println("invalid handler ran");
+}
+
+fn applicationArity(request: &HttpApplicationRequest) {
+    println("invalid handler ran");
+}
+
+fn applicationWrongType(request: &String, response: &mut HttpApplicationResponse) {
+    println("invalid handler ran");
+}
+
+fn applicationResult(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) -> String {
+    println("invalid handler ran");
+    return "ignored";
+}
+
+fn applicationRejected(callback: Function) {
+    let router = HttpRouter routes: 2 target: 128 handler: 32 bytes: 256;
+    [router bind: "GET" path: "/valid" callback: applicationHead];
+    let first = [router front];
+    println([router bind: "POST" path: "/invalid" callback: callback]);
+    println(router.count);
+    println(router.bytes);
+    println(String.equals([router.first.callback signature], [first.callback signature]));
+    println([router bind: "POST" path: "/after" callback: applicationHead]);
+    println(router.count);
+}
+
+fn applicationFrame(method: &String, target: &String) -> HttpRequestFraming {
+    let request = HttpRequestFraming body: 64 headers: 4 head: 256 line: 128;
+    let wire = String.concat(method, String.concat(" ", String.concat(target, " HTTP/1.1\r\nHost:example.test\r\n\r\n")));
+    let cursor = SourceCursor.new(wire);
+    while [request not: [cursor isEmpty]] {
+        [request byte: String.codepoint([cursor next])];
+    }
+    return request;
+}
+
+fn main() {
+    let router = HttpRouter routes: 4 target: 128 handler: 32 bytes: 256;
+    println([router bind: "GET" path: "/items/:id" callback: applicationItem]);
+    println([router bind: "HEAD" path: "/head" callback: applicationHead]);
+    println([router add: "GET" path: "/legacy" handler: "unbound"]);
+    let application = HttpApplication router: router body: 64 headers: 2 head: 256;
+    let request = applicationFrame("GET", "/items/a%2Fb?q=one");
+    let response = [application dispatch: request];
+    println(response.status);
+    println(response.body);
+    println(String.contains([response encode: false], "X-Handler: item\r\n"));
+    response = [application dispatch: applicationFrame("HEAD", "/items/id")];
+    println(String.equals([response encode: true], "HTTP/1.1 201 Created\r\nContent-Length: 2\r\nX-Handler: item\r\nConnection: close\r\n\r\n"));
+    response = [application dispatch: applicationFrame("HEAD", "/head")];
+    println(response.body);
+    response = [application dispatch: applicationFrame("OPTIONS", "/items/id")];
+    println(response.status);
+    println(String.contains([response encode: false], "Allow: GET, HEAD, OPTIONS\r\n"));
+    response = [application dispatch: applicationFrame("POST", "/items/id")];
+    println(response.status);
+    response = [application dispatch: applicationFrame("GET", "/missing")];
+    println(response.status);
+    response = [application dispatch: applicationFrame("GET", "/items/%xx")];
+    println(response.status);
+    response = [application dispatch: applicationFrame("GET", "/legacy")];
+    println(response.status);
+    let incomplete = HttpRequestFraming body: 64 headers: 4 head: 256 line: 128;
+    incomplete.method = "GET";
+    incomplete.target = "/items/id";
+    response = [application dispatch: incomplete];
+    println(response.status);
+    println([application.router bind: "GET" path: "/items/:id" callback: applicationHead]);
+    println(application.router.count);
+    response = [application dispatch: request];
+    println(response.status);
+    let empty = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    let invalid = HttpApplication router: empty body: 64 headers: 1 head: 0;
+    response = [invalid dispatch: request];
+    println(response.status);
+    println(response.framing.error);
+    applicationRejected(applicationOwned);
+    applicationRejected(applicationReadonly);
+    applicationRejected(applicationReversed);
+    applicationRejected(applicationArity);
+    applicationRejected(applicationResult);
+    applicationRejected(applicationWrongType);
+    let bodyRouter = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    [bodyRouter bind: "POST" path: "/octets" callback: applicationOctets];
+    let bodyApplication = HttpApplication router: bodyRouter body: 1024 headers: 1 head: 256;
+    let binary = HttpRequestFraming body: 256 headers: 4 head: 256 line: 128;
+    [binary feed: "POST /octets HTTP/1.1\r\nHost:example.test\r\nContent-Length:256\r\n\r\n"];
+    let value = 0;
+    while Number.isPositive(Number.subtract(128, value)) {
+        [binary byte: value];
+        value = Number.add(value, 1);
+    }
+    println(binary.complete);
+    let detached = [binary.body snapshot];
+    println([detached append: 13]);
+    println(detached.count);
+    println(binary.body.count);
+    println([detached byte: 128]);
+    while Number.isPositive(Number.subtract(256, value)) {
+        [binary byte: value];
+        value = Number.add(value, 1);
+    }
+    println([binary finish]);
+    println(binary.complete);
+    let matches = true;
+    value = 0;
+    while Number.isPositive(Number.subtract(256, value)) {
+        if String.equals(Number.toString([binary.body byte: value]), Number.toString(value)) {
+
+        } else {
+            matches = false;
+        }
+        value = Number.add(value, 1);
+    }
+    println(matches);
+    response = [bodyApplication dispatch: binary];
+    println(String.equals(response.body, [binary.body json]));
+    println([binary byte: 7]);
+    println(binary.body.count);
+    let emptyBody = HttpRequestFraming body: 0 headers: 4 head: 256 line: 128;
+    [emptyBody feed: "POST /octets HTTP/1.1\r\nHost:example.test\r\nContent-Length:0\r\n\r\n"];
+    println(emptyBody.complete);
+    println([emptyBody.body json]);
+    let rejectedBody = HttpRequestFraming body: 2 headers: 4 head: 256 line: 128;
+    println([rejectedBody feed: "POST /octets HTTP/1.1\r\nHost:example.test\r\nContent-Length:3\r\n\r\n"]);
+    println(rejectedBody.body.count);
+    let invalidOctet = HttpBodyOctets limit: 1;
+    println([invalidOctet append: 256]);
+    println([invalidOctet append: 1]);
+    println(invalidOctet.count);
+    let exactBody = HttpBodyOctets limit: 1;
+    println([exactBody append: 0]);
+    println([exactBody append: 255]);
+    println(exactBody.count);
+    println([exactBody byte: 0]);
+    println(applicationUtf8Check("", "", "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("0\n127", String.concat(String.fromCodepoint(0), String.fromCodepoint(127)), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("194\n128", String.fromCodepoint(128), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("223\n191", String.fromCodepoint(2047), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("224\n160\n128", String.fromCodepoint(2048), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("237\n159\n191", String.fromCodepoint(55295), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("238\n128\n128", String.fromCodepoint(57344), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("239\n191\n191", String.fromCodepoint(65535), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("240\n144\n128\n128", String.fromCodepoint(65536), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("244\n143\n191\n191", String.fromCodepoint(1114111), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("239\n187\n191", String.fromCodepoint(65279), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("97\n195\n169\n0\n240\n159\n152\n128", String.concat("a", String.concat(String.fromCodepoint(233), String.concat(String.fromCodepoint(0), String.fromCodepoint(128512)))), "", Number.subtract(0, 1)));
+    println(applicationUtf8Check("97\n192\n128", "", "invalid UTF-8 body", 1));
+    println(applicationUtf8Check("193\n191", "", "invalid UTF-8 body", 0));
+    println(applicationUtf8Check("128", "", "invalid UTF-8 body", 0));
+    println(applicationUtf8Check("255", "", "invalid UTF-8 body", 0));
+    println(applicationUtf8Check("194\n127", "", "invalid UTF-8 body", 1));
+    println(applicationUtf8Check("194\n192", "", "invalid UTF-8 body", 1));
+    println(applicationUtf8Check("224\n159\n191", "", "invalid UTF-8 body", 2));
+    println(applicationUtf8Check("237\n160\n128", "", "invalid UTF-8 body", 2));
+    println(applicationUtf8Check("240\n143\n191\n191", "", "invalid UTF-8 body", 3));
+    println(applicationUtf8Check("244\n144\n128\n128", "", "invalid UTF-8 body", 3));
+    println(applicationUtf8Check("245\n128\n128\n128", "", "invalid UTF-8 body", 0));
+    println(applicationUtf8Check("194", "", "incomplete UTF-8 body", 1));
+    println(applicationUtf8Check("224\n160", "", "incomplete UTF-8 body", 2));
+    println(applicationUtf8Check("240\n144\n128", "", "incomplete UTF-8 body", 3));
+    let failedText = [exactBody utf8];
+    println(failedText.error);
+    println(String.isEmpty(failedText.value));
+    println(failedText.offset);
+    let route = HttpRouteMatch;
+    let context = HttpApplicationRequest framing: emptyBody route: route;
+    let host = [context header: "hOsT"];
+    println(String.equals(host.value, "example.test"));
+    println(String.equals(Number.toString(host.count), "1"));
+    let lengths = [context headers: "CONTENT-LENGTH"];
+    println(String.equals([lengths json], "[\"0\"]"));
+    emptyBody.fields = "Host:changed\r\n";
+    host = [context header: "Host"];
+    println(String.equals(host.value, "example.test"));
+    host = [context header: "Content-Type"];
+    println(String.equals(Number.toString(host.count), "0"));
+}

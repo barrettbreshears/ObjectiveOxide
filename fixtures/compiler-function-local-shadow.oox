@@ -1,0 +1,25 @@
+fn headers() {
+    println("global headers");
+}
+
+class HeaderBudget {
+    var count: Number;
+
+    init headers: Number {
+        self.count = Number.add(0, Number.subtract(headers, 1));
+    }
+}
+
+fn shadow(headers: Number) -> Number {
+    return Number.add(headers, Number.subtract(headers, 1));
+}
+
+fn main() {
+    let headers = 7;
+    println(Number.add(headers, 1));
+    println(shadow(4));
+    let budget = HeaderBudget headers: 5;
+    println(budget.count);
+    let callback = headers;
+    println(Number.add(callback, 1));
+}

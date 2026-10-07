@@ -1,0 +1,13 @@
+name "runtime-http-transport"
+check conformance ../runtime/http-transport-driver.oox
+check bootstrap-vm ../runtime/http-transport-driver.oox
+expect-output "1024"
+expect-output "4"
+expect-output "256"
+expect-output "128"
+expect-output "0"
+expect-output "false"
+expect-output "true"
+expect-output "0"
+expect-output "false"
+expect-output "true"

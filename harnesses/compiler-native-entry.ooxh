@@ -3,4 +3,4 @@ set compiler.mode "bytecode"
 set compiler.input "examples/hello.oox"
 check conformance ../oox-native.oox
 check bootstrap-vm ../oox-native.oox
-expect-output "oox-bytecode 1\nmodule examples/hello.oox\nconstant string \"Hello from Objective Oxide\"\ndebug main examples/hello.oox 1\nentry main\nfn main\nload_const 0\ncall println 1\npop\nend"
+expect-output "oox-bytecode 1\nmodule examples/hello.oox\nconstant string \"Hello from Objective Oxide\"\ndebug main examples/hello.oox 1\nentry main\nfn main\nsignature {\"parameters\":\"\",\"result\":\"()\"}\nload_const 0\ncall println 1\npop\nend"

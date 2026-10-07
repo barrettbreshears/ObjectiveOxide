@@ -1,0 +1,14 @@
+class FieldOutcome {
+    var count: Number = 7;
+    init {
+    }
+}
+
+fn make() -> FieldOutcome {
+    return FieldOutcome;
+}
+
+fn main() {
+    let result = make();
+    println(String.isEmpty(result.count));
+}

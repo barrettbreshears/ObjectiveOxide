@@ -1,0 +1,47 @@
+import "http-application.oox";
+
+fn requestForm(text: &String) -> HttpApplicationRequest {
+    let framing = HttpRequestFraming body: 64 headers: 4 head: 256 line: 128;
+    let cursor = SourceCursor.new(text);
+    let syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+    let length = 0;
+    while [syntax not: [cursor isEmpty]] {
+        [cursor next];
+        length = Number.add(length, 1);
+    }
+    let head = String.concat("POST / HTTP/1.1\r\nHost:localhost\r\nContent-Length:", String.concat(Number.toString(length), "\r\n\r\n"));
+    [framing feed: head];
+    [framing feed: text];
+    [framing finish];
+    let router = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    let route = [router lookup: "POST" target: "/"];
+    return HttpApplicationRequest framing: framing route: route;
+}
+
+fn main() {
+    let request = requestForm("text=first&text=second");
+    println(String.equals([request form: "text"], "first"));
+    println(String.equals([request form: "text"], "first"));
+    let strict = [request form: 4 bytes: 64];
+    println(strict.error);
+    let malformed = requestForm("text=%GG%2%");
+    println(String.equals([malformed form: "text"], "%GG%2%"));
+    let incomplete = requestForm("text=%F0%90%80A");
+    println(String.equals([incomplete form: "text"], String.concat(String.fromCodepoint(65533), "A")));
+    let absent = requestForm("ignored&other=x");
+    let missing = [absent formValue: "text" bytes: 64];
+    println(missing.count);
+    println(String.isEmpty([absent form: "text"]));
+    let empty = requestForm("text=");
+    let found = [empty formValue: "text" bytes: 5];
+    println(found.count);
+    println(String.isEmpty(found.value));
+    let limit = [request formValue: "text" bytes: 4];
+    println(limit.error);
+    let negative = [request formValue: "text" bytes: Number.parse("-9223372036854775808")];
+    println(negative.error);
+    request.body.count = 0;
+    let invalid = [request formValue: "text" bytes: 64];
+    println(invalid.error);
+    println(String.isEmpty([request form: "text"]));
+}

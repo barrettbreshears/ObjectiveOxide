@@ -1,0 +1,143 @@
+import "http-request-framing.oox";
+
+import "http-response-framing.oox";
+
+import "http-router.oox";
+
+import "http-header-fields.oox";
+
+import "http-media-type.oox";
+
+import "http-form.oox";
+
+import "http-legacy-url.oox";
+
+class HttpApplicationRequest {
+    var method: String;
+
+    var path: String;
+
+    var query: String;
+
+    var params: Json;
+
+    var host: String;
+
+    var fields: String;
+
+    var bodyBytes: Number;
+
+    var body: HttpBodyOctets;
+
+    init framing: &HttpRequestFraming, route: HttpRouteMatch {
+        self.method = String.concat(framing.method, "");
+        self.path = route.path;
+        self.query = route.query;
+        self.params = route.params;
+        self.host = String.concat(framing.host, "");
+        self.fields = String.concat(framing.fields, "");
+        self.bodyBytes = Number.add(framing.bodyBytes, 0);
+        self.body = [framing.body snapshot];
+    }
+
+    msg headers name: &String -> HttpHeaderValues {
+        let fields = HttpHeaderFields raw: self.fields;
+        return [fields values: name];
+    }
+
+    msg header name: &String -> HttpHeaderValue {
+        let fields = HttpHeaderFields raw: self.fields;
+        return [fields one: name];
+    }
+
+    msg contentType -> HttpMediaType {
+        let field = [self header: "Content-Type"];
+        return HttpMediaType field: field;
+    }
+
+    msg form fields: Number bytes bytes: Number -> HttpForm {
+        let media = [self contentType];
+        return HttpForm body: self.body media: media fields: fields bytes: bytes;
+    }
+
+    msg formValue name: &String bytes bytes: Number -> HttpFormValue {
+        let codec = HttpLegacyUrlCodec bytes: bytes;
+        return [codec requestField: self.body name: name];
+    }
+
+    msg form name: &String -> String {
+        let field = [self formValue: name bytes: self.bodyBytes];
+        if String.isEmpty(field.error) {
+            return field.value;
+        }
+        return "";
+    }
+}
+
+class HttpApplicationResponse {
+    var status: Number = 200;
+
+    var body: String = "";
+
+    var framing: HttpResponseFraming;
+
+    init body: Number, headers: Number, head: Number {
+        self.framing = HttpResponseFraming body: body headers: headers head: head;
+    }
+
+    msg encode head: Bool -> String {
+        return [self.framing encode: self.status body: self.body head: head];
+    }
+}
+
+class HttpApplication {
+    var router: HttpRouter;
+
+    var maxBody: Number;
+
+    var maxHeaders: Number;
+
+    var maxHead: Number;
+
+    init router: HttpRouter, body: Number, headers: Number, head: Number {
+        self.router = router;
+        self.maxBody = body;
+        self.maxHeaders = headers;
+        self.maxHead = head;
+    }
+
+    msg dispatch request: &HttpRequestFraming -> HttpApplicationResponse {
+        let response = HttpApplicationResponse body: self.maxBody headers: self.maxHeaders head: self.maxHead;
+        response.status = 400;
+        if String.isEmpty(response.framing.error) {
+            if request.complete {
+                if String.isEmpty(request.error) {
+                    let route = [self.router lookup: request.method target: request.target];
+                    response.status = route.status;
+                    if String.equals(Number.toString(route.status), "405") {
+                        [response.framing field: "Allow" value: route.allow];
+                    }
+                    if String.equals(Number.toString(route.status), "204") {
+                        [response.framing field: "Allow" value: route.allow];
+                    }
+                    if String.equals(Number.toString(route.status), "200") {
+                        response.status = 500;
+                        if route.callable {
+                            response.status = 200;
+                            let callback = route.callback;
+                            let context = HttpApplicationRequest framing: request route: route;
+                            [callback invokeBorrowed: context with: response];
+                        }
+                    }
+                }
+            }
+        } else {
+            response.status = 500;
+        }
+        return response;
+    }
+}
+
+fn main() {
+
+}

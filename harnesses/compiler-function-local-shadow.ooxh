@@ -1,0 +1,7 @@
+name "compiler-function-local-shadow"
+check conformance ../fixtures/compiler-function-local-shadow.oox
+check bootstrap-vm ../fixtures/compiler-function-local-shadow.oox
+expect-output "8"
+expect-output "7"
+expect-output "4"
+expect-output "8"

@@ -1,0 +1,178 @@
+import "http-body-framing.oox";
+
+class HttpHeaderValues {
+    var count: Number = 0;
+
+    var error: String;
+
+    var records: TokenBuffer;
+
+    init error: &String {
+        self.error = String.concat(error, "");
+        self.records = TokenBuffer.new();
+    }
+
+    msg at index: Number -> String {
+        if Number.isPositive(Number.subtract(0, index)) {
+            return "";
+        }
+        if Number.isPositive(Number.subtract(self.count, index)) {
+            let cursor = TokenCursor.new([self.records join]);
+            return [cursor tokenAt: index];
+        }
+        return "";
+    }
+
+    msg json -> String {
+        let result = Json.array();
+        let cursor = TokenCursor.new([self.records join]);
+        let remaining = self.count;
+        while Number.isPositive(remaining) {
+            [result appendString: [cursor next]];
+            remaining = Number.subtract(remaining, 1);
+        }
+        return [result encode];
+    }
+}
+
+class HttpHeaderValue {
+    var count: Number;
+
+    var value: String = "";
+
+    var error: String;
+
+    init values: HttpHeaderValues {
+        self.count = values.count;
+        self.error = String.concat(values.error, "");
+        if String.isEmpty(self.error) {
+            if Number.isPositive(Number.subtract(values.count, 1)) {
+                self.error = "ambiguous HTTP header";
+            } else {
+                if Number.isPositive(values.count) {
+                    self.value = [values at: 0];
+                }
+            }
+        }
+    }
+}
+
+class HttpHeaderFields {
+    var raw: String;
+
+    var syntax: HttpBodyFraming;
+
+    init raw: &String {
+        self.raw = String.concat(raw, "");
+        self.syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+    }
+
+    msg fold name: &String -> String {
+        let cursor = SourceCursor.new(name);
+        let output = TokenBuffer.new();
+        while [self.syntax not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if [self.syntax not: [self.syntax contains: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" character: character]] {
+                return "";
+            }
+            let point = String.codepoint(character);
+            if Number.isPositive(Number.subtract(point, 64)) {
+                if Number.isPositive(Number.subtract(91, point)) {
+                    character = String.fromCodepoint(Number.add(point, 32));
+                }
+            }
+            [output append: character];
+        }
+        return [output text];
+    }
+
+    msg trim: &String -> String {
+        let cursor = SourceCursor.new(value);
+        let output = TokenBuffer.new();
+        let pending = "";
+        let started = false;
+        while [self.syntax not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if [self.syntax contains: " \t" character: character] {
+                if started {
+                    pending = String.concat(pending, character);
+                }
+            } else {
+                [output append: pending];
+                [output append: character];
+                pending = "";
+                started = true;
+            }
+        }
+        return [output text];
+    }
+
+    msg values name: &String -> HttpHeaderValues {
+        let key = [self fold: name];
+        if String.isEmpty(key) {
+            return HttpHeaderValues error: "invalid HTTP header query";
+        }
+        let result = HttpHeaderValues error: "";
+        let cursor = SourceCursor.new(self.raw);
+        let field = "";
+        let value = "";
+        let colon = false;
+        while [self.syntax not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, "\r") {
+                if [self.syntax not: String.equals([cursor next], "\n")] {
+                    return HttpHeaderValues error: "invalid stored HTTP fields";
+                }
+                let folded = [self fold: field];
+                if String.isEmpty(folded) {
+                    return HttpHeaderValues error: "invalid stored HTTP fields";
+                }
+                if [self.syntax not: colon] {
+                    return HttpHeaderValues error: "invalid stored HTTP fields";
+                }
+                if String.equals(folded, key) {
+                    [result.records append: [self trim: value]];
+                    result.count = Number.add(result.count, 1);
+                }
+                field = "";
+                value = "";
+                colon = false;
+            } else {
+                let point = String.codepoint(character);
+                if Number.isPositive(Number.subtract(point, 126)) {
+                    return HttpHeaderValues error: "invalid stored HTTP fields";
+                }
+                if Number.isPositive(Number.subtract(32, point)) {
+                    if [self.syntax not: String.equals(character, "\t")] {
+                        return HttpHeaderValues error: "invalid stored HTTP fields";
+                    }
+                }
+                if colon {
+                    value = String.concat(value, character);
+                } else {
+                    if String.equals(character, ":") {
+                        colon = true;
+                    } else {
+                        field = String.concat(field, character);
+                    }
+                }
+            }
+        }
+        if colon {
+            return HttpHeaderValues error: "invalid stored HTTP fields";
+        }
+        if [self.syntax not: String.isEmpty(field)] {
+            return HttpHeaderValues error: "invalid stored HTTP fields";
+        }
+        return result;
+    }
+
+    msg one name: &String -> HttpHeaderValue {
+        let values = [self values: name];
+        return HttpHeaderValue values: values;
+    }
+}
+
+fn main() {
+
+}

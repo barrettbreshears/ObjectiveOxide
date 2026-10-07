@@ -1,95 +1,112 @@
-import "http-request-framing.oox";
+import "http-transport.oox";
 
-import "http-response-framing.oox";
+fn health(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = "ok";
+}
 
-import "http-router.oox";
+fn item(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = [request.params string: "id"];
+}
+
+fn inspect(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.status = 201;
+    response.body = String.concat(request.method, String.concat("|", String.concat(request.path, String.concat("|", String.concat(request.query, String.concat("|", String.concat(request.host, String.concat("|", String.concat(Number.toString(request.bodyBytes), String.concat("|", [request.params string: "id"]))))))))));
+    [response.framing field: "X-App" value: "native"];
+}
+
+fn octets(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = [request.body json];
+}
+
+fn utf8(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    let decoded = [request.body utf8];
+    if String.isEmpty(decoded.error) {
+        response.body = decoded.value;
+    } else {
+        response.status = 400;
+        response.body = decoded.error;
+    }
+}
+
+fn headers(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    let type = [request header: "Content-Type"];
+    let fields = [request headers: "X-Field"];
+    response.body = String.concat(Number.toString(type.count), String.concat("|", String.concat(type.error, String.concat("|", String.concat(type.value, String.concat("|", [fields json]))))));
+    if String.isEmpty(type.error) {
+
+    } else {
+        response.status = 400;
+    }
+}
+
+fn metadata(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    let media = [request contentType];
+    response.body = String.concat(media.essence, String.concat("|", String.concat(media.error, String.concat("|", String.concat(media.charset, String.concat("|", [media utf8Error]))))));
+    if String.isEmpty(media.error) {
+
+    } else {
+        response.status = 400;
+    }
+}
+
+fn formField(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    let form = [request form: 8 bytes: 1024];
+    let field = [form one: "text"];
+    if String.isEmpty(field.error) {
+        response.body = field.value;
+    } else {
+        response.status = 400;
+        response.body = field.error;
+    }
+}
+
+fn legacyForm(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = [request form: "text"];
+    let again = [request form: "text"];
+    if String.equals(response.body, again) {
+
+    } else {
+        response.status = 500;
+    }
+}
+
+fn legacyField(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    let field = [request formValue: "text" bytes: 8];
+    response.body = String.concat(Number.toString(field.count), String.concat("|", String.concat(field.error, String.concat("|", field.value))));
+}
 
 fn main() {
-    let router = HttpRouter routes: 4 target: 128 handler: 32 bytes: 256;
-    [router add: "GET" path: "/" handler: "health"];
-    [router add: "POST" path: "/" handler: "health"];
-    [router add: "GET" path: "/items/:id" handler: "item"];
+    let router = HttpRouter routes: 11 target: 128 handler: 32 bytes: 256;
+    [router bind: "GET" path: "/" callback: health];
+    [router bind: "POST" path: "/" callback: health];
+    [router bind: "GET" path: "/items/:id" callback: item];
+    [router bind: "POST" path: "/inspect/:id" callback: inspect];
+    [router bind: "POST" path: "/octets" callback: octets];
+    [router bind: "POST" path: "/utf8" callback: utf8];
+    [router bind: "GET" path: "/headers" callback: headers];
+    [router bind: "GET" path: "/media" callback: metadata];
+    [router bind: "POST" path: "/form" callback: formField];
+    [router bind: "POST" path: "/legacy-form" callback: legacyForm];
+    [router bind: "POST" path: "/legacy-field" callback: legacyField];
+    let application = HttpApplication router: router body: 1024 headers: 1 head: 256;
+    if String.isEmpty(application.router.error) {
+
+    } else {
+        println(application.router.error);
+        return;
+    }
     println(Tcp.port());
+    let transport = HttpTransport body: 1024 headers: 4 head: 256 line: 128;
     let connection = Tcp.accept();
     if Number.isPositive(connection) {
-        let request = HttpRequestFraming body: 1024 headers: 4 head: 256 line: 128;
-        let reading = true;
-        let timedOut = false;
-        let peerFailed = false;
-        let byteLimited = false;
-        while reading {
-            let byte = Tcp.readByte(connection);
-            if String.equals(Number.toString(byte), "-4") {
-                byteLimited = true;
-                reading = false;
-            } else {
-                if String.equals(Number.toString(byte), "-3") {
-                    peerFailed = true;
-                    reading = false;
-                } else {
-                    if String.equals(Number.toString(byte), "-2") {
-                        timedOut = true;
-                        reading = false;
-                    } else {
-                        if String.equals(Number.toString(byte), "-1") {
-                            [request finish];
-                            reading = false;
-                        } else {
-                            [request byte: byte];
-                            if request.complete {
-                                reading = false;
-                            }
-                            if String.isEmpty(request.error) {
-
-                            } else {
-                                reading = false;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if byteLimited {
-            println("connection byte limit");
+        let result = [transport exchange: connection application: application];
+        if String.isEmpty(result.error) {
+            println(result.written);
         } else {
-            if peerFailed {
-                println("peer failed");
-            } else {
-                if timedOut {
-                    println("read timeout");
-                } else {
-                    let response = HttpResponseFraming body: 1024 headers: 1 head: 256;
-                    let status = 400;
-                    let body = "";
-                    if String.isEmpty(request.error) {
-                        let route = [router lookup: request.method target: request.target];
-                        status = route.status;
-                        if String.equals(Number.toString(status), "200") {
-                            if String.equals(route.handler, "health") {
-                                body = "ok";
-                            }
-                            if String.equals(route.handler, "item") {
-                                body = [route.params string: "id"];
-                            }
-                        }
-                        if String.equals(Number.toString(status), "405") {
-                            [response field: "Allow" value: route.allow];
-                        }
-                        if String.equals(Number.toString(status), "204") {
-                            [response field: "Allow" value: route.allow];
-                        }
-                    }
-                    let encoded = [response encode: status body: body head: String.equals(request.method, "HEAD")];
-                    if String.isEmpty(response.error) {
-                        println(Tcp.write(connection, encoded));
-                    } else {
-                        println(response.error);
-                    }
-                }
-            }
+            println(result.error);
         }
         Tcp.close(connection);
-        println(request.bodyBytes);
+        println(result.bodyBytes);
         println("closed");
     } else {
         println("accept timeout");

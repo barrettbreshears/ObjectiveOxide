@@ -1,0 +1,85 @@
+import "http-header-fields.oox";
+
+fn headerCheck(raw: &String, name: &String, expected: &String, error: &String, value: &String, count: Number) -> Bool {
+    let fields = HttpHeaderFields raw: raw;
+    let before = String.concat(fields.raw, "");
+    let values = [fields values: name];
+    if String.equals([values json], expected) {
+
+    } else {
+        return false;
+    }
+    if String.equals(values.error, error) {
+
+    } else {
+        return false;
+    }
+    if String.equals(Number.toString(values.count), Number.toString(count)) {
+
+    } else {
+        return false;
+    }
+    let one = [fields one: name];
+    if String.equals(Number.toString(one.count), Number.toString(count)) {
+
+    } else {
+        return false;
+    }
+    if String.equals(one.value, value) {
+
+    } else {
+        return false;
+    }
+    if Number.isPositive(Number.subtract(count, 1)) {
+        if String.equals(one.error, "ambiguous HTTP header") {
+
+        } else {
+            return false;
+        }
+    } else {
+        if String.equals(one.error, error) {
+
+        } else {
+            return false;
+        }
+    }
+    let repeated = [fields values: name];
+    if String.equals(fields.raw, before) {
+
+    } else {
+        return false;
+    }
+    return String.equals([repeated json], expected);
+}
+
+fn main() {
+    println(headerCheck("", "X", "[]", "", "", 0));
+    println(headerCheck("X:\r\n", "x", "[\"\"]", "", "", 1));
+    println(headerCheck("X:\t  \t\r\n", "X", "[\"\"]", "", "", 1));
+    println(headerCheck("x-Foo: one\r\nX-FOO:two\r\n", "X-fOo", "[\"one\",\"two\"]", "", "", 2));
+    println(headerCheck("X: a, b\r\n", "x", "[\"a, b\"]", "", "a, b", 1));
+    println(headerCheck("X:\t a \t b\t \r\n", "x", "[\"a \\t b\"]", "", "a \t b", 1));
+    println(headerCheck("Y: v\r\n", "x", "[]", "", "", 0));
+    println(headerCheck("X: v\r\n", "", "[]", "invalid HTTP header query", "", 0));
+    println(headerCheck("X: v\r\n", "X:", "[]", "invalid HTTP header query", "", 0));
+    println(headerCheck("X: v\r\n", "X\r\n", "[]", "invalid HTTP header query", "", 0));
+    println(headerCheck("X: v\r\n", String.fromCodepoint(233), "[]", "invalid HTTP header query", "", 0));
+    println(headerCheck("X:v\n", "x", "[]", "invalid stored HTTP fields", "", 0));
+    println(headerCheck("X:v\r", "x", "[]", "invalid stored HTTP fields", "", 0));
+    println(headerCheck("X:v", "x", "[]", "invalid stored HTTP fields", "", 0));
+    println(headerCheck("X:v\r\nMissingColon\r\n", "x", "[]", "invalid stored HTTP fields", "", 0));
+    println(headerCheck(" X:v\r\n", "x", "[]", "invalid stored HTTP fields", "", 0));
+    println(headerCheck("X :v\r\n", "x", "[]", "invalid stored HTTP fields", "", 0));
+    println(headerCheck("X:v\r\n\r\n", "x", "[]", "invalid stored HTTP fields", "", 0));
+    let raw = "X:old\r\n";
+    let fields = HttpHeaderFields raw: raw;
+    raw = "X:new\r\n";
+    let old = [fields values: "x"];
+    println(String.equals([old at: 0], "old"));
+    fields.raw = "X:new\r\n";
+    let fresh = [fields values: "x"];
+    println(String.equals([old at: 0], "old"));
+    println(String.equals([fresh at: 0], "new"));
+    println(String.isEmpty([old at: Number.subtract(0, 1)]));
+    println(String.isEmpty([old at: 1]));
+}

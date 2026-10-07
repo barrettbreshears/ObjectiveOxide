@@ -1,0 +1,214 @@
+import "http-header-fields.oox";
+
+class HttpMediaType {
+    var count: Number = 0;
+
+    var essence: String = "";
+
+    var parameters: Json;
+
+    var error: String = "";
+
+    var charsetPresent: Bool = false;
+
+    var charset: String = "";
+
+    var cursor: SourceCursor;
+
+    var syntax: HttpHeaderFields;
+
+    init field: &HttpHeaderValue {
+        self.parameters = Json.object();
+        self.cursor = SourceCursor.new(field.value);
+        self.syntax = HttpHeaderFields raw: "";
+        self.count = field.count;
+        self.error = String.concat(field.error, "");
+        if String.isEmpty(self.error) {
+            if Number.isPositive(Number.subtract(self.count, 1)) {
+                self.error = "ambiguous HTTP header";
+                return;
+            }
+            if Number.isPositive(self.count) {
+                let budget = SourceCursor.new(field.value);
+                let remaining = 1024;
+                while [self.syntax.syntax not: [budget isEmpty]] {
+                    [budget next];
+                    remaining = Number.subtract(remaining, 1);
+                    if Number.isPositive(Number.subtract(0, remaining)) {
+                        self.error = "Content-Type character limit";
+                        return;
+                    }
+                }
+                [self parseMediaType];
+            }
+        }
+    }
+
+    msg token -> String {
+        let output = TokenBuffer.new();
+        let scanning = true;
+        while scanning {
+            if [self.cursor isEmpty] {
+                scanning = false;
+            } else {
+                let character = [self.cursor peek];
+                if String.isEmpty([self.syntax fold: character]) {
+                    scanning = false;
+                } else {
+                    [output append: [self.cursor next]];
+                }
+            }
+        }
+        return [output text];
+    }
+
+    msg ows {
+        let scanning = true;
+        while scanning {
+            if [self.cursor isEmpty] {
+                scanning = false;
+            } else {
+                if [self.syntax.syntax contains: " \t" character: [self.cursor peek]] {
+                    [self.cursor next];
+                } else {
+                    scanning = false;
+                }
+            }
+        }
+    }
+
+    msg quoted -> String {
+        let output = TokenBuffer.new();
+        [self.cursor next];
+        while [self.syntax.syntax not: [self.cursor isEmpty]] {
+            let character = [self.cursor next];
+            if String.equals(character, "\"") {
+                return [output text];
+            }
+            if String.equals(character, "\\") {
+                if [self.cursor isEmpty] {
+                    self.error = "invalid Content-Type";
+                    return "";
+                }
+                character = [self.cursor next];
+            }
+            let point = String.codepoint(character);
+            if String.equals(character, "\t") {
+                [output append: character];
+            } else {
+                if Number.isPositive(Number.subtract(point, 31)) {
+                    if Number.isPositive(Number.subtract(127, point)) {
+                        [output append: character];
+                    } else {
+                        self.error = "invalid Content-Type";
+                        return "";
+                    }
+                } else {
+                    self.error = "invalid Content-Type";
+                    return "";
+                }
+            }
+        }
+        self.error = "invalid Content-Type";
+        return "";
+    }
+
+    msg parseMediaType {
+        self.error = "invalid Content-Type";
+        [self ows];
+        let type = [self.syntax fold: [self token]];
+        if String.isEmpty(type) {
+            return;
+        }
+        if [self.syntax.syntax not: String.equals([self.cursor next], "/")] {
+            return;
+        }
+        let subtype = [self.syntax fold: [self token]];
+        if String.isEmpty(subtype) {
+            return;
+        }
+        let parameters = Json.object();
+        let charsetPresent = false;
+        let charset = "";
+        let names = "\n";
+        let remaining = 32;
+        [self ows];
+        while [self.syntax.syntax not: [self.cursor isEmpty]] {
+            if [self.syntax.syntax not: String.equals([self.cursor next], ";")] {
+                return;
+            }
+            [self ows];
+            if [self.cursor isEmpty] {
+
+            } else {
+                if String.equals([self.cursor peek], ";") {
+
+                } else {
+                    let name = [self.syntax fold: [self token]];
+                    if String.isEmpty(name) {
+                        return;
+                    }
+                    if [self.syntax.syntax not: String.equals([self.cursor next], "=")] {
+                        return;
+                    }
+                    let value = "";
+                    if String.equals([self.cursor peek], "\"") {
+                        self.error = "";
+                        value = [self quoted];
+                        if [self.syntax.syntax not: String.isEmpty(self.error)] {
+                            return;
+                        }
+                        self.error = "invalid Content-Type";
+                    } else {
+                        value = [self token];
+                        if String.isEmpty(value) {
+                            return;
+                        }
+                    }
+                    let marker = String.concat("\n", String.concat(name, "\n"));
+                    if String.contains(names, marker) {
+                        self.error = "duplicate Content-Type parameter";
+                        return;
+                    }
+                    remaining = Number.subtract(remaining, 1);
+                    if Number.isPositive(Number.subtract(0, remaining)) {
+                        self.error = "Content-Type parameter limit";
+                        return;
+                    }
+                    names = String.concat(names, String.concat(name, "\n"));
+                    [parameters setString: name value: value];
+                    if String.equals(name, "charset") {
+                        charsetPresent = true;
+                        charset = value;
+                    }
+                    [self ows];
+                }
+            }
+        }
+        self.essence = String.concat(type, String.concat("/", subtype));
+        self.parameters = parameters;
+        self.charsetPresent = charsetPresent;
+        self.charset = charset;
+        self.error = "";
+    }
+
+    msg utf8Error -> String {
+        if String.isEmpty(self.error) {
+            if Number.isPositive(self.count) {
+                if self.charsetPresent {
+                    if String.equals([self.syntax fold: self.charset], "utf-8") {
+                        return "";
+                    }
+                    return "unsupported Content-Type charset";
+                }
+                return "";
+            }
+            return "missing Content-Type";
+        }
+        return self.error;
+    }
+}
+
+fn main() {
+
+}

@@ -2,6 +2,332 @@ import "http-body-framing.oox";
 
 import "http-host.oox";
 
+class HttpBodyText {
+    var value: String;
+
+    var error: String;
+
+    var offset: Number;
+
+    init value: &String, error: &String, offset: Number {
+        self.value = String.concat(value, "");
+        self.error = String.concat(error, "");
+        self.offset = offset;
+    }
+}
+
+class HttpBodyOctets {
+    var limit: Number;
+
+    var count: Number = 0;
+
+    var records: TokenBuffer;
+
+    var error: String = "";
+
+    var errorOffset: Number;
+
+    init limit: Number {
+        self.limit = limit;
+        self.records = TokenBuffer.new();
+        self.errorOffset = Number.subtract(0, 1);
+    }
+
+    msg append: Number -> String {
+        if String.isEmpty(self.error) {
+            if Number.isPositive(Number.subtract(0, value)) {
+                self.error = "invalid HTTP body octet";
+            }
+            if Number.isPositive(Number.subtract(value, 255)) {
+                self.error = "invalid HTTP body octet";
+            }
+            if String.isEmpty(self.error) {
+                if Number.isPositive(Number.subtract(self.limit, self.count)) {
+                    [self.records append: Number.toString(value)];
+                    self.count = Number.add(self.count, 1);
+                } else {
+                    self.error = "HTTP body storage limit exceeded";
+                }
+            }
+        }
+        return self.error;
+    }
+
+    msg appendUtf8 text: &String -> String {
+        let cursor = SourceCursor.new(text);
+        while String.isEmpty(self.error) {
+            if [cursor isEmpty] {
+                return self.error;
+            }
+            let point = String.codepoint([cursor next]);
+            let original = point;
+            if Number.isPositive(Number.subtract(point, 127)) {
+                if Number.isPositive(Number.subtract(point, 65535)) {
+                    let lead = 240;
+                    while Number.isPositive(Number.subtract(point, 262143)) {
+                        lead = Number.add(lead, 1);
+                        point = Number.subtract(point, 262144);
+                    }
+                    [self append: lead];
+                    let second = 128;
+                    while Number.isPositive(Number.subtract(point, 4095)) {
+                        second = Number.add(second, 1);
+                        point = Number.subtract(point, 4096);
+                    }
+                    [self append: second];
+                } else {
+                    if Number.isPositive(Number.subtract(point, 2047)) {
+                        let lead = 224;
+                        while Number.isPositive(Number.subtract(point, 4095)) {
+                            lead = Number.add(lead, 1);
+                            point = Number.subtract(point, 4096);
+                        }
+                        [self append: lead];
+                    }
+                }
+                let lead = 192;
+                if Number.isPositive(Number.subtract(original, 2047)) {
+                    lead = 128;
+                }
+                while Number.isPositive(Number.subtract(point, 63)) {
+                    lead = Number.add(lead, 1);
+                    point = Number.subtract(point, 64);
+                }
+                [self append: lead];
+                [self append: Number.add(128, point)];
+            } else {
+                [self append: point];
+            }
+        }
+        return self.error;
+    }
+
+    msg byte index: Number -> Number {
+        if Number.isPositive(Number.subtract(0, index)) {
+            return Number.subtract(0, 1);
+        }
+        if Number.isPositive(Number.subtract(self.count, index)) {
+            let cursor = TokenCursor.new([self.records join]);
+            return Number.parseOr([cursor tokenAt: index], Number.subtract(0, 1));
+        }
+        return Number.subtract(0, 1);
+    }
+
+    msg snapshot -> HttpBodyOctets {
+        let result = HttpBodyOctets limit: self.limit;
+        let cursor = TokenCursor.new([self.records join]);
+        let remaining = self.count;
+        while Number.isPositive(remaining) {
+            [result append: Number.parseOr([cursor next], Number.subtract(0, 1))];
+            remaining = Number.subtract(remaining, 1);
+        }
+        result.error = String.concat(self.error, "");
+        return result;
+    }
+
+    msg json -> String {
+        let result = Json.array();
+        let cursor = TokenCursor.new([self.records join]);
+        let remaining = self.count;
+        while Number.isPositive(remaining) {
+            [result appendNumber: Number.parseOr([cursor next], Number.subtract(0, 1))];
+            remaining = Number.subtract(remaining, 1);
+        }
+        return [result encode];
+    }
+
+    msg between value: Number lower lower: Number upper upper: Number -> Bool {
+        if Number.isPositive(Number.subtract(lower, value)) {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(value, upper)) {
+            return false;
+        }
+        return true;
+    }
+
+    msg lossySnapshot -> HttpBodyOctets {
+        let result = HttpBodyOctets limit: 0;
+        result.error = String.concat(self.error, "");
+        if String.isEmpty(result.error) {
+            if String.equals(Number.toString(self.count), Number.toString([self.records count])) {
+
+            } else {
+                result.error = "invalid HTTP body storage";
+            }
+        }
+        if String.isEmpty(result.error) {
+            result.limit = Number.add(self.count, Number.add(self.count, self.count));
+            let cursor = TokenCursor.new([self.records join]);
+            let index = 0;
+            while Number.isPositive(Number.subtract(self.count, index)) {
+                let octet = Number.parseOr([cursor tokenAt: index], Number.subtract(0, 1));
+                if [self between: octet lower: 0 upper: 255] {
+
+                } else {
+                    let failed = HttpBodyOctets limit: 0;
+                    failed.error = "invalid HTTP body octet";
+                    failed.errorOffset = index;
+                    return failed;
+                }
+                let next = Number.add(index, 1);
+                if [self between: octet lower: 0 upper: 127] {
+                    [result append: octet];
+                } else {
+                    let needed = 0;
+                    let lower = 128;
+                    let upper = 191;
+                    if [self between: octet lower: 194 upper: 223] {
+                        needed = 1;
+                    }
+                    if [self between: octet lower: 224 upper: 239] {
+                        needed = 2;
+                        if String.equals(Number.toString(octet), "224") {
+                            lower = 160;
+                        }
+                        if String.equals(Number.toString(octet), "237") {
+                            upper = 159;
+                        }
+                    }
+                    if [self between: octet lower: 240 upper: 244] {
+                        needed = 3;
+                        if String.equals(Number.toString(octet), "240") {
+                            lower = 144;
+                        }
+                        if String.equals(Number.toString(octet), "244") {
+                            upper = 143;
+                        }
+                    }
+                    let valid = Number.isPositive(needed);
+                    let scanning = valid;
+                    while scanning {
+                        if Number.isPositive(needed) {
+                            if Number.isPositive(Number.subtract(self.count, next)) {
+                                let continuation = Number.parseOr([cursor tokenAt: next], Number.subtract(0, 1));
+                                if [self between: continuation lower: lower upper: upper] {
+                                    next = Number.add(next, 1);
+                                    needed = Number.subtract(needed, 1);
+                                    lower = 128;
+                                    upper = 191;
+                                } else {
+                                    valid = false;
+                                    scanning = false;
+                                }
+                            } else {
+                                valid = false;
+                                scanning = false;
+                            }
+                        } else {
+                            scanning = false;
+                        }
+                    }
+                    if valid {
+                        let copy = index;
+                        while Number.isPositive(Number.subtract(next, copy)) {
+                            [result append: Number.parse([cursor tokenAt: copy])];
+                            copy = Number.add(copy, 1);
+                        }
+                    } else {
+                        [result append: 239];
+                        [result append: 191];
+                        [result append: 189];
+                    }
+                }
+                index = next;
+            }
+        }
+        return result;
+    }
+
+    msg lossyUtf8 -> HttpBodyText {
+        let normalized = [self lossySnapshot];
+        if String.isEmpty(normalized.error) {
+            return [normalized utf8];
+        }
+        return HttpBodyText value: "" error: normalized.error offset: normalized.errorOffset;
+    }
+
+    msg utf8 -> HttpBodyText {
+        if String.isEmpty(self.error) {
+
+        } else {
+            return HttpBodyText value: "" error: self.error offset: Number.subtract(0, 1);
+        }
+        let cursor = TokenCursor.new([self.records join]);
+        let output = TokenBuffer.new();
+        let remaining = self.count;
+        let pending = 0;
+        let point = 0;
+        let minimum = 0;
+        let offset = 0;
+        while Number.isPositive(remaining) {
+            let octet = Number.parseOr([cursor next], Number.subtract(0, 1));
+            let valid = [self between: octet lower: 0 upper: 255];
+            if Number.isPositive(pending) {
+                valid = [self between: octet lower: 128 upper: 191];
+                if valid {
+                    let shifts = 6;
+                    while Number.isPositive(shifts) {
+                        point = Number.add(point, point);
+                        shifts = Number.subtract(shifts, 1);
+                    }
+                    point = Number.add(point, Number.subtract(octet, 128));
+                    pending = Number.subtract(pending, 1);
+                    if Number.isPositive(pending) {
+
+                    } else {
+                        valid = [self between: point lower: minimum upper: 1114111];
+                        if [self between: point lower: 55296 upper: 57343] {
+                            valid = false;
+                        }
+                        if valid {
+                            [output append: String.fromCodepoint(point)];
+                        }
+                    }
+                }
+            } else {
+                if valid {
+                    if [self between: octet lower: 0 upper: 127] {
+                        [output append: String.fromCodepoint(octet)];
+                    } else {
+                        if [self between: octet lower: 194 upper: 223] {
+                            point = Number.subtract(octet, 192);
+                            minimum = 128;
+                            pending = 1;
+                        } else {
+                            if [self between: octet lower: 224 upper: 239] {
+                                point = Number.subtract(octet, 224);
+                                minimum = 2048;
+                                pending = 2;
+                            } else {
+                                if [self between: octet lower: 240 upper: 244] {
+                                    point = Number.subtract(octet, 240);
+                                    minimum = 65536;
+                                    pending = 3;
+                                } else {
+                                    valid = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if valid {
+
+            } else {
+                return HttpBodyText value: "" error: "invalid UTF-8 body" offset: offset;
+            }
+            offset = Number.add(offset, 1);
+            remaining = Number.subtract(remaining, 1);
+        }
+        if Number.isPositive(pending) {
+            return HttpBodyText value: "" error: "incomplete UTF-8 body" offset: offset;
+        }
+        let decoded = [output text];
+        return HttpBodyText value: decoded error: "" offset: Number.subtract(0, 1);
+    }
+}
+
 class HttpRequestFraming {
     var framing: HttpBodyFraming;
 
@@ -18,6 +344,8 @@ class HttpRequestFraming {
     var headBytes: Number;
 
     var bodyBytes: Number;
+
+    var body: HttpBodyOctets;
 
     var lineBytes: Number;
 
@@ -50,6 +378,7 @@ class HttpRequestFraming {
         self.maxLine = line;
         self.headBytes = 0;
         self.bodyBytes = 0;
+        self.body = HttpBodyOctets limit: body;
         self.lineBytes = 0;
         self.line = "";
         self.fields = "";
@@ -221,6 +550,10 @@ class HttpRequestFraming {
             return self.error;
         }
         if self.headersComplete {
+            self.error = [self.body append: value];
+            if [self not: String.isEmpty(self.error)] {
+                return self.error;
+            }
             self.bodyBytes = Number.add(self.bodyBytes, 1);
             if [self equal: self.bodyBytes right: self.framing.length] {
                 self.complete = true;

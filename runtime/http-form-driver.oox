@@ -1,0 +1,55 @@
+import "http-form.oox";
+
+fn form(text: &String, type: &String, fields: Number, bytes: Number) -> HttpForm {
+    let body = HttpBodyOctets limit: 8192;
+    let cursor = SourceCursor.new(text);
+    let syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
+    while [syntax not: [cursor isEmpty]] {
+        [body append: String.codepoint([cursor next])];
+    }
+    let headers = HttpHeaderFields raw: String.concat("Content-Type: ", String.concat(type, "\r\n"));
+    let header = [headers one: "Content-Type"];
+    let media = HttpMediaType field: header;
+    return HttpForm body: body media: media fields: fields bytes: bytes;
+}
+
+fn main() {
+    let parsed = form("name=Barrett+Bre&unicode=%c3%a9%F0%9F%98%80&empty=&symbol=%26%3D%2B&nul=%00&name=second", "Application/X-WWW-Form-Urlencoded; charset=UTF-8", 6, 1024);
+    println(parsed.error);
+    println(parsed.count);
+    let name = [parsed one: "name"];
+    println(name.count);
+    println(name.error);
+    let symbol = [parsed one: "symbol"];
+    println(symbol.value);
+    let unicode = [parsed one: "unicode"];
+    println(String.equals(unicode.value, String.concat(String.fromCodepoint(233), String.fromCodepoint(128512))));
+    let nul = [parsed one: "nul"];
+    println(String.equals(nul.value, String.fromCodepoint(0)));
+    let empty = [parsed one: "empty"];
+    println(empty.count);
+    println(String.isEmpty(empty.value));
+    let missing = [parsed one: "absent"];
+    println(missing.count);
+    let failed = form("ok=first&bad=%GG", "application/x-www-form-urlencoded", 2, 64);
+    println(failed.error);
+    println(failed.count);
+    println([failed.records count]);
+    let invalid = form("a=%C0%AF", "application/x-www-form-urlencoded", 1, 64);
+    println(String.isEmpty(invalid.error));
+    let missingEquals = form("name", "application/x-www-form-urlencoded", 1, 64);
+    println(missingEquals.error);
+    let fieldLimit = form("a=1&b=2", "application/x-www-form-urlencoded", 1, 7);
+    println(fieldLimit.error);
+    let bytes = form("a=1", "application/x-www-form-urlencoded", 1, 2);
+    println(bytes.error);
+    let exact = form("&&a=1&&", "application/x-www-form-urlencoded", 1, 7);
+    println(exact.error);
+    println(exact.count);
+    let profile = form("", "application/x-www-form-urlencoded", 1, Number.parse("-9223372036854775808"));
+    println(profile.error);
+    let charset = form("a=1", "application/x-www-form-urlencoded; charset=latin-1", 1, 3);
+    println(charset.error);
+    let media = form("a=1", "text/plain", 1, 3);
+    println(media.error);
+}

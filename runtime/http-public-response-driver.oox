@@ -1,0 +1,87 @@
+import "http-public-response.oox";
+
+fn responseOwned(response: Response) -> Response {
+    return [response snapshot];
+}
+
+fn responseBorrowed(response: &Response) -> Response {
+    return [response withCookie: "session" value: "token"];
+}
+
+fn returnedText() -> Response {
+    return Response.text("returned text");
+}
+
+fn returnedHtml() -> Response {
+    return Response.html("<h1>returned</h1>");
+}
+
+fn returnedJson() -> Response {
+    return Response.json("{\"returned\":true}");
+}
+
+fn returnedStatus() -> Response {
+    return Response.status(201, "created");
+}
+
+fn returnedRedirect() -> Response {
+    return Response.redirect("/returned");
+}
+
+fn main() {
+    let returned = returnedText();
+    println(String.equals(returned.body, "returned text"));
+    returned = returnedHtml();
+    println(String.equals(returned.contentType, "text/html; charset=utf-8"));
+    returned = returnedJson();
+    println(String.equals(returned.body, "{\"returned\":true}"));
+    returned = returnedStatus();
+    println(String.equals(Number.toString(returned.status), "201"));
+    returned = returnedRedirect();
+    println(String.equals(returned.location, "/returned"));
+    let text = Response.text("plain");
+    let html = Response.html("<h1>site</h1>");
+    let json = Response.json("not parsed as JSON");
+    let status = Response.status(422, "error");
+    println(text.contentType);
+    println(html.contentType);
+    println(json.contentType);
+    println(json.body);
+    println(status.status);
+    let redirect = Response.redirect("/plain?q=one");
+    let redirectFraming = [redirect framing: 64 headers: 4 head: 512];
+    println([redirectFraming encode: redirect.status body: redirect.body head: false]);
+    println(redirectFraming.error);
+    let base = Response status: 200 body: "plain" contentType: "text/plain; charset=utf-8";
+    let owned = responseOwned([base snapshot]);
+    let first = responseBorrowed(owned);
+    let second = [first withCookie: "other" value: "x.y_-9"];
+    println(base.cookies);
+    println(owned.cookies);
+    println(first.cookies);
+    let framing = [second framing: 64 headers: 4 head: 512];
+    println([framing encode: second.status body: second.body head: false]);
+    println(framing.error);
+    let again = [second framing: 64 headers: 4 head: 512];
+    println([again encode: second.status body: second.body head: true]);
+    println(again.error);
+    let invalid = [base withCookie: "bad;name" value: "token"];
+    println(invalid.error);
+    println(base.error);
+    let invalidValue = [base withCookie: "session" value: "bad\r\nvalue"];
+    println(invalidValue.error);
+    let failed = [invalidValue framing: 64 headers: 4 head: 512];
+    println([failed encode: invalidValue.status body: invalidValue.body head: false]);
+    println(failed.error);
+    let limited = [second framing: 64 headers: 2 head: 512];
+    println([limited encode: second.status body: second.body head: false]);
+    println(limited.error);
+    let low = Response status: 99 body: "" contentType: "application/json";
+    let high = Response status: 600 body: "" contentType: "application/json";
+    println(low.error);
+    println(high.error);
+    let bodyless = Response status: 204 body: "no" contentType: "text/plain";
+    let noBody = [bodyless framing: 64 headers: 4 head: 512];
+    println([noBody encode: bodyless.status body: bodyless.body head: true]);
+    println(noBody.error);
+}

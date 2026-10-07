@@ -1,0 +1,57 @@
+fn publicEcho(request: Request) -> Response {
+    let value = String.concat([request method], "|");
+    value = String.concat(value, String.concat([request path], "|"));
+    value = String.concat(value, String.concat([request body], "|"));
+    value = String.concat(value, String.concat([request header: "X-TEST"], "|"));
+    value = String.concat(value, String.concat([request cookie: "session"], "|"));
+    value = String.concat(value, String.concat([request query: "q"], "|"));
+    value = String.concat(value, String.concat([request param: "name"], "|"));
+    return Response.text(String.concat(value, [request form: "q"]));
+}
+
+fn publicText() -> Response {
+    return Response.text("plain");
+}
+
+fn publicHtml() -> Response {
+    return Response.html("<h1>site</h1>");
+}
+
+fn publicJson() -> Response {
+    return Response.json("{\"ok\":true}");
+}
+
+fn publicStatus() -> Response {
+    return Response.status(422, "{\"error\":true}");
+}
+
+fn publicRedirect() -> Response {
+    return Response.redirect("/plain?q=one");
+}
+
+fn publicCookie() -> Response {
+    let response = Response.text("cookie");
+    return [response withCookie: "session" value: "token"];
+}
+
+fn publicInvalidStatus() -> Response {
+    return Response.status(600, "invalid");
+}
+
+fn publicApi() -> Api {
+    let app = Api.new();
+    [app get: "/echo/:name" use: publicEcho];
+    [app post: "/echo/:name" use: publicEcho];
+    [app get: "/plain" use: publicText];
+    [app get: "/html" use: publicHtml];
+    [app get: "/json" use: publicJson];
+    [app get: "/status" use: publicStatus];
+    [app get: "/redirect" use: publicRedirect];
+    [app get: "/cookie" use: publicCookie];
+    return app;
+}
+
+fn main() {
+    let app = publicApi();
+    println("public HTTP API contract");
+}

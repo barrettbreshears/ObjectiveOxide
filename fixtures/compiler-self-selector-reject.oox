@@ -1,0 +1,20 @@
+class OtherParser {
+    msg parse -> String {
+        return "other";
+    }
+}
+
+class LocalParser {
+    msg execute -> String {
+        return [self parse];
+    }
+
+    msg parse value: String -> String {
+        return value;
+    }
+}
+
+fn main() {
+    let parser = LocalParser;
+    println([parser execute]);
+}

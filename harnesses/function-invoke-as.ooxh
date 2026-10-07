@@ -1,0 +1,7 @@
+name "function-invoke-as"
+check conformance ../fixtures/function-invoke-as.oox
+check bootstrap-vm ../fixtures/function-invoke-as.oox
+expect-output "returned:owned"
+expect-output "empty"
+expect-output "borrowed:retained"
+expect-output "retained"

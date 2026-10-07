@@ -1,0 +1,130 @@
+import "http-transport.oox";
+
+class HttpServerResult {
+    var accepted: Number = 0;
+
+    var written: Number = 0;
+
+    var failed: Number = 0;
+
+    var timeouts: Number = 0;
+
+    var lastError: String = "";
+
+    var error: String = "";
+
+    var reason: String = "";
+
+    init  {
+
+    }
+}
+
+class HttpServer {
+    var application: HttpApplication;
+
+    var transport: HttpTransport;
+
+    init application: HttpApplication, transport: HttpTransport {
+        self.application = application;
+        self.transport = transport;
+    }
+
+    msg admission -> String {
+        if String.isEmpty(self.application.router.error) {
+
+        } else {
+            return self.application.router.error;
+        }
+        if Number.isPositive(self.transport.maxHead) {
+
+        } else {
+            return "invalid HTTP parser profile";
+        }
+        if Number.isPositive(self.transport.maxLine) {
+
+        } else {
+            return "invalid HTTP parser profile";
+        }
+        if Number.isPositive(self.transport.maxHeaders) {
+
+        } else {
+            return "invalid HTTP parser profile";
+        }
+        if String.startsWith(Number.toString(self.transport.maxBody), "-") {
+            return "invalid HTTP parser profile";
+        }
+        if String.startsWith(Number.toString(self.application.maxBody), "-") {
+            return "invalid HTTP response profile";
+        }
+        if String.startsWith(Number.toString(self.application.maxHeaders), "-") {
+            return "invalid HTTP response profile";
+        }
+        let response = HttpResponseFraming body: self.application.maxBody headers: self.application.maxHeaders head: self.application.maxHead;
+        return response.error;
+    }
+
+    msg run requests: Number idle idle: Number -> HttpServerResult {
+        let result = HttpServerResult;
+        if String.startsWith(Number.toString(requests), "-") {
+            result.error = "invalid HTTP server profile";
+        }
+        if String.startsWith(Number.toString(idle), "-") {
+            result.error = "invalid HTTP server profile";
+        }
+        if String.isEmpty(result.error) {
+            result.error = [self admission];
+        }
+        let running = String.isEmpty(result.error);
+        if running {
+
+        } else {
+            result.reason = "admission";
+        }
+        let consecutiveIdle = 0;
+        while running {
+            let connection = Tcp.accept();
+            if Number.isPositive(connection) {
+                consecutiveIdle = 0;
+                result.accepted = Number.add(result.accepted, 1);
+                let exchange = [self.transport exchange: connection application: self.application];
+                Tcp.close(connection);
+                if exchange.written {
+                    result.written = Number.add(result.written, 1);
+                } else {
+                    result.failed = Number.add(result.failed, 1);
+                    result.lastError = exchange.error;
+                }
+                if Number.isPositive(requests) {
+                    if Number.isPositive(Number.subtract(requests, result.accepted)) {
+
+                    } else {
+                        result.reason = "request limit";
+                        running = false;
+                    }
+                }
+            } else {
+                if String.equals(Number.toString(connection), "-1") {
+                    result.reason = "stopped";
+                    running = false;
+                } else {
+                    result.timeouts = Number.add(result.timeouts, 1);
+                    consecutiveIdle = Number.add(consecutiveIdle, 1);
+                    if Number.isPositive(idle) {
+                        if Number.isPositive(Number.subtract(idle, consecutiveIdle)) {
+
+                        } else {
+                            result.reason = "idle limit";
+                            running = false;
+                        }
+                    }
+                }
+            }
+        }
+        return result;
+    }
+}
+
+fn main() {
+
+}

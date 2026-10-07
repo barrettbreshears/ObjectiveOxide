@@ -41,14 +41,26 @@ fn main() {
     println(forward(main));
     println(first());
     println(later());
-    let callback = forward(sum);
+    let callback = sum;
     println([callback invoke: 19 with: 23]);
-    let retained = forward(retain);
+    callback = choose();
+    println([callback invoke]);
+    let retained = retain;
     println([retained invoke: String.concat("kept", " string")]);
+    println(invokeShadow(first));
 }
 
 fn sum(left: Number, right: Number) -> Number {
     return Number.add(left, right);
+}
+
+fn choose() -> Function {
+    return later;
+}
+
+fn invokeShadow(sum: Function) -> Object {
+    let copy = sum;
+    return [copy invoke];
 }
 
 fn retain(value: String) -> String {

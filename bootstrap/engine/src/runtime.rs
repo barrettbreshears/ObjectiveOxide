@@ -389,6 +389,7 @@ pub struct PeerValue {
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobValue {
     pub id: u64,
+    generation: String,
     pub name: String,
     pub status: JobStatus,
     pub progress: i64,
@@ -978,6 +979,7 @@ impl<'a> Runtime<'a> {
             stage: "queued".to_string(),
             result: None,
             on_complete: None,
+            generation: new_job_generation(),
             created_at: now,
             updated_at: now,
         };
@@ -1235,9 +1237,30 @@ impl<'a> Runtime<'a> {
     }
 
     fn eval_call(&mut self, callee: &Expr, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        if self.classes.contains_key("Response") {
+            if let Some(target) = response_factory_provider(&callable_name(callee)) {
+                return self.call_function(target, args);
+            }
+        }
         match callee {
             Expr::Ident(name) => self.call_function(name, args),
             Expr::Member { base, field } => match base.as_ref() {
+                Expr::Ident(base) if base == "Function" && field == "invokeAs" => {
+                    if args.len() < 2 { return Err(RuntimeError::new("Function.invokeAs requires callback and contract")); }
+                    let mut args = args.into_iter();
+                    let Value::FunctionRef(target) = args.next().unwrap() else { return Err(RuntimeError::new("Function.invokeAs expected callback")); };
+                    let Value::FunctionRef(contract) = args.next().unwrap() else { return Err(RuntimeError::new("Function.invokeAs expected contract")); };
+                    let signature = |name: &str| self.functions.get(name)
+                        .map(|function| callback_signature_text(function.params.iter().map(|parameter| &parameter.ty), function.return_type.as_ref()))
+                        .ok_or_else(|| RuntimeError::new(format!("unknown function `{name}`")));
+                    if signature(&target)? != signature(&contract)? { return Err(RuntimeError::new("Function.invokeAs signature mismatch")); }
+                    self.invoke_source_function(&target, args.collect(), false)
+                }
+                Expr::Ident(base) if base == "Runtime" && field == "fail" => {
+                    expect_arity("Runtime.fail", 1, args.len())?;
+                    let message = expect_string(args.into_iter().next().unwrap(), "Runtime.fail")?;
+                    Err(RuntimeError::new(if message.is_empty() { "runtime failure".into() } else { message }))
+                }
                 Expr::Ident(base) if base == "Api" && field == "new" => {
                     expect_arity("Api.new", 0, args.len())?;
                     Ok(Value::Api(ApiValue { routes: Vec::new() }))
@@ -2027,6 +2050,7 @@ impl<'a> Runtime<'a> {
                         stage: "queued".to_string(),
                         result: None,
                         on_complete: None,
+                        generation: new_job_generation(),
                         created_at: now,
                         updated_at: now,
                     };
@@ -2237,6 +2261,32 @@ impl<'a> Runtime<'a> {
         Ok(object)
     }
 
+    fn invoke_source_function(&mut self, name: &str, args: Vec<Value>, borrowed: bool) -> Result<Value, RuntimeError> {
+        let function = self.functions.get(name)
+            .ok_or_else(|| RuntimeError::new(format!("unknown function `{name}`")))?;
+        if function.params.len() != args.len() {
+            return Err(RuntimeError::new(format!("`{name}` expected {} arguments, got {}", function.params.len(), args.len())));
+        }
+        if borrowed && function.params.iter().any(|parameter| !parameter.ty.immutable_borrow && !parameter.ty.mutable_borrow) {
+            return Err(RuntimeError::new("Function borrowed invocation requires borrowed parameters"));
+        }
+        for (parameter, value) in function.params.iter().zip(&args) {
+            if !source_callback_type_matches(&parameter.ty, value, &self.classes) {
+                return Err(RuntimeError::new(format!("Function `{name}` parameter type mismatch: expected {}", type_ref_name(&parameter.ty))));
+            }
+        }
+        let result_type = function.return_type.clone();
+        let result = self.call_function(name, args)?;
+        if let Some(result_type) = result_type {
+            if !source_callback_type_matches(&result_type, &result, &self.classes) {
+                return Err(RuntimeError::new(format!("Function `{name}` result type mismatch: expected {}", type_ref_name(&result_type))));
+            }
+        } else if result != Value::Unit {
+            return Err(RuntimeError::new(format!("Function `{name}` result type mismatch: expected Unit")));
+        }
+        Ok(result)
+    }
+
     fn send_message(
         &mut self,
         receiver: Value,
@@ -2247,6 +2297,13 @@ impl<'a> Runtime<'a> {
         match receiver {
             Value::FunctionRef(name) => {
                 let selector_text = selector_name(selector);
+                if selector_text == "signature" {
+                    let function = self.functions.get(name.as_str())
+                        .ok_or_else(|| RuntimeError::new(format!("unknown function `{name}`")))?;
+                    return Ok(Value::String(callback_signature_text(
+                        function.params.iter().map(|parameter| &parameter.ty), function.return_type.as_ref(),
+                    )));
+                }
                 let Some(arity) = function_invoke_arity(&selector_text) else {
                     return Err(RuntimeError::new(format!("Function does not understand message `{selector_text}`")));
                 };
@@ -2254,7 +2311,8 @@ impl<'a> Runtime<'a> {
                 if args.len() != arity {
                     return Err(RuntimeError::new("invalid Function invocation arity"));
                 }
-                return self.call_function(&name, args.into_iter().map(|(_, value)| value).collect());
+                let args = args.into_iter().map(|(_, value)| value).collect::<Vec<_>>();
+                return self.invoke_source_function(&name, args, selector_text.starts_with("invokeBorrowed"));
             }
             Value::Api(api) => return self.send_api_message(api, receiver_name, selector, scope),
             Value::LocalModel(model) => {
@@ -3039,6 +3097,7 @@ impl<'a> Runtime<'a> {
                     stage: "finished".to_string(),
                     result: Some(result.clone()),
                     on_complete: None,
+                    generation: new_job_generation(),
                     created_at: now,
                     updated_at: now_epoch_ms(),
                 };
@@ -4403,10 +4462,10 @@ fn selector_name(selector: &Selector) -> String {
 }
 
 fn function_invoke_arity(selector: &str) -> Option<usize> {
-    if selector == "invoke" {
+    if selector == "invoke" || selector == "invokeBorrowed" {
         return Some(0);
     }
-    let mut remaining = selector.strip_prefix("invoke:")?;
+    let mut remaining = selector.strip_prefix("invoke:").or_else(|| selector.strip_prefix("invokeBorrowed:"))?;
     let mut arity = 1;
     while !remaining.is_empty() {
         remaining = remaining.strip_prefix("with:")?;
@@ -4624,6 +4683,104 @@ struct BytecodeFunction {
     instructions: Vec<String>,
     labels: HashMap<String, usize>,
     debug_location: Option<BytecodeDebugLocation>,
+    signature: Option<CallbackSignature>,
+}
+
+#[derive(Debug, Clone)]
+struct CallbackSignature {
+    parameters: Vec<TypeRef>,
+    result: Option<TypeRef>,
+}
+
+fn callback_signature_text<'a>(parameters: impl Iterator<Item = &'a TypeRef>, result: Option<&TypeRef>) -> String {
+    serde_json::json!({
+        "parameters": parameters.map(callback_type_text).collect::<Vec<_>>().join("\n"),
+        "result": result.map(callback_type_text).unwrap_or_else(|| "()".into()),
+    }).to_string()
+}
+
+fn parse_callback_type(text: &str) -> Result<TypeRef, String> {
+    let mut depth = 0usize;
+    for byte in text.bytes() {
+        match byte {
+            b'<' => { depth += 1; if depth > 32 { return Err("function signature type depth exceeded".into()); } }
+            b'>' => { depth = depth.checked_sub(1).ok_or("invalid function signature type")?; }
+            _ => {}
+        }
+    }
+    if depth != 0 || text.is_empty() || text.len() > 4096 {
+        return Err("invalid function signature type".into());
+    }
+    let source = format!("fn metadata(value: {text}) {{}}");
+    let program = Parser::new(&source).map_err(|_| "invalid function signature type")?
+        .parse_program().map_err(|_| "invalid function signature type")?;
+    let [Item::Function(function)] = program.items.as_slice() else {
+        return Err("invalid function signature type".into());
+    };
+    let [parameter] = function.params.as_slice() else {
+        return Err("invalid function signature type".into());
+    };
+    if function.name != "metadata" || parameter.name != "value" || function.return_type.is_some() || !function.body.statements.is_empty() {
+        return Err("invalid function signature type".into());
+    }
+    let ty = &parameter.ty;
+    if callback_type_text(ty) != text {
+        return Err("noncanonical function signature type".into());
+    }
+    Ok(ty.clone())
+}
+
+fn callback_type_text(ty: &TypeRef) -> String {
+    let prefix = if ty.mutable_borrow { "&mut " } else if ty.immutable_borrow { "&" } else { "" };
+    let mut text = format!("{prefix}{}", ty.name);
+    if !ty.args.is_empty() {
+        text.push('<');
+        text.push_str(&ty.args.iter().map(callback_type_text).collect::<Vec<_>>().join(", "));
+        text.push('>');
+    }
+    text
+}
+
+fn parse_callback_signature(text: &str) -> Result<CallbackSignature, String> {
+    if text.len() > 32768 { return Err("function signature metadata limit exceeded".into()); }
+    let metadata: JsonValue = serde_json::from_str(text).map_err(|_| "invalid function signature metadata")?;
+    let object = metadata.as_object().ok_or("invalid function signature metadata")?;
+    if object.len() != 2 { return Err("invalid function signature metadata".into()); }
+    let parameters = object.get("parameters").and_then(JsonValue::as_str).ok_or("invalid function signature metadata")?;
+    let result = object.get("result").and_then(JsonValue::as_str).ok_or("invalid function signature metadata")?;
+    let parameters = if parameters.is_empty() { vec![] } else {
+        parameters.split('\n').map(parse_callback_type).collect::<Result<Vec<_>, _>>()?
+    };
+    if parameters.len() > 256 { return Err("function signature parameter limit exceeded".into()); }
+    Ok(CallbackSignature { parameters, result: if result == "()" { None } else { Some(parse_callback_type(result)?) } })
+}
+
+fn source_callback_type_matches(ty: &TypeRef, value: &Value, classes: &HashMap<&str, &Class>) -> bool {
+    if let Value::Object(object) = value {
+        if classes.contains_key(ty.name.as_str()) { return ty.args.is_empty() && object.class_name == ty.name; }
+    } else if classes.contains_key(ty.name.as_str()) {
+        return false;
+    }
+    if ty.name == "Object" && ty.args.is_empty() { return true; }
+    if ty.name == "Job" && ty.args.len() == 1 {
+        return matches!(value, Value::Job(_)) && ty.args[0].name == "String" && ty.args[0].args.is_empty();
+    }
+    if ty.name == "Result" && ty.args.len() == 2 {
+        return match value {
+            Value::Result(result) => match (&result.value, &result.error) {
+                (Some(value), None) => source_callback_type_matches(&ty.args[0], value, classes),
+                (None, Some(error)) => source_callback_type_matches(&ty.args[1], error, classes),
+                _ => false,
+            },
+            _ => false,
+        };
+    }
+    if !ty.args.is_empty() { return false; }
+    match value {
+        Value::Number(_) => ty.name == "Number",
+        Value::Object(_) => false,
+        _ => ty.name == type_name(value),
+    }
 }
 
 #[derive(Clone)]
@@ -5177,6 +5334,7 @@ impl BytecodeVm {
             stage: "queued".to_string(),
             result: None,
             on_complete: None,
+            generation: new_job_generation(),
             created_at: now,
             updated_at: now,
         };
@@ -5342,9 +5500,19 @@ impl BytecodeVm {
         self.call_depth += 1;
         self.call_stack.push(name.to_string());
         let debug_location = function.debug_location.clone();
+        let signature = function.signature.clone();
         #[cfg(test)]
         let profile_start = self.instruction_profile.as_ref().map(|(_, accounted)| (self.instruction_steps, *accounted));
-        let result = self.execute_function_unchecked(name, function, args, receiver);
+        let result = self.execute_function_unchecked(name, function, args, receiver).and_then(|value| {
+            if let Some(signature) = &signature {
+                let matches = signature.result.as_ref().map_or(matches!(value, BytecodeValue::Unit), |ty| self.callback_type_matches(ty, &value));
+                if !matches {
+                    let expected = signature.result.as_ref().map(type_ref_name).unwrap_or_else(|| "()".into());
+                    return Err(format!("Function `{name}` result type mismatch: expected {expected}"));
+                }
+            }
+            Ok(value)
+        });
         #[cfg(test)]
         if let Some((start, accounted_before)) = profile_start {
             let (records, accounted) = self.instruction_profile.as_mut().unwrap();
@@ -5383,6 +5551,13 @@ impl BytecodeVm {
                 function.parameters.len(),
                 args.len()
             ));
+        }
+        if let Some(signature) = &function.signature {
+            for (ty, value) in signature.parameters.iter().zip(&args) {
+                if !self.callback_type_matches(ty, value) {
+                    return Err(format!("Function `{name}` parameter type mismatch: expected {}", type_ref_name(ty)));
+                }
+            }
         }
         let mut locals = function
             .parameters
@@ -5511,7 +5686,24 @@ impl BytecodeVm {
                 let (target, arity) = bytecode_call(call)?;
                 let args = pop_bytecode_args(&mut stack, arity, instruction)
                     .map_err(|error| format!("{error} in `{name}` at instruction {pc}"))?;
-                let value = if target == "println" {
+                let value = if target == "Function.invokeAs" {
+                    if args.len() < 2 { return Err("Function.invokeAs requires callback and contract".into()); }
+                    let mut args = args.into_iter();
+                    let BytecodeValue::Function(target) = args.next().unwrap() else { return Err("Function.invokeAs expected callback".into()); };
+                    let BytecodeValue::Function(contract) = args.next().unwrap() else { return Err("Function.invokeAs expected contract".into()); };
+                    let target_signature = self.functions.get(&target).and_then(|function| function.signature.as_ref())
+                        .ok_or("Function.invokeAs requires declared signatures")?;
+                    let contract_signature = self.functions.get(&contract).and_then(|function| function.signature.as_ref())
+                        .ok_or("Function.invokeAs requires declared signatures")?;
+                    if callback_signature_text(target_signature.parameters.iter(), target_signature.result.as_ref()) != callback_signature_text(contract_signature.parameters.iter(), contract_signature.result.as_ref()) {
+                        return Err("Function.invokeAs signature mismatch".into());
+                    }
+                    self.call(&target, args.collect())?
+                } else if target == "Runtime.fail" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let message = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    return Err(if message.is_empty() { "runtime failure".into() } else { message });
+                } else if target == "println" {
                     let text = args
                         .iter()
                         .map(format_bytecode_value)
@@ -6077,6 +6269,48 @@ impl BytecodeVm {
         Ok(())
     }
 
+    fn callback_type_matches(&self, ty: &TypeRef, value: &BytecodeValue) -> bool {
+        if let BytecodeValue::Object(identity) = value {
+            if self.classes.contains_key(&ty.name) {
+                return ty.args.is_empty() && self.objects.get(identity).is_some_and(|object| object.class_name == ty.name);
+            }
+        } else if self.classes.contains_key(&ty.name) { return false; }
+        if ty.name == "Object" && ty.args.is_empty() { return true; }
+        if ty.name == "Job" && ty.args.len() == 1 {
+            return matches!(value, BytecodeValue::Job(_)) && ty.args[0].name == "String" && ty.args[0].args.is_empty();
+        }
+        if ty.name == "Result" && ty.args.len() == 2 {
+            return match value {
+                BytecodeValue::Result { value: Some(value), error: None } => self.callback_type_matches(&ty.args[0], value),
+                BytecodeValue::Result { value: None, error: Some(error) } => self.callback_type_matches(&ty.args[1], error),
+                _ => false,
+            };
+        }
+        if !ty.args.is_empty() { return false; }
+        let name = match value {
+            BytecodeValue::Unit => "Unit",
+            BytecodeValue::Bool(_) => "Bool",
+            BytecodeValue::Number(_) => "Number",
+            BytecodeValue::String(_) => "String",
+            BytecodeValue::Json(_) => "Json",
+            BytecodeValue::Api(_) => "Api",
+            BytecodeValue::Request(_) => "Request",
+            BytecodeValue::Response(_) => "Response",
+            BytecodeValue::TokenBuffer(_) => "TokenBuffer",
+            BytecodeValue::SourceCursor(_) => "SourceCursor",
+            BytecodeValue::TokenCursor(_) => "TokenCursor",
+            BytecodeValue::Database(_) => "Database",
+            BytecodeValue::Job(_) => "Job",
+            BytecodeValue::LocalModel(_) => "LocalModel",
+            BytecodeValue::EmbeddingModel(_) => "EmbeddingModel",
+            BytecodeValue::Function(_) => "Function",
+            BytecodeValue::Tool(_) => "Tool",
+            BytecodeValue::Result { .. } => "Result",
+            BytecodeValue::Object(_) => return false,
+        };
+        ty.name == name
+    }
+
     fn send_bytecode_message(
         &mut self,
         receiver: BytecodeValue,
@@ -6084,9 +6318,23 @@ impl BytecodeVm {
         args: Vec<BytecodeValue>,
     ) -> Result<BytecodeValue, String> {
         if let BytecodeValue::Function(name) = &receiver {
+            if selector == "signature" {
+                expect_bytecode_arity(selector, 0, args.len())?;
+                let function = self.functions.get(name).ok_or_else(|| format!("unknown function `{name}`"))?;
+                return Ok(BytecodeValue::String(function.signature.as_ref().map(|signature|
+                    callback_signature_text(signature.parameters.iter(), signature.result.as_ref())
+                ).unwrap_or_default()));
+            }
             let arity = function_invoke_arity(selector)
                 .ok_or_else(|| format!("Function does not understand message `{selector}`"))?;
             expect_bytecode_arity(selector, arity, args.len())?;
+            if selector.starts_with("invokeBorrowed") {
+                let signature = self.functions.get(name).and_then(|function| function.signature.as_ref())
+                    .ok_or_else(|| "Function borrowed invocation requires declared signature".to_string())?;
+                if signature.parameters.iter().any(|parameter| !parameter.immutable_borrow && !parameter.mutable_borrow) {
+                    return Err("Function borrowed invocation requires borrowed parameters".to_string());
+                }
+            }
             return self.call(name, args);
         }
         if let BytecodeValue::Api(api) = receiver.clone() {
@@ -6626,10 +6874,14 @@ fn parse_bytecode_function(
 ) -> Result<BytecodeFunction, String> {
     let mut parameters = Vec::new();
     let mut instructions: Vec<String> = Vec::new();
+    let mut signature: Option<CallbackSignature> = None;
     while *index < lines.len() {
         let line = lines[*index];
         *index += 1;
         if line == terminator {
+            if signature.as_ref().is_some_and(|signature| signature.parameters.len() != parameters.len()) {
+                return Err("function signature arity mismatch".into());
+            }
             let labels = instructions
                 .iter()
                 .enumerate()
@@ -6644,9 +6896,15 @@ fn parse_bytecode_function(
                 instructions,
                 labels,
                 debug_location: None,
+                signature,
             });
         }
-        if let Some(name) = line.strip_prefix("param ") {
+        if let Some(metadata) = line.strip_prefix("signature ") {
+            if signature.is_some() || !parameters.is_empty() || !instructions.is_empty() {
+                return Err("function signature must appear once at function start".into());
+            }
+            signature = Some(parse_callback_signature(metadata)?);
+        } else if let Some(name) = line.strip_prefix("param ") {
             if !instructions.is_empty() {
                 return Err("bytecode parameter must appear at function start".to_string());
             }
@@ -7483,6 +7741,9 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                     entry = "main";
                 }
                 lines.push(format!("fn {}", function.name));
+                let parameters = function.params.iter().map(|parameter| callback_type_text(&parameter.ty)).collect::<Vec<_>>().join("\n");
+                let result = function.return_type.as_ref().map(callback_type_text).unwrap_or_else(|| "()".into());
+                lines.push(format!("signature {}", serde_json::json!({"parameters": parameters, "result": result})));
                 for parameter in &function.params {
                     lines.push(format!("param {}", parameter.name));
                 }
@@ -7716,7 +7977,11 @@ fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>, function_names: &Has
             for arg in args {
                 emit_expr_bytecode(arg, lines, function_names, class_names);
             }
-            lines.push(format!("call {} {}", callable_name(callee), args.len()));
+            let name = callable_name(callee);
+            let target = if class_names.contains("Response") {
+                response_factory_provider(&name).unwrap_or(&name)
+            } else { &name };
+            lines.push(format!("call {} {}", target, args.len()));
         }
         Expr::KeywordConstruct { callee, selector } => {
             for piece in &selector.pieces {
@@ -8212,6 +8477,22 @@ fn typecheck_stmt(
     Ok(())
 }
 
+fn checked_invocation_contract<'a>(
+    args: &[Expr],
+    functions: &'a HashMap<&str, FunctionSignature>,
+    shadowed: impl Fn(&str) -> bool,
+) -> Result<&'a FunctionSignature, RuntimeError> {
+    if args.len() < 2 { return Err(RuntimeError::new("Function.invokeAs requires callback and contract")); }
+    let Expr::Ident(name) = &args[1] else { return Err(RuntimeError::new("Function.invokeAs contract must be an unshadowed function name")); };
+    if shadowed(name) { return Err(RuntimeError::new("Function.invokeAs contract must be an unshadowed function name")); }
+    let signature = functions.get(name.as_str())
+        .ok_or_else(|| RuntimeError::new("Function.invokeAs contract must be an unshadowed function name"))?;
+    if args.len() != signature.params.len() + 2 || args.len() > 256 {
+        return Err(RuntimeError::new("Function.invokeAs contract arity mismatch"));
+    }
+    Ok(signature)
+}
+
 fn infer_expr_type(
     expr: &Expr,
     scope: &HashMap<String, String>,
@@ -8247,11 +8528,19 @@ fn infer_expr_type(
         Expr::Bool(_) => Ok("Bool".to_string()),
         Expr::Number(_) => Ok("Number".to_string()),
         Expr::Call { callee, args } => {
+            if callable_name(callee) == "Function.invokeAs" {
+                let contract = checked_invocation_contract(args, functions, |name| scope.contains_key(name))?;
+                require_argument_assignable("Function", &infer_expr_type(&args[0], scope, functions, classes)?)?;
+                for (expected, actual) in contract.params.iter().zip(&args[2..]) {
+                    require_argument_assignable(&expected.name, &infer_expr_type(actual, scope, functions, classes)?)?;
+                }
+                return Ok(contract.return_type.clone());
+            }
             let arg_types = args
                 .iter()
                 .map(|arg| infer_expr_type(arg, scope, functions, classes))
                 .collect::<Result<Vec<_>, _>>()?;
-            infer_call_type(callee, &arg_types, functions)
+            infer_call_type(callee, &arg_types, functions, classes)
         }
         Expr::KeywordConstruct { callee, selector } => {
             let Some(class) = classes.get(callee.as_str()) else {
@@ -8290,7 +8579,25 @@ fn infer_call_type(
     callee: &Expr,
     arg_types: &[String],
     functions: &HashMap<&str, FunctionSignature>,
+    classes: &HashMap<&str, ClassSignature>,
 ) -> Result<String, RuntimeError> {
+    let name = callable_name(callee);
+    if classes.contains_key("Response") {
+        if let Some(target) = response_factory_provider(&name) {
+            let expected = static_param_signatures(&name)?;
+            let Some(provider) = functions.get(target) else {
+                return Err(RuntimeError::new(format!("Response factory provider missing function `{target}`")));
+            };
+            if provider.return_type != "Response" || provider.params.len() != expected.len()
+                || provider.params.iter().zip(&expected).any(|(actual, expected)| {
+                    actual.name != expected.name || actual.immutable_borrow != expected.immutable_borrow
+                        || actual.mutable_borrow != expected.mutable_borrow
+                }) {
+                return Err(RuntimeError::new(format!("Response factory provider signature mismatch `{target}`")));
+            }
+            return infer_call_type(&Expr::Ident(target.into()), arg_types, functions, classes);
+        }
+    }
     match callee {
         Expr::Ident(name) if name == "println" => Ok("Unit".to_string()),
         Expr::Ident(name) => {
@@ -8311,6 +8618,18 @@ fn infer_call_type(
         }
         Expr::Member { .. } => infer_static_call_type(&callable_name(callee), arg_types),
         _ => Err(RuntimeError::new("unsupported call target")),
+    }
+}
+
+fn response_factory_provider(name: &str) -> Option<&'static str> {
+    match name {
+        "Response.text" => Some("httpResponseText"),
+        "Response.html" => Some("httpResponseHtml"),
+        "Response.json" => Some("httpResponseJson"),
+        "Response.status" => Some("httpResponseStatus"),
+        "Response.redirect" => Some("httpResponseRedirect"),
+        "Response.file" => Some("httpResponseFile"),
+        _ => None,
     }
 }
 
@@ -8336,6 +8655,7 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
     }
 
     let signature = match name {
+        "Runtime.fail" => ("Unit", host_borrowed_params(&["String"])),
         "Tcp.accept" | "Tcp.port" => ("Number", host_params(&[])),
         "Tcp.readByte" => ("Number", host_params(&["Number"])),
         "Tcp.close" => ("Unit", host_params(&["Number"])),
@@ -8468,7 +8788,11 @@ fn infer_message_type(
 ) -> Result<String, RuntimeError> {
     let name = selector_name(selector);
 
-    if receiver_type == "Function" {
+    if receiver_type == "Function" && !classes.contains_key(receiver_type) {
+        if name == "signature" {
+            if !arg_types.is_empty() { return Err(RuntimeError::new("Function.signature expected 0 arguments")); }
+            return Ok("String".into());
+        }
         let arity = function_invoke_arity(&name).ok_or_else(|| RuntimeError::new(format!(
             "Function does not understand message `{name}`"
         )))?;
@@ -9064,7 +9388,14 @@ fn ownership_check_expr(
         Expr::Member { base, .. } => ownership_check_expr(base, ownership, functions, classes),
         Expr::String(_) | Expr::Bool(_) | Expr::Number(_) => Ok(()),
         Expr::Call { callee, args } => {
-            let params = call_param_signatures(callee, functions)?;
+            let params = if callable_name(callee) == "Function.invokeAs" {
+                let contract = checked_invocation_contract(args, functions, |name| ownership.contains_key(name))?;
+                let mut params = host_params(&["Function", "Function"]);
+                params.extend(contract.params.clone());
+                params
+            } else {
+                call_param_signatures(callee, functions)?
+            };
             let arg_refs = args.iter().collect::<Vec<_>>();
             ownership_check_arguments(&arg_refs, &params, ownership, functions, classes)
         }
@@ -9231,6 +9562,7 @@ fn call_param_signatures(
 
 fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeError> {
     let params = match name {
+        "Runtime.fail" => host_borrowed_params(&["String"]),
         "Tcp.accept" | "Tcp.port" => host_params(&[]),
         "Tcp.readByte" | "Tcp.close" => host_params(&["Number"]),
         "Tcp.write" => host_borrowed_params(&["Number", "String"]),
@@ -9331,11 +9663,16 @@ fn message_param_signatures(
     classes: &HashMap<&str, ClassSignature>,
 ) -> Result<Vec<TypeSignature>, RuntimeError> {
     let name = selector_name(selector);
-    if receiver_type == "Function" {
+    if receiver_type == "Function" && !classes.contains_key(receiver_type) {
+        if name == "signature" { return Ok(vec![]); }
         let arity = function_invoke_arity(&name).ok_or_else(|| RuntimeError::new(format!(
             "Function does not understand message `{name}`"
         )))?;
-        return Ok(host_params(&vec!["__Move"; arity]));
+        return Ok(if name.starts_with("invokeBorrowed") {
+            host_borrowed_params(&vec!["Object"; arity])
+        } else {
+            host_params(&vec!["__Move"; arity])
+        });
     }
     if let Some((ok_type, error_type)) = result_type_args(receiver_type) {
         return match name.as_str() {
@@ -9360,6 +9697,7 @@ fn message_param_signatures(
     }
 
     let params = match (receiver_type, name.as_str()) {
+        ("Response", "withCookie:value:") => host_params(&["String", "String"]),
         ("Request", "method") | ("Request", "path") | ("Request", "body") => host_params(&[]),
         ("Request", "form:")
         | ("Request", "query:")
@@ -9507,6 +9845,9 @@ fn infer_ownership_expr_type(
         Expr::String(_) => Ok("String".to_string()),
         Expr::Bool(_) => Ok("Bool".to_string()),
         Expr::Number(_) => Ok("Number".to_string()),
+        Expr::Call { callee, args } if callable_name(callee) == "Function.invokeAs" => {
+            Ok(checked_invocation_contract(args, functions, |name| ownership.contains_key(name))?.return_type.clone())
+        }
         Expr::Call { callee, .. } => match callee.as_ref() {
             Expr::Ident(name) if name == "println" => Ok("Unit".to_string()),
             Expr::Ident(name) => functions
@@ -9571,7 +9912,7 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
         | "Job.stage"
         | "Job.json" => "String",
         "Job.progress" => "Number",
-        "Config.set" | "Harness.activate" => "Unit",
+        "Config.set" | "Harness.activate" | "Runtime.fail" => "Unit",
         "Session.issue" | "Session.subject" | "Session.csrf" | "Session.role"
         | "Session.issueRole" => "String",
         "Session.validateCsrf" => "Bool",
@@ -9620,7 +9961,10 @@ fn message_return_type(
     classes: &HashMap<&str, ClassSignature>,
 ) -> Result<String, RuntimeError> {
     let name = selector_name(selector);
-    if receiver_type == "Function" && function_invoke_arity(&name).is_some() {
+    if receiver_type == "Function" && !classes.contains_key(receiver_type) && name == "signature" {
+        return Ok("String".into());
+    }
+    if receiver_type == "Function" && !classes.contains_key(receiver_type) && function_invoke_arity(&name).is_some() {
         return Ok("Object".to_string());
     }
     if let Some((ok_type, error_type)) = result_type_args(receiver_type) {
@@ -9645,6 +9989,7 @@ fn message_return_type(
             });
     }
     let return_type = match (receiver_type, name.as_str()) {
+        ("Response", "withCookie:value:") => "Response".to_string(),
         ("Request", "method") | ("Request", "path") | ("Request", "body") => "String".to_string(),
         ("Request", "form:")
         | ("Request", "query:")
@@ -13653,7 +13998,7 @@ fn claim_worker_job(
     let Some(mut persisted) = load_job(job.id)? else {
         return Ok(None);
     };
-    if persisted.status != JobStatus::Pending {
+    if persisted.status != JobStatus::Pending || persisted.generation != job.generation {
         return Ok(None);
     }
     persisted.status = JobStatus::Running;
@@ -13690,7 +14035,7 @@ fn finish_worker_job(running: JobValue, result: Result<String, RuntimeError>) {
     let Ok(Some(persisted)) = load_job(running.id) else {
         return;
     };
-    if persisted.status != JobStatus::Running {
+    if persisted.status != JobStatus::Running || persisted.generation != running.generation {
         return;
     }
     let (status, result) = match result {
@@ -13705,6 +14050,7 @@ fn finish_worker_job(running: JobValue, result: Result<String, RuntimeError>) {
         stage: "finished".to_string(),
         result: Some(result),
         on_complete: persisted.on_complete,
+        generation: persisted.generation,
         created_at: persisted.created_at,
         updated_at: now_epoch_ms(),
     };
@@ -13717,7 +14063,7 @@ fn update_worker_job_progress(job: &JobValue) -> Result<bool, RuntimeError> {
     let Some(mut persisted) = load_job(job.id)? else {
         return Ok(false);
     };
-    if persisted.status != JobStatus::Running {
+    if persisted.status != JobStatus::Running || persisted.generation != job.generation {
         return Ok(false);
     }
     persisted.progress = job.progress;
@@ -14238,6 +14584,12 @@ fn load_peer_registry() -> Result<HashMap<String, PeerValue>, RuntimeError> {
     Ok(peers)
 }
 
+fn new_job_generation() -> String {
+    let mut bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut bytes);
+    hex_encode(&bytes)
+}
+
 fn save_job(job: &JobValue) -> Result<(), RuntimeError> {
     let dir = job_store_dir();
     fs::create_dir_all(&dir).map_err(|error| {
@@ -14247,20 +14599,18 @@ fn save_job(job: &JobValue) -> Result<(), RuntimeError> {
         ))
     })?;
 
-    let result = job.result.clone().unwrap_or_default();
-    let callback = job.on_complete.clone().unwrap_or_default();
-    let body = format!(
-        "{{\n  \"id\": {},\n  \"name\": \"{}\",\n  \"status\": \"{}\",\n  \"progress\": {},\n  \"stage\": \"{}\",\n  \"result\": \"{}\",\n  \"onComplete\": \"{}\",\n  \"createdAt\": {},\n  \"updatedAt\": {}\n}}\n",
-        job.id,
-        escape_json_string(&job.name),
-        job_status_name(&job.status),
-        job.progress,
-        escape_json_string(&job.stage),
-        escape_json_string(&result),
-        escape_json_string(&callback),
-        job.created_at,
-        job.updated_at
-    );
+    let body = bounded_json_encode(&serde_json::json!({
+        "id": job.id,
+        "generation": job.generation,
+        "name": job.name,
+        "status": job_status_name(&job.status),
+        "progress": job.progress,
+        "stage": job.stage,
+        "result": job.result.as_deref().unwrap_or_default(),
+        "onComplete": job.on_complete.as_deref().unwrap_or_default(),
+        "createdAt": job.created_at,
+        "updatedAt": job.updated_at,
+    }))?;
     let path = job_store_path(job.id);
     let temporary_path = dir.join(format!(".{}-{}.tmp", job.id, now_epoch_ms()));
     fs::write(&temporary_path, body).map_err(|error| {
@@ -14290,6 +14640,7 @@ fn load_job(id: u64) -> Result<Option<JobValue>, RuntimeError> {
             path.display()
         ))
     })?;
+    let generation = extract_json_string_field(&body, "generation").unwrap_or_default();
     let name = extract_json_string_field(&body, "name")
         .ok_or_else(|| RuntimeError::new(format!("job state `{}` missing name", path.display())))?;
     let status = extract_json_string_field(&body, "status").ok_or_else(|| {
@@ -14311,6 +14662,7 @@ fn load_job(id: u64) -> Result<Option<JobValue>, RuntimeError> {
         stage,
         result,
         on_complete,
+        generation,
         created_at,
         updated_at,
     }))
@@ -14509,33 +14861,40 @@ fn form_value(body: &str, field: &str) -> Option<String> {
 
 fn url_decode(value: &str) -> String {
     let bytes = value.as_bytes();
-    let mut decoded = String::with_capacity(value.len());
+    let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
+    let hex_digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    };
 
     while index < bytes.len() {
         match bytes[index] {
             b'+' => {
-                decoded.push(' ');
+                decoded.push(b' ');
                 index += 1;
             }
             b'%' if index + 2 < bytes.len() => {
-                let hex = &value[index + 1..index + 3];
-                if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                    decoded.push(byte as char);
+                if let (Some(high), Some(low)) =
+                    (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2]))
+                {
+                    decoded.push(high * 16 + low);
                     index += 3;
                 } else {
-                    decoded.push('%');
+                    decoded.push(b'%');
                     index += 1;
                 }
             }
             byte => {
-                decoded.push(byte as char);
+                decoded.push(byte);
                 index += 1;
             }
         }
     }
 
-    decoded
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 fn escape_json_string(value: &str) -> String {
@@ -16256,14 +16615,17 @@ end
             "b".repeat(64)
         );
         let server = thread::spawn(move || {
-            for _ in 0..4 {
+            let mut operations = Vec::new();
+            for _ in 0..8 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let request = read_http_request(&mut stream, MAX_REQUEST_BYTES).unwrap();
                 let body = if request.starts_with("GET /api/tags ") {
                     registry.clone()
                 } else if request.starts_with("POST /api/generate ") {
+                    operations.push("generate");
                     r#"{"response":"done"}"#.to_string()
                 } else if request.starts_with("POST /api/embeddings ") {
+                    operations.push("embeddings");
                     r#"{"embedding":[0.1,2]}"#.to_string()
                 } else {
                     panic!("unexpected mock Ollama request: {request}");
@@ -16277,7 +16639,11 @@ end
                 .unwrap();
                 stream.flush().unwrap();
                 thread::sleep(Duration::from_millis(10));
+                if request.starts_with("POST /api/embeddings ") {
+                    return operations;
+                }
             }
+            panic!("mock model registry request bound exceeded: {operations:?}");
         });
 
         let bytecode = compiler_bytecode_for_host(
@@ -16357,7 +16723,7 @@ end
                 >= extract_json_number_field(job_json, "createdAt").unwrap()
         );
         let embed_job_id = extract_json_number_field(&output[10], "id").unwrap() as u64;
-        server.join().unwrap();
+        assert_eq!(server.join().unwrap(), vec!["generate", "embeddings"]);
         let _ = fs::remove_file(job_store_path(text_job_id));
         let _ = fs::remove_file(job_store_path(embed_job_id));
     }
@@ -19635,7 +20001,46 @@ int main(int argc,char **argv){
                     .contains(&format!("unknown name: {target}")), "{target}");
             }
             assert_eq!(lower(&callbacks), callback_c, "reference failures must not leak name/literal state");
-            assert_eq!(callback_expected, "<Function first>\nfirst body\n<Function later>\nlater body\n<Function main>\nfirst body\nlater body\n42\nkept string\n");
+            assert_eq!(callback_expected, "<Function first>\nfirst body\n<Function later>\nlater body\n<Function main>\nfirst body\nlater body\n42\nlater body\nkept string\nfirst body\n");
+            let application = compile(&root.join("runtime/http-application-driver.oox"));
+            assert!(application.contains("send_local callback invokeBorrowed:with: 2\n"));
+            let output = run(&lower(&application));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, (execute_bytecode_for_host(&application).unwrap().join("\n") + "\n").as_bytes());
+            for metadata in [
+                "signature {\"parameters\":\"String\",\"result\":\"()\"}\n",
+                "",
+            ] {
+                let ir = format!("oox-bytecode 1\nentry main\nfn target\n{metadata}param value\npush_string \"body ran\"\ncall println 1\nreturn_unit\nend\nfn main\npush_function target\npush_string \"kept\"\nsend invokeBorrowed: 1\nend\n");
+                let output = run(&lower(&ir));
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty(), "borrowed invocation must reject before the body");
+                assert_eq!(output.stderr, b"native-error: Function borrowed invocation requires borrowed parameters and declared signature\n");
+            }
+            let shared_ir = "oox-bytecode 1\nentry main\nfn target\nsignature {\"parameters\":\"&String\",\"result\":\"String\"}\nparam value\nload_local value\nreturn_value\nend\nfn main\npush_function target\npush_string \"shared\"\nsend invokeBorrowed: 1\ncall println 1\nend\n";
+            let output = run(&lower(shared_ir));
+            assert!(output.status.success());
+            assert!(output.stderr.is_empty());
+            assert_eq!(output.stdout, b"shared\n");
+            for (metadata, expected) in [
+                ("signature {\"parameters\":\"&String\",\"result\":\"String\"}\n", "{\"parameters\":\"&String\",\"result\":\"String\"}\n"),
+                ("", "\n"),
+            ] {
+                let ir = format!("oox-bytecode 1\nentry main\nfn target\n{metadata}param value\npush_string \"body ran\"\ncall println 1\nload_local value\nreturn_value\nend\nfn main\npush_function target\nsend signature 0\ncall println 1\nend\n");
+                let output = run(&lower(&ir));
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(output.stderr.is_empty());
+                assert_eq!(output.stdout, expected.as_bytes(), "query must not execute the target");
+                let output = run(&lower(&ir.replace("send signature 0", "push_number 1\nsend signature 1")));
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                assert_eq!(output.stderr, b"native-error: Function selector arity mismatch\n");
+            }
+            let output = run(&lower(&shared_ir.replace("invokeBorrowed:", "invokeBorrowed:other:")));
+            assert_eq!(output.status.code(), Some(1));
+            assert!(output.stdout.is_empty());
+            assert_eq!(output.stderr, b"native-error: unknown Function selector\n");
             for (body, diagnostic) in [
                 ("push_function target\nsend invoke 0", "arity mismatch"),
                 ("push_function target\npush_number 1\nsend invoke:other: 1", "unknown Function selector"),
@@ -19651,6 +20056,50 @@ int main(int argc,char **argv){
                 assert!(!String::from_utf8_lossy(&output.stderr).contains("runtime error:"));
             }
             let recursive = "oox-bytecode 1\nentry main\nfn main\npush_function main\nsend invoke 0\nend\n";
+            for (parameter, argument) in [
+                ("Number", "push_string \"bad\""),
+                ("Bool", "push_number 1"),
+                ("Function", "push_string \"bad\""),
+                ("Json", "call TokenBuffer.new 0"),
+                ("Wanted", "construct Other 0"),
+            ] {
+                let signature = serde_json::json!({"parameters": parameter, "result": "Number"});
+                let ir = format!("oox-bytecode 1\nentry main\nclass Wanted\nend_class\nclass Other\nend_class\nfn target\nsignature {signature}\nparam ignored\npush_string \"body ran\"\ncall println 1\npush_number 42\nreturn_value\nend\nfn main\npush_function target\n{argument}\nsend invoke: 1\nend\n");
+                let output = run(&lower(&ir));
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty(), "invalid {parameter} argument executed the body");
+                assert_eq!(output.stderr, b"native-error: Function parameter type mismatch\n");
+            }
+            for (result, body) in [("Number", "push_string \"bad\"\nreturn_value"), ("String", "return_unit"), ("Wanted", "construct Other 0\nreturn_value")] {
+                let signature = serde_json::json!({"parameters": "", "result": result});
+                let ir = format!("oox-bytecode 1\nentry main\nclass Wanted\nend_class\nclass Other\nend_class\nfn target\nsignature {signature}\n{body}\nend\nfn main\npush_function target\nsend invoke 0\nend\n");
+                let output = run(&lower(&ir));
+                assert_eq!(output.status.code(), Some(1));
+                assert!(output.stdout.is_empty());
+                assert_eq!(output.stderr, b"native-error: Function result type mismatch\n");
+            }
+            for (record, diagnostic) in [
+                (r#"signature {"parameters":"Number","result":"Unit"}"#, "function signature arity mismatch"),
+                (r#"signature {"parameters":"","result":"Unit","extra":true}"#, "invalid function signature metadata"),
+                (r#"signature {"result":"Unit","parameters":""}"#, "invalid function signature metadata"),
+                (r#"signature {"parameters":"","result":"Unit"} trailing"#, "invalid function signature metadata"),
+                (r#"signature {"parameters":"\q","result":"Unit"}"#, "invalid function signature metadata"),
+                (r#"signature {"parameters":"","result":"Result<Number, String>"}"#, "unsupported function signature type"),
+            ] {
+                let invalid = format!("oox-bytecode 1\nentry main\nfn main\n{record}\nreturn_unit\nend\n");
+                assert!(lower(&invalid).contains(diagnostic));
+            }
+            let unit_class = "class Unit {} fn boxed() -> Unit { return Unit; } fn nothing() {} fn main() { let boxedCallback = boxed; [boxedCallback invoke]; let voidCallback = nothing; [voidCallback invoke]; }";
+            let unit_path = directory.join("unit-class.oox");
+            fs::write(&unit_path, unit_class).unwrap();
+            let unit_artifact = compile(&unit_path);
+            let output = run(&lower(&unit_artifact));
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stdout.is_empty());
+            let wrong_unit = "oox-bytecode 1\nentry main\nclass Unit\nend_class\nfn wrong\nsignature {\"parameters\":\"\",\"result\":\"Unit\"}\nreturn_unit\nend\nfn main\npush_function wrong\nsend invoke 0\nend\n";
+            let output = run(&lower(wrong_unit));
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(output.stderr, b"native-error: Function result type mismatch\n");
             let output = run(&lower(recursive));
             assert!(!output.status.success());
             assert!(String::from_utf8_lossy(&output.stderr).contains("call depth exceeded"));
@@ -19713,6 +20162,41 @@ int main(int argc,char **argv){
                 assert!(String::from_utf8_lossy(&output.stderr).contains("source grant open failed"));
             }
             let no_caps = "oox-bytecode 1\nmodule grants\nentry main\nfn main\nend\n";
+            let mut epoch_c = lower(no_caps).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+            epoch_c.push_str(r#"
+int main(int argc,char **argv){
+ if(clock_gettime(CLOCK_MONOTONIC,&started))die("clock unavailable");
+ struct sigaction before_term,before_int,after_term,after_int;
+ if(sigaction(SIGTERM,NULL,&before_term)||sigaction(SIGINT,NULL,&before_int))die("signal query failed");
+ tcp_required=1;host_init(argc,argv,0,0);
+ if(sigaction(SIGTERM,NULL,&after_term)||sigaction(SIGINT,NULL,&after_int))die("signal query failed");
+ if(service_profile){if(after_term.sa_handler!=tcp_service_stop||after_int.sa_handler!=tcp_service_stop)die("service signals unavailable");}
+ else if(before_term.sa_handler!=after_term.sa_handler||before_int.sa_handler!=after_int.sa_handler)die("default signals changed");
+ Frame q={0};enter(&q,NULL);depth=1;
+ unsigned char *p=reserve(4);memcpy(p,"kept",4);*binding(&q,0)=span(p,4);
+ for(unsigned i=0;i<32;++i){
+  reserve(1048576);steps=123;output_bytes=50000;tcp_read_bytes=tcp_written_bytes=16777216;
+  struct timespec previous=started;started.tv_sec-=181;previous=started;
+  tcp_request_epoch();
+  if(!service_profile){
+   if(steps!=123||output_bytes!=50000||tcp_read_bytes!=16777216||tcp_written_bytes!=16777216||started.tv_sec!=previous.tv_sec)die("default epoch changed");
+   return 0;
+  }
+  if(!steps||steps>=instruction_limit||output_bytes||tcp_read_bytes||tcp_written_bytes||started.tv_sec<=previous.tv_sec)die("service epoch not bounded");
+  V kept=string(load(&q,0));if(kept.length!=4||memcmp(kept.bytes,"kept",4))die("service epoch lost root");
+ }
+ if(instruction_limit!=50000000||output_limit!=65536||sizeof(arena)!=16777216)die("service limits changed");
+ tcp_service_stop(SIGTERM);
+ if(number(tcp_accept())!=-1||tcp_listener!=-1||number(tcp_accept())!=-1)die("service stop is not terminal");
+ return 0;
+}
+"#);
+            for profile in ["default", "compiler", "service"] {
+                let output = run_with_grants(&epoch_c, &["--resource-profile".into(), profile.into(), "--listen".into(), "127.0.0.1:0".into(), "100".into()]);
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                assert!(output.stdout.is_empty());
+                assert!(output.stderr.is_empty());
+            }
             let mut profile_c = lower(no_caps).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
             profile_c.push_str(r#"
 int main(int argc,char **argv){
@@ -19755,6 +20239,7 @@ int main(int argc,char **argv){
                 (vec!["--resource-profile"], "missing resource profile"),
                 (vec!["--resource-profile", "unlimited"], "unknown resource profile"),
                 (vec!["--resource-profile", "80000000"], "unknown resource profile"),
+                (vec!["--resource-profile", "service"], "service profile requires server capability"),
                 (vec!["--resource-profile", "compiler", "--resource-profile", "default"], "duplicate resource profile"),
                 (vec!["--source", "src/input.oox", "absent", "--resource-profile", "bad"], "unknown resource profile"),
             ] {
@@ -20149,7 +20634,8 @@ int main(void){
  V returned=pop(&q);check_placement(returned.bytes==view.bytes&&returned.owner==view.owner);
  active=q.parent;collect();check_partition();
  check_placement(blocks[1].size==sizeof(arena)&&!blocks[1].next&&!blocks[1].live);
- unsigned hint=free_hint;check_placement(reserve(0)==arena&&!last_owner&&free_hint==hint);
+ unsigned hint=free_hint,bulk_hint=large_hint;
+ check_placement(reserve(0)==arena&&!last_owner&&free_hint==hint&&large_hint==bulk_hint);
  // An exact fit does not need an extra descriptor, even when none are available.
  for(unsigned i=2;i<=65536;++i)blocks[i].used=1;
  size_t size=blocks[1].size;
@@ -20177,6 +20663,25 @@ int main(void){
  }
  active=q.parent;collect();check_partition();
  check_placement(blocks[1].size==sizeof(arena)&&!blocks[1].next);
+ // Keep a small leading hole separate from the preferred large free span.
+ enter(&q,NULL);q.size=0;q.arity=0;
+ for(unsigned i=0;i<8;++i)(void)reserve(1024);
+ unsigned char *pin=reserve(16);memset(pin,'p',16);push(&q,span(pin,16));
+ collect();check_partition();
+ check_placement(free_hint==1&&large_hint!=1);
+ check_placement(blocks[large_hint].size==sizeof(arena)-8208);
+ unsigned char *preferred=reserve(4096);
+ check_placement(preferred==arena+sizeof(arena)-4096&&free_hint==1);
+ // A bulk claim must not redirect tiny roots into the large region.
+ check_placement(reserve(1)==arena);
+ unsigned old_preferred=large_hint;free_hint=old_preferred;
+ (void)reserve(1);check_partition();
+ check_placement(large_hint!=old_preferred&&blocks[large_hint].used&&!blocks[large_hint].live);
+ check_placement(reserve(4096)==arena+sizeof(arena)-8192);check_partition();
+ V pinned=pop(&q);check_placement(pinned.bytes==pin&&pinned.length==16);
+ for(size_t i=0;i<16;++i)check_placement(pinned.bytes[i]=='p');
+ active=q.parent;collect();check_partition();
+ check_placement(blocks[1].size==sizeof(arena)&&!blocks[1].next&&large_hint==1);
  return 0;
 }
 "#);
@@ -20557,17 +21062,36 @@ int main(void){
             assert!(emitted.contains("class NativeC\n"));
             BytecodeVm::parse(&emitted, HashMap::new()).unwrap();
             eprintln!("combined entry admitted: steps={} bytes={}", vm.instruction_steps, emitted.len());
+            let mut application = BytecodeVm::parse(&compiler_artifact, HashMap::from([
+                ("compiler.input".into(), root.join("runtime/http-application-driver.oox").to_string_lossy().into_owned()),
+                ("compiler.mode".into(), "bytecode-value".into()),
+                ("runtime.max_execution_ms".into(), "180000".into()),
+                ("runtime.max_call_depth".into(), "256".into()),
+            ])).unwrap();
+            assert_eq!(application.max_instruction_steps, 50000000);
+            let BytecodeValue::String(emitted) = application.call("main", vec![]).unwrap() else { panic!("expected HTTP application bytecode") };
+            assert!(emitted.contains("class HttpApplicationRequest\n"));
+            BytecodeVm::parse(&emitted, HashMap::new()).unwrap();
+            eprintln!("HTTP application admitted: steps={} bytes={}", application.instruction_steps, emitted.len());
         }).unwrap().join().unwrap();
     }
 
     #[test]
-    #[ignore = "requires a fresh compiler artifact; expanded diagnostic budget is not release acceptance"]
+    #[ignore = "expanded diagnostic budget is not release acceptance"]
     fn compiler_combined_execution_cost_profile() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let artifact = fs::read_to_string(root.join("build/bytecode/ooxc.oox.ooxbc")).unwrap();
+            let input = std::env::var("OOX_COMPILER_PROFILE_INPUT").unwrap_or_else(|_| "oox-native.oox".into());
+            let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let mut seed = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::from([
+                ("compiler.input".into(), root.join("compiler/ooxc.oox").to_string_lossy().into_owned()),
+                ("compiler.mode".into(), "bytecode-value".into()),
+                ("runtime.max_execution_ms".into(), "180000".into()),
+                ("runtime.max_call_depth".into(), "256".into()),
+            ])).unwrap();
+            let BytecodeValue::String(artifact) = seed.call("main", vec![]).unwrap() else { panic!("expected fresh compiler bytecode") };
             let mut vm = BytecodeVm::parse(&artifact, HashMap::from([
-                ("compiler.input".into(), root.join("oox-native.oox").to_string_lossy().into_owned()),
+                ("compiler.input".into(), root.join(&input).to_string_lossy().into_owned()),
                 ("compiler.mode".into(), "bytecode-value".into()),
                 ("runtime.max_instruction_steps".into(), "200000000".into()),
                 ("runtime.max_execution_ms".into(), "180000".into()),
@@ -20576,6 +21100,7 @@ int main(void){
             vm.instruction_profile = Some((HashMap::new(), 0));
             let BytecodeValue::String(emitted) = vm.call("main", vec![]).unwrap() else { panic!("expected bytecode") };
             assert!(emitted.starts_with("oox-bytecode 1\n"));
+            println!("diagnostic_input={input}");
             println!("diagnostic_combined_steps={} emitted_bytes={} production_limit=50000000", vm.instruction_steps, emitted.len());
             let (records, accounted) = vm.instruction_profile.unwrap();
             assert_eq!(accounted, vm.instruction_steps);
@@ -21005,8 +21530,8 @@ int main(void){
         }
         let sections = vm.send_bytecode_message(receiver, "bytecodeFunctions:tokens:", vec![BytecodeValue::String("helper\nmain".into()), BytecodeValue::String("class\nident Empty\nlbrace\nrbrace\nfn\nident helper\nlparen\nrparen\nlbrace\nrbrace\nfn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
         let BytecodeValue::String(sections) = sections else { unreachable!() };
-        assert!(sections.contains("fn helper\nend"));
-        assert!(sections.contains("fn main\nend"));
+        assert!(sections.contains("fn helper\nsignature {\"parameters\":\"\",\"result\":\"()\"}\nend"));
+        assert!(sections.contains("fn main\nsignature {\"parameters\":\"\",\"result\":\"()\"}\nend"));
         assert!(!sections.contains("fn Empty"));
     }
 
@@ -21175,6 +21700,78 @@ int main(void){
     }
 
     #[test]
+    fn compiler_string_lexer_combines_special_character_checks_without_changing_tokens() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg lexStringCursor ").unwrap();
+        let end = start + source[start..].find("    msg skipCommentCursor ").unwrap();
+        let mut baseline = source.to_owned();
+        baseline.replace_range(start..end, r#"    msg lexStringCursor cursor: &SourceCursor value initial: &String buffer tokens: &TokenBuffer {
+        let text = String.concat(initial, "");
+        self.lexStringActive = true;
+        while self.lexStringActive {
+            if [cursor isEmpty] {
+                [tokens append: "unterminated_string"];
+                self.lexStringActive = false;
+                return;
+            }
+            let character = [cursor next];
+            if String.contains("\n\"", character) {
+                if String.startsWith(character, "\n") {
+                    [tokens append: "unterminated_string"];
+                    self.lexStringActive = false;
+                    return;
+                }
+                [tokens append: String.concat("string ", text)];
+                self.lexStringActive = false;
+                return;
+            }
+            text = String.concat(text, character);
+            if String.startsWith(character, "\\") {
+                if [cursor isEmpty] {
+                    [tokens append: "unterminated_string"];
+                    self.lexStringActive = false;
+                    return;
+                }
+                text = String.concat(text, [cursor next]);
+            }
+        }
+    }
+
+"#);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let alphabet = ['a', '\\', '"', '\n', '\r', '\0', '\u{1f600}'];
+        let long = format!("\"{}\" next", "x".repeat(32768));
+        let mut inputs = vec![String::new(), "\"".into(), "\"\\".into(), "\"\" next".into(), long.clone()];
+        for first in alphabet {
+            for second in alphabet {
+                for third in alphabet {
+                    inputs.push(format!("\"{first}{second}{third}\" next"));
+                    inputs.push(format!("\"{first}{second}{third}"));
+                }
+            }
+        }
+        for input in inputs {
+            let mut states = Vec::new();
+            let mut costs = Vec::new();
+            for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                let output = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(input.clone())]).unwrap();
+                let flags = ["lexing", "lexStringActive", "lexCommentActive"].map(|name| vm.bytecode_object_field(receiver.clone(), name).unwrap());
+                states.push((output, flags));
+                costs.push(vm.instruction_steps);
+            }
+            assert_eq!(states[0], states[1], "{input:?}");
+            if input == long {
+                assert!(costs[0] - costs[1] > 90000, "normal string characters should avoid a second test: {costs:?}");
+                eprintln!("string lexer differential: baseline={} current={} saved={}", costs[0], costs[1], costs[0] - costs[1]);
+            }
+        }
+    }
+
+    #[test]
     fn compiler_lexer_string_scratch_preserves_token_and_error_boundaries() {
         let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
         typecheck_program(&program).unwrap();
@@ -21307,6 +21904,124 @@ int main(void){
         let before = vm.instruction_steps;
         assert_eq!(vm.send_bytecode_message(receiver, "bytecodeWithoutLibraryMain:", vec![BytecodeValue::String(tokens.trim_end().into())]).unwrap(), BytecodeValue::String(tokens.trim_end().into()));
         assert!(vm.instruction_steps - before < 100, "library absence scan must avoid per-token bytecode work");
+    }
+
+    #[test]
+    fn compiler_library_main_scan_preserves_tokens_and_reduces_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg bytecodeWithoutLibraryMain ").unwrap();
+        let end = source[start..].find("    msg bytecodeImportedTokens ").unwrap() + start;
+        let current = &source[start..end];
+        let baseline = current
+            .replace("        let scanning = true;\n", "        let scanning = true;\n        let skip = false;\n")
+            .replace("                let keep = true;\n", "")
+            .replace("                        keep = false;\n", "                        skip = true;\n")
+            .replace("                if keep {\n                    [output append: token];\n                }\n            } else {", "            }\n            if skip {\n                skip = false;\n            } else {");
+        assert_ne!(baseline, current);
+        assert!(!baseline.contains("keep"));
+        let old_source = format!("{}{}{}", &source[..start], baseline, &source[end..]);
+        let artifacts = [&old_source, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        for prefix in ["", "\n", "ident head\n", "lbrace\n", "rbrace\n", "lbrace\nfn\nident main\nlbrace\nrbrace\nrbrace\n"] {
+            for ending in ["", "fn\nident main", "fn\nident main\nlbrace\nrbrace", "fn\nident main\nlbrace\nlbrace\nrbrace\nrbrace\nident tail", "fn\nident mainHelper\nlbrace\nrbrace", "fn\nident main\nlbrace\nrbrace\n\nfn\nident main\nlbrace\nrbrace\n"] {
+                for crlf in [false, true] {
+                    let mut input = format!("{prefix}{ending}");
+                    if crlf { input = input.replace('\n', "\r\n"); }
+                    let results = vms.iter_mut().zip(&receivers).map(|(vm, receiver)| vm.send_bytecode_message(receiver.clone(), "bytecodeWithoutLibraryMain:", vec![BytecodeValue::String(input.clone())]).unwrap()).collect::<Vec<_>>();
+                    assert_eq!(results[0], results[1], "{input:?}");
+                }
+            }
+        }
+        let input = format!("{}fn\nident main\nlbrace\nrbrace\nident tail", "ident helper\n".repeat(3000));
+        let mut costs = Vec::new();
+        let mut outputs = Vec::new();
+        for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+            let before = vm.instruction_steps;
+            outputs.push(vm.send_bytecode_message(receiver.clone(), "bytecodeWithoutLibraryMain:", vec![BytecodeValue::String(input.clone())]).unwrap());
+            costs.push(vm.instruction_steps - before);
+        }
+        assert_eq!(outputs[0], outputs[1]);
+        assert!(costs[1] + 6000 <= costs[0], "main stripping instruction costs: {costs:?}");
+        eprintln!("library-main scan: old={} new={}", costs[0], costs[1]);
+    }
+
+    #[test]
+    fn compiler_parameter_tail_cache_preserves_signatures_and_source_changes() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let sources = ["", "fn\nident value", "fn\nident value\nlparen\nrparen\nlbrace\nrbrace", "fn\nident value\nlparen\nident arg\ncolon\nident String\nrparen\nlbrace\nrbrace", "fn\nident value\nident arg\ncolon\namp\nmut\nident String\narrow\nident Bool\nlbrace\nrbrace", "fn\nident value\nlparen\nrparen\nfn\nident value\nlparen\nident later\ncolon\nident Number\nrparen", "fn\r\nident value\r\nlparen\r\nident arg\r\ncolon\r\nident Number\r\nrparen\r\n", "fn\nident nul\0\nlparen\nrparen", "fn\nident é\nlparen\nrparen"];
+        for source in sources.into_iter().chain(sources.into_iter().rev()) {
+            for name in ["value", "missing", "", "nul\0", "é", "value\r", "value\n"] {
+                let arguments = vec![BytecodeValue::String(source.into()), BytecodeValue::String(name.into())];
+                let tail = vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensUncached:name:", arguments.clone()).unwrap();
+                let names = vm.send_bytecode_message(receiver.clone(), "bytecodeParametersFromFunctionTokens:", vec![tail.clone()]).unwrap();
+                let types = vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTypesFrom:", vec![tail.clone()]).unwrap();
+                let legacy_names = vm.send_bytecode_message(receiver.clone(), "parameterNames:", vec![tail.clone()]).unwrap();
+                let bytecode_names = vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterList:", vec![tail.clone()]).unwrap();
+                for _ in 0..2 {
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensFor:name:", arguments.clone()).unwrap(), tail, "{source:?} {name:?}");
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterNamesFor:name:", arguments.clone()).unwrap(), names, "names {source:?} {name:?}");
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTypesFor:name:", arguments.clone()).unwrap(), types, "types {source:?} {name:?}");
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionTokensFor:name:", arguments.clone()).unwrap(), tail, "function tokens {source:?} {name:?}");
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionParametersFor:name:", arguments.clone()).unwrap(), legacy_names, "legacy names {source:?} {name:?}");
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParametersFor:name:", arguments.clone()).unwrap(), bytecode_names, "bytecode names {source:?} {name:?}");
+                }
+            }
+        }
+        let source = format!("{}fn\nident target\nlparen\nident arg\ncolon\nident String\nrparen", "ident unrelated\n".repeat(3000));
+        let arguments = vec![BytecodeValue::String(source), BytecodeValue::String("target".into())];
+        let before = vm.instruction_steps;
+        let expected = vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensUncached:name:", arguments.clone()).unwrap();
+        let scanned = vm.instruction_steps - before;
+        vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensFor:name:", arguments.clone()).unwrap();
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensFor:name:", arguments).unwrap(), expected);
+        let hot = vm.instruction_steps - before;
+        assert!(hot < 250 && hot * 100 < scanned, "tail memo {hot} versus scan {scanned}");
+        vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "bytecodeFunctionParameterKeys").unwrap(), BytecodeValue::String(String::new()));
+        eprintln!("parameter-tail cache: hot={hot} scanned={scanned}");
+    }
+
+    #[test]
+    fn compiler_parameter_tail_scan_inlines_exhaustion_without_changing_cursor() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg bytecodeFunctionParameterTokensUncached ").unwrap();
+        let end = source[start..].find("    msg bytecodeFunctionParameterTypesFrom ").unwrap() + start;
+        let current = &source[start..end];
+        let before = "        let scanning = true;\n        while scanning {\n            if [self.lookupTokenCursor isEmpty] {\n                return \"\";\n            }\n";
+        assert_eq!(current.matches(before).count(), 1);
+        let baseline = current.replace(before, "        while [self hasNextLookupToken] {\n");
+        let old_source = format!("{}{}{}", &source[..start], baseline, &source[end..]);
+        let artifacts = [&old_source, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        for tokens in ["", "fn", "fn\nident target", "fn\r\nident target\r\nlparen\r\nrparen\r\n\r\n", "fn\nident target\nlparen\nrparen\nfn\nident target\nident arg\ncolon\nident Number", "ident ignored\nfn\nstring ignored\nfn\nident other\nlbrace\nrbrace"] {
+            for name in ["target", "missing", "", "target\r"] {
+                let mut results = Vec::new();
+                for artifact in &artifacts {
+                    let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                    let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                    let tail = vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensUncached:name:", vec![BytecodeValue::String(tokens.into()), BytecodeValue::String(name.into())]).unwrap();
+                    let cursor = vm.bytecode_object_field(receiver, "lookupTokenCursor").unwrap();
+                    let remaining = vm.send_bytecode_message(cursor.clone(), "remaining", vec![]).unwrap();
+                    let next = vm.send_bytecode_message(cursor, "next", vec![]).unwrap();
+                    results.push((tail, remaining, next));
+                }
+                assert_eq!(results[0], results[1], "{tokens:?} {name:?}");
+            }
+        }
+        let tokens = format!("{}fn\nident target\nlparen\nrparen", "ident ignored\n".repeat(3000));
+        let mut costs = Vec::new();
+        for artifact in &artifacts {
+            let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver, "bytecodeFunctionParameterTokensUncached:name:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String("target".into())]).unwrap();
+            costs.push(vm.instruction_steps - before);
+        }
+        assert!(costs[1] + 9000 <= costs[0], "signature scan costs: {costs:?}");
+        eprintln!("signature exhaustion scan: old={} new={}", costs[0], costs[1]);
     }
 
     #[test]
@@ -21931,6 +22646,7 @@ int main(void){
         assert!(retained * 4 < cold, "retained {retained} steps versus uncached {cold}");
         assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeMessageError").unwrap(), BytecodeValue::String("".into()));
         vm.send_bytecode_message(receiver.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String("next".into()), BytecodeValue::String("0".into())]).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("next".into())]).unwrap();
         let before = vm.instruction_steps;
         assert_eq!(vm.send_bytecode_message(receiver.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("next".into())]).unwrap(), BytecodeValue::String("*".into()));
         let small_cache = vm.instruction_steps - before;
@@ -22050,6 +22766,7 @@ int main(void){
             for index in 1..=count {
                 vm.send_bytecode_message(compiler.clone(), "validateBytecodeMessage:arity:", vec![BytecodeValue::String(format!("bytecodeAlphaAbsent{index}")), BytecodeValue::String("0".into())]).unwrap();
             }
+            vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecodeZuluAbsent".into())]).unwrap();
             let before = vm.instruction_steps;
             assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("bytecodeZuluAbsent".into())]).unwrap(), BytecodeValue::String("*".into()));
             let lookup = vm.instruction_steps - before;
@@ -22061,6 +22778,48 @@ int main(void){
         }
         assert_eq!(costs[0], costs[1], "unrelated transient records must not increase lookup/invalidation work");
         eprintln!("transient bucket lookup/invalidation: {:?}", costs[1]);
+    }
+
+    #[test]
+    fn compiler_arity_lookup_memo_preserves_snapshots_and_reduces_hot_work() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for records in ["", "\n*0\n", "value:", "value:\n", "value:\n\n", "value:\r*4", "value:\n*1\nvalue:other:\n*2\n", "value:\n*3\n", "value:\n*\n", "value:\r\n*4\r", "nul\0:\n*2\n", "é:\n*1\n", "value:\n*1\nvalue:\n*3\n"] {
+            for query in ["", "value", "value:", "value:other:", "missing", "nul\0:", "é:", "value:\r*4", "value:\n"] {
+                let expected = vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:entries:", vec![BytecodeValue::String(query.into()), BytecodeValue::String(records.into())]).unwrap();
+                for kind in ["exact ", "transient "] {
+                    for _ in 0..2 {
+                        let actual = vm.send_bytecode_message(compiler.clone(), "memoizedBytecodeMessageArity:entries:kind:", vec![BytecodeValue::String(query.into()), BytecodeValue::String(records.into()), BytecodeValue::String(kind.into())]).unwrap();
+                        assert_eq!(actual, expected, "{kind}{query:?} in {records:?}");
+                    }
+                }
+            }
+        }
+        let records: String = (0..300).map(|index| format!("item{index}:\n*1\n")).collect();
+        let table = vm.bytecode_object_field(compiler.clone(), "bytecodeExactMessageArityBuckets").unwrap();
+        vm.send_bytecode_message(table.clone(), "setString:value:", vec![BytecodeValue::String("selector i".into()), BytecodeValue::String(records.clone())]).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeExactMessageArityBucketNames", BytecodeValue::String("selector i\n".into())).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap();
+        let before = vm.instruction_steps;
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap(), BytecodeValue::String("*1".into()));
+        let hot = vm.instruction_steps - before;
+        let before = vm.instruction_steps;
+        vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:entries:", vec![BytecodeValue::String("item299:".into()), BytecodeValue::String(records.clone())]).unwrap();
+        let scanned = vm.instruction_steps - before;
+        assert!(hot < 600 && hot * 4 < scanned, "memo {hot} versus scan {scanned}");
+        vm.send_bytecode_message(table, "setString:value:", vec![BytecodeValue::String("selector i".into()), BytecodeValue::String("item299:\n*2\n".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap(), BytecodeValue::String("*2".into()));
+        let transient = vm.bytecode_object_field(compiler.clone(), "bytecodeMessageArityCache").unwrap();
+        vm.send_bytecode_message(transient.clone(), "setString:value:", vec![BytecodeValue::String("selector i".into()), BytecodeValue::String("item299:\n*3\n".into())]).unwrap();
+        vm.set_bytecode_object_field(compiler.clone(), "bytecodeTransientMessageArityBucketNames", BytecodeValue::String("selector i\n".into())).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap(), BytecodeValue::String("*3".into()));
+        vm.send_bytecode_message(transient, "setString:value:", vec![BytecodeValue::String("selector i".into()), BytecodeValue::String(String::new())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler.clone(), "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap(), BytecodeValue::String("*2".into()));
+        vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![BytecodeValue::String("fn\nident main\nlparen\nrparen\nlbrace\nrbrace".into())]).unwrap();
+        assert_eq!(vm.send_bytecode_message(compiler, "cachedBytecodeMessageArity:", vec![BytecodeValue::String("item299:".into())]).unwrap(), BytecodeValue::String(String::new()));
+        eprintln!("arity snapshot memo: hot={hot}, scanned={scanned}");
     }
 
     #[test]
@@ -23079,6 +23838,39 @@ int main(void){
     }
 
     #[test]
+    fn compiler_symbol_table_preserves_exact_tokens_in_source_and_bytecode() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        let receiver = runtime.construct_object("OxCompiler", vec![("target".into(), Value::String("oox-ir".into()))]).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiled_receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (symbol, token) in [
+            ("(", "lparen"), (")", "rparen"), ("{", "lbrace"), ("}", "rbrace"),
+            ("[", "lbracket"), ("]", "rbracket"), (":", "colon"), (";", "semicolon"),
+            (",", "comma"), (".", "dot"), ("&", "amp"), ("=", "eq"),
+            ("<", "less"), (">", "greater"), ("", "symbol "), ("()", "symbol ()"),
+            ("unknown", "symbol unknown"), ("/", "symbol /"), ("-", "symbol -"),
+        ] {
+            let selector = Selector { pieces: vec![crate::ast::SelectorPiece {
+                label: "tokenForSymbol".into(), argument: Some(Expr::String(symbol.into())),
+            }] };
+            assert_eq!(runtime.send_message(receiver.clone(), None, &selector, &mut Scope::default()).unwrap(), Value::String(token.into()));
+            let before = vm.instruction_steps;
+            assert_eq!(vm.send_bytecode_message(compiled_receiver.clone(), "tokenForSymbol:", vec![BytecodeValue::String(symbol.into())]).unwrap(), BytecodeValue::String(token.into()));
+            assert!(vm.instruction_steps - before < 50, "symbol lookup should not scan the table");
+        }
+        for (source, expected) in [
+            ("(){}[]:;,.&=<>", "lparen\nrparen\nlbrace\nrbrace\nlbracket\nrbracket\ncolon\nsemicolon\ncomma\ndot\namp\neq\nless\ngreater"),
+            ("", ""), (" ", ""), ("/(", "unexpected /"), ("-x", "unexpected -"),
+            ("->>", "arrow\ngreater"), ("// ignored\n->", "arrow"), ("!->", "unexpected !"),
+        ] {
+            let selector = Selector { pieces: vec![crate::ast::SelectorPiece { label: "lex".into(), argument: Some(Expr::String(source.into())) }] };
+            assert_eq!(runtime.send_message(receiver.clone(), None, &selector, &mut Scope::default()).unwrap(), Value::String(expected.into()));
+            assert_eq!(vm.send_bytecode_message(compiled_receiver.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap(), BytecodeValue::String(expected.into()));
+        }
+    }
+
+    #[test]
     fn compiler_delimiter_scans_terminate_and_recover_in_source_execution() {
         let mut program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
         program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
@@ -23675,6 +24467,234 @@ end
     }
 
     #[test]
+    fn oox_checked_invocation_contract_stays_inside_call_and_executes() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let artifact = compiler_bytecode_summary(&compiler);
+        for tokens in [
+            "lparen\nident target\nrparen\ncomma\nident contract\nrparen",
+            "lparen\nident factory\nlparen\nrparen\nrparen\ncomma\nident contract\nrparen",
+            "lparen\nlbracket\nident object\nident callback\nrbracket\nrparen\ncomma\nident contract\nrparen",
+        ] {
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "validateCheckedInvocation:", vec![BytecodeValue::String(tokens.into())]).unwrap();
+            assert_eq!(vm.send_bytecode_message(receiver, "bytecodeMessageDiagnostic", vec![]).unwrap(), BytecodeValue::String("Function.invokeAs contract must be an unshadowed function name".into()));
+        }
+        let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        vm.max_call_depth = 256;
+        let tokens = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(include_str!("../../../fixtures/function-invoke-as.oox").into())]).unwrap();
+        let emitted = vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![tokens]).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeMessageDiagnostic", vec![]).unwrap(), BytecodeValue::String("".into()));
+        let BytecodeValue::String(emitted) = emitted else { panic!("expected bytecode"); };
+        let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(receiver, "bytecodeConstants").unwrap() else { panic!("expected constants"); };
+        let module = format!("oox-bytecode 1\nmodule invoke-as\n{}{emitted}", constants.borrow().tokens.concat());
+        assert_eq!(execute_bytecode_for_host(&module).unwrap(), ["returned:owned", "empty", "borrowed:retained", "retained"]);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let backend = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+        let mut backend_vm = BytecodeVm::parse(&compiler_bytecode_summary(&backend), HashMap::new()).unwrap();
+        backend_vm.max_call_depth = 256;
+        let backend_receiver = backend_vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+        let BytecodeValue::String(generated) = backend_vm.send_bytecode_message(backend_receiver, "lower:", vec![BytecodeValue::String(module)]).unwrap() else { panic!("expected native C"); };
+        assert!(!generated.starts_with("compiler-error"), "{generated}");
+        let directory = env::temp_dir().join(format!("oxide-invoke-as-{}-{}", std::process::id(), now_epoch_ms()));
+        fs::create_dir(&directory).unwrap();
+        let source = directory.join("callback.c");
+        fs::write(&source, generated).unwrap();
+        for sanitized in [false, true] {
+            let binary = directory.join(if sanitized { "sanitized" } else { "normal" });
+            let mut command = std::process::Command::new("cc");
+            command.args(["-std=c11", "-O1"]);
+            if sanitized { command.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]); }
+            let compiled = command.arg(&source).arg("-o").arg(&binary).output().unwrap();
+            assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+            let mut run = std::process::Command::new(&binary);
+            run.env_clear();
+            if sanitized { run.env("PATH", "/usr/bin:/bin").env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1"); }
+            let output = run.output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"returned:owned\nempty\nborrowed:retained\nretained\n");
+        }
+        fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn function_invoke_as_checks_contracts_types_ownership_and_recovery() {
+        let program = Parser::new(include_str!("../../../fixtures/function-invoke-as.oox")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, ["returned:owned", "empty", "borrowed:retained", "retained"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        let base = "fn contract(value: String) -> String { Runtime.fail(\"contract ran\"); return value; } fn target(value: String) -> String { return value; }";
+        for body in [
+            "Function.invokeAs(target);",
+            "Function.invokeAs(7, contract, \"value\");",
+            "Function.invokeAs(target, \"contract\", \"value\");",
+            "Function.invokeAs(target, contract);",
+            "Function.invokeAs(target, contract, 7);",
+            "let alias = contract; Function.invokeAs(target, alias, \"value\");",
+            "let contract = target; Function.invokeAs(target, contract, \"value\");",
+            "let value = \"owned\"; Function.invokeAs(target, contract, value); println(value);",
+        ] {
+            let input = format!("{base} fn main() {{ {body} }}");
+            let program = Parser::new(&input).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&program).is_err(), "{input}");
+        }
+        for declaration in [
+            "fn wrong(value: Number) -> String { println(\"body ran\"); return \"bad\"; }",
+            "fn wrong(value: &String) -> String { println(\"body ran\"); return \"bad\"; }",
+            "fn wrong(value: String) -> Number { println(\"body ran\"); return 7; }",
+        ] {
+            let program = Parser::new(&format!("{base} {declaration} fn main() {{ Function.invokeAs(wrong, contract, \"value\"); }}")).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert_eq!(runtime.run_main().unwrap_err().message, "Function.invokeAs signature mismatch");
+            assert!(runtime.output.is_empty());
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert_eq!(vm.call("main", vec![]).unwrap_err(), "Function.invokeAs signature mismatch");
+            assert!(vm.output.is_empty());
+            assert_eq!(vm.call("target", vec![BytecodeValue::String("recovered".into())]).unwrap(), BytecodeValue::String("recovered".into()));
+            assert_eq!(vm.call_depth, 0);
+        }
+        let raw = "entry main\nfn target\nparam value\nload_local value\nreturn_value\nend\nfn contract\nparam value\nload_local value\nreturn_value\nend\nfn main\npush_function target\npush_function contract\npush_string \"value\"\ncall Function.invokeAs 3\nend\n";
+        assert_eq!(execute_bytecode_for_host(raw).unwrap_err(), "Function.invokeAs requires declared signatures");
+    }
+
+    #[test]
+    fn callback_signatures_validate_metadata_arguments_results_and_recovery() {
+        let signature = parse_callback_signature(r#"{"parameters":"&String\n&mut Box\nResult<Number, Result<String, Bool>>","result":"Result<String, Number>"}"#).unwrap();
+        assert!(signature.parameters[0].immutable_borrow);
+        assert!(signature.parameters[1].mutable_borrow);
+        assert_eq!(callback_type_text(&signature.parameters[2]), "Result<Number, Result<String, Bool>>");
+        let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut emitter = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::new()).unwrap();
+        let receiver = emitter.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let declaration = "fn checked(text: &String, target: &mut Box, value: Result<Number, Result<String, Bool>>) -> Result<String, Number> {}";
+        let tokens = emitter.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(declaration.into())]).unwrap();
+        let emitted = emitter.send_bytecode_message(receiver, "bytecodeFunctionSignature:", vec![tokens]).unwrap();
+        assert_eq!(emitted, BytecodeValue::String("signature {\"parameters\":\"&String\\n&mut Box\\nResult<Number, Result<String, Bool>>\",\"result\":\"Result<String, Number>\"}\n".into()));
+        let declaration = Parser::new(declaration).unwrap().parse_program().unwrap();
+        assert!(compiler_bytecode_summary(&declaration).contains("signature {\"parameters\":\"&String\\n&mut Box\\nResult<Number, Result<String, Bool>>\",\"result\":\"Result<String, Number>\"}\n"));
+        for metadata in [
+            "{}", r#"{"parameters":[],"result":"Unit"}"#,
+            r#"{"parameters":"","result":"Unit","extra":1}"#,
+            r#"{"parameters":"Number\n","result":"Unit"}"#,
+            r#"{"parameters":"","result":""}"#,
+            r#"{"parameters":"Number) {} fn injected(value: String","result":"Unit"}"#,
+        ] { assert!(parse_callback_signature(metadata).is_err(), "{metadata}"); }
+        let body = "fn target\nsignature {\"parameters\":\"Number\",\"result\":\"Number\"}\nparam value\npush_string \"ran\"\ncall println 1\nload_local value\nreturn_value\nend\nfn main\npush_function target\npush_string \"wrong\"\nsend invoke: 1\nend\n";
+        let mut vm = BytecodeVm::parse(&format!("entry main\n{body}"), HashMap::new()).unwrap();
+        assert!(vm.call("main", vec![]).unwrap_err().contains("parameter type mismatch"));
+        assert!(vm.output.is_empty(), "callee body must not run for invalid arguments");
+        assert_eq!(vm.call("target", vec![BytecodeValue::Number(42)]).unwrap(), BytecodeValue::Number(42));
+        assert_eq!(vm.call_depth, 0);
+        let wrong_result = body.replace("load_local value\nreturn_value", "push_string \"wrong\"\nreturn_value");
+        let mut vm = BytecodeVm::parse(&format!("entry main\n{wrong_result}"), HashMap::new()).unwrap();
+        assert!(vm.call("target", vec![BytecodeValue::Number(42)]).unwrap_err().contains("result type mismatch"));
+        assert_eq!(vm.call_depth, 0);
+        for malformed in [
+            body.replace("param value\n", ""),
+            body.replace("param value\n", "param value\nsignature {\"parameters\":\"Number\",\"result\":\"Number\"}\n"),
+        ] { assert!(BytecodeVm::parse(&format!("entry main\n{malformed}"), HashMap::new()).is_err()); }
+        for source in [
+            "fn target(value: Number) -> Number { println(\"ran\"); return 42; } fn main() { let callback = target; [callback invoke: \"wrong\"]; }",
+            "class Box {} class Other {} fn target(value: Box) -> Number { println(\"ran\"); return 42; } fn main() { let callback = target; [callback invoke: Other]; }",
+        ] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert!(runtime.run_main().unwrap_err().message.contains("parameter type mismatch"));
+            assert!(runtime.output.is_empty());
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert!(vm.call("main", vec![]).unwrap_err().contains("parameter type mismatch"));
+            assert!(vm.output.is_empty());
+        }
+        let source = "fn target() -> Number { return \"wrong\"; } fn main() { let callback = target; [callback invoke]; }";
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().message.contains("result type mismatch"));
+        for (source, valid) in [
+            ("class Unit {} fn boxed() -> Unit { return Unit; } fn nothing() {} fn main() { let boxedCallback = boxed; [boxedCallback invoke]; let voidCallback = nothing; [voidCallback invoke]; }", true),
+            ("class Unit {} fn wrong() -> Unit {} fn main() { let callback = wrong; [callback invoke]; }", false),
+        ] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert_eq!(runtime.run_main().is_ok(), valid);
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert_eq!(vm.call("main", vec![]).is_ok(), valid);
+        }
+    }
+
+    #[test]
+    fn function_signature_queries_are_canonical_nonexecuting_and_preserve_class_shadowing() {
+        let source = r#"
+            class Unit {}
+            fn checked(text: &String, target: &mut Unit, value: Result<Number, Result<String, Bool>>) -> Unit { println("body must not run"); return Unit; }
+            fn nothing() { println("body must not run"); }
+            fn main() { let callback = checked; println([callback signature]); println([callback signature]);
+                callback = nothing; println([callback signature]); }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let expected = vec![
+            r#"{"parameters":"&String\n&mut Unit\nResult<Number, Result<String, Bool>>","result":"Unit"}"#.to_string(),
+            r#"{"parameters":"&String\n&mut Unit\nResult<Number, Result<String, Bool>>","result":"Unit"}"#.to_string(),
+            r#"{"parameters":"","result":"()"}"#.to_string(),
+        ];
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        let ir = "entry main\nfn target\npush_string \"must not run\"\ncall println 1\nend\nfn main\npush_function target\nsend signature 0\ncall println 1\nend\n";
+        assert_eq!(execute_bytecode_for_host(ir).unwrap(), [""]);
+        assert!(execute_bytecode_for_host(&ir.replace("send signature 0", "push_number 1\nsend signature 1")).unwrap_err().contains("expected 0 arguments"));
+        let shadow = Parser::new("class Function { msg signature -> String { return \"ordinary message\"; } } fn main() { let callback = Function; println([callback signature]); }").unwrap().parse_program().unwrap();
+        typecheck_program(&shadow).unwrap();
+        let mut runtime = Runtime::new(&shadow);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, ["ordinary message"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&shadow)).unwrap(), runtime.output);
+    }
+
+    #[test]
+    fn borrowed_callbacks_preserve_owners_and_reject_owning_targets_before_body() {
+        for (selector, expected) in [("invokeBorrowed", Some(0)), ("invokeBorrowed:", Some(1)), ("invokeBorrowed:with:", Some(2)), ("invokeBorrowed:other:", None), ("invokeBorrowedExtra:", None)] {
+            assert_eq!(function_invoke_arity(selector), expected);
+        }
+        let source = r#"
+            class Counter { var value: Number = 0; }
+            fn change(counter: &mut Counter, text: &String) { counter.value = 42; println(text); }
+            fn main() { let counter = Counter; let text = "kept"; let callback = change;
+                [callback invokeBorrowed: counter with: text]; println(counter.value); println(text);
+                [callback invokeBorrowed: counter with: text]; }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, ["kept", "42", "kept", "kept"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        for parameters in ["counter: Counter, text: &String", "counter: &Counter, text: String"] {
+            let rejected = source.replace("counter: &mut Counter, text: &String", parameters);
+            let program = Parser::new(&rejected).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert!(runtime.run_main().unwrap_err().message.contains("requires borrowed parameters"));
+            assert!(runtime.output.is_empty());
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert!(vm.call("main", vec![]).unwrap_err().contains("requires borrowed parameters"));
+            assert!(vm.output.is_empty());
+            assert_eq!(vm.call_depth, 0);
+        }
+        let unannotated = "entry main\nfn target\nreturn_unit\nend\nfn main\npush_function target\nsend invokeBorrowed 0\nend\n";
+        assert!(execute_bytecode_for_host(unannotated).unwrap_err().contains("requires declared signature"));
+    }
+
+    #[test]
     fn function_values_invoke_with_checked_selectors_arity_and_ownership() {
         for (selector, expected) in [("invoke", Some(0)), ("invoke:", Some(1)), ("invoke:with:with:", Some(3)), ("invoke:other:", None), ("invoke:with", None), ("invoked", None)] {
             assert_eq!(function_invoke_arity(selector), expected);
@@ -23687,6 +24707,11 @@ end
         let program = Parser::new(source).unwrap().parse_program().unwrap();
         typecheck_program(&program).unwrap();
         let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, vec!["42"]);
+        let class = Parser::new("class Function { msg invoke -> Number { return 41; } } fn main() { let object = Function; println(Number.add([object invoke], 1)); }").unwrap().parse_program().unwrap();
+        typecheck_program(&class).unwrap();
+        let mut runtime = Runtime::new(&class);
         runtime.run_main().unwrap();
         assert_eq!(runtime.output, vec!["42"]);
         for (body, expected) in [
@@ -24973,6 +25998,7 @@ end
             stage: "finished".to_string(),
             result: Some("done".to_string()),
             on_complete: None,
+            generation: new_job_generation(),
             created_at: 1000,
             updated_at: 1000,
         };
@@ -25038,6 +26064,7 @@ end
             stage: "canceled".to_string(),
             result: None,
             on_complete: None,
+            generation: new_job_generation(),
             created_at: 1_000,
             updated_at: 2_000,
         };
@@ -25067,6 +26094,7 @@ end
             stage: "queued".to_string(),
             result: None,
             on_complete: None,
+            generation: new_job_generation(),
             created_at: 1_000,
             updated_at: 1_000,
         };
@@ -25081,6 +26109,76 @@ end
         );
         assert_eq!(load_job(id).unwrap().unwrap(), canceled);
         let _ = fs::remove_file(job_store_path(id));
+    }
+
+    #[test]
+    fn legacy_jobs_reload_without_worker_generations() {
+        let _guard = job_store_test_lock();
+        let id = 1_705;
+        fs::create_dir_all(job_store_dir()).unwrap();
+        fs::write(
+            job_store_path(id),
+            r#"{"name":"legacy","status":"complete","result":"done","createdAt":1000,"updatedAt":2000}"#,
+        )
+        .unwrap();
+        let job = load_job(id).unwrap().unwrap();
+        save_job(&job).unwrap();
+        let reloaded = load_job(id).unwrap().unwrap();
+        let _ = fs::remove_file(job_store_path(id));
+        assert!(job.generation.is_empty());
+        assert_eq!(job.status, JobStatus::Complete);
+        assert_eq!(job.result.as_deref(), Some("done"));
+        assert_eq!(reloaded, job);
+    }
+
+    #[test]
+    fn stale_workers_cannot_mutate_reused_job_ids() {
+        let _guard = job_store_test_lock();
+        let id = 1_704;
+        let old = JobValue {
+            id,
+            name: "text-completion".to_string(),
+            status: JobStatus::Pending,
+            progress: 0,
+            stage: "queued".to_string(),
+            result: None,
+            on_complete: None,
+            generation: new_job_generation(),
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let replacement = JobValue {
+            generation: new_job_generation(),
+            ..old.clone()
+        };
+        save_job(&replacement).unwrap();
+        let claim = claim_worker_job(old.clone(), 50, "completing").unwrap();
+        let unchanged = load_job(id).unwrap().unwrap() == replacement;
+        let _ = fs::remove_file(job_store_path(id));
+        assert!(claim.is_none(), "a stale worker claimed a replacement job");
+        assert!(unchanged);
+
+        let replacement = JobValue {
+            status: JobStatus::Running,
+            ..replacement
+        };
+        save_job(&replacement).unwrap();
+        let mut stale = old;
+        stale.status = JobStatus::Running;
+        stale.progress = 75;
+        stale.stage = "old provider".to_string();
+        let progress = update_worker_job_progress(&stale).unwrap();
+        finish_worker_job(stale, Err(RuntimeError::new("old endpoint refused")));
+        let unchanged = load_job(id).unwrap().unwrap() == replacement;
+        let current = update_worker_job_progress(&replacement).unwrap();
+        finish_worker_job(replacement, Ok("new provider".to_string()));
+        let finished = load_job(id).unwrap().unwrap();
+        let _ = fs::remove_file(job_store_path(id));
+        assert!(!progress, "a stale worker changed replacement progress");
+        assert!(unchanged, "a stale worker completed a replacement job");
+        assert!(current);
+        assert_eq!(finished.status, JobStatus::Complete);
+        assert_eq!(finished.result.as_deref(), Some("new provider"));
     }
 
     #[test]
@@ -25126,6 +26224,7 @@ end
                 stage: "finished".to_string(),
                 result: Some("done".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 1000,
             })
@@ -25157,6 +26256,7 @@ end
                 stage: "finished".to_string(),
                 result: Some("done".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: now,
                 updated_at: now,
             })
@@ -25185,6 +26285,7 @@ end
                 stage: "finished".to_string(),
                 result: Some("failed".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 1000,
             })
@@ -25255,6 +26356,7 @@ end
                 stage: "generating".to_string(),
                 result: None,
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 1000,
             })
@@ -25338,6 +26440,7 @@ end
                 stage: "generating".to_string(),
                 result: None,
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 1000,
             })
@@ -25531,6 +26634,7 @@ end
 
     #[test]
     fn runs_async_job_notification_example() {
+        let _guard = job_store_test_lock();
         let source = include_str!("../../../examples/async-job.oox");
         let mut parser = Parser::new(source).unwrap();
         let program = parser.parse_program().unwrap();
@@ -25551,6 +26655,7 @@ end
 
     #[test]
     fn bytecode_vm_runs_generic_async_job_notification_example() {
+        let _guard = job_store_test_lock();
         let source = include_str!("../../../examples/async-job.oox");
         let bytecode = compiler_bytecode_for_host(source).unwrap();
 
@@ -25569,6 +26674,7 @@ end
 
     #[test]
     fn bytecode_vm_runs_durable_job_registry_example() {
+        let _guard = job_store_test_lock();
         let source = include_str!("../../../examples/durable-jobs.oox");
         let bytecode = compiler_bytecode_for_host(source).unwrap();
 
@@ -25708,6 +26814,271 @@ end
         );
     }
 
+    #[test]
+    fn language_public_response_matches_cookie_policy() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(
+            &root.join("runtime/http-public-response.oox"),
+        ).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = r#"
+            fn main() {
+                let original = Response status: 422 body: "error" contentType: "application/json";
+                let point = 0;
+                while Number.isPositive(Number.subtract(128, point)) {
+                    let character = String.fromCodepoint(point);
+                    let name = [original withCookie: character value: "token"];
+                    let value = [original withCookie: "session" value: character];
+                    println(name.error);
+                    println(value.error);
+                    point = Number.add(point, 1);
+                }
+                let emptyName = [original withCookie: "" value: "token"];
+                let emptyValue = [original withCookie: "session" value: ""];
+                let unicodeName = [original withCookie: String.fromCodepoint(233) value: "token"];
+                let unicodeValue = [original withCookie: "session" value: String.fromCodepoint(233)];
+                println(emptyName.error);
+                println(emptyValue.error);
+                println(unicodeName.error);
+                println(unicodeValue.error);
+                println(original.cookies);
+                println(original.error);
+                let valid = [original withCookie: "session" value: "token"];
+                let framing = [valid framing: 64 headers: 4 head: 512];
+                println([framing encode: valid.status body: valid.body head: true]);
+                let low = Response status: Number.parse("-9223372036854775808") body: "" contentType: "application/json";
+                let high = Response status: Number.parse("9223372036854775807") body: "" contentType: "application/json";
+                println(low.error);
+                println(high.error);
+            }
+        "#;
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        let error = |name: &str, value: &str| secure_session_cookie(name, value)
+            .err().map(|error| error.message).unwrap_or_default();
+        let mut expected = Vec::new();
+        for point in 0u8..128 {
+            let character = char::from(point).to_string();
+            expected.push(error(&character, "token"));
+            expected.push(error("session", &character));
+        }
+        expected.extend([
+            error("", "token"), error("session", ""),
+            error("\u{e9}", "token"), error("session", "\u{e9}"),
+            String::new(), String::new(),
+            "HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 5\r\nContent-Type: application/json\r\nSet-Cookie: session=token; Path=/; HttpOnly; Secure; SameSite=Lax\r\nConnection: close\r\n\r\n".to_string(),
+            "Response.status code must be 100 through 599".to_string(),
+            "Response.status code must be 100 through 599".to_string(),
+        ]);
+        assert_eq!(runtime.output, expected);
+    }
+
+    #[test]
+    fn language_public_response_factory_bodies_match_host_contract() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(
+            &root.join("runtime/http-public-response.oox"),
+        ).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut driver = String::from("fn main() {\n");
+        let mut expected = Vec::new();
+        for (index, (factory, content_type)) in [
+            ("httpResponseText", "text/plain; charset=utf-8"),
+            ("httpResponseHtml", "text/html; charset=utf-8"),
+            ("httpResponseJson", "application/json"),
+        ].into_iter().enumerate() {
+            driver.push_str(&format!("let r{index} = {factory}(\"unchanged body\"); println(r{index}.status); println(r{index}.contentType); println(r{index}.body); println(r{index}.error);\n"));
+            expected.extend(["200".into(), content_type.into(), "unchanged body".into(), String::new()]);
+        }
+        for (index, status) in [i64::MIN, 99, 100, 204, 303, 422, 599, 600, i64::MAX].into_iter().enumerate() {
+            if !(100..=599).contains(&status) { continue; }
+            driver.push_str(&format!("let s{index} = httpResponseStatus(Number.parse(\"{status}\"), \"unparsed JSON\"); println(s{index}.status); println(s{index}.contentType); println(s{index}.body); println(s{index}.error);\n"));
+            expected.extend([status.to_string(), "application/json".into(), "unparsed JSON".into(),
+                if (100..=599).contains(&status) { String::new() } else { "Response.status code must be 100 through 599".into() }]);
+        }
+        let mut targets = vec!["".to_string(), "/".into(), "relative".into(), "//host/path".into(), "https://host/path".into(), "/plain?q=one".into(), "/\u{e9}".into()];
+        targets.extend((0u8..128).map(|point| format!("/a{}", char::from(point))));
+        for (index, target) in targets.iter().enumerate() {
+            if validate_redirect_target(target).is_err() { continue; }
+            let literal = if index < 7 {
+                serde_json::to_string(target).unwrap()
+            } else {
+                format!("String.concat(\"/a\", String.fromCodepoint({}))", index - 7)
+            };
+            driver.push_str(&format!("let d{index} = httpResponseRedirect({literal}); println(d{index}.status); println(d{index}.body); println(d{index}.location); println(d{index}.error);\n"));
+            let error = validate_redirect_target(target).err().map(|error| error.message).unwrap_or_default();
+            expected.extend(["303".into(), String::new(), if error.is_empty() { target.clone() } else { String::new() }, error]);
+        }
+        driver.push_str("}\n");
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        assert_eq!(runtime.output, expected);
+    }
+
+    #[test]
+    fn language_public_response_factories_fail_without_returning_invalid_values() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(
+            &root.join("runtime/http-public-response.oox"),
+        ).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let wrappers = r#"
+            fn rejectStatus(status: Number) {
+                let response = Response.status(status, "body");
+                println(response.body);
+                println("unreachable");
+            }
+            fn rejectRedirect(target: String) {
+                let response = Response.redirect(target);
+                println(response.location);
+                println("unreachable");
+            }
+            fn main() {}
+        "#;
+        program.items.extend(Parser::new(wrappers).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let bytecode = compiler_bytecode_summary(&program);
+        for status in [i64::MIN, -1, 0, 99, 600, i64::MAX] {
+            let expected = "Response.status code must be 100 through 599";
+            let mut source = Runtime::new(&program);
+            assert_eq!(source.call_function("rejectStatus", vec![Value::Number(status)]).unwrap_err().message, expected);
+            assert!(source.output.is_empty());
+            let mut vm = BytecodeVm::parse(&bytecode, HashMap::new()).unwrap();
+            assert_eq!(vm.call("rejectStatus", vec![BytecodeValue::Number(status)]).unwrap_err(), expected);
+            assert!(vm.output.is_empty());
+        }
+        for target in ["", "relative", "//host/path", "https://host/path", "/a\r", "/a\n", "/a\r\nb"] {
+            let expected = validate_redirect_target(target).unwrap_err().message;
+            let mut source = Runtime::new(&program);
+            assert_eq!(source.call_function("rejectRedirect", vec![Value::String(target.into())]).unwrap_err().message, expected);
+            assert!(source.output.is_empty());
+            let mut vm = BytecodeVm::parse(&bytecode, HashMap::new()).unwrap();
+            assert_eq!(vm.call("rejectRedirect", vec![BytecodeValue::String(target.into())]).unwrap_err(), expected);
+            assert!(vm.output.is_empty());
+        }
+    }
+
+    #[test]
+    fn public_response_factory_binding_uses_declared_provider_and_rejects_missing_signatures() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let source = r#"
+            class Response {
+                var body: String;
+                init body: String { self.body = body; }
+            }
+            fn httpResponseText(body: String) -> Response {
+                return Response body: String.concat("provider:", body);
+            }
+            fn main() { let response = Response.text("body"); println(response.body); }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, ["provider:body"]);
+        let bytecode = compiler_bytecode_summary(&program);
+        assert!(bytecode.contains("call httpResponseText 1"));
+        assert!(!bytecode.contains("call Response.text 1"));
+        assert_eq!(execute_bytecode_for_host(&bytecode).unwrap(), runtime.output);
+
+        let compiler_program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler_program), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (member, arguments, parameters, arity) in [
+            ("text", "\"body\"", "String", 1),
+            ("html", "\"body\"", "String", 1),
+            ("json", "\"body\"", "String", 1),
+            ("redirect", "\"/local\"", "String", 1),
+            ("file", "\"path\", \"text/plain\"", "String\nString", 2),
+            ("status", "200, \"body\"", "Number\nString", 2),
+        ] {
+            let signature = vm.send_bytecode_message(compiler.clone(), "bytecodeStaticParameterTypes:member:", vec![BytecodeValue::String("Response".into()), BytecodeValue::String(member.into())]).unwrap();
+            let BytecodeValue::String(signature) = signature else { unreachable!() };
+            assert_eq!(signature, parameters);
+            let input = format!("fn main() {{ Response.{member}({arguments}); }}");
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input)]).unwrap();
+            let compiled = vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![tokens]).unwrap();
+            let BytecodeValue::String(compiled) = compiled else { unreachable!() };
+            assert!(compiled.contains(&format!("call Response.{member} {arity}")), "{compiled}");
+            let provider = format!("httpResponse{}{}", member[..1].to_uppercase(), &member[1..]);
+            let declarations = parameters.split('\n').enumerate()
+                .map(|(index, ty)| format!("arg{index}: {ty}"))
+                .collect::<Vec<_>>().join(", ");
+            let input = format!("class Response {{ var body: String; init body: String {{ self.body = body; }} }} fn {provider}({declarations}) -> Response {{ return Response body: \"{member}\"; }} fn returned() -> Response {{ return Response.{member}({arguments}); }} fn main() {{ let response = returned(); println(response.body); }}");
+            let program = Parser::new(&input).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input)]).unwrap();
+            let compiled = vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![tokens]).unwrap();
+            let BytecodeValue::String(compiled) = compiled else { unreachable!() };
+            assert!(compiled.contains(&format!("call {provider} {arity}\nreturn_value")), "{compiled}");
+            let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(compiler.clone(), "bytecodeConstants").unwrap() else { unreachable!() };
+            let module = format!("oox-bytecode 1\nmodule returned-provider\n{}{compiled}", constants.borrow().tokens.concat());
+            assert_eq!(execute_bytecode_for_host(&module).unwrap(), [member]);
+        }
+        for member in ["tex", "xtext", "redirectx", "", "unknown"] {
+            let signature = vm.send_bytecode_message(compiler.clone(), "bytecodeStaticParameterTypes:member:", vec![BytecodeValue::String("Response".into()), BytecodeValue::String(member.into())]).unwrap();
+            let BytecodeValue::String(signature) = signature else { unreachable!() };
+            assert!(signature.is_empty(), "{member}: {signature}");
+        }
+        for (input, diagnostic) in [
+            (source.to_string(), None),
+            ("fn httpResponseText(body: String) -> String { return body; } fn main() { Response.text(\"body\"); }".into(), None),
+            ("class Response {} fn main() { Response.text(\"body\"); }".into(), Some("Response factory provider missing function `httpResponseText`")),
+            ("class Response {} fn main() { Response.file(\"path\", \"text/plain\"); }".into(), Some("Response factory provider missing function `httpResponseFile`")),
+            ("class Response {} fn httpResponseText(body: &String) -> Response { return Response; } fn main() { Response.text(\"body\"); }".into(), Some("Response factory provider signature mismatch `httpResponseText`")),
+            ("class Response {} fn httpResponseText(body: String) -> String { return body; } fn main() { Response.text(\"body\"); }".into(), Some("Response factory provider signature mismatch `httpResponseText`")),
+            ("class Response {} fn httpResponseText() -> Response { return Response; } fn main() { Response.text(\"body\"); }".into(), Some("Response factory provider signature mismatch `httpResponseText`")),
+        ] {
+            let program = Parser::new(&input).unwrap().parse_program().unwrap();
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.clone())]).unwrap();
+            let compiled = vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![tokens]).unwrap();
+            let BytecodeValue::String(compiled) = compiled else { unreachable!() };
+            if let Some(diagnostic) = diagnostic {
+                assert_eq!(typecheck_program(&program).unwrap_err().message, diagnostic);
+                assert!(compiled.contains(diagnostic), "{compiled}");
+            } else {
+                typecheck_program(&program).unwrap();
+                if input == source {
+                    assert!(compiled.contains("call httpResponseText 1"), "{compiled}");
+                    let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(compiler.clone(), "bytecodeConstants").unwrap() else { unreachable!() };
+                    let module = format!("oox-bytecode 1\nmodule provider\n{}{compiled}", constants.borrow().tokens.concat());
+                    assert_eq!(execute_bytecode_for_host(&module).unwrap(), ["provider:body"]);
+                } else {
+                    assert!(compiled.contains("call Response.text 1"), "{compiled}");
+                }
+            }
+        }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn runtime_fail_preserves_diagnostics_and_stops_execution() {
+        for message in ["factory rejected", "", "line\nnext", "non-ASCII \u{e9}", "nul\0tail"] {
+            let expected = if message.is_empty() { "runtime failure" } else { message };
+            let source = "fn reject(message: &String) { Runtime.fail(message); println(\"unreachable\"); } fn main() {}";
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert_eq!(runtime.call_function("reject", vec![Value::String(message.into())]).unwrap_err().message, expected);
+            assert!(runtime.output.is_empty());
+            let bytecode = compiler_bytecode_summary(&program);
+            let mut vm = BytecodeVm::parse(&bytecode, HashMap::new()).unwrap();
+            assert_eq!(vm.call("reject", vec![BytecodeValue::String(message.into())]).unwrap_err(), expected);
+            assert!(vm.output.is_empty());
+        }
+        for source in ["fn main() { Runtime.fail(); }", "fn main() { Runtime.fail(1); }", "fn main() { Runtime.fail(\"x\", \"y\"); }"] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&program).is_err());
+        }
+    }
+
     fn run_language_http_framing(driver: &str) -> Vec<String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut program = crate::imports::load_import_program(&root.join("runtime/http-body-framing.oox")).unwrap();
@@ -25717,6 +27088,52 @@ end
         source.run_main().unwrap();
         assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
         source.output
+    }
+
+    #[test]
+    fn language_http_response_status_range_and_bodyless_encoding() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(
+            &root.join("runtime/http-response-framing.oox"),
+        ).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let driver = r#"
+            fn main() {
+                let status = 100;
+                while Number.isPositive(Number.subtract(600, status)) {
+                    let framing = HttpResponseFraming body: 8 headers: 0 head: 128;
+                    println([framing encode: status body: "" head: false]);
+                    println(framing.error);
+                    status = Number.add(status, 1);
+                }
+                let low = HttpResponseFraming body: 8 headers: 0 head: 128;
+                println([low encode: Number.parse("-9223372036854775808") body: "" head: false]);
+                println(low.error);
+                println([low encode: 200 body: "ok" head: false]);
+                let high = HttpResponseFraming body: 8 headers: 0 head: 128;
+                println([high encode: Number.parse("9223372036854775807") body: "" head: false]);
+                println(high.error);
+                println([high encode: 200 body: "ok" head: false]);
+            }
+        "#;
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        assert_eq!(runtime.output.len(), 1006);
+        for status in 100..=599 {
+            let index = (status - 100) * 2;
+            let wire = &runtime.output[index];
+            assert!(wire.starts_with(&format!("HTTP/1.1 {status} ")));
+            assert!(wire.ends_with("Connection: close\r\n\r\n"));
+            assert_eq!(wire.contains("Content-Length: 0\r\n"), status >= 200 && status != 204 && status != 304);
+            assert_eq!(runtime.output[index + 1], "");
+        }
+        assert_eq!(runtime.output[(303 - 100) * 2], "HTTP/1.1 303 See Other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(runtime.output[(422 - 100) * 2], "HTTP/1.1 422 Unprocessable Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(runtime.output[(599 - 100) * 2], "HTTP/1.1 599 \r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        assert_eq!(&runtime.output[1000..], ["", "response status must be 100 through 599", "", "", "response status must be 100 through 599", ""]);
     }
 
     #[test]
@@ -26342,6 +27759,7 @@ end
                 stage: "generating".to_string(),
                 result: Some("working".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 2000,
             })
@@ -26374,6 +27792,7 @@ end
                 stage: "queued".to_string(),
                 result: None,
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 1000,
             })
@@ -26386,6 +27805,7 @@ end
             stage: "finished".to_string(),
             result: Some("done".to_string()),
             on_complete: None,
+            generation: new_job_generation(),
             created_at: 1000,
             updated_at: 2000,
         })
@@ -26637,6 +28057,7 @@ end
                 stage: "finished".to_string(),
                 result: Some("done".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: i64::MAX - 1,
             })
@@ -26650,6 +28071,7 @@ end
                 stage: "denoising".to_string(),
                 result: None,
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: i64::MAX - 2,
             })
@@ -26663,6 +28085,7 @@ end
                 stage: "finished".to_string(),
                 result: Some("done".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: i64::MAX - 3,
             })
@@ -26729,6 +28152,7 @@ end
                     stage: "queued".to_string(),
                     result: None,
                     on_complete: None,
+                    generation: new_job_generation(),
                     created_at: 1000,
                     updated_at: 1000,
                 })
@@ -26810,6 +28234,7 @@ end
                 stage: "finished".to_string(),
                 result: Some("data:image/png;base64,abc".to_string()),
                 on_complete: None,
+                generation: new_job_generation(),
                 created_at: 1000,
                 updated_at: 1000,
             })
@@ -26974,6 +28399,363 @@ end
         assert_eq!(
             form_value("prompt=Objective+Oxide%21&other=no", "prompt"),
             Some("Objective Oxide!".to_string())
+        );
+    }
+
+    #[test]
+    fn language_legacy_url_matches_rust_in_source_and_bytecode() {
+        let libraries = [
+            include_str!("../../../runtime/http-host.oox"),
+            include_str!("../../../runtime/http-body-framing.oox"),
+            include_str!("../../../runtime/http-request-framing.oox"),
+            include_str!("../../../runtime/http-header-fields.oox"),
+            include_str!("../../../runtime/http-media-type.oox"),
+            include_str!("../../../runtime/http-url-encoding.oox"),
+            include_str!("../../../runtime/http-form.oox"),
+            include_str!("../../../runtime/http-legacy-url.oox"),
+        ];
+        let mut cases: Vec<String> = (0u8..=255).map(|byte| format!("%{byte:02X}")).collect();
+        cases.extend([
+            "%E2%82", "%E2%82A", "%E0%80%80", "%ED%A0%80",
+            "%F0%80%80%80", "%F4%90%80%80", "%F0%90%80A",
+            "%F0%90%80", "%EF%BB%BF", "%F4%8F%BF%BF",
+            "%C2%C2%A2", "%E2%28%A1", "%252F", "a%00b", "%G0%0G%",
+            "%2", "%\u{20ac}", "%a\u{e9}", "caf\u{e9}+%E9%9B%AA",
+        ].into_iter().map(str::to_owned));
+        for batch in cases.chunks(32) {
+            let mut program = Parser::new("").unwrap().parse_program().unwrap();
+            for library in libraries {
+                let mut parsed = Parser::new(library).unwrap().parse_program().unwrap();
+                parsed.items.retain(|item| !matches!(item, Item::Import(_))
+                    && !matches!(item, Item::Function(function) if function.name == "main"));
+                program.items.extend(parsed.items);
+            }
+            let mut driver = String::from("fn main() { let codec = HttpLegacyUrlCodec bytes: 4096;\n");
+            let mut expected = Vec::new();
+            for (index, encoded) in batch.iter().enumerate() {
+                driver.push_str(&format!("let body{index} = HttpBodyOctets limit: 4096;\n"));
+                for byte in encoded.bytes() {
+                    driver.push_str(&format!("[body{index} append: {byte}];\n"));
+                }
+                driver.push_str(&format!("let decoded{index} = [codec decode: body{index}]; println(decoded{index}.value); println(decoded{index}.error);\n"));
+                expected.extend([url_decode(encoded), String::new()]);
+            }
+            for (index, (body, name)) in [
+                ("name=first&name=second", "name"),
+                ("ignored&=empty&name=", ""),
+                ("ignored&name=", "name"),
+                ("name=a=b+c&bad=%FF", "name"),
+                ("k%C3%A9=%E2%82&k%C3%A9=later", "k\u{e9}"),
+                ("other=value", "absent"),
+            ].into_iter().enumerate() {
+                driver.push_str(&format!("let form{index} = HttpBodyOctets limit: 4096;\n"));
+                for byte in body.bytes() {
+                    driver.push_str(&format!("[form{index} append: {byte}];\n"));
+                }
+                driver.push_str(&format!("let field{index} = [codec field: form{index} name: {}]; println(field{index}.value); println(field{index}.count); println(field{index}.error);\n", serde_json::to_string(name).unwrap()));
+                let value = form_value(body, name);
+                expected.extend([value.clone().unwrap_or_default(), if value.is_some() { "1" } else { "0" }.to_owned(), String::new()]);
+            }
+            driver.push_str("}");
+            program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            runtime.run_main().unwrap();
+            assert_eq!(runtime.output, expected);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn url_decoding_preserves_utf8_and_never_slices_inside_a_character() {
+        assert!(std::panic::catch_unwind(|| url_decode("%\u{20ac}")).is_ok());
+        for (encoded, expected) in [
+            ("caf\u{e9}", "caf\u{e9}"),
+            ("caf%C3%A9", "caf\u{e9}"),
+            ("%E9%9B%AA+%F0%9F%98%80", "\u{96ea} \u{1f600}"),
+            ("%\u{20ac}", "%\u{20ac}"),
+            ("%a\u{e9}", "%a\u{e9}"),
+            ("%\u{e9}a", "%\u{e9}a"),
+            ("%G0%0G%", "%G0%0G%"),
+            ("%2", "%2"),
+            ("%252F", "%2F"),
+            ("a%00b", "a\0b"),
+            ("%FF", "\u{fffd}"),
+            ("%C3", "\u{fffd}"),
+            ("%ED%A0%80", "\u{fffd}\u{fffd}\u{fffd}"),
+        ] {
+            assert_eq!(url_decode(encoded), expected, "{encoded:?}");
+        }
+        for byte in 0u8..=255 {
+            let encoded = format!("%{byte:02X}");
+            assert_eq!(url_decode(&encoded), String::from_utf8_lossy(&[byte]));
+            assert_eq!(
+                url_decode(&encoded.to_lowercase()),
+                String::from_utf8_lossy(&[byte])
+            );
+        }
+        for character in ['\u{e9}', '\u{20ac}', '\u{96ea}', '\u{1f600}'] {
+            for prefix in ["%", "%a", "%0", "%G"] {
+                let text = format!("{prefix}{character}%");
+                assert_eq!(url_decode(&text), text);
+            }
+        }
+    }
+
+    #[test]
+    fn language_request_form_preserves_rust_lossy_body_order() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut cases: Vec<Vec<u8>> = (0u8..=255)
+            .map(|byte| [b"text=".as_slice(), &[byte], b"%A9"].concat())
+            .collect();
+        for suffix in [
+            vec![0xe2, 0x82], vec![0xe2, 0x82, b'A'],
+            vec![0xed, 0xa0, 0x80], vec![0xf4, 0x90, 0x80, 0x80],
+            vec![0xf0, 0x90, 0x80, b'A'], vec![0xc3, 0xa9],
+            vec![0xef, 0xbb, 0xbf], vec![0xf4, 0x8f, 0xbf, 0xbf],
+        ] {
+            cases.push([b"text=".as_slice(), &suffix].concat());
+        }
+        for batch in cases.chunks(32) {
+            let mut program = crate::imports::load_import_program(
+                &root.join("runtime/http-legacy-url.oox"),
+            ).unwrap();
+            program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+            let mut driver = String::from("fn main() {\n");
+            let mut expected = Vec::new();
+            for (index, bytes) in batch.iter().enumerate() {
+                driver.push_str(&format!("let body{index} = HttpBodyOctets limit: 4096;\n"));
+                for byte in bytes {
+                    driver.push_str(&format!("[body{index} append: {byte}];\n"));
+                }
+                driver.push_str(&format!("let normalized{index} = [body{index} lossySnapshot]; let text{index} = [normalized{index} utf8]; println(text{index}.value); println(text{index}.error);\n"));
+                driver.push_str(&format!("let codec{index} = HttpLegacyUrlCodec bytes: {}; let field{index} = [codec{index} requestField: body{index} name: \"text\"]; println(field{index}.value); println(field{index}.count); println(field{index}.error); println([body{index} json]);\n", bytes.len()));
+                let lossy = String::from_utf8_lossy(bytes);
+                let value = form_value(&lossy, "text");
+                expected.extend([
+                    lossy.into_owned(), String::new(),
+                    value.clone().unwrap_or_default(),
+                    if value.is_some() { "1" } else { "0" }.to_owned(),
+                    String::new(), serde_json::to_string(bytes).unwrap(),
+                ]);
+            }
+            driver.push_str("}");
+            program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+            typecheck_program(&program).unwrap();
+            let mut source = Runtime::new(&program);
+            source.run_main().unwrap();
+            assert_eq!(source.output, expected);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn language_public_request_preserves_host_selector_contract() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(
+            &root.join("runtime/http-public-request-driver.oox"),
+        ).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut driver = String::from("fn main() {\n");
+        let mut expected = Vec::new();
+        for (index, encoded) in ["", "one+two", "%252F", "%FF", "%2", "%a\u{e9}", "caf%C3%A9", "%C3\u{e9}", "a%00b"].iter().enumerate() {
+            let path = format!("/echo/{encoded}?q={encoded}&q=later");
+            let body = format!("q={encoded}&q=later");
+            let fields = "X-Test: first\r\nx-test: last\r\nCookie: other=x; session=token; session=later\r\n";
+            let quote = |text: &str| serde_json::to_string(text).unwrap();
+            driver.push_str(&format!("let frame{index} = HttpRequestFraming body: 4096 headers: 16 head: 4096 line: 4096; frame{index}.method = \"POST\"; frame{index}.target = {}; frame{index}.fields = {}; [frame{index}.body appendUtf8: {}]; let params{index} = Json.object(); [params{index} setString: \"name\" value: {}]; let request{index} = Request framing: frame{index} params: params{index}; println(requestSummary(request{index})); println([request{index} header: \"absent\"]); println([request{index} param: \"absent\"]); println([request{index} cookie: \"invalid.name\"]);\n", quote(&path), quote(fields), quote(&body), quote(encoded)));
+            let headers = parse_http_headers(&format!("POST / HTTP/1.1\r\n{fields}\r\n")).unwrap();
+            expected.extend([
+                format!("POST|{path}|{body}|{}|{}|{}|{}|{}", headers["x-test"], request_cookie(&headers, "session").unwrap(), query_param(&path, "q").unwrap(), url_decode(encoded), form_value(&body, "q").unwrap()),
+                String::new(), String::new(), String::new(),
+            ]);
+        }
+        for (index, bytes) in [
+            vec![b'q', b'=', 0xc3, b'%', b'A', b'9'],
+            vec![b'q', b'=', 0xed, 0xa0, 0x80],
+            vec![b'q', b'=', 0xf0, 0x90, 0x80, b'A'],
+            vec![b'q', b'=', 0xff],
+        ].iter().enumerate() {
+            driver.push_str(&format!("let raw{index} = HttpRequestFraming body: 128 headers: 1 head: 128 line: 128; raw{index}.method = \"POST\"; raw{index}.target = \"/\";\n"));
+            for byte in bytes {
+                driver.push_str(&format!("[raw{index}.body append: {byte}];\n"));
+            }
+            driver.push_str(&format!("let rawRequest{index} = Request framing: raw{index} params: Json.object(); println([rawRequest{index} body]); println([rawRequest{index} form: \"q\"]);\n"));
+            let body = String::from_utf8_lossy(bytes);
+            expected.push(body.to_string());
+            expected.push(form_value(&body, "q").unwrap());
+        }
+        for (index, point) in [0, 127, 128, 2047, 2048, 55295, 57344, 65535, 65536, 1114111].iter().enumerate() {
+            driver.push_str(&format!("let bytes{index} = HttpBodyOctets limit: 4; [bytes{index} appendUtf8: String.fromCodepoint({point})]; println([bytes{index} json]);\n"));
+            let character = char::from_u32(*point).unwrap().to_string();
+            expected.push(serde_json::to_string(character.as_bytes()).unwrap());
+        }
+        driver.push_str("}");
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn public_http_api_contract_matches_source_and_bytecode() {
+        let source = include_str!("../../../fixtures/runtime-conformance-http-api.oox");
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        let source_api = match runtime.call_function("publicApi", vec![]).unwrap() {
+            Value::Api(api) => api,
+            value => panic!("expected Api, got {value:?}"),
+        };
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let api = match vm.call("publicApi", vec![]).unwrap() {
+            BytecodeValue::Api(api) => api,
+            value => panic!("expected Api, got {value:?}"),
+        };
+        let expected_routes = [
+            ("GET", "/echo/:name", "publicEcho"),
+            ("POST", "/echo/:name", "publicEcho"),
+            ("GET", "/plain", "publicText"),
+            ("GET", "/html", "publicHtml"),
+            ("GET", "/json", "publicJson"),
+            ("GET", "/status", "publicStatus"),
+            ("GET", "/redirect", "publicRedirect"),
+            ("GET", "/cookie", "publicCookie"),
+        ];
+        assert_eq!(source_api.routes.len(), expected_routes.len());
+        assert_eq!(api.borrow().routes.len(), expected_routes.len());
+        for (index, (method, path, handler)) in expected_routes.iter().enumerate() {
+            let api = api.borrow();
+            let source_route = &source_api.routes[index];
+            let route = &api.routes[index];
+            assert_eq!((&*source_route.method, &*source_route.path, &*source_route.handler), (*method, *path, *handler));
+            assert_eq!((&*route.method, &*route.path, &*route.handler), (*method, *path, *handler));
+        }
+        for (encoded, decoded) in [
+            ("one+two", "one two"), ("%252F", "%2F"),
+            ("%FF", "\u{fffd}"), ("%2", "%2"), ("caf%C3%A9", "caf\u{e9}"),
+        ] {
+            let path = format!("/echo/{encoded}?q={encoded}&q=later");
+            let body = format!("q={encoded}&q=later");
+            let headers = HashMap::from([
+                ("x-test".into(), "header".into()),
+                ("cookie".into(), "other=x; session=token".into()),
+            ]);
+            let response = runtime.route_response_with_params(
+                "publicEcho", "POST".into(), path.clone(), body.clone(), headers.clone(),
+                route_params("/echo/:name", path.split('?').next().unwrap()).unwrap(),
+            ).unwrap();
+            let compiled = vm.invoke_api_route(&api, BytecodeRequestValue {
+                method: "POST".into(), path: path.clone(), body: body.clone(), headers,
+                ..BytecodeRequestValue::default()
+            }).unwrap();
+            let expected = format!("POST|{path}|{body}|header|token|{decoded}|{decoded}|{decoded}");
+            assert_eq!(response.body, ResponseBody::Text(expected.clone()));
+            assert_eq!(compiled.body, expected);
+            assert_eq!(response.status, 200);
+            assert_eq!(compiled.status, 200);
+            assert_eq!(response.content_type, "text/plain; charset=utf-8");
+            assert_eq!(compiled.content_type, response.content_type);
+        }
+        for (path, handler, status, content_type, body) in [
+            ("/plain", "publicText", 200, "text/plain; charset=utf-8", "plain"),
+            ("/html", "publicHtml", 200, "text/html; charset=utf-8", "<h1>site</h1>"),
+            ("/json", "publicJson", 200, "application/json", "{\"ok\":true}"),
+            ("/status", "publicStatus", 422, "application/json", "{\"error\":true}"),
+        ] {
+            let response = runtime.route_response(handler, "GET".into(), path.into(), String::new(), HashMap::new()).unwrap();
+            let compiled = vm.invoke_api_route(&api, BytecodeRequestValue {
+                method: "GET".into(), path: path.into(), ..BytecodeRequestValue::default()
+            }).unwrap();
+            assert_eq!(response.status, status);
+            assert_eq!(response.content_type, content_type);
+            assert_eq!(response.body, ResponseBody::Text(body.into()));
+            assert_eq!(compiled, BytecodeResponseValue { status, content_type: content_type.into(), body: body.into(), cookies: vec![] });
+        }
+        let redirect = runtime.route_response("publicRedirect", "GET".into(), "/redirect".into(), String::new(), HashMap::new()).unwrap();
+        assert_eq!(redirect.status, 303);
+        assert_eq!(redirect.body, ResponseBody::Redirect("/plain?q=one".into()));
+        let redirect = vm.call("publicRedirect", vec![]).unwrap();
+        assert_eq!(redirect, BytecodeValue::Response(BytecodeResponseValue {
+            status: 303, content_type: BYTECODE_REDIRECT_CONTENT_TYPE.into(),
+            body: "/plain?q=one".into(), cookies: vec![],
+        }));
+        let cookie = "session=token; Path=/; HttpOnly; Secure; SameSite=Lax";
+        let response = runtime.route_response("publicCookie", "GET".into(), "/cookie".into(), String::new(), HashMap::new()).unwrap();
+        assert_eq!(response.body, ResponseBody::Cookie {
+            body: Box::new(ResponseBody::Text("cookie".into())), set_cookie: cookie.into(),
+        });
+        assert_eq!(vm.call("publicCookie", vec![]).unwrap(), BytecodeValue::Response(BytecodeResponseValue {
+            status: 200, content_type: "text/plain; charset=utf-8".into(),
+            body: "cookie".into(), cookies: vec![cookie.into()],
+        }));
+        assert!(runtime.call_function("publicInvalidStatus", vec![]).unwrap_err().message.contains("100 through 599"));
+        assert!(vm.call("publicInvalidStatus", vec![]).unwrap_err().contains("100 through 599"));
+        for invalid in [
+            source.replace("withCookie: \"session\"", "withCookie: 7"),
+            source.replace("value: \"token\"", "value: 7"),
+        ] {
+            let invalid = Parser::new(&invalid).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&invalid).unwrap_err().message.contains("String"));
+        }
+    }
+
+    #[test]
+    fn request_decoding_matches_in_source_and_bytecode_handlers() {
+        let source = r#"
+            fn echo(request: Request) -> Response {
+                return Response.text(String.concat([request query: "key"], String.concat("|", String.concat([request form: "key"], String.concat("|", [request param: "id"])) )));
+            }
+            fn main() { let app = Api.new(); [app get: "/echo/:id" use: echo]; }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let bytecode = compiler_bytecode_for_host(source).unwrap();
+        let mut vm = BytecodeVm::parse(&bytecode, HashMap::new()).unwrap();
+        vm.call("main", vec![]).unwrap();
+        let api = vm.latest_api().unwrap();
+        for (encoded, decoded) in [
+            ("caf%C3%A9", "caf\u{e9}"),
+            ("%\u{20ac}", "%\u{20ac}"),
+            ("%a\u{e9}", "%a\u{e9}"),
+            ("%FF", "\u{fffd}"),
+            ("%252F", "%2F"),
+        ] {
+            let path = format!("/echo/{encoded}?key={encoded}");
+            let body = format!("key={encoded}");
+            let params = route_params("/echo/:id", path.split('?').next().unwrap()).unwrap();
+            let mut runtime = Runtime::new(&program);
+            let source_response = runtime
+                .route_response_with_params(
+                    "echo", "GET".into(), path.clone(), body.clone(), HashMap::new(), params,
+                )
+                .unwrap();
+            let bytecode_response = vm
+                .invoke_api_route(
+                    &api,
+                    BytecodeRequestValue {
+                        method: "GET".into(),
+                        path,
+                        body,
+                        ..BytecodeRequestValue::default()
+                    },
+                )
+                .unwrap();
+            let expected = format!("{decoded}|{decoded}|{decoded}");
+            assert_eq!(source_response.body, ResponseBody::Text(expected.clone()));
+            assert_eq!(bytecode_response.body, expected);
+            assert_eq!(source_response.status, 200);
+            assert_eq!(bytecode_response.status, 200);
+        }
+        assert_eq!(
+            form_value("k%C3%A9=v%C3%A9&k%C3%A9=later", "k\u{e9}"),
+            Some("v\u{e9}".into())
+        );
+        assert_eq!(
+            query_param("/?k%C3%A9=v%C3%A9&k%C3%A9=later", "k\u{e9}"),
+            Some("v\u{e9}".into())
         );
     }
 

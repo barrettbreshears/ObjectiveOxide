@@ -1,0 +1,47 @@
+class OtherParser {
+    msg parse: String -> String {
+        return value;
+    }
+}
+
+class LocalParser {
+    init  {
+        if true {
+            println([self parse]);
+        }
+    }
+
+    msg execute -> String {
+        return [self parse];
+    }
+
+    msg parse -> String {
+        return "local";
+    }
+
+    msg labelled -> String {
+        return [self combine: "left" with: "right"];
+    }
+
+    msg combine left: String with right: String -> String {
+        return String.concat(left, right);
+    }
+}
+
+class ArgumentParser {
+    msg execute -> String {
+        return [self parse: "argument"];
+    }
+
+    msg parse: String -> String {
+        return value;
+    }
+}
+
+fn main() {
+    let parser = LocalParser;
+    println([parser execute]);
+    println([parser labelled]);
+    let argumentParser = ArgumentParser;
+    println([argumentParser execute]);
+}

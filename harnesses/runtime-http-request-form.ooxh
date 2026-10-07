@@ -1,0 +1,16 @@
+name "runtime-http-request-form"
+check conformance ../runtime/http-request-form-driver.oox
+check bootstrap-vm ../runtime/http-request-form-driver.oox
+expect-output "true"
+expect-output "true"
+expect-output "missing Content-Type"
+expect-output "true"
+expect-output "true"
+expect-output "0"
+expect-output "true"
+expect-output "1"
+expect-output "true"
+expect-output "HTTP URL byte limit"
+expect-output "invalid HTTP URL profile"
+expect-output "invalid HTTP body storage"
+expect-output "true"

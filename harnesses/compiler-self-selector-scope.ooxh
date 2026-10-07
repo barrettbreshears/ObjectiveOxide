@@ -1,0 +1,7 @@
+name "compiler-self-selector-scope"
+check conformance ../fixtures/compiler-self-selector-scope.oox
+check bootstrap-vm ../fixtures/compiler-self-selector-scope.oox
+expect-output "local"
+expect-output "local"
+expect-output "leftright"
+expect-output "argument"

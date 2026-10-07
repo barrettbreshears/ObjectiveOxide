@@ -1,0 +1,8 @@
+name "compiler-field-argument-type"
+check conformance ../fixtures/compiler-field-argument-type.oox
+check bootstrap-vm ../fixtures/compiler-field-argument-type.oox
+expect-output "false"
+expect-output "true"
+expect-output "8"
+expect-output "ok!"
+expect-output "ok"

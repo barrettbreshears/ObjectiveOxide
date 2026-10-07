@@ -1,0 +1,6 @@
+name "runtime-fail"
+
+check conformance-error ../fixtures/runtime-fail.oox
+expect-error "language-owned failure"
+check bootstrap-vm-error ../fixtures/runtime-fail.oox
+expect-error-prefix "language-owned failure"

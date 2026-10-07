@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
@@ -34,11 +34,12 @@ test('native launcher preserves literal paths and grants and clears compiler env
   assert.equal(existsSync(join(root, 'injected')), false);
 });
 
-for (const mode of ['bytecode', 'compile', 'lower', 'run', 'build']) {
+for (const mode of ['bytecode', 'compile', 'lower', 'run', 'build', 'serve']) {
   test(`native launcher rejects compiler-result errors in ${mode}`, t => {
     const { source, root, invoke } = setup(t, 'printf "compiler-error\\nfixture diagnostic\\n"');
     const destination = join(root, 'new-build');
-    const result = invoke([mode, source, ...(mode === 'build' ? [destination] : [])]);
+    const result = invoke([mode, source, ...(mode === 'build' ? [destination] : []),
+      ...(mode === 'serve' ? ['--', '--listen', '127.0.0.1:0', '100'] : [])]);
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
     assert.equal(result.stderr, 'compiler-error\nfixture diagnostic\n');
@@ -53,6 +54,55 @@ test('native launcher preserves native runtime failure status and diagnostics', 
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, 'native-error: fixture\n');
 });
+
+test('native serve selects service only for application and keeps compiler grants separate', t => {
+  const c = '#define _POSIX_C_SOURCE 200809L\n#include <stdio.h>\nint main(int argc,char **argv){for(int i=1;i<argc;i++)printf("<%s>\\n",argv[i]);return 0;}';
+  const { source, invoke } = setup(t, `if [ "$3" = bytecode ]; then printf 'oox-bytecode 1\\n'; else printf '%s\\n' '${c}'; fi`);
+  const result = invoke(['serve', source, '--config', 'compiler.only', 'secret', '--',
+    '--listen', '127.0.0.1:0', '100', '--config', 'application.key', 'literal value']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout, '<--resource-profile>\n<service>\n<--listen>\n<127.0.0.1:0>\n<100>\n<--config>\n<application.key>\n<literal value>\n');
+});
+
+test('native serve rejects missing, duplicate or overridden listener/profile grants before compiling', t => {
+  const { source, invoke } = setup(t, 'exit 99');
+  for (const options of [[], ['--'], ['--', '--listen', '127.0.0.1:0', '100', '--listen', '127.0.0.1:0', '100'],
+    ['--', '--listen', '127.0.0.1:0', '100', '--resource-profile', 'default'],
+    ['--', '--listen', '127.0.0.1:0'], ['--', '--unknown']]) {
+    const result = invoke(['serve', source, ...options]);
+    assert.ok([1, 64].includes(result.status), result.stderr);
+    assert.equal(result.stdout, '');
+  }
+});
+
+for (const [signal, status, observed] of [['SIGINT', 130, 'TERM'], ['SIGTERM', 143, 'TERM']]) {
+  test(`native serve normalizes ${signal} to TERM, reaps the application and removes scratch`, async t => {
+    const c = '#define _POSIX_C_SOURCE 200809L\n#include <stdio.h>\n#include <signal.h>\n#include <unistd.h>\nstatic volatile sig_atomic_t stopped;static void stop(int s){stopped=s;}\nint main(void){signal(SIGINT,stop);signal(SIGTERM,stop);printf("ready:%s\\n",__FILE__);fflush(stdout);while(!stopped)pause();puts(stopped==SIGINT?"INT":"TERM");return 0;}';
+    const { root, launcher, source } = setup(t, `if [ "$3" = bytecode ]; then printf 'oox-bytecode 1\\n'; else printf '%s\\n' '${c}'; fi`);
+    const child = spawn('/bin/sh', [launcher, 'serve', source, '--', '--listen', '127.0.0.1:0', '100'], { cwd: root, env: {} });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', data => { stdout += data; });
+    child.stderr.on('data', data => { stderr += data; });
+    const closed = new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (status, signal) => resolve({ status, signal }));
+    });
+    try {
+      for (let i = 0; i < 500 && !stdout.includes('\n'); i++) await delay(10);
+      assert.ok(stdout.startsWith('ready:'), stderr);
+      const temporarySource = stdout.split('\n')[0].slice('ready:'.length);
+      child.kill(signal);
+      assert.deepEqual(await closed, { status, signal: null });
+      assert.equal(stdout, `ready:${temporarySource}\n${observed}\n`);
+      assert.equal(stderr, '');
+      assert.equal(existsSync(dirname(temporarySource)), false);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      await closed;
+    }
+  });
+}
 
 for (const payload of ['empty', 'wrong-header', 'truncated-error']) {
   test(`native launcher rejects invalid output envelope ${payload}`, t => {

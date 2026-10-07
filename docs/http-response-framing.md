@@ -22,14 +22,21 @@ no HTTP generator. Import the library and construct
 - `[response encode: 200 body: "ok" head: false]` returns the complete response.
   `head: true` omits body bytes but preserves the GET representation's octet
   length and still checks its body budget. Encoding is repeatable before error.
-- Supported statuses are 200, 201, 204, 400, 404, 405, 413, 500 and 501, with fixed
-  reason phrases. A 204 requires an empty body and emits no Content-Length.
-  Informational, 205, 304, upgrade and tunnel responses are unsupported.
+- Statuses 100 through 599 are accepted. Known codes have fixed reason phrases;
+  other codes have an empty phrase with the required separating space. Codes
+  outside that range fail, including signed 64-bit extremes.
+- 1xx, 204, 205 and 304 require empty content, even for HEAD. Content-Length is
+  omitted for 1xx, 204 and 304; 205 emits Content-Length: 0. The encoder does not
+  know a 304's selected-representation length and does not invent that header.
+  Informational status encoding does not implement an interim/final exchange;
+  protocol upgrades and CONNECT tunnels remain unsupported by the transport.
 - Errors are sticky in `response.error`. Failed fields leave the accepted count
   and serialized fields unchanged. Failed encoding returns an empty string,
   never a partially framed response. Callers must check `error` before writing.
 
 The length and HEAD/204 rules follow [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
+Bodyless responses follow [RFC 9112 section 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3)
+and [RFC 9110 section 15.3.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6).
 CRLF framing follows [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html#section-2.1).
 Response policy limits do not raise native process arena, instruction, output or
 deadline limits, and do not establish a long-lived server memory profile.
@@ -40,10 +47,10 @@ The packaged harness checks compiler/source and executable-bootstrap behavior.
 `scripts/native-http-framing-smoke.mjs` builds separate bounded request and
 response corpora with the relocated installed native compiler. Both must match
 exact output under ordinary empty-environment execution and ASan/UBSan, with
-no stderr diagnostics. The response corpus checks 18 supported status/HEAD
-combinations, 44 UTF-8/NUL body-boundary cases, 12 rejected names, 34 rejected
+no stderr diagnostics. The response corpus checks all 500 accepted codes and
+56 known-status/HEAD combinations, 44 UTF-8/NUL body-boundary cases, 12 rejected names, 34 rejected
 values, exact/one-short head budgets, reserved fields, transactional failures,
-sticky errors, repeated encoding and duplicate Set-Cookie preservation.
+sticky bodyless failures, repeated encoding and duplicate Set-Cookie preservation.
 
 `scripts/native-tcp-smoke.mjs` checks the actual transport driver using this
 encoder, a HEAD response with no body, and a custom-field response with six
