@@ -1,0 +1,9 @@
+fn main() {
+    let body = Bytes.empty();
+    let byte = 0;
+    while Number.isPositive(Number.subtract(256, byte)) {
+        body = Bytes.concat(body, Bytes.fromByte(byte));
+        byte = Number.add(byte, 1);
+    }
+    println(File.publishBytes("state/data", body));
+}

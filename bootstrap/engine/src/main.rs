@@ -2714,6 +2714,11 @@ fn release_runtime_boundary_check(package: &PackageManifest, path: &Path) -> Rel
     )
 }
 
+fn installed_command_matches_host(command: &Path, host: &Path) -> bool {
+    let host_digest = artifact_file_digest(host);
+    host_digest != "unavailable" && artifact_file_digest(command) == host_digest
+}
+
 fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> ReleaseAuditCheck {
     let fields = read_key_value_file(path).unwrap_or_default();
     let version = package.version.as_deref().unwrap_or("0.0.0");
@@ -2728,6 +2733,9 @@ fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> Rel
     });
     let command_digest_matches = fields.get("command").is_some_and(|command| {
         fields.get("command_sha256") == Some(&artifact_file_digest(Path::new(command)))
+    });
+    let command_matches_active_host = fields.get("command").is_some_and(|command| {
+        env::current_exe().is_ok_and(|host| installed_command_matches_host(Path::new(command), &host))
     });
     let bundle_manifest_exists = fields
         .get("bundle_manifest")
@@ -2751,6 +2759,9 @@ fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> Rel
             .iter()
             .all(|asset| Path::new(bundle_root).join(asset).is_file())
     });
+    let bundled_runtime_support_matches = fields.get("bundle_root").is_some_and(|bundle_root| {
+        package_runtime_support_matches(package, Path::new("."), Path::new(bundle_root))
+    });
     let ok = fields.get("status").map(String::as_str) == Some("installed")
         && fields.get("command_version").map(String::as_str) == Some(COMMAND_VERSION)
         && fields.get("version").map(String::as_str) == Some(version)
@@ -2759,6 +2770,7 @@ fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> Rel
         && command_exists
         && launcher_digest_matches
         && command_digest_matches
+        && command_matches_active_host
         && bundle_manifest_exists
         && compiler_artifact_exists
         && compiler_artifact_digest_matches
@@ -2766,12 +2778,13 @@ fn release_install_manifest_check(package: &PackageManifest, path: &Path) -> Rel
         && fields
             .get("assets")
             .is_some_and(|value| value == &package.assets.len().to_string())
-        && bundled_assets_present;
+        && bundled_assets_present
+        && bundled_runtime_support_matches;
     release_check(
         "install_manifest",
         ok,
         format!(
-            "launcher_exists={launcher_exists}, command_exists={command_exists}, launcher_digest={launcher_digest_matches}, command_digest={command_digest_matches}, bundle_manifest={bundle_manifest_exists}, compiler_artifact={compiler_artifact_exists}, compiler_artifact_digest={compiler_artifact_digest_matches}, host_abi_manifest={bundled_host_abi_valid}, bundled_assets={bundled_assets_present}"
+            "launcher_exists={launcher_exists}, command_exists={command_exists}, launcher_digest={launcher_digest_matches}, command_digest={command_digest_matches}, active_host={command_matches_active_host}, bundle_manifest={bundle_manifest_exists}, compiler_artifact={compiler_artifact_exists}, compiler_artifact_digest={compiler_artifact_digest_matches}, host_abi_manifest={bundled_host_abi_valid}, bundled_assets={bundled_assets_present}, runtime_support={bundled_runtime_support_matches}"
         ),
     )
 }
@@ -3037,8 +3050,26 @@ fn package_source_digest(package: &PackageManifest) -> Result<String, String> {
     package_source_digest_in_root(package, Path::new("."))
 }
 
+fn package_runtime_support_paths(package: &PackageManifest) -> Vec<String> {
+    if package.models.iter().any(|(_, dependency)| dependency.starts_with("diffusion://onnx/")) {
+        vec!["scripts/oox_onnx_image.py".to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+fn package_runtime_support_matches(package: &PackageManifest, source: &Path, bundle: &Path) -> bool {
+    package_runtime_support_paths(package).iter().all(|path| {
+        match (fs::read(source.join(path)), fs::read(bundle.join(path))) {
+            (Ok(expected), Ok(installed)) => expected == installed,
+            _ => false,
+        }
+    })
+}
+
 fn package_source_digest_in_root(package: &PackageManifest, root: &Path) -> Result<String, String> {
     let mut sources = package.sources.clone();
+    sources.extend(package_runtime_support_paths(package));
     for source in package.typecheck_sets.iter().flatten() {
         if !sources.contains(source) {
             sources.push(source.clone());
@@ -5002,6 +5033,7 @@ fn run_installed_launcher_or_exit<const N: usize>(
 
 fn install_package_bundle(package: &PackageManifest, bundle_root: &Path) {
     let mut paths = vec!["oox.pkg".to_string()];
+    paths.extend(package_runtime_support_paths(package));
     paths.extend(package.sources.iter().cloned());
     paths.extend(package.harnesses.iter().cloned());
     paths.extend(package.assets.iter().cloned());
@@ -6310,6 +6342,68 @@ fn main() {
         let after = package_source_digest_in_root(&package, &root).unwrap();
 
         assert_ne!(before, after);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn onnx_runtime_support_is_conditional_and_deduplicated() {
+        let mut package = PackageManifest::default();
+        assert!(package_runtime_support_paths(&package).is_empty());
+        package.models.push(("text".to_string(), "ollama://model".to_string()));
+        assert!(package_runtime_support_paths(&package).is_empty());
+        for name in ["first", "second"] {
+            package.models.push((name.to_string(), "diffusion://onnx/models/local".to_string()));
+        }
+        assert_eq!(package_runtime_support_paths(&package), vec!["scripts/oox_onnx_image.py"]);
+    }
+
+    #[test]
+    fn installed_command_comparison_rejects_stale_and_missing_hosts() {
+        let root = temp_import_dir("installed-command-host");
+        fs::create_dir_all(&root).unwrap();
+        let host = root.join("host");
+        let installed = root.join("installed");
+        assert!(!installed_command_matches_host(&installed, &host));
+        fs::write(&host, "current host").unwrap();
+        assert!(!installed_command_matches_host(&installed, &host));
+        fs::write(&installed, "current host").unwrap();
+        assert!(installed_command_matches_host(&installed, &host));
+        fs::write(&installed, "previous host").unwrap();
+        assert!(!installed_command_matches_host(&installed, &host));
+        fs::copy(&host, &installed).unwrap();
+        assert!(installed_command_matches_host(&installed, &host));
+        fs::remove_file(&host).unwrap();
+        assert!(!installed_command_matches_host(&installed, &host));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn onnx_runtime_support_is_fingerprinted_and_bundle_audited() {
+        let root = temp_import_dir("onnx-runtime-support");
+        let bundle = root.join("bundle");
+        fs::create_dir_all(root.join("runtime")).unwrap();
+        fs::create_dir_all(root.join("scripts")).unwrap();
+        fs::create_dir_all(bundle.join("scripts")).unwrap();
+        fs::write(root.join("oox.pkg"), "model \"image\" \"diffusion://onnx/models/local\"\n").unwrap();
+        fs::write(root.join(HOST_ABI_MANIFEST_RELATIVE_PATH), "format_version=1\n").unwrap();
+        let package = PackageManifest {
+            models: vec![("image".to_string(), "diffusion://onnx/models/local".to_string())],
+            ..PackageManifest::default()
+        };
+        let script = root.join("scripts/oox_onnx_image.py");
+        assert!(package_source_digest_in_root(&package, &root).unwrap_err().contains("oox_onnx_image.py"));
+        assert!(!package_runtime_support_matches(&package, &root, &bundle));
+        fs::write(&script, "print('first')\n").unwrap();
+        let first = package_source_digest_in_root(&package, &root).unwrap();
+        fs::copy(&script, bundle.join("scripts/oox_onnx_image.py")).unwrap();
+        assert!(package_runtime_support_matches(&package, &root, &bundle));
+        fs::write(&script, "print('second')\n").unwrap();
+        assert_ne!(first, package_source_digest_in_root(&package, &root).unwrap());
+        assert!(!package_runtime_support_matches(&package, &root, &bundle));
+        fs::copy(&script, bundle.join("scripts/oox_onnx_image.py")).unwrap();
+        assert!(package_runtime_support_matches(&package, &root, &bundle));
+        fs::remove_file(bundle.join("scripts/oox_onnx_image.py")).unwrap();
+        assert!(!package_runtime_support_matches(&package, &root, &bundle));
         fs::remove_dir_all(root).unwrap();
     }
 

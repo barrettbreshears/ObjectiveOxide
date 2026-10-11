@@ -1,0 +1,33 @@
+import "native-bootstrap-evidence.oox";
+
+fn main() {
+    let evidence = NativeBootstrapEvidence;
+    if String.equals([evidence verify: "{" platform: "darwin" architecture: "arm64"], "invalid bootstrap evidence JSON") {
+
+    } else {
+        Runtime.fail("bootstrap evidence JSON assertion failed");
+    }
+    if String.equals([evidence verify: "{}" platform: "darwin" architecture: "arm64"], "invalid bootstrap evidence schema") {
+
+    } else {
+        Runtime.fail("bootstrap evidence schema assertion failed");
+    }
+    if [evidence natural: "1e2"] {
+        Runtime.fail("noncanonical measurement accepted");
+    }
+    if [evidence natural: "-1"] {
+        Runtime.fail("negative measurement accepted");
+    }
+    if [evidence natural: "-9223372036854775808"] {
+        Runtime.fail("minimum integer measurement accepted");
+    }
+    if [evidence natural: "9223372036854775808"] {
+        Runtime.fail("overflow measurement accepted");
+    }
+    if [evidence natural: "0"] {
+
+    } else {
+        Runtime.fail("zero measurement rejected");
+    }
+    println("bootstrap evidence policy checks passed");
+}

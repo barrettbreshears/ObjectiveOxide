@@ -1,0 +1,105 @@
+import "http-file-response.oox";
+
+import "http-application.oox";
+
+fn binaryHttpCheck(value: Bool) {
+    if value {
+
+    } else {
+        Runtime.fail("binary HTTP assertion failed");
+    }
+}
+
+fn binaryHttpEqual(left: &Bytes, right: &Bytes) -> Bool {
+    if String.equals(Number.toString(Bytes.length(left)), Number.toString(Bytes.length(right))) {
+
+    } else {
+        return false;
+    }
+    let i = 0;
+    while Number.isPositive(Number.subtract(Bytes.length(left), i)) {
+        if String.equals(Number.toString(Bytes.at(left, i)), Number.toString(Bytes.at(right, i))) {
+
+        } else {
+            return false;
+        }
+        i = Number.add(i, 1);
+    }
+    return true;
+}
+
+fn binaryHttpResponse(value: &Bytes) -> HttpApplicationResponse {
+    let response = HttpApplicationResponse body: 256 headers: 2 head: 512;
+    response.binary = true;
+    response.binaryBody = Bytes.concat(value, Bytes.empty());
+    [response.framing field: "Content-Type" value: "application/octet-stream"];
+    return response;
+}
+
+fn binaryHttpFile(request: &Request) -> Response {
+    return Response.file("media/http-text-asset-utf8.txt", "application/octet-stream");
+}
+
+fn main() {
+    let payload = Bytes.empty();
+    let i = 0;
+    while Number.isPositive(Number.subtract(256, i)) {
+        payload = Bytes.concat(payload, Bytes.fromByte(i));
+        i = Number.add(i, 1);
+    }
+    let response = binaryHttpResponse(payload);
+    let prefix = "HTTP/1.1 200 OK\r\nContent-Length: 256\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n";
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: false body: 256 headers: 2 bytes: 512], Bytes.concat(Bytes.fromUtf8(prefix), payload)));
+    binaryHttpCheck(String.isEmpty(response.framing.error));
+    response = binaryHttpResponse(payload);
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: true body: 256 headers: 2 bytes: 512], Bytes.fromUtf8(prefix)));
+    let fallback = Bytes.fromUtf8("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    response = binaryHttpResponse(payload);
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: false body: 255 headers: 2 bytes: 512], fallback));
+    binaryHttpCheck(String.equals(response.framing.error, "response body too large"));
+    response = binaryHttpResponse(payload);
+    response.status = 204;
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: true body: 256 headers: 2 bytes: 512], fallback));
+    binaryHttpCheck(String.equals(response.framing.error, "204 response must be empty"));
+    response = binaryHttpResponse(Bytes.empty());
+    response.status = 205;
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: false body: 256 headers: 2 bytes: 512], Bytes.fromUtf8("HTTP/1.1 205 Reset Content\r\nContent-Length: 0\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n")));
+    response = binaryHttpResponse(payload);
+    response.body = "mixed";
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: false body: 256 headers: 2 bytes: 512], fallback));
+    binaryHttpCheck(String.equals(response.framing.error, "binary response must not contain text"));
+    response = binaryHttpResponse(payload);
+    binaryHttpCheck(String.isEmpty([response encode: false]));
+    binaryHttpCheck(String.equals(response.framing.error, "binary response requires byte encoding"));
+    response = binaryHttpResponse(payload);
+    response.framing.fields = "Transfer-Encoding: chunked\r\n";
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: false body: 256 headers: 2 bytes: 512], fallback));
+    binaryHttpCheck(String.equals(response.framing.error, "response framing header is reserved"));
+    response = binaryHttpResponse(payload);
+    response.status = 103;
+    binaryHttpCheck(binaryHttpEqual([response encodeBytesWithin: false body: 256 headers: 2 bytes: 512], fallback));
+    binaryHttpCheck(String.equals(response.framing.error, "informational response cannot complete HTTP exchange"));
+    let file = Response.file("media/http-text-asset-utf8.txt", "application/octet-stream");
+    binaryHttpCheck(file.binary);
+    binaryHttpCheck(String.equals(Number.toString(Bytes.length(file.binaryBody)), "7"));
+    binaryHttpCheck(String.isEmpty(file.body));
+    let secured = [file withHeader: "X-Asset" value: "snapshot"];
+    binaryHttpCheck(binaryHttpEqual(file.binaryBody, secured.binaryBody));
+    binaryHttpCheck(String.isEmpty(file.fields));
+    file = Response.file("media/not-granted.bin", "application/octet-stream");
+    binaryHttpCheck(String.equals(Number.toString(file.status), "404"));
+    file = Response.file("../secret", "application/octet-stream");
+    binaryHttpCheck(String.equals(file.error, "unsafe source path"));
+    let router = HttpRouter routes: 2 target: 128 handler: 32 bytes: 256;
+    [router bind: "GET" path: "/file" callback: binaryHttpFile];
+    let application = HttpApplication router: router body: 7 headers: 2 head: 512;
+    let request = HttpRequestFraming body: 0 headers: 2 head: 256 line: 128;
+    [request feed: "GET /file HTTP/1.1\r\nHost: local\r\n\r\n"];
+    response = [application dispatch: request];
+    binaryHttpCheck(response.binary);
+    binaryHttpCheck(String.equals(Number.toString(response.status), "200"));
+    let encoded = [response encodeBytesWithin: false body: 7 headers: 2 bytes: 512];
+    let expected = Bytes.concat(Bytes.fromUtf8("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"), File.readBytes("media/http-text-asset-utf8.txt"));
+    binaryHttpCheck(binaryHttpEqual(encoded, expected));
+    println("binary HTTP response checks passed");
+}

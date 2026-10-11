@@ -1,0 +1,595 @@
+import "native-image-integrity.oox";
+
+class NativeBootstrapEvidence {
+    msg stages -> String {
+        return "compile:compiler/ooxc.oox\ncompile:runtime/native-driver.oox\nlower:compiler.ooxbc\nlower:driver.ooxbc\ncompile:compiler/ooxc.oox\ncompile:runtime/native-driver.oox\nlower:compiler-again.ooxbc\nlower:driver-again.ooxbc\ncompile:examples/nested-import-main.oox\nlower:nested.ooxbc\nexecute:nested-import\ncompile:oox-native.oox\nlower:entry.ooxbc\ncompile:oox-native.oox\nlower:entry-again.ooxbc\ncompile:oox-native.oox\nlower:entry-final.ooxbc\ncompile-and-lower:nested-import\nexecute:entry-nested-import\nreject:unsupported-entry-mode\n";
+    }
+
+    msg stageGeneration index: Number -> String {
+        if Number.isPositive(Number.subtract(4, index)) {
+            return "seed";
+        }
+        return "regenerated";
+    }
+
+    msg stageProfile stage: &String -> String {
+        if String.startsWith(stage, "execute:") {
+            return "default";
+        }
+        if String.startsWith(stage, "compile-and-lower:") {
+            return "default";
+        }
+        if String.startsWith(stage, "reject:") {
+            return "default";
+        }
+        return "compiler";
+    }
+
+    msg program -> String {
+        let commands = TokenCursor.new("\"binary\":\"seed-compiler\",\"configs\":{\"compiler.input\":\"compiler/ooxc.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"compiler/ooxc.oox\",\"origin\":\"source\",\"key\":\"compiler/ooxc.oox\"}],\"output\":\"compilerArtifact\",\"build\":\"\"}\n\"binary\":\"seed-compiler\",\"configs\":{\"compiler.input\":\"runtime/native-driver.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"runtime/native-driver.oox\",\"origin\":\"source\",\"key\":\"runtime/native-driver.oox\"},{\"name\":\"runtime/native-c.oox\",\"origin\":\"source\",\"key\":\"runtime/native-c.oox\"},{\"name\":\"runtime/json-string-codec.oox\",\"origin\":\"source\",\"key\":\"runtime/json-string-codec.oox\"}],\"output\":\"driverArtifact\",\"build\":\"\"}\n\"binary\":\"seed-driver\",\"configs\":{\"native.input\":\"compiler.ooxbc\"},\"sources\":[{\"name\":\"compiler.ooxbc\",\"origin\":\"output\",\"key\":\"compilerArtifact\"}],\"output\":\"regeneratedCompilerC\",\"build\":\"regenerated-compiler\"}\n\"binary\":\"seed-driver\",\"configs\":{\"native.input\":\"driver.ooxbc\"},\"sources\":[{\"name\":\"driver.ooxbc\",\"origin\":\"output\",\"key\":\"driverArtifact\"}],\"output\":\"regeneratedDriverC\",\"build\":\"regenerated-driver\"}\n\"binary\":\"regenerated-compiler\",\"configs\":{\"compiler.input\":\"compiler/ooxc.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"compiler/ooxc.oox\",\"origin\":\"source\",\"key\":\"compiler/ooxc.oox\"}],\"output\":\"compilerAgainArtifact\",\"build\":\"\"}\n\"binary\":\"regenerated-compiler\",\"configs\":{\"compiler.input\":\"runtime/native-driver.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"runtime/native-driver.oox\",\"origin\":\"source\",\"key\":\"runtime/native-driver.oox\"},{\"name\":\"runtime/native-c.oox\",\"origin\":\"source\",\"key\":\"runtime/native-c.oox\"},{\"name\":\"runtime/json-string-codec.oox\",\"origin\":\"source\",\"key\":\"runtime/json-string-codec.oox\"}],\"output\":\"driverAgainArtifact\",\"build\":\"\"}\n\"binary\":\"regenerated-driver\",\"configs\":{\"native.input\":\"compiler-again.ooxbc\"},\"sources\":[{\"name\":\"compiler-again.ooxbc\",\"origin\":\"output\",\"key\":\"compilerArtifact\"}],\"output\":\"compilerAgainC\",\"build\":\"\"}\n\"binary\":\"regenerated-driver\",\"configs\":{\"native.input\":\"driver-again.ooxbc\"},\"sources\":[{\"name\":\"driver-again.ooxbc\",\"origin\":\"output\",\"key\":\"driverArtifact\"}],\"output\":\"driverAgainC\",\"build\":\"\"}\n\"binary\":\"regenerated-compiler\",\"configs\":{\"compiler.input\":\"examples/nested-import-main.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"examples/nested-import-main.oox\",\"origin\":\"source\",\"key\":\"examples/nested-import-main.oox\"},{\"name\":\"examples/nested/library.oox\",\"origin\":\"source\",\"key\":\"examples/nested/library.oox\"}],\"output\":\"nestedArtifact\",\"build\":\"\"}\n\"binary\":\"regenerated-driver\",\"configs\":{\"native.input\":\"nested.ooxbc\"},\"sources\":[{\"name\":\"nested.ooxbc\",\"origin\":\"output\",\"key\":\"nestedArtifact\"}],\"output\":\"nestedC\",\"build\":\"nested-import\"}\n\"binary\":\"nested-import\",\"configs\":{},\"sources\":[],\"output\":\"nestedExecution\",\"build\":\"\"}\n\"binary\":\"regenerated-compiler\",\"configs\":{\"compiler.input\":\"oox-native.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"oox-native.oox\",\"origin\":\"source\",\"key\":\"oox-native.oox\"},{\"name\":\"compiler/ooxc.oox\",\"origin\":\"source\",\"key\":\"compiler/ooxc.oox\"},{\"name\":\"runtime/native-c.oox\",\"origin\":\"source\",\"key\":\"runtime/native-c.oox\"},{\"name\":\"runtime/json-string-codec.oox\",\"origin\":\"source\",\"key\":\"runtime/json-string-codec.oox\"}],\"output\":\"entryArtifact\",\"build\":\"\"}\n\"binary\":\"regenerated-driver\",\"configs\":{\"native.input\":\"entry.ooxbc\"},\"sources\":[{\"name\":\"entry.ooxbc\",\"origin\":\"output\",\"key\":\"entryArtifact\"}],\"output\":\"entryC\",\"build\":\"entry-first-generation\"}\n\"binary\":\"entry-first-generation\",\"configs\":{\"compiler.input\":\"oox-native.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"oox-native.oox\",\"origin\":\"source\",\"key\":\"oox-native.oox\"},{\"name\":\"compiler/ooxc.oox\",\"origin\":\"source\",\"key\":\"compiler/ooxc.oox\"},{\"name\":\"runtime/native-c.oox\",\"origin\":\"source\",\"key\":\"runtime/native-c.oox\"},{\"name\":\"runtime/json-string-codec.oox\",\"origin\":\"source\",\"key\":\"runtime/json-string-codec.oox\"}],\"output\":\"entryAgainArtifact\",\"build\":\"\"}\n\"binary\":\"entry-first-generation\",\"configs\":{\"native.input\":\"entry-again.ooxbc\",\"compiler.mode\":\"lower\"},\"sources\":[{\"name\":\"entry-again.ooxbc\",\"origin\":\"output\",\"key\":\"entryArtifact\"}],\"output\":\"entryAgainC\",\"build\":\"entry-second-generation\"}\n\"binary\":\"entry-second-generation\",\"configs\":{\"compiler.input\":\"oox-native.oox\",\"compiler.mode\":\"bytecode\"},\"sources\":[{\"name\":\"oox-native.oox\",\"origin\":\"source\",\"key\":\"oox-native.oox\"},{\"name\":\"compiler/ooxc.oox\",\"origin\":\"source\",\"key\":\"compiler/ooxc.oox\"},{\"name\":\"runtime/native-c.oox\",\"origin\":\"source\",\"key\":\"runtime/native-c.oox\"},{\"name\":\"runtime/json-string-codec.oox\",\"origin\":\"source\",\"key\":\"runtime/json-string-codec.oox\"}],\"output\":\"entryFinalArtifact\",\"build\":\"\"}\n\"binary\":\"entry-second-generation\",\"configs\":{\"native.input\":\"entry-final.ooxbc\",\"compiler.mode\":\"lower\"},\"sources\":[{\"name\":\"entry-final.ooxbc\",\"origin\":\"output\",\"key\":\"entryArtifact\"}],\"output\":\"entryFinalC\",\"build\":\"\"}\n\"binary\":\"entry-second-generation\",\"configs\":{\"compiler.input\":\"examples/nested-import-main.oox\",\"compiler.mode\":\"compile\"},\"sources\":[{\"name\":\"examples/nested-import-main.oox\",\"origin\":\"source\",\"key\":\"examples/nested-import-main.oox\"},{\"name\":\"examples/nested/library.oox\",\"origin\":\"source\",\"key\":\"examples/nested/library.oox\"}],\"output\":\"entryNestedC\",\"build\":\"entry-nested-import\"}\n\"binary\":\"entry-nested-import\",\"configs\":{},\"sources\":[],\"output\":\"entryNestedExecution\",\"build\":\"\"}\n\"binary\":\"entry-second-generation\",\"configs\":{\"compiler.mode\":\"unsupported\"},\"sources\":[{\"name\":\"oox-native.oox\",\"origin\":\"source\",\"key\":\"oox-native.oox\"}],\"output\":\"unsupportedExecution\",\"build\":\"\"}\n");
+        let stages = TokenCursor.new([self stages]);
+        let result = "{\"version\":1,\"stages\":[";
+        let index = 0;
+        while [self not: [stages isEmpty]] {
+            if Number.isPositive(index) {
+                result = String.concat(result, ",");
+            }
+            let stage = [stages next];
+            result = String.concat(result, "{\"stage\":\"");
+            result = String.concat(result, stage);
+            result = String.concat(result, "\",\"generation\":\"");
+            result = String.concat(result, [self stageGeneration: index]);
+            result = String.concat(result, "\",\"profile\":\"");
+            result = String.concat(result, [self stageProfile: stage]);
+            result = String.concat(result, "\",");
+            result = String.concat(result, [commands next]);
+            index = Number.add(index, 1);
+        }
+        return String.concat(result, "]}");
+    }
+
+    msg programComplete count: &String -> String {
+        let stages = TokenCursor.new([self stages]);
+        let expected = 0;
+        while [self not: [stages isEmpty]] {
+            [stages next];
+            expected = Number.add(expected, 1);
+        }
+        if [self not: String.equals(count, Number.toString(expected))] {
+            return "incomplete bootstrap program";
+        }
+        return "";
+    }
+
+    msg stagePlan ordinal: &String name name: &String generation generation: &String profile profile: &String -> String {
+        if [self not: [self natural: ordinal]] {
+            return "invalid bootstrap stage index";
+        }
+        let index = Number.parse(ordinal);
+        if Number.isPositive(Number.subtract(index, 19)) {
+            return "invalid bootstrap stage index";
+        }
+        let stages = TokenCursor.new([self stages]);
+        let stage = [stages tokenAt: index];
+        if [self not: String.equals(stage, name)] {
+            return "bootstrap stage order mismatch";
+        }
+        let expectedGeneration = [self stageGeneration: index];
+        if [self not: String.equals(generation, expectedGeneration)] {
+            return "bootstrap stage generation mismatch";
+        }
+        let expectedProfile = [self stageProfile: stage];
+        if [self not: String.equals(profile, expectedProfile)] {
+            return "bootstrap stage profile mismatch";
+        }
+        return "";
+    }
+
+    msg stageRecord ordinal: &String -> Json {
+        let schema = NativeImageIntegrity;
+        let program = [schema object: [self program] keys: "\nversion\nstages\n" count: 2];
+        let input = SourceCursor.new([program string: "stages"]);
+        [input next];
+        let syntax = JsonSyntaxParser characters: 16384 items: 512 depth: 8;
+        let index = 0;
+        let row = "";
+        while [self not: Number.isPositive(Number.subtract(index, Number.parse(ordinal)))] {
+            row = [syntax value: input depth: 0];
+            if [self not: String.isEmpty([syntax diagnostic])] {
+                Runtime.fail("invalid native bootstrap program");
+            }
+            if String.equals([input peek], ",") {
+                [input next];
+            }
+            index = Number.add(index, 1);
+        }
+        return [self parseStageRecord: row];
+    }
+
+    msg parseStageRecord row: &String -> Json {
+        let schema = NativeImageIntegrity;
+        let result = [schema object: row keys: "\nstage\ngeneration\nprofile\nbinary\nconfigs\nsources\noutput\nbuild\n" count: 8];
+        if [self not: String.isEmpty([result string: "error"])] {
+            Runtime.fail("invalid native bootstrap stage record");
+        }
+        return result;
+    }
+
+    msg stageArguments ordinal: &String -> Json {
+        let row = [self stageRecord: ordinal];
+        return [self stageRecordArguments: row];
+    }
+
+    msg stageRecordArguments row: &Json -> Json {
+        let schema = NativeImageIntegrity;
+        let syntax = JsonSyntaxParser characters: 16384 items: 512 depth: 8;
+        let codec = JsonStringCodec characters: 16384;
+        let arguments = Json.array();
+        [arguments appendString: "--resource-profile"];
+        [arguments appendString: [schema decode: [row string: "profile"]]];
+        let configs = SourceCursor.new([row string: "configs"]);
+        [configs next];
+        while [self not: String.equals([configs peek], "}")] {
+            let key = [codec read: configs];
+            [configs next];
+            let value = [syntax value: configs depth: 0];
+            [arguments appendString: "--config"];
+            [arguments appendString: key];
+            [arguments appendString: [schema decode: value]];
+            if String.equals([configs peek], ",") {
+                [configs next];
+            }
+        }
+        let sources = SourceCursor.new([row string: "sources"]);
+        [sources next];
+        while [self not: String.equals([sources peek], "]")] {
+            let source = [schema object: [syntax value: sources depth: 0] keys: "\nname\norigin\nkey\n" count: 3];
+            let origin = [schema decode: [source string: "origin"]];
+            let key = [schema decode: [source string: "key"]];
+            let binding = String.concat("binding.", String.concat(origin, String.concat("/", key)));
+            let path = Config.get(binding);
+            if [self not: String.startsWith(path, "/")] {
+                Runtime.fail("bootstrap source binding must be absolute");
+            }
+            [arguments appendString: "--source"];
+            [arguments appendString: [schema decode: [source string: "name"]]];
+            [arguments appendString: path];
+            if String.equals([sources peek], ",") {
+                [sources next];
+            }
+        }
+        return arguments;
+    }
+
+    msg stageBuild ordinal: &String name name: &String -> String {
+        if [self not: [self natural: ordinal]] {
+            return "invalid bootstrap build index";
+        }
+        let index = Number.parse(ordinal);
+        if Number.isPositive(Number.subtract(index, 19)) {
+            return "invalid bootstrap build index";
+        }
+        let schema = NativeImageIntegrity;
+        let row = [self stageRecord: ordinal];
+        let expected = [schema decode: [row string: "build"]];
+        if String.isEmpty(expected) {
+            return "bootstrap stage has no build";
+        }
+        if [self not: String.equals(expected, name)] {
+            return "bootstrap build name mismatch";
+        }
+        return "";
+    }
+
+    msg stageCapture ordinal: &String -> String {
+        if String.equals(ordinal, "9") {
+            return " capture/9";
+        }
+        if String.equals(ordinal, "12") {
+            return " capture/12";
+        }
+        return "";
+    }
+
+    msg stageOutput ordinal: &String -> String {
+        if [self not: File.exists("actual")] {
+            return "bootstrap stage output not granted";
+        }
+        return [self stageText: ordinal actual: File.read("actual")];
+    }
+
+    msg stageText ordinal: &String actual actual: &String -> String {
+        return [self stageCapturedText: ordinal actual: actual nested: "" entry: ""];
+    }
+
+    msg stageCapturedText ordinal: &String actual actual: &String nested nested: &String entry entry: &String -> String {
+        if [self not: String.isEmpty([self stageCapture: ordinal])] {
+            if String.startsWith(actual, "#define _POSIX_C_SOURCE 200809L\n#define _DEFAULT_SOURCE 1\n") {
+                return "";
+            }
+            return "invalid bootstrap stage C output";
+        }
+        let expected = "nested import\n";
+        if String.equals(ordinal, "19") {
+            expected = "compiler-error\nunsupported native compiler mode\n";
+        } else {
+            if String.equals(ordinal, "10") {
+
+            } else {
+                if String.equals(ordinal, "18") {
+
+                } else {
+                    let references = TokenCursor.new("build/bytecode/ooxc.oox.ooxbc\nbuild/bytecode/runtime__native-driver.oox.ooxbc\nbuild/native-compiler.c\nbuild/native-driver.c\nbuild/bytecode/ooxc.oox.ooxbc\nbuild/bytecode/runtime__native-driver.oox.ooxbc\nbuild/native-compiler.c\nbuild/native-driver.c\nbuild/bytecode/examples__nested-import-main.oox.ooxbc\n-\n-\nbuild/bytecode/oox-native.oox.ooxbc\n-\nbuild/bytecode/oox-native.oox.ooxbc\ncapture/12\nbuild/bytecode/oox-native.oox.ooxbc\ncapture/12\ncapture/9\n-\n-\n");
+                    let index = Number.parse(ordinal);
+                    let reference = [references tokenAt: index];
+                    let supplied = "";
+                    if String.equals(reference, "capture/9") {
+                        supplied = nested;
+                    }
+                    if String.equals(reference, "capture/12") {
+                        supplied = entry;
+                    }
+                    if String.isEmpty(supplied) {
+                        if [self not: File.exists(reference)] {
+                            return "bootstrap stage reference not granted";
+                        }
+                        expected = File.read(reference);
+                    } else {
+                        expected = supplied;
+                    }
+                    let stages = TokenCursor.new([self stages]);
+                    if String.startsWith([stages tokenAt: index], "compile:") {
+                        expected = String.concat(expected, "\n");
+                    }
+                }
+            }
+        }
+        if [self not: String.equals(actual, expected)] {
+            return String.concat("bootstrap stage output differs: ", ordinal);
+        }
+        return "";
+    }
+
+    msg toolRegeneration -> String {
+        if [self not: File.exists("tool/seed.c")] {
+            return "bootstrap tool reference not granted";
+        }
+        if [self not: File.exists("tool/again.c")] {
+            return "bootstrap tool output not granted";
+        }
+        if [self not: String.equals(File.read("tool/seed.c"), File.read("tool/again.c"))] {
+            return "bootstrap tool regeneration differs";
+        }
+        return "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg natural text: &String -> Bool {
+        if String.startsWith(text, "-") {
+            return false;
+        }
+        let value = Number.parseOr(text, Number.subtract(0, 1));
+        if Number.isPositive(Number.subtract(0, value)) {
+            return false;
+        }
+        return String.equals(Number.toString(value), text);
+    }
+
+    msg childJson text: &String -> String {
+        let result = String.firstLine(text);
+        let skipped = 0;
+        while Number.isPositive(Number.subtract(16, skipped)) {
+            result = String.afterFirstChar(result);
+            skipped = Number.add(skipped, 1);
+        }
+        return result;
+    }
+
+    msg childReceipt child: &Json -> Json {
+        let policy = NativeBootstrapEvidence;
+        if Number.isPositive([child number: "cancelledSignal"]) {
+            Runtime.fail("bootstrap child cancelled");
+        }
+        if [policy not: String.isEmpty([child string: "stderr"])] {
+            Runtime.fail(String.concat("bootstrap child diagnostics: ", [child string: "stderr"]));
+        }
+        let receipt = Json.object();
+        [receipt setNumber: "elapsedNanoseconds" value: [child number: "elapsedNanoseconds"]];
+        [receipt setNumber: "userMicroseconds" value: [child number: "userMicroseconds"]];
+        [receipt setNumber: "systemMicroseconds" value: [child number: "systemMicroseconds"]];
+        [receipt setNumber: "peakResidentBytes" value: [child number: "peakResidentBytes"]];
+        [receipt setNumber: "exitCode" value: [child number: "exitCode"]];
+        [receipt setNumber: "signal" value: [child number: "signal"]];
+        [receipt setBool: "timedOut" value: [child bool: "timedOut"]];
+        let report = String.concat("native-resource ", String.concat([receipt encode], "\n"));
+        let signal = "";
+        if Number.isPositive([child number: "signal"]) {
+            signal = Number.toString([child number: "signal"]);
+        }
+        let error = [policy childResult: report status: Number.toString([child number: "exitCode"]) signal: signal];
+        if [policy not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        return receipt;
+    }
+
+    msg childResult text: &String status status: &String signal signal: &String -> String {
+        if [self not: String.equals(status, "0")] {
+            return "bootstrap probe status failed";
+        }
+        if [self not: String.isEmpty(signal)] {
+            return "bootstrap probe signal failed";
+        }
+        if [self not: String.startsWith(text, "native-resource ")] {
+            return "invalid bootstrap child report framing";
+        }
+        if [self not: String.contains(text, "\n")] {
+            return "invalid bootstrap child report framing";
+        }
+        if [self not: String.isEmpty(String.afterFirstLine(text))] {
+            return "invalid bootstrap child report framing";
+        }
+        let syntax = JsonSyntaxParser characters: 16384 items: 128 depth: 4;
+        let compact = [syntax parse: [self childJson: text]];
+        if [self not: String.isEmpty([syntax diagnostic])] {
+            return "invalid bootstrap child report JSON";
+        }
+        let schema = NativeImageIntegrity;
+        let report = [schema object: compact keys: "\nelapsedNanoseconds\nuserMicroseconds\nsystemMicroseconds\npeakResidentBytes\nexitCode\nsignal\ntimedOut\n" count: 7];
+        if [self not: String.isEmpty([report string: "error"])] {
+            return "invalid bootstrap child report schema";
+        }
+        let names = TokenCursor.new("elapsedNanoseconds\nuserMicroseconds\nsystemMicroseconds\npeakResidentBytes\nexitCode\nsignal\n");
+        while [self not: [names isEmpty]] {
+            let value = [report string: [names next]];
+            if [self not: [self natural: value]] {
+                return "invalid bootstrap child resource number";
+            }
+            if Number.isPositive(Number.subtract(Number.parse(value), 9007199254740991)) {
+                return "bootstrap child resource number exceeds transport precision";
+            }
+        }
+        if [self not: Number.isPositive(Number.parse([report string: "peakResidentBytes"]))] {
+            return "invalid bootstrap child resident bytes";
+        }
+        if [self not: String.equals([report string: "exitCode"], "0")] {
+            return "bootstrap child exit failed";
+        }
+        if [self not: String.equals([report string: "signal"], "0")] {
+            return "bootstrap child signal failed";
+        }
+        if [self not: String.equals([report string: "timedOut"], "false")] {
+            return "bootstrap child timeout failed";
+        }
+        return "";
+    }
+
+    msg linked report: &Json field field: &String path path: &String -> Bool {
+        let schema = NativeImageIntegrity;
+        let quoted = [report string: field];
+        if [self not: String.startsWith(quoted, "\"")] {
+            return false;
+        }
+        let expected = [schema decode: quoted];
+        let digest = ArtifactDigest;
+        return String.isEmpty([digest verify: path expected: expected bytes: 8388608]);
+    }
+
+    msg verify text: &String platform platform: &String architecture architecture: &String -> String {
+        let syntax = JsonSyntaxParser characters: 16384 items: 512 depth: 8;
+        let compact = [syntax parse: text];
+        if [self not: String.isEmpty([syntax diagnostic])] {
+            return "invalid bootstrap evidence JSON";
+        }
+        let schema = NativeImageIntegrity;
+        let report = [schema object: compact keys: "\nplatform\narchitecture\nresourceProfile\nenvironment\nworkingDirectory\ncompilerArtifactBytes\ndriverArtifactBytes\nentryArtifactBytes\nentryArtifactSha256\nentryCSha256\nentrySourceSha256\nexactNativeEntryRegeneration\nexactNativeEntrySourceExecution\ncompilerCSha256\ndriverCSha256\ncompilerSourceSha256\nbackendSourceSha256\ndriverSourceSha256\ncodecSourceSha256\nprocessDriverSourceSha256\nnestedSourceSha256\nnestedLibrarySha256\nexactNestedImportExecution\nsourceGrants\nnativeBuildFlags\nexactNativeRegeneration\nrustLauncherInvoked\nresourceMeasurement\nphysicalResourceAcceptance\nresources\n" count: 30];
+        if [self not: String.isEmpty([report string: "error"])] {
+            return "invalid bootstrap evidence schema";
+        }
+        if [self not: [schema matches: report key: "platform" value: platform]] {
+            return "bootstrap evidence platform mismatch";
+        }
+        if [self not: [schema matches: report key: "architecture" value: architecture]] {
+            return "bootstrap evidence architecture mismatch";
+        }
+        let names = TokenCursor.new("resourceProfile\ncompiler\nenvironment\nempty\nworkingDirectory\nisolated\nsourceGrants\nimmutable snapshots of fingerprinted inputs\nresourceMeasurement\nwait4 child peak RSS; monotonic elapsed time includes fork/exec/wait\n");
+        while [self not: [names isEmpty]] {
+            let key = [names next];
+            let value = [names next];
+            if [self not: [schema matches: report key: key value: value]] {
+                return "invalid bootstrap evidence boundary";
+            }
+        }
+        let flags = TokenCursor.new("exactNativeRegeneration\nexactNativeEntryRegeneration\nexactNativeEntrySourceExecution\nexactNestedImportExecution\n");
+        while [self not: [flags isEmpty]] {
+            if [self not: String.equals([report string: [flags next]], "true")] {
+                return "unverified bootstrap evidence claim";
+            }
+        }
+        if [self not: String.equals([report string: "rustLauncherInvoked"], "false")] {
+            return "invalid bootstrap evidence Rust boundary";
+        }
+        if [self not: String.equals([report string: "physicalResourceAcceptance"], "false")] {
+            return "invalid bootstrap evidence resource claim";
+        }
+        let buildFlags = "[\"-std=c11\",\"-O2\"]";
+        if String.equals(platform, "linux") {
+            buildFlags = "[\"-std=c11\",\"-O2\",\"-B/usr/bin/\"]";
+        }
+        if [self not: String.equals([report string: "nativeBuildFlags"], buildFlags)] {
+            return "invalid bootstrap evidence build flags";
+        }
+        let hashes = TokenCursor.new("entryArtifactSha256\nentryCSha256\nentrySourceSha256\ncompilerCSha256\ndriverCSha256\ncompilerSourceSha256\nbackendSourceSha256\ndriverSourceSha256\ncodecSourceSha256\nprocessDriverSourceSha256\nnestedSourceSha256\nnestedLibrarySha256\n");
+        let digest = ArtifactDigest;
+        while [self not: [hashes isEmpty]] {
+            let value = [report string: [hashes next]];
+            if [self not: String.startsWith(value, "\"")] {
+                return "invalid bootstrap evidence digest";
+            }
+            if [self not: [digest validHash: [schema decode: value]]] {
+                return "invalid bootstrap evidence digest";
+            }
+        }
+        let sizes = TokenCursor.new("compilerArtifactBytes\ndriverArtifactBytes\nentryArtifactBytes\n");
+        while [self not: [sizes isEmpty]] {
+            let value = [report string: [sizes next]];
+            if [self not: [self natural: value]] {
+                return "invalid bootstrap evidence artifact size";
+            }
+            let size = Number.parse(value);
+            if [self not: Number.isPositive(size)] {
+                return "invalid bootstrap evidence artifact size";
+            }
+            if Number.isPositive(Number.subtract(size, 8388608)) {
+                return "invalid bootstrap evidence artifact size";
+            }
+        }
+        let resources = [report string: "resources"];
+        if [self not: String.startsWith(resources, "[")] {
+            return "invalid bootstrap stage inventory";
+        }
+        let input = SourceCursor.new(resources);
+        [input next];
+        let stages = TokenCursor.new([self stages]);
+        let count = 0;
+        while [self not: String.equals([input peek], "]")] {
+            if [stages isEmpty] {
+                return "invalid bootstrap stage inventory";
+            }
+            let parser = JsonSyntaxParser characters: 16384 items: 512 depth: 8;
+            let rowText = [parser value: input depth: 0];
+            let row = [schema object: rowText keys: "\nstage\ngeneration\nresourceProfile\nelapsedNanoseconds\nuserMicroseconds\nsystemMicroseconds\npeakResidentBytes\nexitCode\nsignal\ntimedOut\noutputBytes\n" count: 11];
+            if [self not: String.isEmpty([row string: "error"])] {
+                return "invalid bootstrap stage schema";
+            }
+            let stage = [stages next];
+            if [self not: [schema matches: row key: "stage" value: stage]] {
+                return "bootstrap stage order mismatch";
+            }
+            let generation = "regenerated";
+            if Number.isPositive(Number.subtract(4, count)) {
+                generation = "seed";
+            }
+            if [self not: [schema matches: row key: "generation" value: generation]] {
+                return "bootstrap stage generation mismatch";
+            }
+            let profile = "compiler";
+            if String.startsWith(stage, "execute:") {
+                profile = "default";
+            }
+            if String.startsWith(stage, "compile-and-lower:") {
+                profile = "default";
+            }
+            if String.startsWith(stage, "reject:") {
+                profile = "default";
+            }
+            if [self not: [schema matches: row key: "resourceProfile" value: profile]] {
+                return "bootstrap stage profile mismatch";
+            }
+            if [self not: String.equals([row string: "exitCode"], "0")] {
+                return "bootstrap stage failed";
+            }
+            if [self not: String.equals([row string: "signal"], "0")] {
+                return "bootstrap stage failed";
+            }
+            if [self not: String.equals([row string: "timedOut"], "false")] {
+                return "bootstrap stage failed";
+            }
+            let measurements = TokenCursor.new("elapsedNanoseconds\nuserMicroseconds\nsystemMicroseconds\npeakResidentBytes\noutputBytes\n");
+            while [self not: [measurements isEmpty]] {
+                if [self not: [self natural: [row string: [measurements next]]]] {
+                    return "invalid bootstrap stage measurement";
+                }
+            }
+            if [self not: Number.isPositive(Number.parse([row string: "outputBytes"]))] {
+                return "invalid bootstrap stage measurement";
+            }
+            let expectedOutput = 0;
+            if String.equals(stage, "compile:compiler/ooxc.oox") {
+                expectedOutput = Number.add(Number.parse([report string: "compilerArtifactBytes"]), 1);
+            }
+            if String.equals(stage, "compile:runtime/native-driver.oox") {
+                expectedOutput = Number.add(Number.parse([report string: "driverArtifactBytes"]), 1);
+            }
+            if String.equals(stage, "compile:oox-native.oox") {
+                expectedOutput = Number.add(Number.parse([report string: "entryArtifactBytes"]), 1);
+            }
+            if String.startsWith(stage, "lower:entry") {
+                if File.existsBytes("share/native-entry.c") {
+                    expectedOutput = Bytes.length(File.readBytes("share/native-entry.c"));
+                } else {
+                    return "bootstrap evidence payload mismatch";
+                }
+            }
+            if String.startsWith(stage, "execute:") {
+                expectedOutput = 14;
+            }
+            if String.startsWith(stage, "reject:") {
+                expectedOutput = 48;
+            }
+            if Number.isPositive(expectedOutput) {
+                if [self not: String.equals([row string: "outputBytes"], Number.toString(expectedOutput))] {
+                    return "bootstrap stage output size mismatch";
+                }
+            }
+            count = Number.add(count, 1);
+            if String.equals([input peek], ",") {
+                [input next];
+            }
+        }
+        if [self not: [stages isEmpty]] {
+            return "invalid bootstrap stage inventory";
+        }
+        let links = TokenCursor.new("entryCSha256\nshare/native-entry.c\nentryArtifactSha256\nshare/compiler.ooxbc\nentrySourceSha256\nsrc/oox-native.oox\ncompilerSourceSha256\nsrc/compiler/ooxc.oox\nbackendSourceSha256\nsrc/runtime/native-c.oox\ncodecSourceSha256\nsrc/runtime/json-string-codec.oox\n");
+        while [self not: [links isEmpty]] {
+            let field = [links next];
+            let path = [links next];
+            if [self not: [self linked: report field: field path: path]] {
+                return "bootstrap evidence payload mismatch";
+            }
+        }
+        let artifact = File.readBytes("share/compiler.ooxbc");
+        if [self not: String.equals(Number.toString(Bytes.length(artifact)), [report string: "entryArtifactBytes"])] {
+            return "bootstrap evidence artifact size mismatch";
+        }
+        let header = Bytes.fromUtf8("oox-bytecode 1\n");
+        if Number.isPositive(Number.subtract(Bytes.length(header), Bytes.length(artifact))) {
+            return "invalid bootstrap artifact header";
+        }
+        let index = 0;
+        while Number.isPositive(Number.subtract(Bytes.length(header), index)) {
+            if [self not: String.equals(Number.toString(Bytes.at(header, index)), Number.toString(Bytes.at(artifact, index)))] {
+                return "invalid bootstrap artifact header";
+            }
+            index = Number.add(index, 1);
+        }
+        return "";
+    }
+}
+
+class NativeImageVerification {
+    msg verify text: &String expected expected: &String platform platform: &String architecture architecture: &String -> String {
+        let integrity = NativeImageIntegrity;
+        let error = [integrity verify: text expected: expected platform: platform architecture: architecture];
+        if String.isEmpty(error) {
+
+        } else {
+            return error;
+        }
+        if File.exists("share/bootstrap-verification.json") {
+            let evidence = NativeBootstrapEvidence;
+            return [evidence verify: File.read("share/bootstrap-verification.json") platform: platform architecture: architecture];
+        }
+        return "bootstrap evidence text snapshot not granted";
+    }
+}
+
+fn main() {
+
+}

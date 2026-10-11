@@ -1,0 +1,4 @@
+name "binary HTTP response"
+check conformance ../runtime/http-file-response-driver.oox
+check bootstrap-vm ../runtime/http-file-response-driver.oox
+expect-output "binary HTTP response checks passed"

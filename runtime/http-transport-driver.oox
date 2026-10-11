@@ -17,4 +17,18 @@ fn main() {
     println(second.bodyBytes);
     println(second.written);
     println(String.isEmpty(second.error));
+    let request = HttpRequestFraming body: 0 headers: 2 head: 256 line: 128;
+    let response = HttpApplicationResponse body: 0 headers: 0 head: 128;
+    println(String.isEmpty([transport diagnostic: request response: response]));
+    [request feed: "GET / HTTP/1.1\r\n\r\n"];
+    println(String.equals([transport diagnostic: request response: response], "missing Host header"));
+    response.status = 400;
+    println(String.equals([response encodeWithin: false body: 0 headers: 0 bytes: 128], "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+    println(String.equals([transport diagnostic: request response: response], "missing Host header"));
+    request.error = "unsupported HTTP expectation";
+    println(String.equals([transport diagnostic: request response: response], "unsupported HTTP expectation"));
+    response.framing.error = "response headers too large";
+    println(String.equals([transport diagnostic: request response: response], "response headers too large"));
+    println(String.equals(Number.toString(second.discardedBytes), "0"));
+    println(String.isEmpty(second.discardReason));
 }

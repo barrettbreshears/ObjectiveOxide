@@ -1,0 +1,44 @@
+import "file-state.oox";
+
+fn stateCheck(value: Bool) {
+    if value {
+
+    } else {
+        Runtime.fail("file state assertion failed");
+    }
+}
+
+fn main() {
+    let state = FileState path: "state/missing" fallback: Bytes.fromByte(255) bytes: 1;
+    stateCheck([state available]);
+    stateCheck(String.equals(Number.toString(Bytes.at([state read], 0)), "255"));
+    stateCheck(String.equals(Number.toString([state replace: Bytes.fromUtf8("too big")]), "-1"));
+    stateCheck(String.equals([state diagnostic], "state replacement too large"));
+    stateCheck(String.equals(Number.toString(Bytes.at([state read], 0)), "255"));
+    if [state hasSnapshot] {
+        Runtime.fail("unexpected snapshot");
+    }
+    state = FileState path: "../escape" fallback: Bytes.empty() bytes: 1;
+    stateCheck(String.equals([state diagnostic], "unsafe source path"));
+    stateCheck(String.equals(Number.toString([state replace: Bytes.empty()]), "-1"));
+    stateCheck(String.equals([state diagnostic], "unsafe source path"));
+    state = FileState path: "state/missing" fallback: Bytes.empty() bytes: Number.subtract(0, 1);
+    stateCheck(String.equals([state diagnostic], "invalid state byte limit"));
+    state = FileState path: "state/missing" fallback: Bytes.empty() bytes: 8388609;
+    stateCheck(String.equals([state diagnostic], "invalid state byte limit"));
+    state = FileState path: "state/missing" fallback: Bytes.fromByte(1) bytes: 0;
+    stateCheck(String.equals([state diagnostic], "state fallback too large"));
+    state = FileState path: "media/http-text-asset-utf8.txt" fallback: Bytes.empty() bytes: 6;
+    stateCheck(String.equals([state diagnostic], "state snapshot too large"));
+    if [state available] {
+        Runtime.fail("unexpected availability");
+    }
+    stateCheck(String.equals(Number.toString([state replace: Bytes.empty()]), "-1"));
+    state = FileState path: "media/http-text-asset-utf8.txt" fallback: Bytes.fromUtf8("ignored fallback larger than limit") bytes: 7;
+    stateCheck([state hasSnapshot]);
+    stateCheck(String.equals(Number.toString(Bytes.length([state read])), "7"));
+    if [state syncAcknowledged] {
+        Runtime.fail("unexpected sync acknowledgement");
+    }
+    println("file state checks passed");
+}

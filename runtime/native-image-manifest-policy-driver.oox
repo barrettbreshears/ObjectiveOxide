@@ -1,0 +1,23 @@
+import "native-image-manifest.oox";
+
+fn main() {
+    let writer = NativeImageManifest;
+    let result = [writer create: "unsupported" architecture: "arm64"];
+    if String.equals([result string: "error"], "unsupported image platform") {
+
+    } else {
+        Runtime.fail("manifest platform policy failed");
+    }
+    if String.isEmpty([result string: "manifest"]) {
+
+    } else {
+        Runtime.fail("failed manifest generation produced output");
+    }
+    result = [writer create: "darwin" architecture: "unsupported"];
+    if String.equals([result string: "error"], "unsupported image architecture") {
+
+    } else {
+        Runtime.fail("manifest architecture policy failed");
+    }
+    println("native image manifest policy checks passed");
+}

@@ -1,0 +1,61 @@
+import "source-path.oox";
+
+class ArtifactDigest {
+    msg validHash: &String -> Bool {
+        let cursor = SourceCursor.new(value);
+        let count = 0;
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                return String.equals(Number.toString(count), "64");
+            }
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 64)) {
+                return false;
+            }
+            let character = [cursor next];
+            if String.contains("0123456789abcdef", character) {
+
+            } else {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    msg verify path: &String expected expected: &String bytes ceiling: Number -> String {
+        let policy = SourcePath;
+        let error = [policy validate: path];
+        if String.isEmpty(error) {
+
+        } else {
+            return error;
+        }
+        if Number.isPositive(Number.subtract(0, ceiling)) {
+            return "invalid artifact byte limit";
+        }
+        if Number.isPositive(Number.subtract(ceiling, 8388608)) {
+            return "invalid artifact byte limit";
+        }
+        if [self validHash: expected] {
+
+        } else {
+            return "invalid artifact digest";
+        }
+        if File.existsBytes(path) {
+            let bytes = File.readBytes(path);
+            if Number.isPositive(Number.subtract(Bytes.length(bytes), ceiling)) {
+                return "artifact snapshot too large";
+            }
+            if String.equals(Bytes.sha256(bytes), expected) {
+                return "";
+            }
+            return "artifact digest mismatch";
+        }
+        return "artifact snapshot not granted";
+    }
+}
+
+fn main() {
+
+}

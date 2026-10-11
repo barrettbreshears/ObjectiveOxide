@@ -1,0 +1,4 @@
+name "bounded file state"
+check conformance ../runtime/file-state-driver.oox
+check bootstrap-vm ../runtime/file-state-driver.oox
+expect-output "file state checks passed"

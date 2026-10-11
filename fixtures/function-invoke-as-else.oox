@@ -1,0 +1,93 @@
+class RecoveryValue {
+    var text: String;
+
+    init text: String {
+        self.text = text;
+    }
+}
+
+fn recoveryContract() -> Number {
+    Runtime.fail("contract body executed");
+    return 0;
+}
+
+fn recoveryAccepted() -> Number {
+    return 11;
+}
+
+fn recoveryRejected() -> Number {
+    Runtime.fail("rejected");
+    return 0;
+}
+
+fn recoveryFallback() -> Number {
+    return 7;
+}
+
+fn recoveryFallbackFail() -> Number {
+    Runtime.fail("fallback rejected");
+    return 0;
+}
+
+fn recoveryForward(callback: Function, fallback: Function) -> Number {
+    return Function.invokeAsElse(callback, recoveryContract, fallback);
+}
+
+fn recoveryNested() -> Number {
+    return recoveryForward(recoveryRejected, recoveryFallbackFail);
+}
+
+fn recoveryObjectContract(value: &mut RecoveryValue) -> RecoveryValue {
+    Runtime.fail("contract body executed");
+    return RecoveryValue text: "";
+}
+
+fn recoveryObjectRejected(value: &mut RecoveryValue) -> RecoveryValue {
+    value.text = String.concat(value.text, " changed");
+    println("before failure");
+    Runtime.fail(value.text);
+    return RecoveryValue text: "";
+}
+
+fn recoveryObjectFallback(value: &mut RecoveryValue) -> RecoveryValue {
+    return RecoveryValue text: String.concat(value.text, " recovered");
+}
+
+fn recoveryUnitContract() {
+    Runtime.fail("contract body executed");
+}
+
+fn recoveryUnitRejected() {
+    Runtime.fail("unit rejected");
+}
+
+fn recoveryUnitFallback() {
+    println("unit recovery");
+}
+
+fn recoveryBoolContract() -> Bool {
+    Runtime.fail("contract body executed");
+    return false;
+}
+
+fn recoveryBoolAccepted() -> Bool {
+    return true;
+}
+
+fn recoveryBoolFallback() -> Bool {
+    return false;
+}
+
+fn main() {
+    println(recoveryForward(recoveryAccepted, recoveryFallbackFail));
+    println(recoveryForward(recoveryRejected, recoveryFallback));
+    println(recoveryForward(recoveryNested, recoveryFallback));
+    let value = RecoveryValue text: "original";
+    let returned = Function.invokeAsElse(recoveryObjectRejected, recoveryObjectContract, recoveryObjectFallback, value);
+    println(returned.text);
+    println(value.text);
+    Function.invokeAsElse(recoveryUnitRejected, recoveryUnitContract, recoveryUnitFallback);
+    if Function.invokeAsElse(recoveryBoolAccepted, recoveryBoolContract, recoveryBoolFallback) {
+        println("bool recovery");
+    }
+}

@@ -1,0 +1,15 @@
+name "runtime-http-api"
+check conformance ../runtime/http-api-driver.oox
+check bootstrap-vm ../runtime/http-api-driver.oox
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"

@@ -1,0 +1,11 @@
+import "native-bootstrap-evidence.oox";
+
+fn main() {
+    let verifier = NativeImageVerification;
+    let error = [verifier verify: File.read(Config.get("manifest")) expected: Config.get("expected") platform: Config.get("platform") architecture: Config.get("architecture")];
+    if String.isEmpty(error) {
+        println("native image snapshots verified");
+    } else {
+        Runtime.fail(error);
+    }
+}

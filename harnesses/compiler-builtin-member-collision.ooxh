@@ -1,0 +1,9 @@
+name "compiler-builtin-member-collision"
+check conformance ../fixtures/compiler-builtin-member-collision.oox
+check bootstrap-vm ../fixtures/compiler-builtin-member-collision.oox
+expect-output "<Bytes 0>"
+expect-output "ab"
+expect-output "1"
+expect-output "global"
+expect-output "7"
+expect-output "nested 9"

@@ -1,0 +1,9 @@
+name "runtime-http-router-properties"
+check conformance ../runtime/http-router-properties.oox
+check bootstrap-vm ../runtime/http-router-properties.oox
+expect-output "484"
+expect-output "212"
+expect-output "6"
+expect-output "9"
+expect-output "17"
+expect-output "true"

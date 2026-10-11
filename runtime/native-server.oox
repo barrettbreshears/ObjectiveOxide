@@ -1,26 +1,28 @@
-import "http-server.oox";
+import "http-api.oox";
 
-fn health(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
-    response.body = "{\"status\":\"ok\"}";
-    [response.framing field: "Content-Type" value: "application/json"];
+fn health(request: &Request) -> Response {
+    return Response.json("{\"status\":\"ok\"}");
 }
 
-fn home(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
-    response.body = "Objective Oxide native server\n";
-    [response.framing field: "Content-Type" value: "text/plain; charset=utf-8"];
+fn home(request: &Request) -> Response {
+    return Response.text("Objective Oxide native server\n");
+}
+
+fn echo(request: &Request) -> Response {
+    let value = [request param: "value"];
+    let query = [request query: "q"];
+    return Response.text(String.concat(value, String.concat("|", query)));
 }
 
 fn main() {
-    let router = HttpRouter routes: 2 target: 1024 handler: 32 bytes: 128;
-    [router bind: "GET" path: "/" callback: home];
-    [router bind: "GET" path: "/health" callback: health];
-    let application = HttpApplication router: router body: 4096 headers: 4 head: 1024;
-    let transport = HttpTransport body: 4096 headers: 32 head: 8192 line: 2048;
-    let server = HttpServer application: application transport: transport;
-    let admission = [server admission];
+    let app = Api.new();
+    [app get: "/" use: home];
+    [app get: "/health" use: health];
+    [app get: "/echo/:value" use: echo];
+    let admission = [app admission];
     if String.isEmpty(admission) {
         println(Tcp.port());
-        let result = [server run: 0 idle: 0];
+        let result = [app listen: 0];
         println(result.reason);
         println(result.accepted);
         println(result.written);

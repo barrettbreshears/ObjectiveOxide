@@ -7,17 +7,26 @@ class Response {
 
     var body: String;
 
+    var binary: Bool = false;
+
+    var binaryBody: Bytes;
+
     var location: String = "";
 
     var cookies: String = "";
 
+    var fields: String = "";
+
     var error: String = "";
+
+    var handlerFailed: Bool = false;
 
     var syntax: HttpBodyFraming;
 
     init status: Number, body: String, contentType: String {
         self.status = status;
         self.body = body;
+        self.binaryBody = Bytes.empty();
         self.contentType = contentType;
         self.syntax = HttpBodyFraming body: 0 headers: 1 bytes: 1;
         if Number.isPositive(Number.subtract(100, status)) {
@@ -32,7 +41,11 @@ class Response {
         let result = Response status: self.status body: String.concat(self.body, "") contentType: String.concat(self.contentType, "");
         result.location = String.concat(self.location, "");
         result.cookies = String.concat(self.cookies, "");
+        result.fields = String.concat(self.fields, "");
         result.error = String.concat(self.error, "");
+        result.handlerFailed = self.handlerFailed;
+        result.binary = self.binary;
+        result.binaryBody = Bytes.concat(self.binaryBody, Bytes.empty());
         return result;
     }
 
@@ -66,6 +79,20 @@ class Response {
         return result;
     }
 
+    msg withHeader name: &String value value: &String -> Response {
+        let result = [self snapshot];
+        if String.isEmpty(result.error) {
+            let field = HttpResponseFraming body: 0 headers: 1 head: 8192;
+            [field field: name value: value];
+            if String.isEmpty(field.error) {
+                result.fields = String.concat(result.fields, field.fields);
+            } else {
+                result.error = String.concat(field.error, "");
+            }
+        }
+        return result;
+    }
+
     msg framing body: Number headers headers: Number head head: Number -> HttpResponseFraming {
         let result = HttpResponseFraming body: body headers: headers head: head;
         if [self.syntax not: String.isEmpty(self.error)] {
@@ -79,8 +106,9 @@ class Response {
             while [self.syntax not: [cursor isEmpty]] {
                 [result field: "Set-Cookie" value: [cursor next]];
             }
+            result.fields = String.concat(result.fields, self.fields);
         }
-        return result;
+        return [result validated];
     }
 }
 

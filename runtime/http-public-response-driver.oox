@@ -84,4 +84,25 @@ fn main() {
     let noBody = [bodyless framing: 64 headers: 4 head: 512];
     println([noBody encode: bodyless.status body: bodyless.body head: true]);
     println(noBody.error);
+    let headerBase = Response status: 200 body: "ok" contentType: "text/plain";
+    let secured = [headerBase withHeader: "X-Content-Type-Options" value: "nosniff"];
+    println(String.isEmpty(headerBase.fields));
+    println(String.isEmpty(secured.error));
+    let secureFrame = [secured framing: 2 headers: 2 head: 256];
+    println(String.equals([secureFrame encode: 200 body: "ok" head: false], "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: text/plain\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\nok"));
+    let reserved = [headerBase withHeader: "Content-Length" value: "99"];
+    println(String.equals(reserved.error, "response framing header is reserved"));
+    let injected = [headerBase withHeader: "X-Test" value: "ok\r\nInjected: yes"];
+    println(String.equals(injected.error, "invalid response header"));
+    let counted = [secured framing: 2 headers: 1 head: 256];
+    println(String.equals(counted.error, "response header count exceeded"));
+    secured.fields = "Content-Length: 99\r\n";
+    let forged = [secured framing: 2 headers: 2 head: 256];
+    println(String.equals(forged.error, "response framing header is reserved"));
+    let duplicateType = [headerBase withHeader: "cOnTeNt-TyPe" value: "text/html"];
+    let duplicateFrame = [duplicateType framing: 2 headers: 2 head: 256];
+    println(String.equals(duplicateFrame.error, "duplicate response Content-Type"));
+    headerBase.fields = "content-type: text/html\r\n";
+    let rawType = [headerBase framing: 2 headers: 2 head: 256];
+    println(String.equals(rawType.error, "duplicate response Content-Type"));
 }

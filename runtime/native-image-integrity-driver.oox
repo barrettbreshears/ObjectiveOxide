@@ -1,0 +1,6 @@
+import "native-image-integrity.oox";
+
+fn main() {
+    let verifier = NativeImageIntegrity;
+    println([verifier verify: File.read(Config.get("manifest")) expected: Config.get("expected") platform: Config.get("platform") architecture: Config.get("architecture")]);
+}

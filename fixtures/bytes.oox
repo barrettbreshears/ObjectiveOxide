@@ -1,0 +1,44 @@
+class ByteHolder {
+    var value: Bytes;
+
+    init value: Bytes {
+        self.value = value;
+    }
+}
+
+fn bytesContract(value: &Bytes) -> Bytes {
+    Runtime.fail("contract executed");
+    return Bytes.empty();
+}
+
+fn bytesCopy(value: &Bytes) -> Bytes {
+    return Bytes.concat(value, Bytes.empty());
+}
+
+fn main() {
+    let byte = 0;
+    let all = Bytes.empty();
+    while Number.isPositive(Number.subtract(256, byte)) {
+        all = Bytes.concat(all, Bytes.fromByte(byte));
+        byte = Number.add(byte, 1);
+    }
+    println(Bytes.length(all));
+    byte = 0;
+    while Number.isPositive(Number.subtract(256, byte)) {
+        println(Bytes.at(all, byte));
+        byte = Number.add(byte, 1);
+    }
+    let copy = Function.invokeAs(bytesCopy, bytesContract, all);
+    let holder = ByteHolder value: copy;
+    all = Bytes.concat(all, Bytes.fromUtf8("suffix"));
+    println(Bytes.length(holder.value));
+    println(Bytes.length(all));
+    let utf8 = Bytes.fromUtf8(String.concat("A", String.concat(String.fromCodepoint(0), String.fromCodepoint(233))));
+    println(Bytes.length(utf8));
+    println(Bytes.at(utf8, 0));
+    println(Bytes.at(utf8, 1));
+    println(Bytes.at(utf8, 2));
+    println(Bytes.at(utf8, 3));
+    println(Bytes.empty());
+    println(holder.value);
+}

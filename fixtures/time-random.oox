@@ -1,0 +1,42 @@
+fn checkIdentifier(value: &String) {
+    if String.equals(Number.toString(Bytes.length(Bytes.fromUtf8(value))), "32") {
+
+    } else {
+        Runtime.fail("identifier length mismatch");
+    }
+    let cursor = SourceCursor.new(value);
+    let count = 0;
+    while Number.isPositive(Number.subtract(32, count)) {
+        let character = [cursor next];
+        if String.isEmpty(character) {
+            Runtime.fail("identifier ended early");
+        }
+        if String.contains("0123456789abcdef", character) {
+
+        } else {
+            Runtime.fail("identifier is not lowercase hexadecimal");
+        }
+        count = Number.add(count, 1);
+    }
+}
+
+fn main() {
+    if Number.isPositive(Clock.now()) {
+
+    } else {
+        Runtime.fail("wall clock must be epoch milliseconds");
+    }
+    let identifiers = "\n";
+    let count = 0;
+    while Number.isPositive(Number.subtract(64, count)) {
+        let identifier = Id.new();
+        checkIdentifier(identifier);
+        let record = String.concat(identifier, "\n");
+        if String.contains(identifiers, String.concat("\n", record)) {
+            Runtime.fail("duplicate identifier");
+        }
+        identifiers = String.concat(identifiers, record);
+        count = Number.add(count, 1);
+    }
+    println("time/random checks passed");
+}

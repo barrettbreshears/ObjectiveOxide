@@ -8,6 +8,12 @@ fn makeServer(line: Number, head: Number, body: Number, headers: Number) -> Http
     return server;
 }
 
+fn expectationFrame(fields: &String) -> HttpRequestFraming {
+    let request = HttpRequestFraming body: 8 headers: 4 head: 256 line: 128;
+    [request feed: String.concat("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n", String.concat(fields, "\r\n"))];
+    return request;
+}
+
 fn main() {
     let server = makeServer(128, 256, 1024, 1);
     println(String.isEmpty([server admission]));
@@ -35,4 +41,74 @@ fn main() {
     first.lastError = "failed";
     println(second.accepted);
     println(String.isEmpty(second.lastError));
+    let request = expectationFrame("Expect: 100-continue\r\n");
+    println(request.headersComplete);
+    println(String.equals(Number.toString(request.bodyBytes), "0"));
+    println(String.equals([server.transport expectation: request], "unsupported HTTP expectation"));
+    request.error = [server.transport expectation: request];
+    let response = [server.application dispatch: request];
+    println(String.equals([response encodeWithin: false body: 1024 headers: 1 bytes: 256], "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+    request = expectationFrame("eXpEcT: future\r\n");
+    println(String.equals([server.transport expectation: request], "unsupported HTTP expectation"));
+    request = expectationFrame("Expect:\r\n");
+    println(String.equals([server.transport expectation: request], "unsupported HTTP expectation"));
+    request = expectationFrame("Expect: 100-continue\r\nExpect: future\r\n");
+    println(String.equals([server.transport expectation: request], "unsupported HTTP expectation"));
+    request = expectationFrame("");
+    println(String.isEmpty([server.transport expectation: request]));
+    let undersized = makeServer(128, 75, 0, 0);
+    println(String.equals([undersized admission], "HTTP response profile cannot encode error fallback"));
+    let rejected = [undersized run: 1 idle: 1];
+    println(String.equals(rejected.reason, "admission"));
+    println(String.equals(rejected.error, "HTTP response profile cannot encode error fallback"));
+    println(String.equals(Number.toString(rejected.accepted), "0"));
+    println(String.equals(Number.toString(rejected.timeouts), "0"));
+    let exact = makeServer(128, 76, 0, 0);
+    println(String.isEmpty([exact admission]));
+    let tiny = makeServer(128, 1, 1024, 1);
+    println(String.equals([tiny admission], "HTTP response profile cannot encode error fallback"));
+    let oversized = HttpRequestFraming body: 8 headers: 4 head: 256 line: 128;
+    [oversized feed: "POST / HTTP/1.1\r\nHost:x\r\nContent-Length:9\r\n\r\n"];
+    println(String.equals(oversized.error, "request body too large"));
+    println(String.equals(Number.toString(oversized.bodyBytes), "0"));
+    let rejectedBody = [server.application dispatch: oversized];
+    println(String.equals(Number.toString(rejectedBody.status), "413"));
+    println(String.equals([rejectedBody encodeWithin: false body: 0 headers: 0 bytes: 128], "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+    println(String.equals([server.transport diagnostic: oversized response: rejectedBody], "request body too large"));
+    oversized.error = "invalid content-length";
+    let malformedBody = [server.application dispatch: oversized];
+    println(String.equals(Number.toString(malformedBody.status), "400"));
+    let totals = HttpServerResult;
+    let exchange = HttpTransportResult;
+    exchange.written = true;
+    exchange.error = "request body too large";
+    exchange.discardedBytes = 66;
+    exchange.discardReason = "eof";
+    [totals record: exchange];
+    exchange.discardedBytes = 2;
+    exchange.discardReason = "read timeout";
+    [totals record: exchange];
+    exchange.discardedBytes = 256;
+    exchange.discardReason = "discard limit";
+    [totals record: exchange];
+    exchange.discardedBytes = 3;
+    exchange.discardReason = "connection byte limit";
+    [totals record: exchange];
+    let healthy = HttpTransportResult;
+    healthy.written = true;
+    [totals record: healthy];
+    println(String.equals(Number.toString(totals.discardedBytes), "327"));
+    println(String.equals(Number.toString(totals.discardTimeouts), "1"));
+    println(String.equals(Number.toString(totals.discardLimits), "2"));
+    println(String.equals(totals.lastDiscardReason, "connection byte limit"));
+    println(String.equals(totals.lastError, "request body too large"));
+    println(String.equals(Number.toString(totals.written), "5"));
+    let failed = HttpTransportResult;
+    failed.error = "response write failed";
+    [totals record: failed];
+    println(String.equals(Number.toString(totals.failed), "1"));
+    println(String.equals(totals.lastError, "response write failed"));
+    println(String.equals(Number.toString(totals.timeouts), "0"));
+    println(String.equals(Number.toString(second.discardedBytes), "0"));
+    println(String.isEmpty(second.lastDiscardReason));
 }

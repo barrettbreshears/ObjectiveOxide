@@ -1,0 +1,24 @@
+import "http-public-response.oox";
+
+import "source-path.oox";
+
+fn httpResponseFile(path: String, contentType: String) -> Response {
+    let response = Response status: 200 body: "" contentType: contentType;
+    let policy = SourcePath;
+    response.error = [policy validate: path];
+    if String.isEmpty(response.error) {
+        if File.existsBytes(path) {
+            response.binary = true;
+            response.binaryBody = File.readBytes(path);
+        } else {
+            response.status = 404;
+        }
+    } else {
+        response.status = 500;
+    }
+    return response;
+}
+
+fn main() {
+
+}

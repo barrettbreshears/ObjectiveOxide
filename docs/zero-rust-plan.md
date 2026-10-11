@@ -1,5 +1,1654 @@
 # Zero-Rust Migration Plan
 
+### Completion Requires Measured Latency Samples
+
+Version-8 native completion requires all raw request latencies and recomputed
+percentile/tail summaries for both soaks; summary-only evidence no longer passes.
+The prior fresh ARM64 run already contains the required samples and revalidates
+in runner and CI layouts without changing any report hash. Stripping either
+soak's samples refuses publication. This does not rerun the native workloads,
+establish a latency SLO or remove the default Rust host. Hosted x64, independent
+cold bootstrap and the broader production acceptance gates remain open.
+
+### Fresh Full ARM64 Native Verification Completed
+
+A new offline Linux ARM64 runner completes the current native gate sequence,
+not reused-report validation: both bootstrap/export stages, verifier build,
+process/admission/TCP, selected commands/site/cancellation and both measured
+8,320-request soaks. All fourteen journaled stages pass; the nine-report
+version-7 receipt binds the new image and report bytes while retaining false
+hosted/production acceptance. All 463 script tests and 369 package checks pass,
+as does existing-release audit. Evidence:
+`/private/tmp/oxide-native-journal-linux-evidence/run/`.
+Hosted x64, independent cold bootstrap, default Rust-host removal,
+resource/SLO enforcement, executable authority and production gates remain open.
+See [Linux Native Verification](linux-native-verification.md).
+
+### Soak Reports Bound To The Native Image
+
+Version-7 completion also requires compiler image manifest digests in concurrent
+and queued-shutdown soak reports. Both fresh Linux ARM64 soaks pass 8,320
+requests; both receipt layouts reject unbound/mixed-image soak reports and
+revalidate the new reports with seven retained gates. All 460 script tests pass.
+This does not constitute fresh full native/hosted acceptance, immutable execution
+authority, resource/SLO acceptance or Rust-host removal. See
+[Linux Native Verification](linux-native-verification.md).
+
+### Process And Selection Reports Bound To The Native Image
+
+Completion now requires process, admission and launcher-selection report digests
+to match the compiler image manifest, and checks selection platform/architecture.
+Fresh Linux ARM64 runs pass the three affected gates; both report layouts reject
+older unbound and mixed-image evidence. Version-6 receipts revalidate those three
+fresh reports with six retained gates, not a fresh full runner. All 459 script
+tests pass. Default Rust-host removal, hosted x64 acceptance, immutable executable
+authority and production gates remain open. See
+[Linux Native Verification](linux-native-verification.md) for the new contract.
+
+### Expanded Linux Runner Completed
+
+Fresh ARM64 execution now verifies bootstrap, trusted verifier, optimized and
+sanitized general-process/admission/TCP suites, native site/cancellation and
+concurrent soak together. A final validator checks required reports and emits
+a scoped completion receipt, never hosted or production acceptance. All 384
+final script tests, 369 package checks and existing-artifact release audit pass.
+Evidence: `/private/tmp/oxide-completion-linux-evidence/run/`. Remaining gates
+include real hosted x64 execution, default Rust-host removal, physical/SLO
+acceptance, escaped-child containment and executable/authenticity hardening.
+
+### Architecture Verification Is Explicit
+
+The Linux CI path now fails early unless its actual runtime is x64 and retains
+the observed platform, architecture and Node version as evidence. The shared
+Linux runner can require x64 or ARM64 without an environment override. This
+preflight does not establish hosted acceptance, trusted provenance, or remove
+the Rust default host. Next acceptance work remains a real hosted Ubuntu/x64
+run, then the outstanding default-host and physical/security migration gates.
+
+### Linux ARM64 Native Bootstrap Gate Cleared
+
+Scoped local-binding/frame-finalization/argument-transfer helper boundaries
+reduce C build cost without changing semantics, C flags or resource ceilings.
+Native differential/sanitizer coverage, deterministic deadline sampling and 353
+script tests pass. Fresh VM lowering and macOS cold/image bootstrap/export,
+image integrity and native launcher checks pass.
+
+The full pinned Linux ARM64 container runner now passes cold-reference and
+image-backed twenty-stage bootstrap/export, trusted verifier construction,
+selected native commands/static-site/cancellation checks and concurrent soak
+without a Rust launcher invocation. The previous image-backed deadline failure
+is cleared for this environment, not by increasing or resetting its deadline.
+Evidence: `/private/tmp/oxide-frame-linux-evidence/run/`.
+
+Next gates remain hosted Ubuntu/x64 and independent cold compiler bootstrap,
+default Rust-host/package lifecycle removal, physical resource and latency
+acceptance, staging/model verification and authority/authenticity/race hardening.
+The soak has eight concurrent clients, not parallel handlers or a production SLO.
+Production readiness is not claimed. Historical failure/projection sections below
+are superseded for the verified local ARM64 container; see
+[Linux Native Verification](linux-native-verification.md).
+
+Fresh package release/audit pass 369 checks, exact compiler/package bytecode
+reproduction, the 173-source benchmark and installed self-reproduction/host ABI.
+Six fresh compiled-host load requests pass with no failures; no model hydration
+was run and the owned listener is stopped. Format/diff checks pass for the
+package; existing repository-wide Rust formatting differences remain untouched.
+Accepted release evidence: `/private/tmp/oxide-frame-release.log` and
+`/private/tmp/oxide-frame-release-audit.log`.
+
+### Pop And Load Build-Cost Reduction
+
+The generated backend now keeps `pop` and local `load` out of line alongside
+`push`. Native differential/sanitizer tests and 353 script regressions pass;
+helper semantics, fixed build flags and all resource ceilings are unchanged.
+Fresh cold-reference macOS twenty-stage bootstrap/export, image integrity and
+four real native launcher build/run cases pass without Rust fallback.
+Fresh-image macOS twenty-stage bootstrap/export and final-image integrity also
+pass exact regeneration. The older push-only image cannot be treated as a
+matching-backend seed for tool regeneration; its rejected attempt is retained.
+
+Fresh Linux ARM64 C build samples reduce the weighted image-backed compilation
+projection from about 250 to 201 seconds. This is still above the unchanged
+180-second aggregate deadline before other costs. Default Rust-host removal,
+Linux second-generation/verifier/site/soak and production gates remain open.
+Build-time samples are not runtime throughput acceptance. Evidence:
+`/private/tmp/oxide-pop-load-*`; see
+[Linux Native Verification](linux-native-verification.md).
+
+Fresh package release/audit pass 369 checks, exact compiler/package bytecode
+reproduction, the 173-source benchmark and installed self-reproduction/host ABI.
+Six fresh compiled-host load requests pass; no model hydration was run and the
+owned listener is stopped. Package formatting/diff checks pass; repository-wide
+Rust formatting remains non-clean and unrelated formatting was left untouched.
+Final audit evidence: `/private/tmp/oxide-pop-load-release-audit-final.log`.
+
+### Bootstrap C Compilation Cost
+
+The new image-bound diagnostic measures compiler/backend/entry C using fixed
+platform flags and empty environments, verifies actual snapshot digests and
+projects the current six/eight build schedules. Diagnostic binaries are cleaned
+up without admission/execution. All 353 script tests pass on macOS and Linux
+ARM64, including thirteen cost/snapshot regressions.
+
+Linux samples project about 250 seconds of C compilation for image-backed
+bootstrap, versus about 126 seconds on macOS. Projections exclude other work,
+overlapped package verification and are not bootstrap or capacity acceptance.
+The actual second-generation deadline failure remains open. Next is reducing
+C compilation cost without raising ceilings or resetting budgets to bypass the
+gate. No fresh native bootstrap/export is claimed; default Rust removal and
+production gates remain incomplete. See
+[Linux Native Verification](linux-native-verification.md). Evidence:
+`/private/tmp/oxide-bootstrap-cost-*`.
+
+Fresh package release/audit pass 369 checks, exact compiler/package reproduction,
+173-source benchmark and installed execution/self-reproduction/host ABI.
+Existing source-matching load evidence passes audit; no fresh load or AI hydration
+is claimed. Logs: `/private/tmp/oxide-bootstrap-cost-release.log` and
+`/private/tmp/oxide-bootstrap-cost-release-audit.log`.
+
+### Linux Export Strip Grant
+
+Linux bootstrap export now grants the canonical fixed strip executable, retaining
+native symlink refusal, mode checks, environment isolation and resource ceilings.
+macOS selection is unchanged. All 340 script tests pass on both platforms; 190
+normal/sanitized native process checks pass on macOS, including strip-symlink
+refusal preserving the entry binary. Fresh macOS twenty-stage export, image
+verification and four launcher checks pass.
+
+Actual Linux reference-seeded twenty-stage bootstrap/export now passes exact
+regeneration without Rust invocation and produces the seed image. Reference
+artifacts originated on macOS; independent cold bootstrap and default Rust
+removal remain open. Further image-backed/verifier/site/soak outcomes are recorded
+separately. See [Linux Native Verification](linux-native-verification.md).
+Evidence: `/private/tmp/oxide-strip-grant-*`.
+
+Linux image-backed second-generation bootstrap fails with `execution deadline
+exceeded` inside the combined seed-build/bootstrap executor. Report/export and
+later verifier/site/soak gates are not completed. No ceiling is raised. Reducing
+that operation's cost and rerunning the remaining gates is next; first-generation
+export does not close full Linux acceptance or default Rust removal.
+
+Separate Linux seed-image integrity, four actual launcher cases and 190 normal/
+sanitized native process cases pass, including strip execution and symlink
+refusal. The second bootstrap and verifier/site/soak gates remain incomplete.
+Log: `/private/tmp/oxide-strip-grant-linux-smoke.log`.
+
+Fresh package release/audit pass 369 checks, exact compiler/package reproduction,
+173-source benchmark and installed execution/self-reproduction/host ABI.
+Existing source-matching load evidence passes audit; no fresh load or AI hydration
+is claimed. Logs: `/private/tmp/oxide-strip-grant-release.log` and
+`/private/tmp/oxide-strip-grant-release-audit.log`.
+
+### Bootstrap Linux Tool Lookup
+
+The bootstrap stage/seed/loop/setup-tool builders and native/Node report validators
+now agree on fixed platform flags: C11/O2 on macOS, plus `-B/usr/bin/` on Linux.
+No inherited child environment, arbitrary flags or increased ceiling is added.
+All 320 script tests pass on macOS and Linux ARM64; 188 normal/sanitized native
+process checks, 94 native evidence checks and twenty macOS bootstrap stages pass.
+
+The Linux runner passes preflight, tests, twenty stages and report construction,
+then fails export because `/usr/bin/strip` is a symlink rejected by admission.
+Next: canonical fixed strip grants, then Linux export/image/site/soak acceptance.
+Independent cold bootstrap and default Rust removal are not complete. See
+[Linux Native Verification](linux-native-verification.md). Evidence:
+`/private/tmp/oxide-bootstrap-prefix-*`.
+
+Actual Linux report-only bootstrap also passes all twenty stages with exact
+regeneration, matching Linux flags and no Rust invocation; no image is exported
+and physical resource acceptance remains false. Fresh local package load checks
+pass six requests with zero failures using skipped model hydration; the temporary
+service is stopped. No AI or staging acceptance is claimed.
+
+Fresh package release/audit pass 369 checks, exact compiler/package reproduction,
+the 173-source benchmark and installed execution/self-reproduction/host ABI.
+The refreshed source-matching load report passes audit. Logs:
+`/private/tmp/oxide-bootstrap-prefix-release.log` and
+`/private/tmp/oxide-bootstrap-prefix-release-audit.log`.
+
+### Bootstrap System Compiler Grants
+
+The bootstrap adapter and native setup-tool builder now resolve Linux's fixed
+compiler alias to a regular non-symlink, non-set-id executable directly under
+`/usr/bin`. macOS selection, native admission, stage flags and ceilings remain
+unchanged. All 316 script tests pass on macOS and Linux ARM64; twenty image-backed
+macOS bootstrap stages pass exact regeneration without Rust invocation.
+No new image is exported, and full Linux bootstrap/report-policy integration
+and default Rust removal remain incomplete. Evidence:
+`/private/tmp/oxide-bootstrap-alias-*`; see
+[Linux Native Verification](linux-native-verification.md).
+
+Actual Linux reference-seeded bootstrap now reaches native stage compilation,
+then fails to locate `ld` with the unchanged C11/O2 flags and empty environment.
+No Linux image is accepted or exported. Next is coordinated native stage/tool
+flag and manifest/report-policy migration, without increasing ceilings.
+
+Fresh package release/audit pass 369 checks, exact compiler/package bytecode
+reproduction, the 173-source benchmark and installed self-reproduction/host ABI.
+Existing source-matching load evidence passes audit; no fresh load or AI hydration
+is claimed. Logs: `/private/tmp/oxide-bootstrap-alias-release.log` and
+`/private/tmp/oxide-bootstrap-alias-release-audit.log`.
+
+### Linux Launcher Alias Grant Selection
+
+The native launcher resolves Linux's fixed `/usr/bin/cc` alias to a regular system
+executable before granting it. Strict native symlink admission, empty environments
+and macOS selection are preserved. Eight resolver tests and private-umask fixture
+coverage bring the complete suite to 295, passing on macOS and Linux ARM64.
+Four real launcher run/build/publication/preservation cases pass on both platforms.
+Test images are not accepted exports. Bootstrap grants/flags/report policy and
+full Linux acceptance remain next; default Rust removal is not complete.
+See [Linux Native Verification](linux-native-verification.md).
+
+Fresh macOS twenty-stage image-backed bootstrap/export and manifest verification
+pass, followed by all four launcher checks against that exported image at
+`/private/tmp/oxide-linux-alias-export`. CI includes the focused smoke and retained
+report; full Linux bootstrap/image and hosted CI are not yet accepted.
+
+Fresh package release/audit pass 369 checks, exact reproduction, 173-source
+benchmark and installed self-reproduction/host ABI. Source-matching existing load
+evidence passes audit; no fresh load or AI hydration is claimed. Logs:
+`/private/tmp/oxide-linux-alias-release.log` and
+`/private/tmp/oxide-linux-alias-release-audit.log`.
+
+### Linux Application Build Lookup Integrated
+
+`NativeCompilerBuild` now uses fixed `-B/usr/bin/` lookup on Linux for source and
+bytecode builds, with empty compiler-child environments and unchanged grants,
+admission and ceilings. macOS argv and Linux crypto marker behavior are retained.
+All 286 script tests pass on macOS and actual Linux ARM64; 72 optimized/sanitized
+native build cases pass on both platforms with explicit canonical compiler grants
+on Linux. This fixes the application's linker lookup
+policy, not the separate bootstrap stage builders or image report contract.
+Full Linux bootstrap/site/soak acceptance and default Rust removal are still open.
+See [Linux Native Verification](linux-native-verification.md).
+
+Twenty macOS image-backed bootstrap stages pass exact current entry regeneration
+without Rust invocation. Linux native build additionally rejects the symlink
+`/usr/bin/cc`; explicit canonical-compiler tests preserve symlink refusal while
+the installed-launcher compiler alias remains unaccepted. No new image is exported.
+
+Fresh host release passes 369 package checks, exact reproduction, benchmark and
+installed self-reproduction/host ABI. Audit initially refused a stale load digest;
+six fresh compiled-host requests pass with zero failures and repeated audit passes.
+Model hydration was skipped and the owned server stopped. Logs:
+`/private/tmp/oxide-linux-builder-*`. These host checks are not Linux package or
+AI/staging/production acceptance.
+
+### Linux Lookup Candidate Established
+
+The opt-in Linux build profiler compiles both generated compiler/backend C
+references using fixed `-B/usr/bin/` lookup with an empty child environment and
+unchanged limits. The baseline remains failed. Sixteen focused tests pass on
+macOS and Linux and all 286 host script tests pass. This establishes a candidate
+for explicit platform-specific build policy, not an accepted native image.
+See [Linux Native Verification](linux-native-verification.md) for reports and
+required builder/manifest/fixture integration. Default Rust removal and all
+remaining platform/production gates are still open.
+
+Fresh host release/audit pass 369 package checks, exact bytecode reproduction,
+the 173-source benchmark and installed self-reproduction/host ABI. Verification
+logs and diagnostic reports are retained at `/private/tmp/oxide-linux-prefix-*`.
+
+### Linux Execution Available; GCC Gate Fails
+
+The local Docker daemon is now running and an isolated Linux ARM64 attempt found
+a concrete portability failure: 18 of the initial 277 script cases cannot link
+with GCC 12.2 in an empty environment (`cannot find 'ld'`). A minimal C probe
+reproduces it. Added a repeatable Linux gate with early toolchain preflight,
+preserved diagnostics and six argument/destination guard tests. The failed
+containers were removed after saving evidence. See
+[Linux Native Verification](linux-native-verification.md).
+
+All 283 host script tests, 369 package checks and fresh host release/audit pass,
+including exact reproduction and installed self-reproduction/host ABI. Evidence:
+`/private/tmp/oxide-linux-gate-*`, `/private/tmp/oxide-linux-native-evidence/` and
+`/private/tmp/oxide-linux-toolchain-evidence/`.
+
+Next is explicit compiler/linker resolution preserving the empty-environment
+contract, followed by all Linux bootstrap/image/site/soak gates. No Linux image
+is accepted; VM-generated C remains a seed dependency. Production/staging,
+physical/security, independent cold bootstrap and default Rust removal remain
+incomplete. No source compiler/runtime change or raised limit bypasses this failure.
+
+### Descriptor-Bound Bootstrap C Admission Accepted
+
+Setup C now opens non-following/non-blocking, admits the descriptor against
+preflight identity, reads a reference-sized bound and rechecks descriptor/path
+metadata before exact C comparison. Eight deterministic race/read regressions
+bring focused tests to 29 and the script suite to 277, all passing. Full twenty-
+stage image-backed bootstrap passes exact regeneration/nested-import execution
+with no Rust launcher invocation. Fresh release/audit pass 369 package checks,
+exact reproduction and installed self-reproduction/host ABI. Evidence:
+`/private/tmp/oxide-tool-bound-read-*`. See
+[Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+This binds the read to its admitted descriptor, not later executable invocation.
+Concurrent-write freezing, directory reservations, executable leases, independent
+cold bootstrap, Linux/staging, production gates and default Rust removal remain
+open. Compiler/runtime sources and quotas are unchanged; no new image exported.
+
+### Bootstrap Tool Artifact Preflight Accepted
+
+Generated setup-tool C must now be regular, single-linked, non-set-id and exactly
+sized before any read. This prevents FIFO blocking and rejects symlink/linked/
+mis-sized snapshots; setup executables also reject hard links. Eight added tests
+include a bounded FIFO subprocess and equal-size byte-mismatch negative control.
+All 21 focused and 269 script tests pass. The full twenty-stage image-backed
+bootstrap passes exact regeneration/source/nested-import execution with no Rust
+launcher invocation. Fresh release/audit pass all 369 package checks, exact
+reproduction and installed self-reproduction/host ABI. Evidence:
+`/private/tmp/oxide-tool-snapshot-*`. See
+[Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+Compiler/runtime sources and ceilings are unchanged, with no new exported image.
+Check/read/exec races, executable leases, physical/security, Linux/staging,
+independent cold bootstrap and default Rust-host removal remain incomplete.
+
+### Native Request Latency Evidence Added
+
+Sequential and eight-client native soaks now retain per-case monotonic latency
+summaries with exact counts and tested nearest-rank percentiles. Both final local
+runs pass 8,320 requests, resource-retention gates, clean shutdown and port rebinding.
+Healthy p50/p99 measure 0.604/2.420 ms sequential and 4.861/10.350 ms concurrent.
+All 261 script tests, 369 package checks, fresh release/exact reproduction,
+installed self-reproduction/host ABI and release audit pass. Evidence:
+`/private/tmp/oxide-soak-latency-*`. See
+[Native Service Resource Soak](native-service-soak.md#per-request-latency-evidence).
+
+No compiler/runtime change, quota increase or new bootstrap. Diagnostic client
+latencies do not establish production SLOs, parallel handlers or hostile capacity.
+Linux/staging, physical/security, independent cold bootstrap and default Rust-host
+removal remain open.
+
+### Full Platform Script Gate And Failed-Run Evidence
+
+The configured macOS/Linux gate now runs the complete script test glob, locally
+passing all 258 tests. Native evidence upload runs even after failure/cancellation
+and includes all 25 generated JSON reports, adding missing seed-bootstrap,
+process-admission and compiler-build evidence. Successful preceding checks still
+require evidence; missing files on unsuccessful runs warn without masking failure.
+Structured workflow checks and fresh package/release/audit acceptance pass,
+including 369 package checks, exact reproduction and installed self-reproduction/
+host ABI. Evidence: `/private/tmp/oxide-platform-evidence-*`.
+
+This is CI coverage/evidence configuration, not an observed hosted/Linux pass.
+The local Docker daemon is unavailable. Compiler/runtime sources are unchanged;
+default Rust removal, independent cold bootstrap and production exit gates remain
+open.
+
+### Trusted Verifier Destination Preservation Accepted
+
+The native verifier build helper refuses preexisting output files/directories/
+symlinks before compiler execution instead of accidentally reusing an installation.
+Six focused regressions preserve installed bytes/inodes/modes and permit new paths
+with spaces. A real native verifier build and reuse rejection pass; the new tool
+also passes repository native command, source failure, signal and site checks.
+All 258 script tests, 369 package checks, fresh release/exact reproduction,
+installed self-reproduction/host ABI and release audit pass. Evidence:
+`/private/tmp/oxide-verifier-destination-*`. See
+[Standalone Native Image Verifier](native-image-verifier-tool.md).
+
+The compiler image is unchanged. Destination reservation races, atomic two-file
+installation, independent trust/cold bootstrap, Linux/staging, production gates
+and default Rust-host removal remain open.
+
+### Native Source-Mode Site Workflow Accepted
+
+Verified repository selection now exercises real HTTP source-mode serving with
+explicit dependency and HTML/CSS asset grants. Five requests verify exact page
+and stylesheet bytes, HEAD framing, ambient-file denial and following healthy
+recovery; the native service exits cleanly. CI retains the bounded site result.
+All 252 script tests, 369 package checks, fresh release/exact reproduction,
+installed self-reproduction/host ABI and release audit pass. Evidence:
+`/private/tmp/oxide-native-site-*`. See
+[Native Backend Selection](native-backend-selection.md#source-mode-static-site).
+
+The accepted compiler image is unchanged. This does not migrate the default
+production listener, delete Rust, prove independent cold bootstrap, implement
+PHP/hot reload or establish deployment, Linux/staging and security/capacity gates.
+
+### Selected Native Failure Recovery Accepted
+
+Repository-selected native `compile`, `run` and `build` now have real-image
+source-rejection coverage: all three preserve direct native exit status and
+diagnostics, leave an existing executable's bytes/inode/mode and output directory
+entries intact, and recover to successful execution and exact valid compilation.
+The existing CI smoke report retains these results. All 252 script tests, 369
+package checks, fresh release/exact reproduction/installed self-reproduction/host
+ABI and release audit pass. Evidence: `/private/tmp/oxide-native-failure-*`.
+See [Native Backend Selection](native-backend-selection.md#rejected-source-and-recovery).
+
+Verification only; the accepted compiler image is unchanged. Default Rust-host
+removal, independent cold bootstrap, publication crash durability, executable
+leases/check-exec races and remaining production gates are not complete.
+
+### Real Native Service Signal Lifecycle Accepted
+
+Verified repository selection passes SIGINT/SIGTERM with both idle services and
+accepted partial requests. Four real native cases require exact healthy response,
+correct 130/143 launcher exit, clean diagnostics and immediate port rebinding.
+Partial acceptance is acknowledged before signalling; EOF retains only the interim
+response, not final success. Idle shutdown measures about 3 ms; active shutdown
+about 1,003 ms, including cleanup after the unchanged 1,000 ms connection deadline.
+
+All 252 script tests, 369 package checks, fresh release/exact reproduction,
+installed self-reproduction/host ABI and six default compiled-host requests pass.
+CI uploads the four signal/timing/rebind records through the existing selection
+smoke. No compiler/runtime changes or new bootstrap; default Rust-host removal,
+crash durability, capacity, race/physical/security/platform/AI gates remain open.
+See [Native Backend Selection](native-backend-selection.md#real-service-cancellation).
+Evidence: `/private/tmp/oxide-native-signal-*`.
+Final release audit passes; all owned verification processes have exited.
+
+### Empty Backend Selection Rejected Without Fallback
+
+Native selection is now based on variable presence, not nonempty concatenated
+values. Exporting even one empty native setting cannot silently invoke Rust;
+only unsetting all three selection variables restores the existing engine path.
+Seven added marker-engine regression cases pass, as do all 26 focused tests and
+252 script tests. Real accepted-image bytecode/compile/lower/run/build/serve and
+exact TCP/clean-exit checks pass, including empty-selection rejection.
+
+Fresh release/audit, 369 package checks, exact reproduction, installed
+self-reproduction/host ABI and six default compiled-host requests pass. The owned
+listener is stopped. No compiler/runtime changes or new image/bootstrap claim.
+Default Rust-host removal and broader race/physical/security/platform/capacity/AI
+gates stay open. See [Native Backend Selection](native-backend-selection.md).
+Evidence: `/private/tmp/oxide-native-empty-selection-*`.
+
+### Repository Native Backend Opt-In Accepted
+
+`bin/oox` can select the accepted native image with an explicit independently
+trusted verifier and manifest digest. Verification precedes candidate execution;
+failed trust/configuration or unsupported commands never fall back to Rust.
+Literal argv/caller cwd, empty child environments, exit status and verifier
+cancellation are covered by 19 focused tests; all 245 script tests pass.
+
+Real native bytecode/compile/lower/run/build/serve checks pass, including exact
+TCP response/clean exit, wrong-digest and tampered-launcher rejection. Fresh release
+passes 369 package checks, exact reproduction, installed self-reproduction/host ABI
+and six default compiled-host load requests. CI configures the same smoke on
+macOS/Linux, not an observed Linux acceptance claim. See
+[Native Backend Selection](native-backend-selection.md).
+Final release audit passes; all owned verification processes have exited.
+Evidence: `/private/tmp/oxide-native-select-*`.
+
+This reuses the accepted arity-tail compiler image without compiler/runtime changes
+or a new bootstrap. Default Rust selection, package lifecycle commands, executable
+leases/check-exec races, cold independence and broader physical/security/platform/
+capacity/AI gates remain open. This is opt-in progress, not zero-Rust completion.
+
+### Compiler Argument Scanner Margin Improved
+
+Shared identifier argument handling saves 34,933 combined-entry VM instructions:
+49,909,875 of the unchanged 50-million ceiling, with 90,125 left (about 0.18%).
+Thirty-three differential comparisons preserve cursor/arity behavior. All 139
+compiler tests pass (two diagnostics ignored), as do 226 script tests and fresh
+release's 369 package checks, exact reproduction, installed self-reproduction/
+host ABI, six load requests and final audit.
+
+Source-current macOS ARM64 image `build/install/native-arity-tail-2026-10-09`
+passes twenty image-backed stages, exact regeneration, 66 optimized/sanitized
+publication cases, relocation, installed self-build and 1,033 optimized/sanitized
+image-verifier cases without a Rust launcher.
+Cold references still use the bootstrap VM. Compiler scalability, physical/
+security acceptance, Linux/staging and default Rust-host removal remain open.
+See [Compiler Budget Optimization](compiler-budget-optimization.md).
+Evidence: `/private/tmp/oxide-arity-tail-*`.
+
+### Mixed-Client Recovery Regression Accepted Locally
+
+The full native TCP suite passes four optimized/sanitized default/service cases
+with a healthy request queued during an active trickled header. Slow-peer absolute
+deadlines remain unchanged; healthy responses and server counters match exactly.
+Raw connection/closure timings are retained, and all 226 script tests pass.
+Fresh release, all 369 package checks, exact artifact reproduction, installed
+self-reproduction/host ABI and final audit pass. All owned verification processes
+have exited.
+This reuses `build/install/native-receipt-2026-10-09` without runtime/compiler
+changes or a new bootstrap claim. It does not implement parallel handlers,
+establish hostile-load capacity/latency SLOs or remove the default Rust host.
+Linux/staging and the broader migration gates remain open. See
+[Native Service Resource Soak](native-service-soak.md#mixed-slow-and-healthy-clients).
+
+### Bounded Concurrent-Client Resource Regression Accepted Locally
+
+The accepted receipt image passes 8,320 native HTTP requests with eight clients
+in flight, 2,080 recovered handler failures, stable four-descriptor samples and
+464 KiB post-warmup RSS growth. The sequential regression also passes; all 225
+script tests pass. Fresh release, all 369 package checks, exact artifact
+reproduction, installed self-reproduction/host ABI and final audit pass.
+All owned verification processes have exited. Both modes shut down cleanly and immediately rebind their
+ports. CI runs both and preserves separate reports. This is verification-only,
+not new bootstrap acceptance, parallel-handler implementation, default Rust-host
+removal or production capacity. Linux/staging, hostile slow-client load, physical
+enforcement and remaining migration gates stay open. See
+[Native Service Resource Soak](native-service-soak.md#bounded-concurrent-clients).
+
+### Slow-Client Recovery Regression Accepted Locally
+
+Four optimized/sanitized default/service scenarios pass in the full native TCP
+suite using `build/install/native-receipt-2026-10-09`: trickled incomplete headers
+cannot renew the absolute connection deadline, and a subsequent healthy request
+succeeds in the same server process with exact wire bytes and correct counters.
+All 222 script tests, 369 package checks, fresh release/exact artifact reproduction,
+installed self-reproduction/host ABI and final release audit pass. All owned
+verification children have exited. This adds verification and CI coverage, not a runtime
+change, new bootstrap or default Rust-host migration. Linux and concurrent-load
+acceptance remain open, as do the broader production gates. See
+[Native Service Resource Soak](native-service-soak.md#slow-client-deadline-recovery).
+
+### Native Publication Receipt Integrity Accepted
+
+The new macOS ARM64 image `build/install/native-receipt-2026-10-09` rejects
+noncanonical whole receipts before publication and preserves existing executable
+bytes/inodes on rejection. Thirty component and 66 full-entrypoint optimized/
+sanitized cases, twenty image-backed bootstrap stages with exact regeneration,
+relocation/native commands/self-build and 1,033 image-verifier cases pass.
+Bootstrap reports no Rust launcher invocation; ceilings remain unchanged.
+
+The combined entrypoint passes at 49,944,808 VM instructions (55,192 spare).
+All 221 script tests, 369 package checks, fresh release/audit, exact package
+reproduction and six compiled-host load requests pass. Model hydration was skipped
+and the listener is stopped. Default Rust-host removal, cold-bootstrap independence,
+physical enforcement, signatures, race protection, Linux/staging and AI gates
+remain open. No new cold bootstrap was run. See
+[Native Publication Receipt Integrity](native-publication-receipts.md).
+Earlier snapshots below are historical, not zero-Rust completion claims.
+
+### Native Bootstrap And Publication Gates Reopened Successfully
+
+The macOS ARM64 image `build/install/native-push-2026-10-09` passes cold and
+image-backed twenty-stage bootstrap with exact regeneration and unchanged
+deadlines. Fifty optimized/sanitized full-entrypoint build/publication cases,
+relocation, installed native commands/self-build and 1,033 optimized/sanitized
+image-verifier cases pass. Only the operand push helper has an inlining boundary;
+runtime guards, instruction charging and fixed C flags are unchanged.
+
+Sixteen native-focused unit tests, 221 script tests, 369 package checks, fresh
+release/audit and six compiled-host load requests pass. The combined entrypoint
+fits the unchanged VM ceiling at 49,942,485 instructions, with only 57,515 spare.
+Cold seed references used existing VM harnesses explicitly; image-backed bootstrap
+reports no Rust launcher invocation. Default Rust-host removal, cold-bootstrap
+independence, physical enforcement, signatures, directory-race protection,
+Linux/staging and AI acceptance remain open. See
+[Generated Native Execution](native-c-backend.md). Historical failed drafts below
+do not supersede these verified native image results.
+
+### Native Build-Time Diagnosis
+
+An isolated diagnostic-only profiler now fingerprints C inputs and measures
+fixed-flag, bounded builds without admitting or exporting executables. Thirteen
+focused tests and the full 221-test script suite pass. The entrypoint C build
+takes 37.34 seconds, the largest measured cost; the six large bootstrap builds
+extrapolate to roughly 123 seconds before remaining work. Reduce generated-C
+build cost without relaxing the 180-second native deadline or exact regeneration.
+No new image is accepted. See [Native Build Profiling](native-build-profiling.md).
+
+### Compiler Budget Gate Reopened
+
+The current combined entrypoint passes the unchanged 50-million VM gate at
+49,941,939 instructions after exact signature-table and scan-prefilter work.
+The margin remains narrow; native bootstrap/image and release verification are
+still separate gates. Fresh package release, exact artifact reproduction and
+final release audit pass, with 138 compiler unit tests, 369 package checks,
+208 script tests and six compiled-host load requests passing. The native
+bootstrap retry failed the unchanged 180-second deadline after a stale C reference
+was refreshed through the accepted native backend. No image was exported; all
+owned children are stopped. Next: reduce native bootstrap build time without
+raising ceilings, then verify image/publication/relocation gates. See
+[Compiler Budget Optimization](compiler-budget-optimization.md).
+Historical failed drafts below do not supersede this fresh budget-test result.
+
+### Frontend Budget Progress
+
+An updated standalone native frontend now compiles the full current entrypoint
+within unchanged native limits after statement-buffer, iterative-header and
+arity-cache optimizations. Focused source/bootstrap VM regression checks pass.
+This diagnostic seed bridge does not replace the twenty-stage image acceptance
+gate. Fresh package release still fails self-compilation at the unchanged
+50-million VM budget; no new image is accepted. Quantitative phase diagnostics
+show significant lexing/static-validation costs as well as body emission. Next:
+reduce total frontend cost, then repeat native bootstrap and release gates.
+See [Native Build Publication](native-build-publication.md).
+
+### Native Build Publication Draft
+
+Destination creation and executable publication now have native mode implementations
+and launcher delegation, with exclusive native directory authority, snapshot
+identity/mode checks and executable-only publication grants. Fourteen optimized/
+sanitized component cases pass against the exact production dispatch prefix; all
+208 script tests pass, including three fail-closed acknowledgement cases.
+Typecheck and formatting pass. See [Native Build Publication](native-build-publication.md).
+
+This ownership transfer is **not accepted**: full native self-compilation of the
+expanded entrypoint exceeds the existing instruction budget. The unchanged
+accepted source compiles under the same grants, and a phase probe reaches body
+emission before failure. No ceiling was raised, host fallback introduced, or new
+native image accepted. Guard consolidation and fewer message declarations did
+not remove the bottleneck. Last accepted image:
+`build/install/native-report-2026-10-09`. Evidence:
+`/private/tmp/oxide-native-build-publication-*.log` and
+`/private/tmp/oxide-publication-phase.log`.
+
+Next: improve native frontend body-emission efficiency, then rerun full compiler
+build, isolated bootstrap, relocation/installed commands and source-matching
+release checks. Keep startup, cold bootstrap, default Rust-host replacement and
+all remaining hardening/platform/AI gates in scope. Component tests do not prove
+this transfer complete or establish production readiness.
+
+Package release fails building `oox-native.oox` at the bootstrap artifact VM's
+50-million-instruction budget in `bytecodeBodyStatement:`. Release audit rejects
+six stale/incomplete evidence gates. Security passes with zero warnings, but no
+fresh release/image or load evidence is accepted for the draft. This is a frontend
+body-emission bottleneck in both VM and native execution, not proof that physical
+limits should be raised.
+
+### Native Bootstrap Report Construction
+
+`NativeImageManifest.bootstrapReport` now owns report fields, artifact sizes,
+fingerprints, fixed claims and final evidence validation. The Node adapter binds
+snapshots and raw receipts, invokes the native operation and transports accepted
+JSON. Duplicate receipt fields reject before emission. The thirty-field schema,
+twenty measured rows, resource ceilings and false physical-resource claim remain
+unchanged. See [Native Bootstrap Report](native-bootstrap-report.md).
+
+The macOS ARM64 image `build/install/native-report-2026-10-09` passes the isolated
+twenty-stage bootstrap from `build/install/native-launcher-build-accepted-2026-10-09`,
+including exact native tool regeneration. All 26 native optimized/sanitized report
+cases pass on the exported image. Fresh compiled-host load passes six requests
+with zero failures; hydration was skipped and the temporary listener stopped.
+CI runs and retains the new report check. Logs:
+`/private/tmp/oxide-native-report-*.log`.
+
+Relocation, exact IR/C reproduction, installed commands and compiler self-build
+pass. All 205 final script tests, 86 native evidence cases and 1,033 standalone
+verifier cases pass, with optimized/sanitized checks and source/VM parity.
+Formatting and diff checks pass. Host engine/provider unit suites and TCP
+integration are not rerun for this report-only ownership change.
+
+Fresh 172-source/four-model package build and full release pass all 367 checks,
+exact compiler/package reproduction, benchmarking (1,224,473 source bytes),
+installed execution/self-reproduction and host ABI. Final source-aware release
+audit passes with matching benchmark/security/load digests and zero security
+warnings. The first implementation exceeded the instruction budget; retaining
+fingerprints and replacing repeated JSON-prefix copying with an encoded suffix
+fixed it under unchanged ceilings. Only the accepted/final verification logs
+establish this milestone, not the earlier diagnostic runs.
+
+Next: migrate startup/publication and remaining bootstrap orchestration, then
+replace the default Rust-host path. Receipt transport and cold bootstrap remain
+host-owned. Report validation is not measurement-producer authentication.
+Executable races/sandboxing, physical limits, signing/rollback, durability and
+Linux/staging/AI gates remain. Actual zero-Rust completion and production
+readiness are not claimed. Older sections retain their historical acceptance
+state rather than the current report-construction ownership.
+
+### Native Command Build Ownership
+
+The installed launcher no longer constructs C-compiler flags or directly invokes
+`cc` for `build`, `run` or `serve`. A source-to-bytecode stage preserves compiler
+diagnostics and its existing budget. Native `compiler.mode=build-bytecode` then
+lowers the IR, validates the C envelope, publishes C, constructs fixed compiler
+argv, checks the child and admits the executable. Only generated IR and config/
+profile options reach that stage; application grants remain separate. Missing
+build support, contaminated receipts or missing executables fail without host
+fallback. No instruction/output/capture/deadline ceiling was raised.
+
+Accepted image on macOS ARM64:
+`build/install/native-launcher-build-accepted-2026-10-09`, starting from
+`build/install/native-tool-setup-2026-10-09`. Twenty bootstrap stages, exact
+executor/tool regeneration, relocation and exact bytecode/C reproduction pass.
+Real compiler self-build and exact IR/C reproduction pass. All 205 script tests,
+48 launcher cases and 36 native optimized/sanitized build cases pass. Real TCP
+build/run/serve, public API and signal cleanup pass, including 71 normal and 71
+sanitized routing cases. Fresh compiled-host load passes six requests with zero
+failures; hydration was skipped and the temporary listener stopped. Malformed IR
+now rejects before publication or compiler execution. The overlapping bootstrap
+deadline failure and initial single-stage launcher draft are diagnostic, not
+acceptance evidence. Logs: `/private/tmp/oxide-native-launcher-build-*.log`.
+
+Fresh 172-source/four-model build and full release pass all 367 package checks,
+exact compiler/package reproduction, benchmarking (1,220,116 source bytes),
+installed execution/self-reproduction and host ABI. Final source-aware audit
+passes with matching benchmark/security/load evidence and zero security warnings.
+Formatting, JavaScript/shell syntax and diff checks pass. Previous engine/provider
+unit suites are not rerun; this milestone changes the `.oox` compiler entrypoint
+and launcher, not the host runtime or native provider implementation.
+
+Next: move command startup/publication and bootstrap startup/report transport
+into `.oox`, then replace the default Rust-host path. Cold bootstrap, executable
+races/sandboxing, physical limits, signing/rollback, durability and Linux/staging/AI
+gates remain. Actual zero-Rust completion and production readiness are not claimed.
+
+### Native Bootstrap Tool Setup
+
+The image-backed bootstrap no longer directly invokes `cc` from Node. The initial
+process executor and seed-policy tool now use the native compiler's build mode;
+the other nine C builds already run through the native bootstrap executor.
+The adapter supplies fixed source/compiler/publication/directory grants and
+checks exact acknowledgement, independently emitted C and executable metadata.
+Old images without build mode fail explicitly without a host-build fallback.
+Cold first-image creation retains host compilation; startup/report transport and
+shell launcher build commands are not migrated by this change.
+
+Accepted macOS ARM64 image: `build/install/native-tool-setup-2026-10-09`, starting
+from `build/install/native-compiler-build-2026-10-09`. All twenty stages, exact
+executor/tool regeneration, relocation, bytecode/C reproduction and installed
+command checks pass. All 195 script tests pass, including thirteen setup-helper
+cases. Logs: `/private/tmp/oxide-native-tool-setup-*.log`.
+Fresh release verification passes the 172-source/four-model build, all 367
+package checks, exact compiler/package reproduction, benchmarking (1,219,724
+source bytes), installed execution/self-reproduction and host ABI. Final
+source-aware audit passes with zero security warnings and existing matching
+six-request/zero-failure load evidence; live load and the preceding native/engine
+suites are not rerun for this adapter-only change. Formatting/syntax/diff checks pass.
+The report schema and resource ceilings are unchanged; setup C-build receipts
+are not additional measured stage rows. This remains a trusted-image bootstrap,
+not compiler authentication or physical-resource acceptance.
+
+Next: migrate remaining startup/report ownership, then replace the default
+Rust-host path. Cold bootstrap, executable races/sandboxing, signing/rollback,
+durability and Linux/staging/AI gates remain. Actual zero-Rust completion and
+production readiness are not claimed. Older milestone sections below describe
+their acceptance state at the time, not remaining setup-tool ownership today.
+
+### Native Compiler Build Mode
+
+The combined `.oox` compiler entrypoint now owns capability-granted
+source-to-executable construction through `compiler.mode=build`: compilation,
+lowering, C publication, fixed platform-specific compiler arguments, child result
+checks and executable admission. This enables migration of initial executor/tool
+construction without inventing another host compiler wrapper. The adapter and
+shell launcher have not yet switched their initial build calls to this mode.
+See [Native Compiler Build](native-compiler-build.md). Existing resource ceilings,
+trust roots, physical-limit and executable-race restrictions are unchanged.
+
+The compatible macOS ARM64 cold image is
+`build/install/native-compiler-build-seed-2026-10-09`. Relocation and exact
+bytecode/C reproduction pass. Native optimized/sanitized suites pass 26 compiler
+build, 64 Process, 56 admission, 178 executor and 1,033 tool-policy checks with
+source/VM parity. All 182 script, 462 engine and 64 CLI tests pass; two existing
+runtime diagnostics remain ignored. Final-source package build, 367-check
+release, exact compiler/package reproduction, installed self-reproduction/ABI
+and source-aware audit pass. Benchmark: 1,219,724 source bytes; security has zero
+warnings and six load requests have zero failures. Hydration was skipped and the
+temporary host stopped. Export now uses native symbol stripping plus exact
+post-strip bytecode reproduction to remain below the 8 MiB payload-grant limit.
+Cold C seeds were regenerated after the backend change; incompatible old-image
+and deadline-failed attempts are diagnostic rather than accepted evidence.
+An isolated image-backed run from the compatible cold image passes with unchanged
+limits and exports `build/install/native-compiler-build-2026-10-09`.
+The final image passes relocation and exact bytecode/C reproduction. Concurrent
+load can still consume the outer bootstrap deadline; this is not physical-budget
+acceptance.
+Next: use the new build mode for initial executor/policy-tool construction, then
+move remaining startup/report transport and replace the default Rust-host path.
+Logs: `/private/tmp/oxide-compiler-build-*`. Actual zero-Rust completion and
+production readiness are not claimed.
+
+### Regenerated Image Tool Build
+
+The regenerated image-verification/publishing tool no longer uses a direct Node
+C-compiler call. A separate native `build-image-tool` operation independently
+checks exact seed/regenerated C equality, publishes that C, constructs fixed
+platform-specific build arguments, admits the compiler receipt and executable,
+then acknowledges success. The adapter still transports C and starts the tool;
+this is not yet full language-owned startup or packaging orchestration. Initial
+process-executor and seed-policy-tool builds still use Node, as does cold seed
+construction. See [Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+The macOS ARM64 image `build/install/native-tool-build-2026-10-09` bootstraps from
+`build/install/native-seed-builds-2026-10-09`. Its twenty-stage loop and exact
+executor/tool regeneration pass with two native initial seed builds, six native
+stage builds and the separate native regenerated-tool build. All 166 optimized/
+sanitized executor cases, 1,033 native tool-policy cases with source/VM parity and
+182 script tests pass, as does the 172-source,
+four-model package build and full 367-check release. Exact compiler/package
+artifact reproduction, installed execution/self-reproduction/ABI and the final
+source-aware release audit pass. Benchmarking covers 1,215,701 source bytes;
+security has zero warnings and six compiled-host load requests have zero failures.
+Hydration was skipped and the temporary host stopped. The image relocates and
+exactly reproduces bytecode/C. Acceptance logs: `/private/tmp/oxide-native-tool-build-*.log`.
+Remaining default Rust-host, physical-limit, sandbox,
+signing/rollback, durability and Linux/staging/AI gates are unchanged. Actual
+zero-Rust completion and production readiness are not claimed.
+
+### Native Initial Seed Builds
+
+The image-backed `--from-image` bootstrap path now builds and admits the initial
+compiler and backend seeds inside `.oox`, then continues its twenty-stage loop
+and six generated C builds in the same invocation. Node no longer invokes the
+C compiler for those two initial seeds on that path. Before starting seed
+construction, the native tool policy checks the starting image's manifest,
+payload hashes/relationships and bootstrap evidence. The supplied format-3 image
+is still a trusted root; this is not cryptographic compiler authentication.
+
+Accepted locally on macOS ARM64: `build/install/native-seed-builds-2026-10-09`,
+starting from `build/install/native-bootstrap-loop-final-2026-10-09`. Two initial
+and six generated native C builds, twenty stages, exact executor/tool regeneration,
+relocation and exact bytecode/C reproduction pass. The build receipts remain
+outside the twenty measured stage rows. All 148 optimized/sanitized executor
+cases, 1,033 tool-policy cases with source/VM parity and 182 script tests pass.
+The 172-source/four-model package and full 367-check release pass, including exact
+artifact reproduction and installed self-reproduction/ABI verification. Benchmark:
+1,214,049 source bytes. Security has zero warnings; six compiled-host load requests
+have zero failures, hydration was skipped and the temporary host stopped. The
+source-aware release audit passes with matching evidence digests. Engine/CLI
+suites were not rerun; core compiler/provider code is unchanged. Acceptance logs
+use `/private/tmp/oxide-native-seeds-*.log`.
+
+The cold C-seed path remains the first-image setup. CI now explicitly performs
+a cold bootstrap followed by an image-backed bootstrap for its tested image.
+The adapter still compiles/builds the process executor and auxiliary tools,
+supplies paths/grants, rechecks evidence and transports report/export. Next:
+move those remaining executor/tool builds and startup/report transport into the
+native toolchain, then replace the default Rust host. Physical limits, races,
+sandboxing, Linux/staging/AI acceptance and signing/rollback remain open.
+Actual zero-Rust completion and production readiness are not claimed.
+
+### Single-Process Native Bootstrap
+
+The `.oox` executor now owns the twenty-stage loop, six generated C builds,
+output admission/publication and generated-executable binding in one invocation.
+Node no longer iterates the execution program or restarts the executor for each
+new binary. It transports logical path/grant bindings, sets up initial seeds
+and auxiliary tools, rechecks completed evidence and assembles the report.
+
+`Process.admitExecutable` requires an explicit `--execute-directory` grant;
+ordinary working-directory grants cannot admit binaries. Admission and launch
+check file kind, execute mode and identity; dynamically admitted binaries must
+use their granting directory. This is not content authentication or sandboxing.
+The loop streams its own program once and reuses parsed rows for argv generation,
+remaining within existing resource ceilings. See
+[Native Bootstrap Stage Execution](native-bootstrap-process.md) and
+[Native Process Execution](native-process.md).
+
+Accepted locally: `build/install/native-bootstrap-loop-final-2026-10-09` on
+macOS ARM64. Twenty stages, six builds and exact executor regeneration pass;
+the image relocates and exactly reproduces bytecode/C. Optimized/sanitized
+admission/process/executor suites pass 56/56/134 checks, alongside 86 evidence
+and 1,025 tool-policy checks with source/VM parity. Engine/CLI tests pass 462/64,
+all 178 script tests pass, and the 172-source/four-model build and 367-check
+full release pass, including exact artifact reproduction and installed ABI.
+The benchmark covers 1,211,763 source bytes. Security has zero warnings and six
+compiled-host load requests have zero failures; hydration was skipped and the
+temporary host stopped. Resource ceilings remain unchanged.
+The final source-aware release audit passes with matching evidence digests.
+
+Next: move initial seed/auxiliary tool builds and the remaining startup/path/report
+transport into the native toolchain, then replace the default Rust-host path.
+Physical enforcement, check/exec races, sandboxing, Linux/staging/AI acceptance,
+signing/rollback and durability remain open. Actual zero-Rust completion and
+production readiness are not claimed.
+
+### Native Output Admission Before Publication
+
+Captured stage stdout now passes shared `.oox` stage-output admission before
+publication, not only the later staged-file recheck. Wrong stdout and missing
+reference grants cannot become staged output or accepted receipts. Existing
+exact comparison and C capture-prefix/later regeneration rules are unchanged.
+See [Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+`build/install/native-stage-output-2026-10-09` passes twenty stages, six native C
+builds, exact executor regeneration, relocation/exact reproduction, 130
+optimized/sanitized executor cases and 1,025 native policy/source-VM parity cases.
+All 178 script tests, the 172-source/four-model build, full 367-check release and
+source-aware audit pass. Benchmark output is 1,203,397 bytes; installed execution/
+self-reproduction/ABI pass, security has zero warnings and six load requests
+have zero failures. Engine/CLI unit suites were not rerun for this milestone.
+
+Next: language-owned iteration, dependency state, executable/path binding and
+remaining seed/tool setup. Node still owns those pieces and report transport.
+Physical enforcement, executable identity races, sandboxing, Linux/staging/AI,
+signing/rollback, durability and default Rust-host replacement remain open.
+Actual zero-Rust completion is not claimed.
+
+### Native Stage Command Semantics
+
+Stage argv is now derived by `.oox` from its own executable bootstrap program:
+resource profile, config flags/values and source names are no longer assembled
+by Node. The transport supplies logical absolute input/output path bindings.
+Missing/relative bindings fail before child execution; host argument/config
+overrides cannot change the command. Build-name checks use the same program,
+removing the separate build table. See
+[Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+`build/install/native-stage-argv-2026-10-09` passes twenty stages, six native C
+builds, exact executor regeneration, relocation/exact reproduction, 86
+optimized/sanitized executor cases and 1,025 native policy cases. All 178 script
+tests, the 172-source/four-model build and full 367-check release pass, including
+exact reproduction and installed ABI checks. Final source-aware audit passes with
+matching benchmark/security/load digests. Benchmark output is 1,203,104 bytes;
+security has zero warnings and six load requests have zero failures. Engine/CLI
+unit suites were not rerun for this milestone.
+
+Next: move remaining seed/tool setup, dependency iteration and executable/path
+binding into the language. Node still owns those pieces and report transport.
+Physical enforcement, executable identity races, child sandboxing,
+Linux/staging/AI, signing/rollback, durability and default Rust-host replacement
+remain open. Actual zero-Rust completion is not claimed.
+
+### Native Generated C Builds
+
+The six generated-stage C builds now execute in `.oox`, with native stage/build
+name and source admission before publication, fixed compiler argv, empty
+environment and child-result rejection before dependent execution. Node no
+longer directly invokes the C compiler for those six steps. Initial seeds,
+executor and auxiliary tools still use the host build path. See
+[Generated C Builds](native-bootstrap-process.md#generated-c-builds).
+
+`build/install/native-stage-build-2026-10-09` passes twenty stages with all six
+native C builds, exact executor regeneration, relocation/self-reproduction,
+44 optimized/sanitized executor cases and 1,025 native policy cases. All 178
+script tests, the 172-source/four-model build and full 367-check release pass,
+including exact reproduction and installed ABI checks. Final source-aware release
+audit passes with matching security/benchmark/load digests. Benchmark output is
+1,200,617 bytes; security has zero warnings and six load requests have zero
+failures. Engine/CLI unit suites were not rerun for this milestone.
+
+Next: move remaining seed/tool builds and orchestration into the language,
+including safe binding of freshly generated executables. Node still launches
+executors, prepares seeds/tools and transports argv/paths/counters/reports.
+Physical enforcement, executable identity races, child sandboxing,
+Linux/staging/AI, signing/rollback, durability and default Rust-host replacement
+remain open. Actual zero-Rust completion is not claimed.
+
+### Native Bootstrap Stage Executor
+
+Actual measured stages now use `.oox` `Process.runText`, with metadata rejection
+before child execution and receipt admission before stdout publication. Node's
+direct stage spawning/C resource probe path is removed. Exact executor C
+regeneration is required before export, and the evidence schema binds the
+process-driver source. See [Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+`build/install/native-stage-executor-verified-2026-10-09` passes twenty exact
+stages, relocation/self-reproduction, 28 optimized/sanitized executor cases and
+1,025 native policy cases. All 178 script tests, the 172-source/four-model build,
+367-check full release and source-aware release audit pass. Benchmark output is
+1,198,384 bytes; security has zero warnings and six load requests have zero
+failures. Engine/CLI suites were not rerun for this milestone.
+
+Next: move C-build execution and remaining orchestration into the language.
+Node still starts the executor, binds argv/paths, prepares seeds/tools, invokes
+the C compiler and transports counters/references/reports. Physical enforcement,
+executable identity races, child sandboxing, Linux/staging/AI, signing/rollback,
+durability and default Rust-host replacement remain open. This is local stage
+execution acceptance, not actual zero-Rust completion.
+
+### Native Process Provider
+
+The native backend now implements [Process.runText](native-process.md) rather
+than delegating spawning to Rust: granted existing executable/cwd keys, literal
+arguments, empty environment, bounded text capture and process-group cleanup.
+Cancellation preserves the service shutdown handler. The compiler types this
+native-only builtin; AST/VM execution fails closed. Process-only setup is omitted
+for other capabilities, with no resource-ceiling increases.
+
+`build/install/native-process-isolated-2026-10-09` passes twenty exact bootstrap
+stages, relocation/self-reproduction, 56 optimized/sanitized native process cases
+(including invoking the C compiler) and 1,025 native policy/source/VM cases.
+All 178 script, 461 engine and 64 CLI tests pass, with two existing engine tests
+ignored. The 171-source/four-model build and full 367-check release pass, including
+exact reproduction, benchmarking (1,195,783 bytes), installed execution/ABI and
+the final source-aware audit. Six compiled-host load requests have zero failures;
+hydration was skipped, the listener is stopped, and security has zero warnings.
+Language formatting, syntax and diff checks pass; the repository-wide Rust
+formatting check remains unclean and was not bulk-fixed.
+
+Next: migrate Node's bootstrap stage execution onto this provider and retain
+mandatory native output/child/completion admission. Existing grants bind at
+startup; freshly generated executables need fresh binding or explicit scoped
+admission. Node still owns spawning/orchestration transport today. Executable
+identity races, physical enforcement, escaped descendants, Linux/staging/AI,
+signing/rollback, durability and default Rust-host replacement remain open.
+This is accepted local provider progress, not actual zero-Rust completion.
+
+### Language-Owned Child-Result Admission
+
+`.oox` now admits the raw probe receipt for every bootstrap command before its
+stdout can be accepted, staged, built or used by a dependent command. It owns
+stage metadata, outer probe status/signal, exact single-record framing, bounded
+JSON/schema validation, exact-integer resource representation and child
+exit/signal/timeout policy. Node's bootstrap resource parser and child-success
+checks are removed without fallback; it only decodes the accepted receipt for
+report transport. See [Child-Result Admission](native-bootstrap-evidence.md#child-result-admission).
+
+The fresh macOS ARM64 `build/install/native-child-result-2026-10-09` image passes
+twenty exact stages with mandatory child-result admission and completion,
+relocated compiler reproduction and 1,025 optimized/sanitized native policy
+cases with source/VM parity. All 178 script tests and the 171-source/four-model
+package build pass. Refreshed compiled-host load evidence has six requests and
+zero failures; hydration was explicitly skipped and the temporary listener is
+stopped. Security audit passes with zero warnings.
+Full release passes 367 package checks, exact compiler/package reproduction,
+benchmarking (1,183,811 bytes), and isolated installed execution/self-reproduction/
+ABI checks. Final source-aware audit passes with matching benchmark/security/load
+digests. Formatting, syntax and diff checks pass; engine/CLI unit suites were not
+rerun because compiler/provider code and resource ceilings are unchanged.
+Evidence: `/private/tmp/oxide-child-result-*.log`.
+
+Next: replace Node spawning with a capability-scoped native process provider and
+language-owned orchestration. Path binding, setup, spawning/C compilation,
+counters, accepted-receipt/report transport and cleanup remain host-owned.
+Receipts do not authenticate process identities or prove physical resource
+budgets. Signing/rollback, durability, Linux/staging/AI acceptance and default
+Rust-host replacement stay open. Actual zero-Rust completion is not claimed.
+
+### Native Process-Group Cleanup Accepted Locally
+
+The resource probe now establishes a dedicated process group before execution,
+forwards cancellation and deadlines to that group, and kills residual workers
+before reaping its leader. An exited leader remains waitable during cleanup so
+its PID cannot be reused. Background children retaining output pipes and
+TERM-ignoring descendants are covered by focused regressions. See
+[Process Lifecycle Boundary](native-bootstrap-evidence.md#process-lifecycle-boundary).
+
+All 177 script tests, the 171-source/four-model build and full release pass,
+including 367 package checks, exact artifact reproduction, benchmarking and
+isolated installed execution/self-reproduction/ABI checks. The fresh macOS ARM64
+`build/install/native-process-cleanup-2026-10-09` image passes twenty exact native
+stages and completion without Rust launcher use, relocation/reproduction and 837
+optimized/sanitized policy cases. Final source-aware audit, formatting, syntax
+and diff checks pass. Existing matching load evidence was reused; engine/CLI unit
+suites were not rerun. Evidence: `/private/tmp/oxide-process-cleanup-*.log`.
+
+This is an OS-boundary prerequisite, not language-owned spawning. Node child-result
+admission, process transport and orchestration still remain; detached sessions,
+forced probe termination, host crashes and Linux acceptance are not covered by
+the local macOS checks. Next: language-owned child-result admission, then an
+explicitly capability-scoped native process provider. All existing signing,
+rollback, durability, default Rust-host and platform acceptance gates stay open.
+
+### Language-Owned Executable Bootstrap Program Accepted
+
+The twenty-stage bootstrap is now an executable JSON program emitted in `.oox`,
+not a sequence encoded in Node. Language records select binaries, profiles,
+compiler modes/configuration, source/artifact grants, output names and C build
+points. The generic transport can execute only registered seeds or previously
+accepted/built binaries; all dependency bindings are checked before execution.
+Native stage preflight/output admission remain mandatory, and native completion
+rejects shortened programs before report/export. See
+[Language-Owned Bootstrap Evidence](native-bootstrap-evidence.md).
+
+The final macOS ARM64 image is
+`build/install/native-bootstrap-program-final-2026-10-09`. Fresh export and
+verification-only runs pass twenty stages and native completion without Rust
+launcher use. Relocation and 837 optimized/sanitized/source/VM tool cases pass
+with deterministic emission, independent command expectations and completion
+parity. All 175 script tests pass, including 50 transport regressions and
+truncated-program rejection. The 171-source package build and full release pass
+367 package checks, exact compiler/package reproduction, benchmarking (1,180,172
+bytes), and isolated installed execution/self-reproduction/ABI checks. Final
+source-aware audit passes with matching benchmark/security/load digests and zero
+failing checks. Six refreshed compiled-host load requests have zero failures;
+hydration was skipped and the temporary listeners are stopped. Formatting,
+syntax and diff checks pass; engine/CLI unit suites were not rerun because
+compiler/provider code and resource ceilings are unchanged.
+Evidence: `/private/tmp/oxide-bootstrap-program-*.log`.
+
+This moves command/dependency/build decisions into the language, not the process
+provider itself. Explicit seed/tool setup, spawning/C compilation, path transport,
+counters, resource/report handling and cleanup remain host-owned. Signing/rollback,
+physical durability, Linux/staging and AI acceptance, and default Rust-host
+replacement remain open. Actual zero-Rust completion remains unproven.
+
+### Native Bootstrap Stage Authority Accepted
+
+Executable acceptance now lives in `.oox`: a seed-built native policy tool
+approves the fixed twenty-stage metadata contract before execution and compares
+stdout before generated artifacts are built or used. It owns reference selection,
+the exact bytecode transport newline, fixed execution/rejection outputs, and
+admission/capture of first nested and entry C outputs. Node no longer compares
+stage output bytes. The regenerated combined compiler must reproduce the policy
+tool's C exactly, with native approval before its build. See
+[Language-Owned Bootstrap Evidence](native-bootstrap-evidence.md).
+
+The 171-source package build, 124 script tests, twenty-stage fresh export and
+final verification-only bootstrap pass. The current image is
+`build/install/native-stage-authority-2026-10-09`; relocated execution/reproduction
+and 773 optimized/sanitized tool cases pass with source/VM acceptance/tamper
+parity. Six compiled-host load requests have zero failures, hydration was skipped,
+and the temporary listener is stopped. Full release passes all 367 package checks,
+exact compiler/package artifact reproduction, 171-source benchmarking (1,171,676
+bytes), and isolated installed execution/self-reproduction/ABI checks. Final
+source-aware audit passes with matching benchmark/security/load digests and zero
+failing security/load checks. Formatting, syntax and diff checks pass; engine/CLI
+unit suites were not rerun because compiler/provider code is unchanged.
+Evidence: `/private/tmp/oxide-stage-authority-*.log`.
+
+The host still owns stage sequencing/index tracking, spawning, resource-report
+transport, input staging and cleanup. Tool bootstrap/admission is outside the
+twenty resource rows. Seed trust and independent snapshots are not signatures
+or hostile-host protection. Process migration, signing/rollback, physical
+durability, Linux/staging and AI acceptance, and default Rust-host replacement
+remain open. Actual zero-Rust completion remains unproven.
+
+### Bootstrap Compiler Headroom Accepted
+
+Before extending native bootstrap acceptance, the combined compiler had only
+41,101 instructions left under its unchanged 50-million budget. A profiled
+block-scanner prefilter now avoids redundant exact comparisons for non-brace
+tokens while preserving nesting, diagnostics, cursor position and buffered output.
+The production-budget test uses 49,165,876 instructions instead of 49,958,899,
+restoring 834,124 instructions of headroom. HTTP compilation uses 26,459,182.
+No resource ceiling, token admission rule or runtime provider changed.
+
+Focused exact-token/Unicode/control/substrings/cursor-exhaustion tests and all
+124 script tests pass. The 171-source package build and fresh macOS ARM64
+`build/install/native-bootstrap-headroom-2026-10-09` image pass twenty exact
+bootstrap stages without Rust launcher use. Relocated CLI/bytecode/C reproduction
+and 409 optimized/sanitized image-tool cases pass. Combined C output is 1,640,779
+bytes under the unchanged 2 MiB ceiling. Six compiled-host load requests have
+zero failures; hydration was skipped and the listener is stopped. Full serial
+verification passes 460 engine and 64 CLI tests with two existing diagnostics
+ignored. Full release passes 367 package checks, exact compiler/package
+reproduction, 171-source benchmarking (1,166,084 bytes), and isolated installed
+execution/self-reproduction/ABI checks. Final source-aware audit passes with
+matching benchmark/security/load digests and zero failing security/load checks.
+Formatting and diff checks pass.
+Evidence: `/private/tmp/oxide-bootstrap-headroom-*.log`.
+Stage orchestration and exact output comparison remain host adapters; native
+stage acceptance, signing/rollback, physical durability, Linux/staging and AI
+acceptance, and default Rust-host removal remain open. Actual zero-Rust completion
+is unproven.
+
+### Native Bootstrap Input Authority Accepted
+
+Both export and verification-only bootstrap now require native
+`inspect-bootstrap-inputs` before the success report. `.oox` owns the fixed
+fourteen-input inventory and compares raw snapshots with hashes pinned before
+the first stage. Missing inputs/configuration cannot shrink it, and the Node
+original-input byte comparison loop is removed without fallback. Tool-source
+checks bracket inspection. See [Native Image Assembly](native-image-assembly.md).
+
+The 171-source package build, 124 script tests and 409 optimized/sanitized
+image-tool cases pass, including source/VM acceptance/tamper parity and rejection
+of each required input's changed/missing bytes or absent digest. Six compiled-host
+load requests pass with zero failures; hydration was skipped and the listener is
+stopped. The fresh macOS ARM64
+`build/install/native-bootstrap-input-authority-2026-10-08` export and verification-only
+run pass twenty exact bootstrap stages without Rust launcher use. Relocated
+CLI/bytecode/C reproduction and all 409 fresh-image tool cases pass. Full release
+passes 367 package checks, exact compiler/package reproduction, 171-source
+benchmarking (1,165,836 bytes), and isolated installed execution/self-reproduction/
+ABI checks. Final source-aware audit passes with matching benchmark/security/load
+digests and zero failing security/load checks. Formatting, JavaScript syntax and
+diff checks pass. Compiler/provider code and resource ceilings are unchanged;
+engine/CLI suites were not rerun.
+Evidence: `/private/tmp/oxide-bootstrap-input-*.log`.
+
+Stage orchestration and exact output comparison, initial input staging,
+receipt/report handling and recursive cleanup remain adapters. This is not source
+authentication or a live-tree lease. Signing/rollback, physical durability,
+Linux/staging and AI acceptance, and default Rust-host removal remain open.
+Actual zero-Rust completion is unproven.
+
+### Native Snapshot Close Admission Accepted
+
+The generated native provider now rejects a read grant when descriptor close
+fails, before its snapshot or mode metadata is admitted. It frees the pending
+allocation, does not retry interrupted closes and releases prior snapshots on
+later failure. No host fallback or resource ceiling was added.
+See [Native Snapshot Permission Metadata](native-snapshot-metadata.md).
+
+The fresh macOS ARM64 `build/install/native-snapshot-close-2026-10-08` export
+passes twenty exact bootstrap stages and relocated CLI/bytecode/C reproduction
+without Rust launcher use. Snapshot checks pass 51 optimized/sanitized cases
+(16 faults, five compiler rejections); 52 asset cases, 307 image-tool cases and
+publication checks (42 runtime rejections, eight compiler rejections, 30 faults)
+pass. Engine/CLI tests pass 459/64 cases with two existing diagnostic ignores;
+124 script tests and six zero-failure compiled-host load requests pass. Hydration
+was skipped and the listener is stopped. Combined compilation takes 49,958,899
+instructions and emits 1,640,295 C bytes under unchanged limits. Full release
+passes all 367 package checks, exact compiler/package reproduction, 171-source
+benchmarking (1,164,223 bytes), and isolated installed execution/self-reproduction/
+ABI checks. Final source-aware audit passes with matching benchmark/security/load
+digests and zero failing security/load checks. Formatting, JavaScript syntax
+and diff checks pass.
+Evidence: `/private/tmp/oxide-snapshot-close-*.log`.
+
+Input staging, receipt/report handling and recursive cleanup remain adapters.
+Signing/rollback, physical durability, Linux/staging and AI acceptance, and
+default Rust-host removal remain open. Actual zero-Rust completion is unproven.
+
+### Native Tool Source Authority Accepted
+
+Native `inspect-tool-sources` replaces repeated Node source comparisons around
+fresh image export. `.oox` owns the eight required modules and verifies raw
+snapshots against hashes captured before compilation, before and after each
+packaging operation. Missing/changed sources or malformed digests never fall
+back to host policy. Independent snapshots are not source authentication or
+hostile live-tree protection. See [Native Image Assembly](native-image-assembly.md).
+
+The 171-source package build, all 124 script tests, 307 optimized/sanitized
+image-tool cases and six zero-failure compiled-host load requests pass. Source/VM
+parity covers acceptance and tamper rejection. Hydration was skipped and the
+listener is stopped. The macOS ARM64
+`build/install/native-tool-source-authority-2026-10-08` export passes twenty exact
+bootstrap stages and all native source-check acknowledgements without Rust
+launcher use. Relocated CLI/bytecode/C reproduction and all 307 fresh-image
+optimized/sanitized tool cases pass. Full release passes all 367 package checks,
+exact compiler/package reproduction, 171-source benchmarking (1,164,173 bytes),
+and isolated installed execution/self-reproduction/ABI checks. Final source-aware
+audit passes, including matching benchmark/security/load digests and zero failing
+security/load checks. Formatting, JavaScript syntax and diff checks pass.
+No compiler/provider or resource ceiling changed; engine/CLI suites were not
+rerun. Evidence: `/private/tmp/oxide-tool-source-authority-*.log`.
+Input staging, report serialization, receipt handling and recursive cleanup
+remain adapters. Signing/rollback, physical durability, Linux/staging acceptance
+and default Rust-host removal remain open. Actual zero-Rust completion is unproven.
+
+### Native Evidence Preflight Authority Accepted
+
+Fresh exports replace duplicate Node evidence policy with the existing native
+`.oox` manifest/evidence validator before directory creation. Read-only preflight
+pins the intended manifest digest once; publication inputs cannot replace it.
+Native preparation/publication repeat validation, and final verification checks
+that original digest. Compatibility callers retain host checks. Input staging,
+report serialization, source-change guards, receipt parsing and recursive cleanup
+remain adapters. See [Native Image Assembly](native-image-assembly.md).
+
+All 124 script tests and 255 optimized/sanitized image-tool cases pass on the fresh
+macOS ARM64 `build/install/native-evidence-authority-2026-10-08` image. Twenty
+exact bootstrap stages and relocated CLI/bytecode/C reproduction pass without
+Rust launcher use. Full release passes 367 package checks, exact compiler/package
+reproduction, 171-source benchmarking (1,162,818 bytes), and isolated installed
+execution/self-reproduction/ABI checks. Final source-aware audit passes, including
+matching benchmark/security/load digests and zero failing security/load checks.
+Formatting, JavaScript syntax and diff checks pass; resource ceilings are unchanged.
+No compiler/runtime provider changed; engine/CLI and load suites were not rerun.
+Evidence: `/private/tmp/oxide-native-evidence-authority-*.log`.
+Signing/rollback, cleanup migration, physical durability, Linux/staging acceptance
+and default Rust-host removal remain open. This is not production readiness or
+actual zero-Rust completion.
+
+### Native Directory Verification Authority Accepted
+
+Native snapshot identity and `.oox` receipt comparison now replace duplicate
+Node directory preparation and post-publication checks on fresh exports.
+The trusted native tool runs `inspect-directories` before writes and
+`verify-owned` afterward, both pinned to the original creation receipt.
+Verification failure never falls back. Compatibility callers retain checks;
+receipt parsing, input staging/evidence preflight and ownership-aware cleanup
+remain adapters. See [Native Directory Snapshots](native-directory-snapshots.md).
+
+`build/install/native-directory-identity-authority-2026-10-08` passes twenty exact
+bootstrap stages and relocated native reproduction without Rust launcher use.
+All 61 optimized/sanitized provider cases, fourteen injected faults, eleven
+compiler rejections and 237 image-tool cases pass. All 459 engine, 64 CLI and
+121 script tests pass (two diagnostic ignores remain), as do the 171-source
+package build and six zero-failure compiled-host load requests; the listener
+is stopped. Combined C is 1,640,197 bytes and compilation uses 49,957,853
+instructions under unchanged ceilings. Full release passes all 367 package
+checks, exact compiler/package reproduction, 171-source benchmarking (1,162,818
+bytes), and isolated installed execution/self-reproduction/ABI checks. Final
+source-aware release audit passes, including matching benchmark, load and security
+source digests. Evidence: `/private/tmp/oxide-directory-identity-*.log`.
+Identity snapshots are not retained inode leases or live-tree transactions.
+Cleanup migration, signed activation/rollback, physical durability,
+Linux/staging acceptance and default Rust-host removal remain open. This is not
+production readiness or actual zero-Rust completion.
+
+### Native Directory Snapshot Policy Accepted
+
+Native read-only directory admission and `.oox` exact 0700 policy now replace
+the standalone shell directory-type checks. The verifier and actual fresh native
+export bind six explicit `--directory-read` grants. The provider retains no read
+descriptors and cannot read file bytes, publish outputs or create directories.
+Pre-publication ownership/mode checks, the final host directory-type guard and
+ownership-aware cleanup are still adapters, not eliminated.
+See [Native Directory Snapshots](native-directory-snapshots.md).
+
+`build/install/native-directory-snapshots-declared-2026-10-08` passes twenty exact
+bootstrap stages and relocated native reproduction without Rust launcher use.
+All 49 optimized/sanitized provider cases, eight injected faults, five compiler
+rejections and 207 image-tool cases pass without candidate entrypoint execution.
+Creation, publication and file snapshot regressions pass. All 458 engine, 64 CLI
+and 118 script tests pass, with two existing diagnostic ignores. The package
+build covers 171 sources; six compiled-host load requests pass and the listener
+is stopped. Full release passes all 367 package checks, exact compiler/package
+reproduction, 171-source benchmarking (1,161,039 bytes), and isolated installed
+execution/self-reproduction/ABI checks. Final source-aware release audit,
+formatting, JavaScript/shell syntax and diff checks pass.
+Combined C is 1,640,582 bytes; compilation uses 49,924,144 instructions under
+unchanged ceilings. Declared-only emission preserves default application output
+limits; source/VM parity covers the compiler's local-cursor/message-tail savings.
+Evidence: `/private/tmp/oxide-directory-snapshot-*.log`.
+Cleanup migration, signed transactional activation/rollback, physical durability,
+Linux/staging acceptance and default Rust-host removal remain open. Independent
+directory snapshots are not hostile live-tree race protection. Production
+readiness and actual zero-Rust completion remain unproven.
+
+### Previous Native Export Verification Authority
+
+Fresh native exports now require the `.oox` verifier alone for file-policy
+acceptance, pinned to the native-generated intended manifest before publication.
+Node output-manifest construction/parsing, payload hash/mode checks and redundant
+compatibility verification are removed from this path; failures do not fall
+back. Legacy callers retain their verifier and manifest return. Input evidence
+preflight, staging, directory checks and ownership-aware cleanup remain adapters.
+See [Native Image Assembly](native-image-assembly.md).
+
+`build/install/native-verifier-authority-pinned-2026-10-08` passes twenty exact
+native bootstrap stages and relocated exact native reproduction. All 118 script
+tests and 159 optimized/sanitized image-tool cases pass, including paired payload/
+manifest tampering against a pinned intended digest without candidate execution.
+Full release passes 367 package checks, exact compiler/package reproduction,
+171-source benchmarking (1,158,239 bytes), and isolated installed execution/
+self-reproduction/ABI checks. Final source-aware audit, formatting and syntax/
+diff checks pass; existing source-matching six-request load evidence is audited.
+Load and engine/CLI suites were not rerun; no compiler/runtime/provider or
+resource ceiling changed. Evidence: `/private/tmp/oxide-native-authority-*.log`.
+Directory metadata/type validation and cleanup migration, signed transactional
+activation/rollback, physical durability, Linux/staging acceptance and default
+Rust-host removal remain open. Production readiness is still unproven.
+
+### Previous Native Snapshot Permission Milestone
+
+Native `File.snapshotMode` returns descriptor-captured permission/special bits
+associated with admitted immutable read snapshots. The language-owned image
+policy rejects anything other than exact 0755 executable roles and 0600 ordinary
+payloads/manifest. The standalone shell adapter no longer decides candidate
+executable permissions. Actual native bootstrap exports run native verification
+after publication; Node compatibility verification remains redundant.
+See [Native Snapshot Permission Metadata](native-snapshot-metadata.md).
+
+The fresh `build/install/native-snapshot-metadata-2026-10-08` image passes twenty
+exact bootstrap stages, 41 optimized/sanitized metadata cases, six injected
+faults and five compiler rejections, plus 157 image-tool cases without candidate
+execution. Modes/bytes remain immutable across chmod, replacement and collection.
+Directory/publication/persistence and relocated exact native reproduction
+regressions pass. Combined C is 1,634,092 bytes; combined compilation takes
+49,921,265 instructions under unchanged limits. All 456 engine, 64 CLI and
+115 script tests pass (two existing diagnostic ignores). Full release passes
+367 package checks, exact compiler/package reproduction, 171-source benchmarking
+(1,158,239 bytes), and isolated installed execution/self-reproduction/ABI checks.
+Six load requests, final source-aware audit, formatting and syntax/diff checks
+pass; the temporary listener is stopped.
+Evidence: `/private/tmp/oxide-snapshot-mode-*.log`.
+Directory metadata/type checks and recursive cleanup remain host-owned.
+Signed/versioned transactional activation/rollback, default Rust-host removal,
+physical durability and Linux/staging acceptance remain open. This is not
+production readiness or zero-Rust completion.
+
+### Previous Native Directory Creation Milestone
+
+Native bootstrap export now delegates private directory creation to `.oox`
+`prepare-image` and explicit `--directory-new` grants. Input/evidence validation
+precedes creation; the language owns the ordered five-directory inventory and
+emits the root's exact device/inode identity before child creation. Native
+descriptors acknowledge mode 0700 and directory/parent sync. The adapter checks
+identity/modes without mkdir or repair, and cleans only a matching receipted root.
+Unreceipted failures can leave an orphan requiring operator cleanup.
+
+The fresh `build/install/native-directory-creation-2026-10-08` image passes twenty
+exact bootstrap stages and 43 optimized/sanitized directory cases, 12 injected
+failures and eight compiler rejections. Combined C is 1,632,421 bytes. Compiler
+Tool-call validation now skips non-identifiers, restoring combined compilation
+below the unchanged 50-million-step limit (49,894,104 steps). All 115 script,
+455 engine and 64 CLI tests pass (two existing diagnostic ignores). Publication
+and file-state regressions, 127 optimized/sanitized image-tool cases, relocated
+native compiler reproduction and six load requests pass; the listener is stopped.
+Full release passes 367 package checks, 171-source benchmarking (1,156,037 bytes),
+exact compiler/package reproduction and isolated installed execution/
+self-reproduction/ABI checks. Source-aware release audit, formatting and syntax/
+diff checks pass. Evidence: `/private/tmp/oxide-native-directory-*.log`.
+This is not signed/transactional
+activation, physical durability, Linux/staging acceptance or default Rust-host
+removal. See [Native Directory Creation](native-directory-creation.md).
+
+### Previous Executable Publication Milestone
+
+Actual native bootstrap exports now publish executable roles through native
+`File.publishExecutableBytes` and separate `--output-executable` grants, not host
+chmod. `.oox` owns the fixed two-role decision; the provider sets mode 0755 after
+the complete write and before sync/rename. Ordinary and executable output
+authority are mutually exclusive. The host adapter verifies exact modes and
+rejects missing/extra execution permission without repair.
+
+The fresh `build/install/native-executable-publication-2026-10-08` image passes
+twenty native bootstrap stages and optimized/sanitized publication checks:
+42 runtime rejections, eight compiler rejections and 30 injected faults.
+All 111 script, 453 engine and 64 CLI tests pass (two existing ignores).
+Twenty-four file-state cases and six compiled-host load requests pass.
+The native image-tool suite passes 121 optimized/sanitized cases; relocated
+commands and exact bytecode/C reproduction pass. Full release passes 367 package
+checks, 171-source verification/benchmarking (1,146,885 bytes), exact package
+reproduction and isolated installed execution/self-reproduction/ABI checks.
+Final source-aware audit, formatting and syntax/diff checks pass. Resource
+ceilings are unchanged and the temporary listener is stopped. Evidence:
+`/private/tmp/oxide-executable-publication-*.log`.
+Native directory creation, signed/versioned transactional bundles, default
+Rust-host removal, physical resources and Linux/staging acceptance remain open.
+See [Native File Publication](native-file-publication.md).
+
+### Previous Permission Normalization Milestone
+
+The native publication provider now binds owner-only mode 0600 directly to the
+temporary file descriptor before publication, independently of the process
+umask. A permission failure is precommit and preserves the prior bytes and mode.
+The fresh `build/install/native-publication-mode-2026-10-08` image passes twenty
+bootstrap stages, optimized/sanitized permission and failure checks, 113 native
+image-tool cases, 24 file-state cases and relocated compiler reproduction.
+All 110 script, 452 engine and 64 CLI tests pass (two existing ignores).
+Full release passes 367 package checks, 171-source verification/benchmarking
+(1,145,217 bytes), exact bytecode reproduction and isolated installed execution/
+self-reproduction/ABI checks. Six load requests and the final source-aware audit
+pass; the temporary listener is stopped. Resource ceilings remain unchanged.
+This is prerequisite permission hardening, not migration of the host's fixed
+executable-role chmod. Native executable/directory grants, signed transactional
+bundles, default Rust-host removal and Linux/staging acceptance remain open.
+See [Native File Publication](native-file-publication.md).
+
+Native bootstrap exports now delegate all ten image-file writes to `.oox`, using
+nine immutable input snapshots and ten explicit output grants. The language-owned
+fixed inventory is shared by generation and payload publication; the manifest is
+published last. The host creates the directory tree, stages input/report bytes,
+binds only the two fixed executable roles and checks the result without rewriting
+published files. Partial or unacknowledged publication is rejected and cleaned
+only within the owned export. This is not atomic/durable directory activation,
+signing or default Rust-host removal. See
+[Native Image Assembly](native-image-assembly.md).
+The accepted new image passes twenty native bootstrap stages, 113 optimized/
+sanitized tool cases and relocated compiler reproduction. All 110 script tests,
+367 package checks and 171-source typechecking/benchmarking (1,145,163 bytes)
+pass. Full release, isolated installed execution/self-reproduction/ABI, six load
+requests, final source-aware audit and formatting pass with listener cleanup.
+Engine/CLI suites were not rerun; compiler/backend/OS provider code and resource
+ceilings were not changed. Native directory/permission providers, signing,
+transactional bundle lifecycle and default Rust-host migration remain open.
+
+The preceding manifest-only export milestone used language-owned publication,
+not just language-owned generation followed by a Node manifest write. The
+verified native compiler builds the publisher, which receives nine read grants
+and one fixed output grant. The host validates the published file without
+rewriting it, and rejects/cleans an owned export on publication or validation
+failure. Image assembly above now also delegates the nine payload writes.
+Directory creation/permission binding, compatibility verification, legacy
+low-level callers and default Rust-host migration remain separate work. Whole-bundle
+durability/activation, signing and Linux/staging acceptance are still open.
+The accepted fresh image passes twenty native bootstrap stages, exact native
+manifest emission/publication equality, 93 optimized/sanitized tool cases and
+relocated compiler reproduction. All 108 script tests, 367 package checks and
+171-source verification pass. Full release, installed launcher execution/
+self-reproduction/ABI, six load requests, final source-aware audit and formatting
+pass with listener cleanup. Engine/CLI suites were not rerun for this adapter-only
+change; no compiler/backend/provider or language source was changed at that milestone.
+
+The native image tool now exposes explicit `--publish-manifest` single-file
+publication. `.oox` validates and generates metadata before calling the existing
+native output provider; pre-commit failures retain old bytes and directory-sync
+failure after rename reports committed-but-unacknowledged publication. The
+read-only verification/emission modes retain their original interfaces. This
+does not make payload directories immutable or implement signing, bundle
+installation/activation/rollback, or default Rust-host removal. The bootstrap
+export adapter now delegates that file write to the native publication operation.
+See [Atomic Publication](native-image-manifest.md#atomic-publication).
+Local acceptance passes 93 optimized/sanitized tool cases, twenty fresh native
+bootstrap stages and relocated image reproduction, 104 script tests, 367 package
+checks and 171-source verification. Full release, isolated installed execution/
+self-reproduction/ABI checks, six load requests, final audit and formatting pass.
+Source/VM manifest emission retains semantic parity; publication is native-only
+and its source/VM rejection preserves the existing file. Linux/staging, signing
+and the broader zero-Rust exit gates remain open.
+
+Image manifest creation now has a language-owned execution path and is integrated
+into fresh native bootstrap exports. `NativeImageManifest` checks supplied
+bootstrap evidence, hashes nine snapshots, constructs the format-3 JSON object
+and verifies its own policy consistency. The native tool exposes `--emit-manifest`
+without reading an existing manifest or executing candidate entrypoints. The
+exporter uses the verified native compiler to build the writer and preserves its
+output bytes. Node still adapts directory/payload writes and compatibility checks;
+the low-level legacy serialization API and default Rust host are not removed.
+
+The fresh image passes twenty exact native bootstrap stages and relocated command
+execution. Optimized/sanitized tests pass 67 tool cases with full source/VM/native
+parity. Two policy checks, 452 engine, 64 CLI, 104 script and 367 package checks
+pass; two existing diagnostic ignores remain. Release passes 171-source
+verification, exact reproduction and isolated installed execution/self-reproduction/
+ABI checks. Six load requests, final source-aware audit, formatting, shell syntax
+and diff checks pass with listener cleanup. See
+[Native Manifest Creation](native-image-manifest.md).
+Deterministic emission is for fixed snapshots, not signature/provenance or
+independently reproducible full exports with changing resource reports. Signing,
+bundle transactions, provider/default-host migration, physical resources and
+clean Linux/staging remain open; actual Rust deletion is not complete.
+
+The language-owned image verifier now has a standalone native build and command
+adapter. `oox-image-verify` checks fixed OS metadata and explicitly granted
+snapshots using a separately trusted manifest digest, with an empty environment
+and nonzero failure status. It never executes candidate image entrypoints.
+Neither build nor verification invokes Rust/Node; verification needs no C
+compiler. The two-file tool relocates independently of the repository. This
+moves image verification into a usable native execution path, but POSIX shell
+still adapts host paths and the default Rust CLI is unchanged.
+
+Local optimized/sanitized tests pass 37 tool cases; three native builds yield
+identical executable bytes. All 452 engine, 64 CLI, 102 script and 365 package
+checks pass, with two existing diagnostic ignores. Release passes 168-source
+verification, exact reproduction and isolated installed execution/self-reproduction/
+ABI checks. Six load requests pass with listener cleanup; final source-aware
+audit, formatting, shell syntax and diff checks pass. See
+[Standalone Native Image Verifier](native-image-verifier-tool.md).
+Signatures, atomic directory/bundle lifecycle, broader providers/default-host
+migration, physical resource/concurrency and clean Linux/staging acceptance
+remain open; actual Rust deletion is not complete.
+
+Bootstrap-report semantics and bundled-payload relationships are now owned by
+`.oox` through `NativeBootstrapEvidence` and the pinned `NativeImageVerification`
+wrapper. Exact schema, twenty ordered stages, success/boundary claims, canonical
+measurements, output sizes and six digest relationships are checked against
+explicit immutable snapshots. Native validation invokes neither Rust nor a host
+JSON parser; the compiler/backend core and existing native image are unchanged.
+Optimized/sanitized testing passes 86 cases plus 82 image-integrity regressions.
+Final source/VM policy checks, 452 engine, 64 CLI, 102 script and 365 package
+checks pass; two existing diagnostic ignores remain. Release passes 168-source
+verification, exact reproduction and isolated installed execution/self-reproduction/
+ABI checks. Six compiled-host load requests pass with listener cleanup. Final
+source-aware audit passes after refreshing a pre-edit security digest; formatting
+and diff checks pass. See [Bootstrap Evidence](native-bootstrap-evidence.md).
+
+This is report consistency, not authenticated provenance or proof of the author's
+execution. OS permissions, signing/trust roots, bundle transactions, default
+Rust-host migration, broader providers/concurrency/physical resources and clean
+Linux/staging acceptance remain open. Actual Rust deletion is not complete.
+
+Manifest and payload integrity for the actual format-3 native compiler image is
+now owned by `.oox`. `NativeImageIntegrity` verifies a caller-pinned manifest,
+exact metadata and nine immutable explicit snapshots with strict keys, path and
+size policies. Existing language-owned JSON syntax/string codecs work with native
+JSON objects; no host JSON parser is added. The compiler/backend core and current
+native image remain unchanged. Both optimized/sanitized variants pass 82 cases
+including the complete real image and reuse after malformed input. Source/VM
+policy checks, 452 engine, 64 CLI, 102 script and 363 package checks pass; two
+existing diagnostic ignores remain. Release passes 165-source verification,
+exact reproduction, isolated installed execution/self-reproduction and host ABI
+checks. Six compiled-host load requests pass with listener cleanup; source-aware
+audit, formatting and diff checks pass. See
+[Native Image Integrity](native-image-integrity.md).
+
+This component does not replace OS executable-permission or bootstrap-evidence
+checks, authenticate an untrusted manifest, implement bundle transactions or
+remove the default Rust host. Signing/trust roots, lifecycle operations, remaining
+providers/server/jobs/AI/databases, physical resources/concurrency/durability,
+clean-host Linux/staging and actual Rust deletion remain open.
+
+Native byte hashing and language-owned single-artifact integrity checks are now
+locally verified. `Bytes.sha256` borrows exact bytes; `ArtifactDigest` checks safe
+logical paths, strict expected hashes and bounded explicit snapshots without
+ambient native file access. The final image
+`build/install/native-sha256-final-2026-10-08` passes twenty exact native bootstrap
+stages; optimized/sanitized checks pass 34 vectors, eight faults, five compiler
+rejections and 24 artifact-policy cases. Serial release-profile suites pass 452
+engine and 64 CLI tests, with two existing diagnostic ignores; 102 script and 361
+package checks pass. Final release passes 162-source verification/benchmarking,
+exact reproduction, isolated installed execution and host ABI checks. Six final
+load requests pass with listener cleanup, and source-aware audit, formatting and
+diff checks pass. The unchanged combined-compiler instruction gate passes at
+49,754,298 after capability-recording fast paths preserve exact provider metadata.
+See [SHA-256 Byte Digests](crypto-sha256.md) for evidence and limitations.
+
+This does not authenticate an unsigned manifest or migrate the default Rust
+host. Signing/trust roots, full bundle lifecycle, remaining runtime/server/jobs/
+AI/database providers, concurrency, physical resources/durability, clean-host
+Linux/staging and actual Rust deletion remain open. Earlier milestones follow.
+
+The native persistence foundation now has a language-owned `FileState` wrapper:
+bounded startup snapshot/fallback admission, immutable retained values and
+commit-aware in-memory replacement. Local optimized/sanitized tests pass 24
+state cases plus two installed `run` restart checks. Failed replacement keeps
+the last committed state; directory-sync failure after commit advances state
+with a warning rather than incorrectly rolling back memory. Oversized snapshots
+remain unavailable and cannot be automatically overwritten. The compiler core
+is unchanged; installed native relocation and exact C/bytecode reproduction
+pass again. Package verification passes 357 checks, 159-source typechecking/
+benchmarking and exact bytecode reproduction; serial suites pass 450 engine,
+64 CLI and 101 script tests. Six compiled-host load requests pass with listener
+cleanup. See [Bounded File State](file-state.md).
+Final release also passes isolated installed execution/self-reproduction/ABI
+checks and source-aware audit; formatting and diff checks pass. Default-host/job/
+database migration, concurrency, physical durability, wider providers/package lifecycle,
+Linux/staging and the production/zero-Rust completion gates remain open.
+
+Native file publication is locally verified through explicit fixed-destination
+output grants, atomic local replacement and distinct sync-acknowledgment status.
+Read snapshots remain immutable and never gain write authority. The fresh
+`build/install/native-file-publication-2026-10-08` image passes twenty exact native
+bootstrap stages and relocated installed commands/reproduction. Compact literal
+storage and instruction aliases preserve runtime guards while reducing combined
+C to 1,608,072 bytes without increasing resource limits. Publication fault/boundary,
+literal ownership and existing provider regressions pass; serial tests pass 450
+engine and 64 CLI checks. Release passes 355 package checks, exact reproduction,
+157-source benchmarking and installed execution/ABI checks; compiled-host load,
+final source-aware audit and native HTTP/TCP/clock/resource regressions pass.
+See [Native File Publication](native-file-publication.md). This is a persistence
+foundation, not default-host migration, physical durability or production/zero-Rust
+completion. Earlier independently accepted milestones follow.
+
+The native `time_random` provider is locally accepted: `Clock.now` reads epoch
+milliseconds and `Id.new` uses fresh OS entropy for the existing 32-hex format.
+Independent explicit clock/random authority, fatal provider failures, grant
+separation and identifier ownership across collection are verified. The fresh
+`build/install/native-time-random-2026-10-08` image passes twenty exact bootstrap
+stages and installed reproduction with no Rust fallback; combined C remains
+2,063,835 bytes under the unchanged 2 MiB ceiling. Final serial/release checks
+pass 449 engine, 64 CLI and 353 package checks, plus 100 script unit tests and
+native fault/HTTP/TCP/resource regressions. See
+[Native Clock And Identifiers](native-time-random.md). Default-host, broader
+provider/AI/package, Linux/staging, full physical-resource and zero-Rust exit
+gates remain open; early-boot entropy availability is not accepted.
+
+Native service resource evidence now includes a repeatable 8,320-request,
+minimum-30-second sequential workload with 65 RSS/descriptor samples, exact
+healthy/error wire responses and clean shutdown/rebinding. Local macOS ARM64
+passed in 38,404 ms with 2,080 recovered handler failures, 464 KiB post-warmup
+RSS growth (then flat) and four descriptors throughout. CI is wired to retain
+macOS/Linux results, not assumed to have passed. See
+[Native Service Resource Soak](native-service-soak.md). Full physical-resource,
+concurrent-load, default-host, Linux/staging and wider completion gates remain open.
+
 Created by Barrett Breshears.
 
 ## Goal
@@ -16,17 +1665,534 @@ zero-Rust or production-ready until the completion criteria below are met.
 
 ## Current Boundary
 
-Checked callback invocation is now implemented as `Function.invokeAs` with a
-named static contract, exact runtime signature matching, and ordinary ownership
-checks. Source/bootstrap harnesses and compiler-emitted native C execution pass,
-including ASan/UBSan. Shared HTTP returned-response dispatch is still pending.
-The first package build with these edits exceeded the combined-entry instruction
-budget; contract parsing now reuses the existing balanced argument scanner and
-callback dispatch follows common intrinsic cases. The unchanged-budget rebuild
-still fails during source-line debug metadata emission after code generation.
-The build log is `/private/tmp/oxide-invoke-as-build.log`. The source-aware release audit
-reports nine stale/missing evidence failures. Fresh native-image and release
-acceptance are required before treating this revision as accepted.
+Qualified builtin/global-name separation is accepted. `Bytes.empty()` and other
+dotted builtin calls no longer resolve against unrelated same-named global
+functions; static and nested global validation remain active. The reproducer is
+now a passing package fixture, with focused negative arity/type/unknown-member
+coverage. The current image is
+`build/install/native-qualified-calls-2026-10-08`. Two normal/sanitized native
+fixture variants, six exact rejection diagnostics, twenty exact bootstrap stages
+and relocated installed reproduction pass without Rust fallback. Combined C
+output is 2,051,740 bytes under the unchanged 2 MiB limit.
+
+Binary HTTP/8 MiB file-boundary, HTTP recovery/router and complete TCP/service
+regressions pass in both variants. Final serial verification passes 449 engine
+and 64 CLI tests (two existing diagnostics ignored), 351 package checks,
+155-source benchmarking, exact bytecode reproduction and isolated installed-host
+execution/ABI checks. Six compiled-host load requests pass; the listener is
+stopped. Source-aware release audit, formatting and diff checks pass. See
+[Qualified Call Validation](compiler-qualified-calls.md) for concrete evidence.
+
+The recorded builtin-name collision is repaired. Default host/provider migration,
+streaming, physical-resource/Linux/staging, AI and the broader completion criteria
+remain open. This is not overall zero-Rust or production acceptance.
+
+Earlier native binary HTTP milestone, retained for independent evidence:
+
+Bounded native binary HTTP responses are accepted via the opt-in
+`runtime/http-file-response.oox` provider. `Response.file` validates safe logical
+paths and retains granted startup Bytes; the language-owned transport encodes
+and writes the entire message as Bytes. GET/HEAD octet fidelity, bodyless rules,
+application limits, stored-field rejection, handler-failure recovery, snapshot
+deletion, cookies/headers and whole-message byte-budget rejection are verified.
+Normal/sanitized native checks pass 26 binary HTTP wire requests, four
+budget/following-response requests and routed 8 MiB boundary cases. See
+[Native Binary File Responses](http-binary-files.md) for API and evidence.
+
+Compiler/backend sources are unchanged; `build/install/native-assets-2026-10-08`
+remains the matching image. Twenty exact native bootstrap stages and relocated
+installed self-reproduction pass again. HTTP recovery/router and full TCP/service
+regressions pass in both variants. Final serial verification passes 448 engine
+and 64 CLI tests (two existing diagnostics ignored), 349 package checks,
+154-source benchmarking, exact bytecode reproduction and isolated installed-host
+execution/ABI checks. Six compiled-host load requests pass; the listener is
+stopped. Source-aware audit, formatting and diff checks pass.
+
+Next is repairing qualified builtin/global function name collisions, reproduced
+by `fixtures/compiler-builtin-member-collision.oox`: an unrelated global `empty`
+function causes native compilation of `Bytes.empty()` to fail while source
+execution succeeds. This is not counted as a passing package fixture.
+Streaming, default host/provider migration, physical-resource/Linux/staging,
+AI and the broader completion criteria remain open. This is not overall
+zero-Rust or production acceptance.
+
+Earlier binary snapshot milestone, retained for independent evidence:
+
+Binary snapshots and native byte writes are accepted in
+`build/install/native-assets-2026-10-08`: `File.readBytes`/`File.existsBytes`,
+explicit raw `--asset` grants and native-only `Tcp.writeBytes`. Text/raw grants
+share 256 entries and 8 MiB, preserve compiler UTF-8 validation, reject unsafe
+names/special files, and never fall back to the native ambient filesystem.
+Fifty-two normal/sanitized native cases and three compiler rejection cases pass,
+including all wire octets, snapshot deletion and following-connection recovery.
+Twenty exact native bootstrap stages and relocated installed reproduction pass.
+Combined C output is 2,050,936 bytes under the unchanged 2 MiB ceiling.
+Immutable-Bytes, HTTP recovery/router and complete TCP regressions pass.
+Final serial verification passes 448 engine and 64 CLI tests (two existing
+diagnostics ignored), 347 package checks, 151-source benchmarking, exact bytecode
+reproduction and isolated installed-host/ABI checks. Six compiled-host load
+requests pass; the temporary listener is stopped. Source-aware release audit,
+formatting and diff checks pass. See [Bytes](bytes.md) for concrete evidence.
+Native `Response.file` and binary HTTP framing are next. Default host/provider
+migration, streams, physical-resource/Linux/staging acceptance and the broader
+completion criteria are still open; this is not overall zero-Rust acceptance.
+
+Earlier accepted byte-value foundation, retained for independent evidence:
+
+Immutable Bytes is accepted across source, bootstrap VM and native execution.
+All octets, NUL, UTF-8 byte lengths, immutable copies, checked callbacks,
+fatal bounds and exact 8 MiB composition are verified; normal/sanitized native
+tests retain byte storage across forced collection. Twenty native cases and
+five compiler rejection cases pass. Compact instruction/call C emission keeps
+the combined compiler at 2,045,536 bytes under its unchanged 2 MiB output limit.
+The current image is `build/install/native-bytes-2026-10-08`, with twenty-stage
+exact native self-bootstrap and relocated installed self-reproduction passing.
+HTTP recovery and full TCP/service-loop regressions pass in both variants.
+Final verification passes 447 engine and 64 CLI tests (two existing diagnostics
+ignored), 345 package checks, 150-source benchmarking, exact bytecode reproduction,
+isolated installed-host/ABI checks and source-aware release audit. Six final-state
+compiled-host load requests pass and their listener is stopped.
+Raw asset grants, binary TCP output and native Response.file framing are next;
+default host migration, streams, physical-resource/Linux/staging and the wider
+completion criteria remain open. See [Immutable Bytes](bytes.md).
+
+Earlier accepted HTTP recovery milestone, retained for its independent evidence:
+
+HTTP explicit-handler recovery is accepted for the language-owned HTTP path. All three
+language handler forms use checked recovery; partial responses are replaced by
+empty bounded 500 responses with redacted diagnostics and independent
+`handlerFailures` accounting. Source/bootstrap assertions and fatal-quota tests
+pass. A native compilation quota regression prompted one-pass parameter-tail
+indexing, with focused differential/source-change/cursor/cost tests passing.
+Fresh native bootstrap passes twenty stages; matching image
+`build/install/native-http-recovery-2026-10-08` passes normal/sanitized HTTP
+recovery assertions and fatal-handler instruction exhaustion. Checked callbacks,
+primitive recovery, fatal diagnostics and relocated installed self-reproduction
+also pass. Six fresh compiled-host load requests pass and the listener is stopped.
+Complete TCP passes sixteen failed-handler/following-healthy requests in both
+normal and sanitized builds, with redaction, partial response disposal and
+per-run failure accounting; existing 284-request service regressions pass too.
+Full release passes 343 package checks, exact bytecode reproduction, the
+149-source benchmark, isolated installed-host checks and source-aware audit.
+Final full serial verification passes 444 engine and 64 CLI tests, with two
+existing diagnostic tests ignored; formatting/diff checks and final source-aware
+release audit pass. Earlier listener-grant, sanitizer-symbolizer and obsolete
+opcode-assertion failures are superseded by complete retained-state runs.
+Default host command/provider migration, Response.file/streams, physical-resource,
+Linux/staging and the remaining completion criteria below remain open. No
+production or zero-Rust completion is claimed.
+
+Earlier native quota/source-recovery milestone, superseded by HTTP recovery above:
+
+Native quota repair and source-level native recovery are accepted. Diagnostic native profiling measured
+80,154,470 ticks for combined-entry self-compilation; repeated full JSON entry
+mark-reset/sweep scans are now bounded by a monotonic allocated-slot high-water
+mark. Focused normal/sanitized tests retain heap roots through 70,000 allocations,
+wraparound and collection/reuse, and preserve the exact 65,536-entry capacity.
+Production quotas and allocation policy are unchanged. Fresh uninstrumented
+bootstrap passes twenty stages and exports
+`build/install/native-json-gc-2026-10-08`, with exact bytecode/C regeneration and
+relocated installed self-build. Source recovery passes twelve normal/sanitized
+cases and twelve rejection cases without rewriting bytecode. Checked callbacks,
+fatal diagnostics, returned HTTP responses and live TCP regressions also pass
+against this image, including 284 same-process normal/sanitized requests.
+Six fresh compiled-host load requests pass and the listener is stopped. Full
+serial verification passes 442 engine and 64 CLI tests (two existing diagnostic
+tests ignored). Full release passes 341 package checks, exact bytecode
+reproduction, the 148-source benchmark and isolated installed-host execution,
+self-reproduction and ABI checks; the source-aware audit also passes.
+HTTP handler fallback wiring,
+failure accounting and failed/following request tests remain the next gate.
+This supersedes the native failure below, not broader production/zero-Rust gates.
+
+Earlier source-recovery host milestone (native failure superseded above):
+
+Source recovery admission, host invocation and `.oox` opcode emission are now
+implemented. Focused parity/rejection, ownership and fatal-budget tests pass;
+the packaged fixture covers nested recovery and retained nominal mutation/output.
+File compiler entry clears stale argument diagnostics when an instance is reused.
+Native bootstrap currently fails first-generation combined-entry self-compilation
+at the unchanged instruction budget. No new native image or installed-source
+recovery acceptance is claimed. Scanner optimizations have differential coverage;
+an initializer allocation experiment that worsened native bootstrap was reverted.
+Native cost/headroom must be fixed before HTTP wiring/accounting and failed/following
+TCP acceptance. Host verification passes 341 package checks, exact bytecode
+reproduction, the 148-source benchmark and isolated installed-host execution,
+self-reproduction and ABI checks. Six fresh compiled-host load requests and the
+source-aware audit pass. Full serial tests pass 441 engine and 64 CLI tests (two
+existing diagnostic tests ignored); the final retained-code compiler subset
+passes 127 tests with those same two ignored. Focused source recovery, formatting
+and diff checks pass. Native recovery/HTTP regressions have not been run against
+a new matching image because none was exported. No production-readiness or
+zero-Rust claim is made.
+
+Bootstrap-VM recovery now executes the existing native IR opcode, with checked
+signatures, explicit-failure classification, nested fallback propagation and
+unchanged resource accounting. Focused tests cover repeated failure, borrowed
+objects/results, retained effects, stale-state reuse and fatal quotas/contracts.
+Host RuntimeError now classifies valid explicit failure without matching text.
+At that earlier VM-only milestone, source compiler emission and host source
+invocation were the next gate; the source integration above supersedes this
+boundary. Public HTTP failure accounting and failed/following TCP tests remain open.
+Full release passes 339 package checks, exact reproduction, the 147-source
+benchmark and isolated installed-host checks; six fresh load requests and the
+source-aware audit pass. Full serial verification passes 438 engine and 64 CLI
+tests, with two existing diagnostic tests ignored. Final focused assertions,
+formatting and diff checks pass. This is VM opcode integration, not source API
+or HTTP containment acceptance, and does not complete zero-Rust migration.
+
+A native IR recovery primitive is accepted at the native-backend boundary. It catches
+only explicit Runtime.fail through checked callback/contract/fallback signatures
+and restores unwind accounting without resetting resource quotas. The native
+frontend and public HTTP dispatch do not yet expose or use it. Eleven normal
+and ASan/UBSan cases pass, including repeated/nested failure, signature admission,
+borrowed string/object arguments, returned objects and fatal resource exhaustion.
+Bounded 1024-scalar literal assembly restores combined-entry lowering under the
+unchanged 80-million instruction/16 MiB arena limits; ten literal cases preserve
+exact generated C and runtime output. Fresh image
+`build/install/native-recovery-chunked-2026-10-08` passes twenty bootstrap stages
+and exact regeneration. Final serial verification passes 436 engine and 64 CLI
+tests (two engine tests ignored); full release passes 339 package checks,
+147-source benchmark, exact reproduction and isolated installed-host checks.
+Native HTTP regressions, six fresh load requests and source-aware release audit
+pass. Earlier timeout/quota failures are superseded, with no quota increase or
+allocator policy change. This is groundwork for request-local failure containment,
+not completion of it. The next gate is source compiler/VM parity and public HTTP
+fallback wiring with failure accounting and failed/following TCP request tests.
+
+The native backend now emits bounded, escaped fatal diagnostics without heap
+allocation. Full/closed stderr pipes are best-effort: failed writes immediately
+exit with status 1, and inherited descriptor flags are preserved. Fresh image
+`build/install/native-diagnostic-exit-2026-10-07` passes twenty bootstrap stages,
+exact regeneration and native compiler/callback/returned-response checks under
+unchanged quotas. Twelve message cases in normal/sanitized builds and eight
+pipe cases pass; pipe pressure is applied after sanitizer startup through a
+test-only entrypoint handshake. This does not cover ASan pre-main blocking,
+filesystem/device latency, or request-local failure containment. Runtime.fail
+still terminates the process outside the new explicit native IR boundary. All 436 engine/64 CLI tests and 40 tooling tests
+pass. TCP acceptance retains 71 normal/sanitized routing cases, public Api
+admission and installed serve signal cleanup/rebinding. Full release passes
+339 package checks, 147-source build/benchmarks, exact artifact reproduction and
+isolated installed-host verification. Fresh six-request compiled-host load and
+the finalized source-aware audit pass; the temporary listener is stopped.
+Production readiness and zero-Rust gates remain open, including request-local
+failure containment, default Rust-host dispatch, platform/staging and native AI.
+
+A packaged deterministic router/path property driver now checks 728 cases:
+484 valid percent pairs, 212 invalid-digit placements, six truncations, nine
+method outcomes and 17 target-size boundaries. Source/VM execution preserves
+raw encoded segments, query separation, Allow ordering and recovery without
+poisoning shared router state. The final corpus passes normal and ASan/UBSan
+execution through the unchanged accepted native image, and all 436 engine/64
+CLI tests pass. Full release passes 339 package checks, the 147-source build and
+benchmark, exact artifact reproduction and isolated installed-host verification.
+Six fresh compiled-host load requests and the final source-aware audit pass;
+the temporary listener is stopped. No new compiler bootstrap is claimed for
+this unchanged compiler/backend revision.
+This advances the Phase 3 property-test deliverable; malformed framing fuzzing,
+randomized mutation, production resource/load and platform gates remain open.
+
+The public Api factory/registration/listen facade now lives in
+`runtime/http-api.oox`, and the bundled native serve entry uses it. A declared
+Api requires the exact `.oox` factory provider; borrowed public handlers and an
+explicit listener grant are required. Source/VM and compiler regressions pass,
+including all 436 engine/64 CLI tests. Fresh image
+`build/install/native-public-api-2026-10-07` passes all twenty native bootstrap
+stages with exact bytecode/C regeneration under unchanged quotas. Installed
+compiler/callback/returned-response checks and full release acceptance pass,
+including 337 package checks, 146 sources, fresh six-request load verification
+and the finalized source-aware audit. Expanded TCP acceptance passes 71 routing
+cases in normal and ASan/UBSan builds, twelve public Api admission assertions,
+port-grant mismatch rejection and three factory-provider rejections. Installed
+serve passes public Api wire responses and SIGINT/SIGTERM cleanup/rebinding.
+Older image evidence below applies only to earlier sources.
+Keyword parity and measured dispatch savings preserve existing native quotas.
+Default Rust-host command dispatch and the other production gates remain open.
+
+The packaged native `serve` entry now uses public Request/Response callbacks.
+Relocated installed-command checks pass home/health, decoded parameter/query
+echo GET and exact HEAD responses, plus SIGINT/SIGTERM cleanup and listener
+rebinding. This is accepted entry-point integration, not migration of the
+default Rust-host `serve` command or legacy `Api` listener. Fatal-error
+containment, file/stream, platform/staging and native AI gates remain open.
+
+Native lowering now avoids per-character/per-instruction negation-wrapper
+dispatch in its cursor scans. A C-output differential passes; diagnostic combined
+lowering cost is 76,991,280 steps versus 80,738,293 before prefix optimization.
+Production quotas are unchanged. Local cursor aliasing and a once-built exact
+parameter-header name token now recover regenerated self-compilation. Current
+image `build/install/native-public-lookup-2026-10-07` passes all twenty bootstrap
+stages, exact bytecode/C regeneration and relocated installed self-build.
+
+Public `&Request -> Response` callbacks now connect to `.oox` native application
+dispatch through checked contracts. Existing public Request decoding and
+returned-response framing are reused; internal callback signatures remain
+supported. Source/VM and fresh installed native application checks pass all 81
+returned-response assertions. The real TCP suite passes 71 routing cases in
+normal and ASan/UBSan builds, including public GET and HEAD callbacks. Installed
+compiler-image and checked-callback smokes also pass without a Rust launcher.
+The shared cursor-state differential and all 433 engine/64 CLI tests pass (two
+diagnostics ignored). Production listener migration and fatal-error containment
+remain unaccepted. Earlier image results below cover earlier revisions.
+
+Current-source release passes 335 package checks, 144-source build/benchmarks,
+exact artifact reproduction and isolated installed-host verification. Six fresh
+compiled-host load requests and the final source-aware release audit pass.
+These host-beta checks do not close production listener, platform/staging or
+native AI acceptance. Current evidence is recorded at the top of
+`docs/production-readiness.md`.
+
+The `.oox` compiler's scoped expression lookup now uses declared parameter types
+when no local initializer provides a type. Function/message/constructor headers
+are bounded by the opening body brace, and cached/uncached inference agrees.
+This rejects typed parameter mismatches in checked calls; it does not implement
+static ownership modes, move tracking or alias-conflict rejection. Fresh native
+acceptance now passes in `build/install/native-parameter-import-2026-10-07`,
+including all twenty bootstrap stages and installed parameter/callback and
+returned-response tests without Rust. Direct signature/import cursor checks
+recover the unchanged native instruction budget; diagnostic profiling measures
+79,776,766 steps. Exact regeneration and relocated self-build pass. This does not
+close production listener migration, failure containment or platform/AI gates.
+
+The `.oox` compiler now distinguishes a known function's implicit Unit result
+from an unknown declaration during expression inference. This rejects checked
+Unit callbacks used as Number arguments or Bool conditions and preserves valid
+Unit forwarding. Fresh image `build/install/native-unit-results-accepted-2026-10-07`
+passes twenty native bootstrap stages, exact regeneration, relocated self-build,
+expanded callback checks and returned-response application checks. Package and
+native quotas remain unchanged. Declaration JSON and diagnostic precedence are
+preserved. This is a compiler behavior change, not complete static ownership or
+unknown-expression parity, physical acceptance or production listener migration.
+
+Installed native checked-callback acceptance now includes mutable nominal object
+identity, borrowed forwarding and sequential mutable/immutable/mutable calls,
+with immutable/owned signature mismatches rejected before callback execution.
+Normal and ASan/UBSan native execution agree with source/VM results. This adds
+real executable compiler-contract evidence without a Rust launcher; it does not
+implement the still-open `.oox` static ownership and unknown-expression parity.
+
+Queued ONNX image jobs now share bounded concurrent stderr draining with
+readiness probes, preventing warning output from filling the unread stderr pipe.
+Generation failures retain exit/signal context. This is Rust-host reliability
+work, not native AI migration. Stdout progress now has 4,096-byte lines, a
+32-update queue and 32-update per-poll limit, with nonblocking advisory delivery
+and oversized/noisy-line recovery. Progress-file fallback also has a 4,096-byte
+input ceiling enforced by a capped read, with strict UTF-8 and direct-executor
+cleanup attempted on rejection. This does not bound special-file read latency
+or isolate descendants. Synchronous generation and real-model/
+platform acceptance remain open.
+
+Response framing rejects duplicate Location case-insensitively, including
+custom fields on returned redirects and raw mutations. Native GET/HEAD cases
+require empty 500 fallback followed by healthy response/redirect recovery.
+Repeated cookies remain supported; this does not add redirect-target validation
+to directly set fields or recover fatal handler failures.
+
+Bootstrap ONNX readiness errors retain subprocess exit/signal status and bounded
+display diagnostics. Probes now stop/reap a stalled executor after 120 seconds
+and drain stderr with bounded retained output; descendant process-group
+isolation is not provided. This is an explicit Rust-host lifecycle change, not
+native AI migration or an executor stability fix. The scope-capture differential
+baseline now removes both ordinary-static and checked-invocation lazy capture
+blocks, with positive/negative checked-local cases retaining diagnostic parity.
+The focused fixture verifies 474,929 eager versus 270,335 lazy instructions;
+production completion remains blocked by open containment/listener/platform/AI
+gates, not decided by this compiler-test repair.
+
+Native text-asset acceptance now checks process-lifetime grant snapshots after
+underlying files are modified/deleted, denial of an existing ungranted file,
+and refreshed contents after restart. This verifies the current confinement and
+deployment behavior; it does not add hot reload or arbitrary filesystem access.
+
+Granted text-asset acceptance covers multi-byte UTF-8 at exact byte ceilings,
+including a supplementary-plane character, GET/HEAD framing and a healthy
+request after oversized-asset fallback. This extends the personal-site text
+asset evidence without changing the runtime or adding binary/file streaming.
+
+Native TCP acceptance now exercises service SIGINT/SIGTERM while a rejected
+request is still being discarded, in ordinary and sanitizer builds. The fixture
+requires the complete 413 before signaling, sends late peer bytes, and checks
+bounded shutdown plus independent cleanup metrics and the original diagnostic.
+This extends lifecycle evidence; it does not add fatal handler containment or
+close native listener migration and platform/staging gates.
+
+Response framing rejects duplicate Content-Type case-insensitively, including
+returned custom headers and raw stored-field mutations. Existing repeated
+cookies remain supported. This closes a response metadata ambiguity, not fatal
+runtime containment or complete native listener migration.
+
+Returned Response values support validated snapshot custom headers, with final
+count/head revalidation at framing. Native text-asset GET/HEAD fixtures can set
+nosniff without switching to borrowed handlers. This adds language response
+functionality; no host ABI change or complete Rust elimination is claimed.
+
+Explicit native handlers can return bounded granted UTF-8 assets through
+`httpResponseGrantedText`, reusing existing path validation and startup
+snapshots. Missing grants return 404; unsafe paths and oversized assets become
+bounded errors. Binary files, streaming and public Response.file factory binding
+remain open; no new host ABI capability or Rust removal is claimed.
+
+Server run results aggregate bounded cleanup bytes/timeouts/limit terminations
+and retain the last discard reason independently of accept timeouts and original
+exchange errors. Counters reset per run. This supports operational inspection;
+runtime containment and native production listener migration remain open.
+
+Language transport exposes post-rejection discarded bytes and termination
+reason independently of parsed body bytes. Native fixtures verify exact EOF,
+timeout, discard-ceiling and input-grant boundaries, plus no discard after
+failed output or a healthy request. This is bounded cleanup evidence, not fatal
+runtime recovery or complete production readiness.
+
+Rejected native HTTP exchanges now discard at most `maxHead` queued bytes after
+successfully sending the error, using the same connection deadline/input grant.
+Small queued header/body tails no longer require prefix-only rejection fixtures.
+Unlimited graceful draining and fatal runtime containment remain unimplemented.
+
+Oversized advertised request bodies now produce an empty 413 at application
+dispatch, before transport reads body bytes. Malformed lengths keep 400 and
+generic parser limits/diagnostics are unchanged. This does not close runtime
+failure containment or the native production-listener migration.
+
+Language transport results retain parser and expectation rejection diagnostics
+after successful error writes; the server records them without treating a
+written 400/417 as a failed transport write. Response encoding and write errors
+keep higher precedence. This does not isolate fatal native handler failures.
+
+Server admission now rejects response ceilings that cannot encode the empty
+500 fallback before the first accept. The 76-byte boundary admits zero body
+and custom-header allowances; 75 bytes fails without waiting on a connection.
+This is profile validation, not native runtime failure containment.
+
+The language transport now rejects Expect headers with a final 417 after the
+request head and before reading body bytes. It checks once per exchange and
+does not implement 100-continue negotiation. Generic request framing remains
+policy-neutral, and normal requests without Expect keep existing body handling.
+
+Single-response transport admission now rejects informational-only handler
+responses (100 through 199), producing a bounded empty final 500 instead of
+closing after a nonfinal response. Generic frame encoding remains unchanged;
+interim/final sequences and protocol upgrades are not implemented.
+
+Stored response fields are now rebuilt through bounded `field:value:` validation
+before the transport writes them. Direct raw-field assignments and forged header
+counts cannot bypass reserved-header, syntax, value-byte or actual-count checks.
+Repeated fields and canonical value whitespace retain their wire representation.
+This is a response serialization boundary, not isolation of arbitrary handler
+code or recovery from explicit/fatal runtime failures.
+
+The transport now enforces application-owned response ceilings even when a
+borrowed handler replaces its framing with a larger profile. A lowered head
+ceiling also rejects `byteSize`'s overflow sentinel before subtraction, both
+when inserting fields and encoding. Thirteen live wire cases and the native
+HTTP differential corpus pass normal/ASan/UBSan execution, including looser
+handler profiles and subsequent healthy requests. This does not contain fatal
+runtime errors or complete the production listener migration.
+
+The native HTTP transport now recovers response-encoding errors with an empty,
+bounded HTTP 500, without copying handler headers/body. Nine exact wire cases
+pass in normal and ASan/UBSan builds, including invalid returned and borrowed
+replies, an oversized returned body, HEAD and a healthy request after failures
+in the same process. Original diagnostics survive in `HttpServerResult.lastError`.
+This is not containment of `Runtime.fail` or fatal quotas: those remain open.
+
+The shared HTTP router/application now supports `(&HttpApplicationRequest) ->
+Response` callbacks through checked typed invocation while preserving borrowed
+request/reply callbacks. Returned values use bounded response framing, including
+HEAD, redirects and cookies. Class-method checked-call arity now uses complete
+global declarations rather than an incomplete function-emission list.
+Fourteen callback inference cases, four HTTP harness checks, 64 CLI tests,
+92 tooling tests and the 142-source build pass. Combined-entry compilation uses
+49,439,932 steps; the expanded application uses 23,747,430 under unchanged limits.
+Fresh image `build/install/native-returned-http-2026-10-07` passes twenty native
+bootstrap stages and current source hashes. Returned-response and borrowed reply
+fixtures pass normal/ASan/UBSan native execution; checked-callback rejection
+checks also pass. Relocated image self-build passes; native TCP verification
+passes four returned-response wire cases in normal and ASan/UBSan builds plus
+existing lifecycle/routing/recovery checks. Full beta release verification and
+the current-source audit pass: 333 harness checks, exact artifact reproduction,
+142-source benchmarks and isolated installed-host self-reproduction/ABI checks.
+Ownership/unknown-expression parity,
+public API/provider wiring, files/streams, native production listener migration,
+request-local failure containment and physical/Linux/staging/AI gates remain
+open. See production-readiness notes for current evidence.
+
+The following native callback acceptance describes the preceding compiler revision.
+
+The `.oox` compiler infers checked-callback contract results through calls,
+locals, returns and conditions, including nominal types. Return lookup is bounded
+to the current function. Reusing the initializer prefix clears the native budget
+overrun without raising limits: fresh image
+`build/install/native-prefix-check-2026-10-07` passes twenty optimized bootstrap
+stages, exact two-generation regeneration and all five current source hashes.
+Relocated-image smoke passes installed native self-build and exact IR/C
+reproduction without Rust. Callback smoke passes seven result-type rejection
+cases and string/boolean/nominal execution in normal and ASan/UBSan variants.
+Thirteen compiler-pipeline cases, three focused callback tests, a twelve-case
+differential initializer test, 64 CLI tests, 92 tooling tests and the 141-source
+build pass. Combined-entry compilation uses 49,439,910 of the unchanged
+50-million-step limit. A separate native diagnostic measures 79,605,536 of
+80 million steps; it is not physical resource acceptance. Full beta release
+verification and its current-source audit pass, including 331 checks, exact
+artifact reproduction, benchmarks and isolated installed-host self-reproduction.
+Next work is ownership and
+unknown-expression parity plus production HTTP integration. Physical resource,
+Linux/staging and AI acceptance remain open. Older image fingerprints below do
+not prove this revision; see production-readiness notes for current evidence.
+
+The following launcher evidence describes the preceding compiler revision.
+
+Installed native self-build now passes under unchanged budgets after isolating
+lowering from compile-time import-source grants. New image
+`build/install/native-lower-grants-2026-10-07` uses the corrected launcher and
+the byte-identical, current-source-matched compiler payload from the 20-stage
+bootstrap below; that bootstrap was not rerun for this launcher-only change.
+All 32 launcher and 32 image/instrumentation tests pass. Relocated-image smoke
+passes native self-build and exact IR/C reproduction; expanded callback checks
+pass normal/ASan/UBSan execution. The beta release audit passes again. Callback
+result inference and ownership parity are the next compiler milestones; native
+production HTTP integration and physical/Linux/staging acceptance remain open.
+
+The following argument-validation evidence precedes that launcher correction.
+
+The `.oox` compiler now validates known checked-callback argument types before
+emission, including local variables and nested calls. Focused compiler pipeline
+tests pass; result inference, ownership parity and unknown-expression parity
+remain open. Lexer symbol dispatch restores combined-entry headroom to 859,705
+steps: compilation passes at 49,140,295 under the unchanged 50-million limit.
+All 141 package sources, 64 CLI tests, 88 tooling tests and both lexer regressions
+pass. Full beta release verification and the current-source release audit pass.
+Fresh image `build/install/native-callback-arguments-2026-10-07` passes 20 native
+bootstrap stages, exact regeneration, all five source hashes and five installed
+compiler argument-type rejections without Rust. Normal/ASan/UBSan callback and
+public Response checks pass. Relocated-image acceptance nevertheless fails at
+the installed-command self-build with `instruction budget exceeded`; separate
+compile/lower proof does not cover that combined-command gate. Native
+self-compilation cost under the unchanged compiler profile is now the next
+priority. The image is not fully accepted and physical resource acceptance
+remains false. See the latest production-readiness entry for evidence.
+
+The following lexer/image/release evidence describes the prior verified compiler
+revision. Its source fingerprints do not cover the current argument-validation
+and symbol-dispatch edits.
+
+String lexing now combines delimiter/escape classification on its ordinary-character
+path. Differential coverage preserves tokens and lexer state across 690 inputs.
+The combined compiler/backend entry again passes the unchanged 50-million-step
+limit at 49,828,166 steps, with debug metadata preserved. The complete 141-source
+package build passes; headroom is only 171,834 steps and remains narrow.
+
+Current image `build/install/native-checked-callbacks-2026-10-06` passes all 20
+exact native bootstrap stages and two-generation regeneration without a Rust
+launcher, with all five source fingerprints matching. Installed-image callback
+checks pass normal/ASan/UBSan execution and before-body signature rejection.
+Relocated-image and public Response regression smoke pass. Full beta release
+verification and the source-aware audit pass all 331 package checks, exact
+reproduction, 141-source benchmarks and isolated installed-launcher verification.
+Six compiled host load requests pass with hydration skipped; the temporary
+listener is stopped. Physical resource
+acceptance and `.oox` compiler static argument/result/ownership parity for checked
+callbacks remain open, as do returned-response HTTP integration and production
+listener migration. See the latest production-readiness entry for evidence.
 
 The following direct-return evidence describes the prior verified revision;
 its compiler/backend source hashes do not cover the callback edits above.

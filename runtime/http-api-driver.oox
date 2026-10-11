@@ -1,0 +1,40 @@
+import "http-api.oox";
+
+fn page(request: &Request) -> Response {
+    return Response.text("ok");
+}
+
+fn owned(request: Request) -> Response {
+    Runtime.fail("rejected handler executed");
+    return Response.text("wrong");
+}
+
+fn main() {
+    let app = Api.new();
+    [app get: "/site/:id" use: page];
+    [app post: "/post" use: page];
+    [app put: "/put" use: page];
+    [app patch: "/patch" use: page];
+    [app delete: "/delete" use: page];
+    let router = app.application.router;
+    println(String.equals(Number.toString(router.count), "5"));
+    let route = [router lookup: "HEAD" target: "/site/one?q=two"];
+    println(route.publicRequest);
+    println(route.returnsResponse);
+    let invalidPort = [app listen: Number.parse("-1")];
+    println(String.equals(invalidPort.error, "invalid HTTP port"));
+    println(String.equals(invalidPort.reason, "admission"));
+    let largePort = [app listen: 65536];
+    println(String.equals(largePort.error, "invalid HTTP port"));
+    let rejected = Api.new();
+    [rejected get: "/" use: owned];
+    let rejectedRouter = rejected.application.router;
+    println(String.equals(rejectedRouter.error, "invalid HTTP handler signature"));
+    println(String.equals(Number.toString(rejectedRouter.count), "0"));
+    [rejected get: "/valid" use: page];
+    println(String.equals(Number.toString(rejectedRouter.count), "0"));
+    let admission = [rejected listen: 0];
+    println(String.equals(admission.error, "invalid HTTP handler signature"));
+    println(String.equals(admission.reason, "admission"));
+    println(String.isEmpty(router.error));
+}

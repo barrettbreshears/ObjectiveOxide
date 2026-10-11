@@ -1,6 +1,60 @@
 #!/usr/bin/env sh
 set -eu
 
+if [ -n "${OOX_NATIVE_IMAGE+x}${OOX_NATIVE_VERIFIER+x}${OOX_NATIVE_MANIFEST_SHA256+x}" ]; then
+    fail_native() {
+        printf 'oox: %s; no Rust fallback\n' "$1" >&2
+        exit 1
+    }
+    [ -n "${OOX_NATIVE_IMAGE-}" ] && [ -n "${OOX_NATIVE_VERIFIER-}" ] &&
+        [ -n "${OOX_NATIVE_MANIFEST_SHA256-}" ] || fail_native 'native selection requires image, verifier and trusted manifest digest'
+    case "${1-}" in
+        compile|bytecode|lower|build|run|serve|--help) ;;
+        *) fail_native 'command is not supported by the native image' ;;
+    esac
+    [ "${#OOX_NATIVE_MANIFEST_SHA256}" -eq 64 ] || fail_native 'trusted manifest digest must be 64 lowercase hex characters'
+    case "$OOX_NATIVE_MANIFEST_SHA256" in
+        *[!0-9a-f]*) fail_native 'trusted manifest digest must be 64 lowercase hex characters' ;;
+    esac
+    image=$OOX_NATIVE_IMAGE
+    verifier=$OOX_NATIVE_VERIFIER
+    case "$image" in /*) ;; *) image="$PWD/$image" ;; esac
+    case "$verifier" in /*) ;; *) verifier="$PWD/$verifier" ;; esac
+    [ -f "$verifier" ] && [ ! -L "$verifier" ] && [ -x "$verifier" ] || fail_native 'trusted native verifier is unavailable'
+    for executable in "$image/bin/oox" "$image/bin/oox-native"; do
+        [ -f "$executable" ] && [ ! -L "$executable" ] && [ -x "$executable" ] || fail_native 'native image executable is unavailable'
+    done
+    scratch=$(/usr/bin/mktemp -d /tmp/oox-native-select.XXXXXXXX)
+    trap '/bin/rm -rf "$scratch"' 0
+    child=
+    stop_native() {
+        trap '' HUP INT TERM
+        if [ -n "$child" ]; then
+            kill -s "$2" "$child" 2>/dev/null || :
+            wait "$child" 2>/dev/null || :
+        fi
+        exit "$1"
+    }
+    trap 'stop_native 129 HUP' HUP
+    trap 'stop_native 130 INT' INT
+    trap 'stop_native 143 TERM' TERM
+    /usr/bin/env -i PATH=/usr/bin:/bin "$verifier" "$image" "$OOX_NATIVE_MANIFEST_SHA256" > "$scratch/receipt" &
+    child=$!
+    if wait "$child"; then
+        :
+    else
+        status=$?
+        printf '%s\n' 'oox: native image verification failed; no Rust fallback' >&2
+        exit "$status"
+    fi
+    child=
+    printf '%s\n' 'native image snapshots verified' > "$scratch/expected"
+    /usr/bin/cmp -s "$scratch/receipt" "$scratch/expected" || fail_native 'native verifier returned an invalid acknowledgement'
+    /bin/rm -rf "$scratch"
+    trap - 0 HUP INT TERM
+    exec /usr/bin/env -i PATH=/usr/bin:/bin "$image/bin/oox" "$@"
+fi
+
 script_dir="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 root="$(CDPATH= cd -- "$script_dir/.." && pwd)"
 release_engine="$root/bootstrap/engine/target/release/objective-oxide"

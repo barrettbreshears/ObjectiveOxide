@@ -4,6 +4,10 @@ fn health(request: &HttpApplicationRequest, response: &mut HttpApplicationRespon
     response.body = "ok";
 }
 
+fn publicPage(request: &Request) -> Response {
+    return Response.html(String.concat([request param: "id"], String.concat("|", String.concat([request query: "q"], String.concat("|", [request cookie: "session"])))));
+}
+
 fn item(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
     response.body = [request.params string: "id"];
 }
@@ -76,7 +80,8 @@ fn legacyField(request: &HttpApplicationRequest, response: &mut HttpApplicationR
 }
 
 fn main() {
-    let router = HttpRouter routes: 11 target: 128 handler: 32 bytes: 256;
+    let router = HttpRouter routes: 12 target: 128 handler: 32 bytes: 256;
+    [router bind: "GET" path: "/public/:id" callback: publicPage];
     [router bind: "GET" path: "/" callback: health];
     [router bind: "POST" path: "/" callback: health];
     [router bind: "GET" path: "/items/:id" callback: item];

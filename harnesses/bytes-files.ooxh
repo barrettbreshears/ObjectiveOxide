@@ -1,0 +1,8 @@
+name "binary-file-bytes"
+check conformance ../fixtures/bytes-files.oox
+check bootstrap-vm ../fixtures/bytes-files.oox
+expect-output "true"
+expect-output "7"
+expect-output "195"
+expect-output "10"
+expect-output "<Bytes 7>"

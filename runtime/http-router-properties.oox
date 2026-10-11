@@ -1,0 +1,115 @@
+import "http-router.oox";
+
+fn requireRouteProperty(valid: Bool, name: &String) {
+    if valid {
+
+    } else {
+        Runtime.fail(name);
+    }
+}
+
+fn main() {
+    let router = HttpRouter routes: 2 target: 64 handler: 16 bytes: 128;
+    let added = [router add: "GET" path: "/item/:id" handler: "item"];
+    requireRouteProperty(String.isEmpty(added), "route registration");
+    let digits = "0123456789abcdefABCDEF";
+    let high = SourceCursor.new(digits);
+    let validEscapes = 0;
+    while [router.sizes not: [high isEmpty]] {
+        let first = [high next];
+        let low = SourceCursor.new(digits);
+        while [router.sizes not: [low isEmpty]] {
+            let escape = String.concat("%", String.concat(first, [low next]));
+            let path = String.concat("/item/", escape);
+            let query = String.concat("q=", String.concat(escape, "&q=tail?again"));
+            let target = String.concat(path, String.concat("?", query));
+            let match = [router lookup: "GET" target: target];
+            requireRouteProperty(String.equals(Number.toString(match.status), "200"), "encoded route status");
+            requireRouteProperty(String.equals(match.path, path), "encoded path preservation");
+            requireRouteProperty(String.equals(match.query, query), "query separator preservation");
+            requireRouteProperty(match.hasQuery, "query presence");
+            requireRouteProperty(String.equals([match.params string: "id"], escape), "encoded segment remains one parameter");
+            validEscapes = Number.add(validEscapes, 1);
+        }
+    }
+    println(validEscapes);
+    let point = 0;
+    let invalidEscapes = 0;
+    while Number.isPositive(Number.subtract(128, point)) {
+        let character = String.fromCodepoint(point);
+        if String.contains(digits, character) {
+
+        } else {
+            let firstBad = [router lookup: "GET" target: String.concat("/item/%", String.concat(character, "0"))];
+            let secondBad = [router lookup: "GET" target: String.concat("/item/%0", character)];
+            requireRouteProperty(String.equals(Number.toString(firstBad.status), "400"), "invalid high hex digit");
+            requireRouteProperty(String.equals(Number.toString(secondBad.status), "400"), "invalid low hex digit");
+            requireRouteProperty(String.equals(firstBad.error, "invalid request target"), "high hex diagnostic");
+            requireRouteProperty(String.equals(secondBad.error, "invalid request target"), "low hex diagnostic");
+            invalidEscapes = Number.add(invalidEscapes, 2);
+        }
+        point = Number.add(point, 1);
+    }
+    println(invalidEscapes);
+    let malformed = TokenCursor.new("/item/%\n/item/%0\n/item/%?q=one\n/item/%0?q=one\n/item/x?q=%\n/item/x?q=%0");
+    let truncated = 0;
+    while [router.sizes not: [malformed isEmpty]] {
+        let match = [router lookup: "GET" target: [malformed next]];
+        requireRouteProperty(String.equals(Number.toString(match.status), "400"), "truncated escape status");
+        requireRouteProperty(String.equals(match.error, "invalid request target"), "truncated escape diagnostic");
+        truncated = Number.add(truncated, 1);
+    }
+    println(truncated);
+    let methods = TokenCursor.new("GET\nHEAD\nPOST\nPUT\nPATCH\nDELETE\nOPTIONS\nTRACE\nget");
+    let methodCases = 0;
+    while [router.sizes not: [methods isEmpty]] {
+        let method = [methods next];
+        let expected = 405;
+        if String.equals(method, "GET") {
+            expected = 200;
+        }
+        if String.equals(method, "HEAD") {
+            expected = 200;
+        }
+        if String.equals(method, "OPTIONS") {
+            expected = 204;
+        }
+        if String.equals(method, "TRACE") {
+            expected = 501;
+        }
+        if String.equals(method, "get") {
+            expected = 501;
+        }
+        let match = [router lookup: method target: "/item/%2F?q=one"];
+        requireRouteProperty(String.equals(Number.toString(match.status), Number.toString(expected)), "method status matrix");
+        if String.equals(Number.toString(expected), "501") {
+            requireRouteProperty(String.isEmpty(match.allow), "unsupported method has no Allow");
+        } else {
+            requireRouteProperty(String.equals(match.allow, "GET, HEAD, OPTIONS"), "stable Allow order");
+        }
+        methodCases = Number.add(methodCases, 1);
+    }
+    println(methodCases);
+    let bounded = HttpRouter routes: 1 target: 16 handler: 16 bytes: 128;
+    let size = 1;
+    let target = "/";
+    let boundaries = 0;
+    while Number.isPositive(Number.subtract(18, size)) {
+        let match = [bounded target: target];
+        if Number.isPositive(Number.subtract(size, 16)) {
+            requireRouteProperty(String.equals(match.error, "request target too large"), "target over byte ceiling");
+        } else {
+            requireRouteProperty(String.isEmpty(match.error), "target within byte ceiling");
+            requireRouteProperty(String.equals(match.path, target), "bounded target preservation");
+        }
+        boundaries = Number.add(boundaries, 1);
+        target = String.concat(target, "x");
+        size = Number.add(size, 1);
+    }
+    println(boundaries);
+    let recovered = [router lookup: "HEAD" target: "/item/ok"];
+    requireRouteProperty(String.equals(Number.toString(recovered.status), "200"), "lookup recovery after malformed input");
+    requireRouteProperty(String.equals([recovered.params string: "id"], "ok"), "recovered parameter");
+    requireRouteProperty(String.isEmpty(router.error), "lookup errors do not poison router");
+    println(String.equals(Number.toString(router.count), "1"));
+}

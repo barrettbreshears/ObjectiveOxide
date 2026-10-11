@@ -1,0 +1,107 @@
+import "source-path.oox";
+
+class FileState {
+    var key: String;
+
+    var value: Bytes;
+
+    var ceiling: Number;
+
+    var ready: Bool;
+
+    var present: Bool;
+
+    var synchronized: Bool;
+
+    var error: String;
+
+    init path: String, fallback: Bytes, bytes: Number {
+        self.key = String.concat(path, "");
+        self.value = Bytes.empty();
+        self.ceiling = bytes;
+        self.ready = false;
+        self.present = false;
+        self.synchronized = false;
+        let policy = SourcePath;
+        self.error = [policy validate: path];
+        if String.isEmpty(self.error) {
+            if Number.isPositive(Number.subtract(0, bytes)) {
+                self.error = "invalid state byte limit";
+            }
+            if Number.isPositive(Number.subtract(bytes, 8388608)) {
+                self.error = "invalid state byte limit";
+            }
+        }
+        if String.isEmpty(self.error) {
+            if File.existsBytes(path) {
+                let snapshot = File.readBytes(path);
+                if Number.isPositive(Number.subtract(Bytes.length(snapshot), bytes)) {
+                    self.error = "state snapshot too large";
+                } else {
+                    self.value = snapshot;
+                    self.present = true;
+                }
+            } else {
+                if Number.isPositive(Number.subtract(Bytes.length(fallback), bytes)) {
+                    self.error = "state fallback too large";
+                } else {
+                    self.value = fallback;
+                }
+            }
+        }
+        if String.isEmpty(self.error) {
+            self.ready = true;
+        }
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg available -> Bool {
+        return self.ready;
+    }
+
+    msg hasSnapshot -> Bool {
+        return self.present;
+    }
+
+    msg syncAcknowledged -> Bool {
+        return self.synchronized;
+    }
+
+    msg read -> Bytes {
+        return self.value;
+    }
+
+    msg replace: &Bytes -> Number {
+        if self.ready {
+            self.error = "";
+        } else {
+            return Number.subtract(0, 1);
+        }
+        if Number.isPositive(Number.subtract(Bytes.length(value), self.ceiling)) {
+            self.error = "state replacement too large";
+            return Number.subtract(0, 1);
+        }
+        let replacement = Bytes.concat(value, Bytes.empty());
+        let result = File.publishBytes(self.key, replacement);
+        if Number.isPositive(Number.subtract(0, result)) {
+            self.error = "state replacement not committed";
+            return Number.subtract(0, 1);
+        }
+        self.value = replacement;
+        self.present = true;
+        self.synchronized = Number.isPositive(result);
+        if self.synchronized {
+
+        } else {
+            self.error = "state replacement committed without directory sync acknowledgement";
+        }
+        return result;
+    }
+}
+
+fn main() {
+
+}

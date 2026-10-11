@@ -1,5 +1,162 @@
 # Generated Native Execution
 
+### Local Binding And Frame Helper Boundaries
+
+Local-slot `binding`, frame `finish` and call `arguments` now join `push`, `pop`
+and `load` as explicit `noinline` boundaries. No helper body, value layout,
+stack/local bookkeeping, guard behavior, instruction charge or deadline changes.
+Language functions and the instruction tick retain their existing compiler
+policy. This supersedes the three-helper inventory in the previous milestone.
+
+An isolated Linux ARM64 C experiment measured compiler/backend/entry builds at
+25.28/6.16/32.95 seconds, projecting about 160 seconds of image-backed C
+compilation versus the previous 201 seconds. Binding alone projected about 185
+seconds. Moving the instruction tick out of line made no meaningful additional
+build-time improvement and was not adopted. Samples exclude other bootstrap work
+and do not establish bootstrap, throughput or physical capacity acceptance.
+Evidence uses `/private/tmp/oxide-frame-*` and `/private/tmp/oxide-binding-*`.
+
+The native differential/sanitizer corpus asserts exactly six helper boundaries.
+A deterministic deadline regression ages the start clock by 181 seconds, checks
+the unsampled 1023rd charge, then requires the 1024th charge to fail with the
+existing deadline diagnostic for both default and compiler resource profiles.
+Existing instruction, stack, local, callback and collector cases remain intact.
+Fresh package bytecode and VM-generated C references are required before native
+regeneration; an older image with different helper emission is not matching proof.
+
+The complete native differential/sanitizer corpus and all 353 script tests pass.
+Fresh compiler/backend/entry lowering passes the unchanged VM ceiling.
+Cold-reference macOS and Linux ARM64 twenty-stage bootstrap/export pass exact
+regeneration. Fresh-image macOS bootstrap/export, image integrity and four actual
+native launcher build/run/refusal cases also pass without Rust fallback.
+The Linux toolchain is Node 22.23.3, Debian GCC 12.2.0 and LinuxKit 6.10.14 ARM64;
+this is container verification, not hosted Ubuntu/x64 or physical capacity proof.
+The complete Linux runner also passes matching-image second-generation bootstrap,
+trusted verifier construction, selected native command/static-site/cancellation
+checks and concurrent soak. This clears the prior ARM64 image-backed deadline
+failure without changing limits. Full evidence and remaining acceptance gates
+are recorded in [Linux Native Verification](linux-native-verification.md).
+Fresh package release/audit also pass 369 checks, exact compiler/package bytecode
+reproduction, the 173-source benchmark and installed self-reproduction/host ABI.
+Six fresh compiled-host load requests pass without failures; model hydration is
+skipped and the owned listener is stopped. Package format/diff checks pass.
+Existing repository-wide Rust formatting differences are not rewritten.
+
+### Operand Pop And Local Load Inlining Boundaries
+
+The generated `pop` and local `load` helpers now join `push` as explicit
+`noinline` boundaries. Their implementations, value representation, stack/local
+bookkeeping, guard failures and instruction charging are unchanged. The backend
+differential/sanitizer test asserts exactly these three boundaries; language
+functions and other runtime helpers retain their existing compiler policy.
+Fixed C11/O2 flags, compiler child limits and native execution deadlines are
+unchanged. This supersedes the push-only attribute inventory described below.
+
+The initial Linux ARM64 diagnostic measured compiler/backend/entry C builds at
+31.39/7.73/40.88 seconds, versus the previous 39.40/9.94/50.97 second sample.
+Pop alone measured 33.13/8.16/43.19 seconds. These experimental source variants
+do not establish bootstrap acceptance or runtime throughput. The combined
+candidate projects about 199 seconds of compilation alone for the image-backed
+schedule, still above its 180-second aggregate execution deadline. Other costs
+are excluded and samples are not isolated capacity measurements. Linux
+second-generation bootstrap remains an open gate, not a reason to raise limits.
+
+Changed-backend cold references must be regenerated through the VM bootstrap
+route from refreshed package bytecode. An older accepted image is only a trusted
+starting seed, never evidence that its embedded backend matches this change.
+Verification evidence for this milestone uses `/private/tmp/oxide-pop-load-*`.
+
+The native differential/sanitizer corpus passes, as do 353 script regressions.
+Fresh cold-reference and fresh-image macOS twenty-stage bootstrap/export pass
+exact regeneration under unchanged deadlines. Both exported images pass
+integrity verification; four actual final-image launcher build/run/refusal cases
+pass without Rust fallback. The first attempt from the older push-only image
+failed tool regeneration and is retained as failed evidence, not accepted proof.
+Fresh Linux generated output compiles with empty diagnostics at
+31.90/7.90/40.69 seconds, projecting 200.81 seconds for the image-backed schedule.
+No Linux second-generation acceptance or runtime throughput improvement is claimed.
+
+### Operand Push Inlining Boundary: Verified On macOS ARM64
+
+The emitted operand-stack `push` helper has a `noinline` attribute, supported by
+the Clang/GCC toolchains used for macOS/Linux native builds. Only this helper
+receives the attribute. Its implementation, stack/frame bookkeeping, arity reset,
+guard behavior and instruction charging are unchanged; fixed `-std=c11 -O2`
+build flags and production ceilings remain unchanged.
+
+An isolated generated-C experiment reduced combined-entrypoint build time from
+37.34 to 20.87 seconds (about 44%). Disabling inlining for all language functions
+instead took 41.66 seconds and was rejected. These are diagnostic measurements,
+not native image acceptance or runtime-performance proof. The native-backend
+sanitizer/differential test asserts a single push-only attribute and retains its
+callback, collector, stack/resource-boundary and failure corpus. A changed backend
+requires freshly regenerated cold references and exact native image regeneration;
+the previous accepted image is not silently substituted as a matching backend.
+
+The native backend differential/sanitizer corpus and all sixteen native-focused
+unit tests pass. The combined entrypoint retains the unchanged 50-million VM
+ceiling at 49,942,485 instructions (57,515 remaining); the HTTP application remains
+at 26,450,019. All 221 script tests and formatting/diff checks pass. Cold C seed
+references have been regenerated explicitly with the current language backend
+through the existing VM bootstrap harnesses against final package artifacts.
+Fresh package release and source-aware audit pass, including 369 package checks,
+exact artifact reproduction, installed self-reproduction/host ABI and six fresh
+compiled-host load requests with zero failures. Model hydration was skipped and
+the owned listener is stopped.
+
+Both cold and image-backed twenty-stage bootstrap pass unchanged deadlines and
+exact regeneration. The verified image is `build/install/native-push-2026-10-09`.
+The image-backed run delegates seed/tool builds natively and reports no Rust
+launcher invocation. Fifty optimized/sanitized full-entrypoint build/publication
+cases pass; relocation verifies bytecode/C reproduction, installed native commands
+and self-build. All 1,033 optimized/sanitized image-verifier cases pass. Evidence
+uses `/private/tmp/oxide-push-boundary-*.log`. This closes the previous native
+bootstrap deadline failure, not default Rust-host removal or production readiness.
+Linux execution, physical resource enforcement, signatures and live-directory
+race protection remain unaccepted.
+
+The final isolated profile of actual accepted C output measures compiler/backend/
+entrypoint builds at 12.50/2.92/20.67 seconds versus 20.33/3.67/37.34 before this
+change. The entrypoint build improves about 45%; this is not a universal workload
+speed guarantee. Exact hashes/timings: `/private/tmp/oxide-push-boundary-profile.json`.
+
+### Scoped Executable Admission And Bootstrap Loop
+
+`Process.admitExecutable(String, String, String) -> Bool` is typed by both
+compilers and lowers only to the native process provider. AST/VM fail closed.
+An explicit `--execute-directory` grant is required; normal process cwd grants
+have no admission authority. The provider retains admitted executable identity
+and a copied logical key, restricts execution to the granting directory identity,
+and uses a flat relative path after entering the held directory.
+
+The bootstrap process driver now executes the complete twenty-stage program and
+six generated C builds in one invocation, admitting newly built binaries before
+dependent execution. It streams program rows and reuses them for native argv,
+without increasing instruction, output, capture, arena or deadline ceilings.
+See [Native Process Execution](native-process.md) and
+[Native Bootstrap Stage Execution](native-bootstrap-process.md). Remaining host
+setup, default Rust-host removal and production gates are separate work.
+
+The native value set now includes immutable [Bytes](bytes.md), distinct from
+UTF-8 String, with byte construction/indexing, bounded concatenation, checked
+callback types and collector tracing. Binary snapshot grants (`--asset`),
+`File.readBytes`/`File.existsBytes` and native-only `Tcp.writeBytes` are now
+accepted in `build/install/native-assets-2026-10-08`. See [Bytes](bytes.md) for
+shared grant limits, text/raw isolation and the verifier. The subsequent
+[binary HTTP milestone](http-binary-files.md) accepts opt-in `Response.file`
+snapshot serving and byte-exact framing on the language-owned server path;
+streaming and default-host migration remain open. Generated instruction/call fragments
+omit redundant C whitespace to preserve the existing compiler output limit;
+instruction charging, stack operations and runtime guards are unchanged.
+
+The publication milestone adds compact internal aliases for generated guard,
+stack, local and constant operations. The aliases expand to the same runtime
+helpers; they do not remove instruction charging or checks. Long ASCII literals
+use immutable static storage when their JSON spelling is also safe C spelling.
+Unicode, NUL, uncommon controls, DEL and trigraph sequences retain scalar-array
+emission. Static and owned strings across collection are covered by
+`scripts/native-static-literals-smoke.mjs`. Resource ceilings are unchanged.
+
 `runtime/native-c.oox` lowers compiler-produced `oox-bytecode 1` into C11
 functions, local variables, direct calls, and direct branches. Its output is
 compiled by the platform C compiler. The executable contains no bytecode
@@ -8,6 +165,218 @@ guards are emitted by the `.oox` backend, not supplied by a separate handwritten
 native interpreter. Initial compilation/emission still uses the Rust bootstrap.
 
 ## Current Compiler Gate
+
+The latest local export is
+`build/install/native-stage-output-2026-10-09`. The executor applies shared
+stage-output admission to captured stdout before publication; the staged-file
+recheck remains mandatory. Twenty stages, six native C builds, exact executor
+regeneration, relocation, 130 optimized/sanitized executor cases, 1,025 policy
+cases, 178 script tests, full 367-check release and source-aware audit pass.
+Node iteration/binding/setup/report transport and the default Rust host remain.
+See [Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+The preceding stage-command export is
+`build/install/native-stage-argv-2026-10-09`. Stage argv and build names are
+derived from the same `.oox` program; Node supplies logical path bindings rather
+than command arrays. Twenty stages, six native C builds, exact executor
+regeneration, relocation, 86 optimized/sanitized executor cases, 1,025 policy
+cases, 178 script tests, the full 367-check release and source-aware audit pass. Node still owns
+iteration, executable/path binding, seed/tool setup and report transport; the
+default Rust host remains. See [Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+The preceding generated-build export is
+`build/install/native-stage-build-2026-10-09`. Its six generated-stage C builds
+execute through `.oox` after native build-name/source admission, with fixed
+compiler argv and child-result checks before dependent execution. Twenty stages,
+exact executor regeneration, relocation, 44 optimized/sanitized executor cases,
+1,025 policy cases, 178 script tests, the full 367-check release and final
+source-aware audit pass. Initial
+seed/executor and auxiliary tool builds remain host-owned, as do orchestration
+transport and the default Rust host. See
+[Generated C Builds](native-bootstrap-process.md#generated-c-builds).
+
+The preceding stage-execution export is
+`build/install/native-stage-executor-verified-2026-10-09`. Measured stages now
+execute through `.oox`, with child admission before stdout publication and exact
+executor regeneration before export. Twenty exact stages, relocation, 28
+optimized/sanitized executor cases, 1,025 policy cases, 178 script tests,
+172-source build, full 367-check release and source-aware audit pass. Node still
+owns executor launch, argv/path transport, seed/tool setup and C compilation;
+the default Rust host remains. See [Native Bootstrap Stage Execution](native-bootstrap-process.md).
+
+The backend also provides native-only [Process.runText](native-process.md), with
+explicit executable/cwd grants, literal argv, empty environment, bounded UTF-8
+capture, process-group deadlines and cancellation compatible with TCP service
+shutdown. Its optimized/sanitized smoke test includes running the C compiler.
+This does not yet replace the Node bootstrap adapter or the default Rust host.
+Process-only setup and checks are emitted only for the process capability to
+preserve the existing default output budget. Resource ceilings are unchanged.
+
+The current provider export is
+`build/install/native-process-isolated-2026-10-09`: twenty exact native bootstrap
+stages, relocation/self-reproduction, 56 optimized/sanitized process cases and
+1,025 native policy cases pass. The default-budget selector fixture still passes.
+All 178 script, 461 engine and 64 CLI tests pass (two existing engine tests remain
+ignored), as do the 171-source package build, full 367-check release, installed
+execution/ABI and final source-aware audit. See [Native Process Execution](native-process.md).
+
+The preceding child-result export is
+`build/install/native-child-result-2026-10-09`. `.oox` admits raw child receipts
+before output admission/build, with stage metadata, probe status/signal,
+single-record framing, bounded schema, exact-integer resource fields and
+exit/signal/timeout checks. Node's former child-result parser and success policy
+are removed from the bootstrap path. Fresh twenty-stage export, relocation and
+1,025 optimized/sanitized/source/VM policy cases pass, alongside 178 script tests
+and the 171-source package build. See
+[Child-Result Admission](native-bootstrap-evidence.md#child-result-admission).
+Full release passes 367 package checks, exact reproduction, benchmarking and
+installed execution/self-reproduction/ABI checks. Final source-aware audit passes
+with refreshed matching security/load evidence.
+Process spawning, transport and the default Rust host still remain.
+
+The executable-program milestone export is
+`build/install/native-bootstrap-program-final-2026-10-09`. `.oox` emits the actual
+twenty-stage command/dependency/build program, with native preflight, exact output
+admission and mandatory completion before report/export. The host no longer
+contains the stage sequence. Fresh export/verification-only, relocation and 837
+optimized/sanitized/source/VM tool cases pass. All 175 script tests and full
+367-check package/release verification pass, including exact reproduction and
+the final source-aware audit. See
+[Language-Owned Bootstrap Evidence](native-bootstrap-evidence.md). Process
+providers, seed/tool setup and the default Rust host remain open.
+
+The latest native stage-authority export is
+`build/install/native-stage-authority-2026-10-09`. A policy tool compiled through
+the standalone C seeds approves all twenty stage contracts and exact outputs
+before artifact use, then accepts its own exact C regeneration before rebuilding.
+See [Language-Owned Bootstrap Evidence](native-bootstrap-evidence.md) for the
+capture rules and remaining host adapters. Fresh export, verification-only,
+relocation and 773 optimized/sanitized tool cases pass; this does not remove the
+default Rust host or prove production readiness.
+
+The current compiler-headroom export is
+`build/install/native-bootstrap-headroom-2026-10-09`. Block scanning avoids
+redundant exact comparisons for non-brace tokens while retaining nesting and
+failure semantics. Combined compilation takes 49,165,876 instructions instead
+of 49,958,899 under the unchanged 50-million ceiling; HTTP takes 26,459,182.
+The fresh image passes twenty exact bootstrap stages without Rust launcher use,
+relocated CLI/bytecode/C reproduction and 409 optimized/sanitized image-tool cases.
+Combined C output is 1,640,779 bytes under the unchanged 2 MiB ceiling. All 124
+script tests and six zero-failure compiled-host load requests pass; hydration was
+skipped and the listener is stopped. Full serial verification passes 460 engine
+and 64 CLI tests with two existing diagnostics ignored. Full release passes 367
+package checks, exact compiler/package reproduction, 171-source benchmarking
+(1,166,084 bytes), and isolated installed execution/self-reproduction/ABI checks.
+Final source-aware audit passes. Runtime providers and ceilings are unchanged.
+Exact stage-output comparison and process orchestration remain host adapters.
+
+The latest bootstrap-authority export is
+`build/install/native-bootstrap-input-authority-2026-10-08`. `.oox` now owns the
+fixed fourteen-input bootstrap change gate, using hashes pinned before the first
+stage and current raw snapshots. Both export and verification-only runs pass all
+twenty exact stages without Rust launcher use. Relocated CLI/bytecode/C reproduction,
+124 script tests and 409 optimized/sanitized image-tool cases pass, including
+bootstrap-input source/VM parity. Six compiled-host load requests pass with zero
+failures; hydration was skipped and the listener is stopped. Full release passes
+367 package checks, exact compiler/package reproduction, 171-source benchmarking
+(1,165,836 bytes), and isolated installed execution/self-reproduction/ABI checks.
+Final source-aware audit passes. Compiler/provider code and resource ceilings
+are unchanged; engine/CLI suites were not rerun.
+See [Native Image Assembly](native-image-assembly.md) for the remaining host
+orchestration, staging, report/receipt and cleanup boundaries.
+
+The current provider-hardening export is
+`build/install/native-snapshot-close-2026-10-08`. Read snapshot admission now
+requires successful descriptor close; failure frees pending bytes and terminates
+before application execution, without retrying interrupted closes. Twenty exact
+bootstrap stages and relocated CLI/bytecode/C reproduction pass. Optimized and
+sanitized checks pass 51 snapshot cases (16 faults, five compiler rejections),
+52 asset cases, 307 image-tool cases and publication faults. Engine/CLI tests
+pass 459/64 cases with two existing diagnostic ignores; 124 script tests and
+six zero-failure compiled-host load requests pass. Hydration was skipped and
+the listener is stopped. Combined compilation uses 49,958,899 instructions and
+emits 1,640,295 C bytes under unchanged limits. Full release passes 367 package
+checks, exact compiler/package reproduction, 171-source benchmarking (1,164,223
+bytes), and isolated installed execution/self-reproduction/ABI checks. Final
+source-aware audit passes. See [Snapshot Metadata](native-snapshot-metadata.md).
+
+The preceding accepted authority milestone is recorded below.
+
+The preceding native export is
+`build/install/native-tool-source-authority-2026-10-08`. The existing compiled
+`.oox` image tool now owns its eight-module source-change policy, with original
+hashes pinned before compilation and native checks around every export operation.
+Twenty exact bootstrap stages, relocated CLI/bytecode/C reproduction, 124 script
+tests, 307 optimized/sanitized image-tool cases and six zero-failure compiled-host
+load requests pass. Hydration was skipped and the listener is stopped.
+Full release passes 367 package checks, exact compiler/package reproduction,
+171-source benchmarking (1,164,173 bytes), and isolated installed execution/
+self-reproduction/ABI checks. Final source-aware audit passes. No compiler/provider
+or resource ceiling changed; engine/CLI suites were not rerun. Source authentication,
+cleanup migration and broader zero-Rust/platform acceptance remain open.
+See [Native Image Assembly](native-image-assembly.md) for authority boundaries.
+
+The earlier native export is
+`build/install/native-evidence-authority-2026-10-08`. It delegates preflight
+evidence policy to the existing `.oox` image tool before creation and retains
+that intended manifest digest through publication. Twenty exact bootstrap stages,
+relocated CLI/bytecode/C reproduction, 124 script tests and 255 optimized/sanitized
+image-tool cases pass. Full release passes 367 package checks, exact compiler/
+package reproduction, 171-source benchmarking (1,162,818 bytes) and isolated
+installed execution/self-reproduction/ABI checks. Final source-aware audit passes.
+No compiler/provider source or resource limit changed; engine/CLI and load suites
+were not rerun. Retained load/security evidence matches current sources.
+See [Native Image Assembly](native-image-assembly.md) for remaining host adapters.
+
+The current locally verified provider image is
+`build/install/native-directory-identity-authority-2026-10-08`. It adds immutable
+snapshot identities and receipt-pinned `.oox` directory checks before and after
+native export publication, removing duplicate Node checks from that path.
+It passes twenty exact bootstrap stages, 61 optimized/sanitized provider cases,
+fourteen injected faults and eleven compiler rejections. Combined C is 1,640,197 bytes;
+combined compilation uses 49,957,853 instructions under unchanged limits.
+Relocated native compiler reproduction and 237 optimized/sanitized image-tool
+cases pass. All 459 engine/64 CLI/121 script tests, 171-source package build and
+six compiled-host load requests pass; two existing diagnostic ignores remain.
+Full release passes 367 package checks, exact compiler/package reproduction,
+171-source benchmarking (1,162,818 bytes), and isolated installed execution,
+self-reproduction and ABI checks. Final source-aware release audit passes,
+including matching benchmark, load and security source digests.
+Unused programs omit directory providers and reject directory-read grants;
+compiler local-cursor and message-tail inlining preserve production budgets.
+See [Native Directory Snapshots](native-directory-snapshots.md),
+[Native Snapshot Permission Metadata](native-snapshot-metadata.md),
+[Native Directory Creation](native-directory-creation.md) and
+[Native File Publication](native-file-publication.md) for authority, sync status,
+failure cleanup and remaining gates.
+
+The earlier clock/identifier provider image is
+`build/install/native-time-random-2026-10-08`. It adds explicit independent
+clock/identifier authority under the existing `time_random` capability.
+Twenty exact bootstrap stages and relocated installed-command reproduction
+pass without Rust fallback; combined entry C is 2,063,835 bytes under the
+unchanged 2 MiB ceiling. Optimized/sanitized provider verification passes
+eighteen injected OS-call cases, twenty-six runtime rejections, four compiler
+rejections and retained identifiers across forced collection. See
+[Native Clock And Identifiers](native-time-random.md). Broader migration and
+platform/resource/staging acceptance gates remain open.
+
+Source-fingerprint verifiers require this current matching image when run against
+the current worktree. Older dated-image results below remain historical evidence,
+not proof that those images contain later provider changes.
+
+Earlier qualified-call acceptance, retained for independent evidence:
+
+The current accepted image is `build/install/native-qualified-calls-2026-10-08`.
+Qualified builtin calls are separated from same-named globals, with correct
+qualified/global/nested rejection checks. Twenty native bootstrap stages,
+relocated installed reproduction and normal/sanitized binary HTTP/8 MiB file,
+HTTP recovery/router and full TCP/service regressions pass. Final verification
+passes 449 engine and 64 CLI tests, 351 package checks, 155-source benchmarking,
+exact bytecode reproduction, installed-host/ABI checks and source-aware audit.
+See [Qualified Call Validation](compiler-qualified-calls.md) for evidence.
+
+Earlier shared-signature milestone, retained for independent evidence:
 
 The shared-signature compiler builds all 133 sources and passes all 20 fresh
 native bootstrap stages at unchanged production profiles. The exported image
@@ -298,6 +667,14 @@ nested JSON snapshots before sweeping strings. Direct aliases share mutation;
 therefore snapshots the old value rather than forming a cycle. Partial copies
 root both source and destination through collection. Replacement reuses an
 existing key's entry. Objects maintain UTF-8 key order, matching host encoding.
+JSON entry mark-reset and sweep stop at the highest slot ever allocated. This
+monotonic high-water mark never decreases on collection; unvisited slots above
+it have never been allocated. Allocation order and the 65536-entry capacity are
+unchanged, and a saturated table retains full-table scans. The focused
+`native_json_gc_high_water_preserves_roots_reuse_and_exact_capacity` test compares
+bounded and original full scans in normal and ASan/UBSan builds, covering roots,
+70000 allocations, wraparound, reuse and exact capacity. Empty-entry collection
+saves 131072 instruction ticks; production quotas are unchanged.
 Dictionary lookup/insertion are linear scans; compiler-scale cost acceptance
 remains open.
 
@@ -373,6 +750,98 @@ arity mismatches, and underflow terminate with a `native-error` diagnostic and
 a nonzero exit. Arithmetic guards avoid signed-overflow undefined behavior,
 including minimum and maximum integer operands.
 
+### Native IR Recovery Boundary
+
+The native lowerer admits `call Function.invokeAsElse N` for callback, contract,
+fallback function and the remaining callback arguments (`3 <= N <= 256`). All
+three function references must have identical declared parameter/result
+signatures before either callback body executes. Both selected callbacks retain
+the same parameter/result guards as `Function.invokeAs`; the contract body is
+never invoked. The source API `Function.invokeAsElse` now emits this opcode,
+with contract arity, known argument types and result inference checked by the
+`.oox` compiler. Source interpretation and the bootstrap VM also execute it.
+The source contract must be a bare unshadowed global function; dynamic callback
+and fallback values are admitted by signature at execution.
+
+Only explicit `Runtime.fail` transfers to the nearest active boundary. The
+boundary restores the live frame chain, call depth and operand/local counters,
+then invokes the fallback with the same arguments. The fallback runs outside
+its own boundary; its failure propagates to an enclosing boundary or terminates
+normally when none exists. Nested success preserves the enclosing boundary.
+Arguments, including the fallback reference, remain rooted across collection.
+No instruction, memory, output or execution-time quota is reset. Contract errors,
+invalid runtime values and internal/resource failures remain fatal. Object
+mutations, prior output and external I/O are not rolled back; no descriptor
+transaction or request-wide cleanup is claimed.
+
+```sh
+node scripts/native-recovery-smoke.mjs /absolute/path/to/native-image
+```
+
+The focused verifier compiles ordinary source with the native frontend without
+rewriting compiler-produced bytecode. It checks twelve source rejections and
+twelve normal/ASan/UBSan executions, including the packaged fixture's Unit/Bool
+results and retained nominal mutation. Source and bootstrap-VM parity have
+separate engine tests. Public language HTTP dispatch now wires the checked
+fallback and independent handler-failure accounting. Fresh image
+`build/install/native-http-recovery-2026-10-08` passes nineteen native recovery
+assertions, fatal handler quota exhaustion and sixteen failed/following TCP
+requests in normal and ASan/UBSan builds. This does not migrate default host
+command dispatch, complete physical-resource acceptance or establish overall
+production readiness.
+
+### Bounded Literal Assembly
+
+Literal scalar initializers are assembled in chunks of at most 1024 scalars,
+then joined once. This avoids repeated whole-literal copying during combined
+compiler-entry lowering without changing generated C, the zero sentinel or
+native resource limits. Empty literals and exact chunk boundaries are retained.
+The differential verifier covers ten cases through 32,769 scalars, including
+Unicode and controls, with byte-identical C and normal/ASan/UBSan output checks:
+
+```sh
+node scripts/native-literal-chunk-smoke.mjs /absolute/path/to/frontend-image /absolute/path/to/baseline-lowerer /absolute/path/to/candidate-lowerer
+```
+
+### Fatal Diagnostic Contract
+
+Native internal errors and `Runtime.fail` share a stack-only diagnostic writer.
+Each message is bounded to 4096 bytes including `native-error: `, a final newline
+and, when needed, ` ...[truncated]`. C0 controls and DEL are escaped as lowercase
+`\xHH`; literal backslashes are doubled. Valid UTF-8 scalar sequences are never
+split at the truncation boundary. Empty explicit failures retain `runtime failure`.
+This changes native diagnostic presentation, not failure or recovery semantics.
+
+The writer attempts one POSIX write with stderr temporarily nonblocking and
+SIGPIPE blocked. Original descriptor flags are restored. A full or closed pipe
+may discard the diagnostic; failed or partial writes immediately terminate with
+status 1 using `_Exit`, bypassing exit handlers and buffered stream flushing.
+Successful writes retain normal `exit(1)` behavior. This is best-effort pipe
+backpressure handling, not a bound on filesystem/device I/O latency or sanitizer
+startup, nor request-local callback failure containment. `Runtime.fail` remains
+process-fatal outside the explicit native IR boundary. Language HTTP handlers
+now use that checked boundary; fatal resource/contract errors still terminate.
+No heap allocation or language
+instruction budget is needed by the diagnostic writer.
+
+Verify a matching native image with:
+
+```sh
+node scripts/native-failure-smoke.mjs /absolute/path/to/native-image
+node scripts/native-runtime-fail-smoke.mjs /absolute/path/to/native-image
+```
+
+The first verifier requires Python 3 for inherited POSIX pipe process probes,
+plus the existing Node/C compiler tools. A test-only C entrypoint handshake
+applies pipe pressure after sanitizer startup, before application execution;
+ASan itself can block before `main` on an already-full blocking stderr pipe.
+It checks exact escaped/truncated bytes
+in normal and ASan/UBSan executables and full/closed pipes in blocking and
+nonblocking modes, including preservation of shared descriptor flags and skipping
+buffered stdout flushing when the diagnostic sink is unavailable. The second
+retains checked-call rejection and unreachable-code coverage, and verifies prior
+buffered output is preserved when a fatal diagnostic succeeds.
+
 The built compiler currently has 316 messages plus its initializer and entry
 function. The wider program tables admit that shape without increasing local,
 argument, call-depth, instruction, memory or output budgets. The packaged
@@ -405,7 +874,9 @@ launcher. Initial C seeds, native installed CLI integration, physical resource
 acceptance, and Linux/staging evidence remain separate gates.
 
 The root `oox-native.oox` joins the compiler and backend. Explicit modes are
-`bytecode` (source to IR), `lower` (IR to C), and `compile` (source to C). A granted
+`bytecode` (source to IR), `lower` (IR to C), `compile` (source to C), `build`
+(source to executable), and `build-bytecode` (IR to executable). Build modes use
+explicit publication/compiler/directory grants; see [Native Compiler Build](native-compiler-build.md). A granted
 empty mode also selects compile; an omitted configuration key is a native error.
 The combined image declares filesystem access, so even unsupported-mode checks
 need a source grant at native preflight. No mode grants ambient filesystem access.
@@ -432,6 +903,21 @@ node scripts/native-bootstrap-verify.mjs --export /tmp/oox-native-image > /tmp/o
 node scripts/native-compiler-image.mjs verify /tmp/oox-native-image
 node scripts/native-compiler-image-smoke.mjs /tmp/oox-native-image
 ```
+
+To build a separately trusted, relocatable verifier from a trusted compiler
+image, without Rust or Node in the build/verification execution path:
+
+```sh
+sh scripts/build-native-image-verifier.sh /absolute/path/to/trusted-native-image /absolute/path/to/new-verifier-directory
+/absolute/path/to/new-verifier-directory/oox-image-verify /absolute/path/to/candidate-image TRUSTED_MANIFEST_SHA256
+```
+
+The expected digest must come from a separately trusted channel. This native
+tool checks the current format-3 manifest/payload/bootstrap-report policy and
+fixed OS file/execute metadata; it never executes candidate entrypoints.
+It does not sign images, eliminate the shell adapter or provide an atomic live
+directory check. See [Standalone Native Image Verifier](native-image-verifier-tool.md)
+for the success/failure contract, tests and remaining package lifecycle gates.
 
 The destination must not exist; the exporter refuses existing directories and
 dangling symlinks. Version 2's nine payload files contain the native executable,
@@ -463,6 +949,14 @@ temporary native program. Builds refuse existing destinations, including danglin
 symlinks. Compiler-result diagnostics become stderr plus exit 1, invalid output
 envelopes fail closed, and native runtime failure statuses propagate.
 
+The launcher now uses separate `bytecode` and native `build-bytecode` stages for
+`build`, `run` and `serve`. Only generated IR and config/profile options reach the
+second stage; fixed C-compiler argv, result checks and executable admission belong
+to `.oox`. The shell supplies grants and startup/publication/cleanup, not direct
+C-compiler execution. Unsupported older entrypoints fail without a host fallback.
+Separate stage budgets and source diagnostics remain unchanged. Raw C-emission
+commands retain their stdout ceilings; build mode publishes C privately instead.
+
 Executable compiler body scanners reject EOF before a required opening or
 closing block instead of silently emitting a partial body. This covers
 functions (including unused functions), nested control-flow blocks, classes,
@@ -478,6 +972,13 @@ validation for every malformed grammar form.
 invocations, then link. Intermediate IR stays in private scratch storage and is
 never forwarded as application output. Each invocation retains its resource
 profile and deadline; there is no mid-execution budget reset or increased quota.
+The source-to-IR invocation receives the caller's import-source grants. The
+automatic IR-to-C invocation receives only its generated `program.ooxbc` source
+grant, while preserving literal config and resource-profile options. Carrying
+import snapshots into lowering adds charged grant membership scans and can
+exhaust the compiler instruction budget during self-build. Direct `lower`
+commands retain explicitly supplied source grants; application grants after
+`--` remain separate. Launcher tests cover this boundary for build, run and serve.
 Use `--resource-profile compiler` for compiler-scale builds (80 million
 instructions per stage), including building the bundled compiler itself with
 explicit grants for its imports. The stdout-only `compile` command remains a
@@ -534,15 +1035,20 @@ No package scanning, automatic import grants, model hydration or Rust VM
 fallback is supplied. Existing version-1/2 images remain verifiable and do not
 advertise this command.
 
-The packaged `runtime/native-server.oox` uses the language-owned HTTP server
-for `/` and JSON `/health`, including inherited HEAD and method/error handling:
+The packaged `runtime/native-server.oox` uses public `&Request -> Response`
+handlers on the language-owned HTTP server for `/`, JSON `/health` and a
+plain-text `/echo/:value?q=...` decoding route. HEAD inherits the GET route,
+preserves the returned body's octet length and suppresses body transmission.
+The echo route treats decoded input as text, not HTML. Method/error handling
+remains in the shared router and transport:
 
 ```sh
-image="$PWD/build/install/native-serve-2026-10-05"
+image="$PWD/build/install/native-http-recovery-2026-10-08"
 set -- --resource-profile compiler
 for name in http-server http-transport http-application http-request-framing \
-  http-body-framing http-host http-response-framing http-router \
-  http-header-fields http-media-type http-form http-url-encoding http-legacy-url; do
+  http-body-framing http-host http-response-framing http-public-response http-router \
+  http-header-fields http-media-type http-form http-url-encoding http-legacy-url \
+  http-public-request json-string-codec http-api; do
   set -- "$@" --source "$name.oox" "$PWD/runtime/$name.oox"
 done
 "$image/bin/oox" serve "$PWD/runtime/native-server.oox" "$@" \
@@ -558,9 +1064,10 @@ before their handler is installed. Cancellation during compilation terminates
 that stage instead of starting a listener. Further signals are ignored during
 cleanup; forced escalation still belongs to an external supervisor.
 
-This is a native source-serving entrypoint, not migration of the existing
-Rust-owned `Api`/`Request`/`Response`, AI/job providers or manifest `serve` app.
-That application remains a required zero-Rust migration gate.
+The bundled entry uses the imported language-owned public Api provider and
+borrowed Request/returned Response handlers. This does not migrate unimported
+legacy host Api behavior, default Rust-host command dispatch, AI/job providers
+or the manifest `serve` application. Those remain zero-Rust migration gates.
 Compiler and application executions
 have empty environments; the C linker uses `/usr/bin/cc -std=c11 -O2` with its
 temporary directory explicitly set to the private staging directory. Signals
@@ -674,6 +1181,76 @@ changing tracked repository inputs during verification rejects the report.
 `physicalResourceAcceptance` remains explicitly false until actual target-host
 acceptance criteria and evidence are complete. Probe and strict report-decoding
 tests run with `node --test scripts/native-resource-probe.test.mjs`.
+Probe setup/supervision failures now emit operation-specific stderr diagnostics
+for PID channels, signal setup, clocks, fork, process-group setup and wait calls,
+while retaining exit 70 and the existing successful report schema. Tests verify
+closed/broken PID-channel diagnostics and 100 alternating fast-leader/background
+descendant lifecycles. An earlier background test exited 70 once without a
+diagnostic; subsequent focused/full runs pass, but its cause remains unresolved.
+These checks improve observability, not proof of race freedom or descendant
+containment. Existing native measurements remain tied to their original probe
+source hash; no fresh full-runner measurements are implied by these tests.
+A test-only C wrapper now calls the real `waitid`, then substitutes `EIO` after
+the leader is waitable. The fixture has already started a background descendant
+holding inherited pipes. The test requires exit 70, a wait diagnostic, prompt
+pipe closure and no successful measurement record. This exercises the
+observation-error teardown branch without a production injection option; it
+does not emulate every wait failure, prove descendant reaping or explain the
+earlier intermittent exit 70.
+The forwarding signal handler now saves and restores `errno` around its `kill`
+call so it cannot overwrite interrupted code's error state. A test-only C
+wrapper forces `kill` to fail with `ESRCH` and checks errno preservation for
+group/direct-child forwarding, timeout-to-SIGKILL mapping and the no-child case.
+This fixes error-state clobbering, not a proven cause of the earlier exit 70;
+fresh target-host measurements and lifecycle acceptance remain separate gates.
+Post-observation process-group cleanup now refuses a successful measurement on
+unexpected `kill` errors, emits a cleanup diagnostic and still reaps the leader.
+`ESRCH` is accepted; Darwin `EPERM` is also accepted because zombie-only groups
+retained for accounting return that error even for signal-zero probes. This
+exception cannot distinguish every genuine macOS permission refusal and is not
+cleanup certification. A test-only wrapper performs real cleanup before
+substituting `EIO`, checking exit 70 and no measurement without leaking its
+worker. Focused tests pass on macOS and offline Linux ARM64; feature-macro guards
+allow the included-source fault wrappers to compile under glibc's strict warnings.
+Final measurement publication checks both `fprintf` and `fflush` and returns
+exit 70 when either reports failure, after group cleanup and leader reaping.
+Tests cover injected write/flush errors and an actual closed stderr descriptor.
+A flush failure may leave partial or complete report bytes: callers must still
+validate supervisor status, not accept a record solely because it parses.
+Diagnostics cannot be guaranteed on a failed stderr channel, and this check
+does not certify durable delivery or change default SIGPIPE behavior.
+The full script suite subsequently reproduced a fast-leader failure with
+`native resource probe parent setpgid: Operation not permitted`. An owned Darwin
+zombie-group diagnostic also found `getpgid` can return `ESRCH`; group lookup
+alone is not a validated recovery policy. The parent setup race remains open.
+The focused macOS rerun also reproduced child `setpgid` returning `EPERM`; both
+sides of group establishment need investigation, not just a parent zombie
+exception. Report-publication tests pass on both macOS and Linux ARM64, but the
+macOS lifecycle regression remains a failing gate.
+The subsequent startup-handshake change replaces the competing parent/child
+`setpgid` calls. A private pipe keeps the child from executing until the parent
+has successfully established its group and written a one-byte admission token.
+Group errors now refuse execution without accepting `EACCES` or `ESRCH` as
+successful setup. Pipe/group/admission errors stop and reap the waiting child;
+both pipe descriptors are closed before exec. The supervisor ignores SIGPIPE
+for publication errors, while the executed child restores its default behavior.
+Tests cover injected pipe/group/admission failures, descriptor closure, existing
+signal/timeout handling and 1000 alternating fast leaders/background workers.
+This removes the competing setup calls implicated by the observed failures;
+passing repetitions are not proof of all startup race freedom or escaped-group
+containment. Darwin cleanup `EPERM` ambiguity and fresh native measurement
+acceptance remain separate gates.
+Startup fault coverage now includes a real broken-reader pipe: a test-only
+wrapper kills the waiting child, observes its exit without reaping, then performs
+the actual admission write. The supervisor returns 70 rather than dying of
+SIGPIPE, emits a startup-publication diagnostic and never executes the command.
+Additional wrappers deliver SIGINT/SIGTERM immediately after pipe creation
+(before fork) and after group setup (before admission), 25 repetitions for each
+combination. They require cancellation status, no command output, an untimed-out
+resource record and prompt pipe closure. Cancellation may be represented by
+explicit child exit or signal termination; both must match supervisor status.
+These are test-only interleavings, not proof of every scheduling outcome, syscall
+failure or escaped descendant. No production fault-injection interface is added.
 Three further records cover nested-module compilation, lowering and execution;
 the sample executable uses the default profile. Sample source/library hashes
 and `exactNestedImportExecution` are included in the evidence report.
@@ -813,6 +1390,15 @@ Full compiler-scale
 resource acceptance and native self-reproduction remain open.
 
 ### Explicit Native Grants
+
+`Clock.now` and `Id.new` now lower under `capability time_random`. Applications
+select wall-clock and OS-entropy authority independently with
+`--time-random system none`, `--time-random none system`, or
+`--time-random system system`. Missing, duplicate, invalid and undeclared grants
+fail closed; denied providers cannot be called. Compiler/application `--`
+separation also applies to this grant. See
+[Native Clock And Identifiers](native-time-random.md) for contracts, fault tests
+and the remaining default-host/platform boundaries.
 
 Generated programs accept `--config KEY VALUE` and `--source LOGICAL_PATH HOST_FILE`
 triples. Config values are explicit arguments, not environment lookups. Each

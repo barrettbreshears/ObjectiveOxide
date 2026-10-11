@@ -76,10 +76,17 @@ const PEER_ROOT: &str = "build/runtime/peers";
 const AUDIT_ROOT: &str = "build/runtime/audit";
 const HTTP_RESPONSE_SECURITY_HEADERS: &str = "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'\r\nPermissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\r\n";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeErrorKind {
+    Fatal,
+    ExplicitFailure,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RuntimeError {
     pub message: String,
     pub stack: Vec<String>,
+    pub kind: RuntimeErrorKind,
 }
 
 impl RuntimeError {
@@ -87,7 +94,12 @@ impl RuntimeError {
         Self {
             message: message.into(),
             stack: Vec::new(),
+            kind: RuntimeErrorKind::Fatal,
         }
+    }
+
+    fn explicit_failure(message: String) -> Self {
+        Self { kind: RuntimeErrorKind::ExplicitFailure, ..Self::new(message) }
     }
 
     fn with_frame(mut self, frame: impl Into<String>) -> Self {
@@ -127,6 +139,7 @@ pub enum Value {
     Bool(bool),
     Number(i64),
     String(String),
+    Bytes(Rc<Vec<u8>>),
     Object(ObjectValue),
     FunctionRef(String),
     Api(ApiValue),
@@ -906,7 +919,7 @@ impl<'a> Runtime<'a> {
             };
 
             let result = generate_image_for_job(&model, &prompt, &mut running, timeout_ms);
-            finish_worker_job(running, result);
+            finish_image_worker_job(running, result);
         });
 
         Ok(job)
@@ -1237,6 +1250,9 @@ impl<'a> Runtime<'a> {
     }
 
     fn eval_call(&mut self, callee: &Expr, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        if self.classes.contains_key("Api") && callable_name(callee) == "Api.new" {
+            return self.call_function("httpApiNew", args);
+        }
         if self.classes.contains_key("Response") {
             if let Some(target) = response_factory_provider(&callable_name(callee)) {
                 return self.call_function(target, args);
@@ -1245,21 +1261,43 @@ impl<'a> Runtime<'a> {
         match callee {
             Expr::Ident(name) => self.call_function(name, args),
             Expr::Member { base, field } => match base.as_ref() {
-                Expr::Ident(base) if base == "Function" && field == "invokeAs" => {
-                    if args.len() < 2 { return Err(RuntimeError::new("Function.invokeAs requires callback and contract")); }
+                Expr::Ident(base) if base == "Function" && matches!(field.as_str(), "invokeAs" | "invokeAsElse") => {
+                    let recovery = field == "invokeAsElse";
+                    let invocation = format!("Function.{field}");
+                    let prefix = if recovery { 3 } else { 2 };
+                    if args.len() < prefix || args.len() > 256 {
+                        return Err(RuntimeError::new(format!("{invocation} requires callback and contract{}", if recovery { " and fallback" } else { "" })));
+                    }
                     let mut args = args.into_iter();
-                    let Value::FunctionRef(target) = args.next().unwrap() else { return Err(RuntimeError::new("Function.invokeAs expected callback")); };
-                    let Value::FunctionRef(contract) = args.next().unwrap() else { return Err(RuntimeError::new("Function.invokeAs expected contract")); };
+                    let Value::FunctionRef(target) = args.next().unwrap() else { return Err(RuntimeError::new(format!("{invocation} expected callback"))); };
+                    let Value::FunctionRef(contract) = args.next().unwrap() else { return Err(RuntimeError::new(format!("{invocation} expected contract"))); };
+                    let fallback = if recovery {
+                        let Value::FunctionRef(fallback) = args.next().unwrap() else { return Err(RuntimeError::new(format!("{invocation} expected fallback"))); };
+                        Some(fallback)
+                    } else { None };
                     let signature = |name: &str| self.functions.get(name)
                         .map(|function| callback_signature_text(function.params.iter().map(|parameter| &parameter.ty), function.return_type.as_ref()))
                         .ok_or_else(|| RuntimeError::new(format!("unknown function `{name}`")));
-                    if signature(&target)? != signature(&contract)? { return Err(RuntimeError::new("Function.invokeAs signature mismatch")); }
-                    self.invoke_source_function(&target, args.collect(), false)
+                    let contract = signature(&contract)?;
+                    if signature(&target)? != contract || fallback.as_ref().map(|name| signature(name)).transpose()?.is_some_and(|signature| signature != contract) {
+                        return Err(RuntimeError::new(format!("{invocation} signature mismatch")));
+                    }
+                    let args: Vec<_> = args.collect();
+                    if let Some(fallback) = fallback {
+                        match self.invoke_source_function(&target, args.clone(), false) {
+                            Err(error) if error.kind == RuntimeErrorKind::ExplicitFailure => {
+                                self.invoke_source_function(&fallback, args, false)
+                            }
+                            result => result,
+                        }
+                    } else {
+                        self.invoke_source_function(&target, args, false)
+                    }
                 }
                 Expr::Ident(base) if base == "Runtime" && field == "fail" => {
                     expect_arity("Runtime.fail", 1, args.len())?;
                     let message = expect_string(args.into_iter().next().unwrap(), "Runtime.fail")?;
-                    Err(RuntimeError::new(if message.is_empty() { "runtime failure".into() } else { message }))
+                    Err(RuntimeError::explicit_failure(if message.is_empty() { "runtime failure".into() } else { message }))
                 }
                 Expr::Ident(base) if base == "Api" && field == "new" => {
                     expect_arity("Api.new", 0, args.len())?;
@@ -1815,6 +1853,77 @@ impl<'a> Runtime<'a> {
                             .clone()
                             .unwrap_or_else(|| path.to_string()),
                     ))
+                }
+                Expr::Ident(base) if base == "Bytes" => {
+                    let target = format!("Bytes.{field}");
+                    let arity = bytes_arity(&target).map_err(RuntimeError::new)?;
+                    expect_arity(&target, arity, args.len())?;
+                    let mut args = args.into_iter();
+                    match field.as_str() {
+                        "empty" => Ok(Value::Bytes(Rc::new(Vec::new()))),
+                        "fromUtf8" => {
+                            let text = expect_string(args.next().unwrap(), &target)?;
+                            bounded_bytes(text.into_bytes()).map(Value::Bytes).map_err(RuntimeError::new)
+                        }
+                        "fromByte" => {
+                            let byte = expect_number(args.next().unwrap(), &target)?;
+                            byte_value(byte).map(Value::Bytes).map_err(RuntimeError::new)
+                        }
+                        _ => {
+                            let Value::Bytes(bytes) = args.next().unwrap() else {
+                                return Err(RuntimeError::new(format!("{target} expects Bytes")));
+                            };
+                            match field.as_str() {
+                                "sha256" => sha256_bytes(&bytes).map(Value::String).map_err(RuntimeError::new),
+                                "length" => Ok(Value::Number(bytes.len() as i64)),
+                                "at" => {
+                                    let index = expect_number(args.next().unwrap(), &target)?;
+                                    byte_at(&bytes, index).map(Value::Number).map_err(RuntimeError::new)
+                                }
+                                "concat" => {
+                                    let Value::Bytes(other) = args.next().unwrap() else {
+                                        return Err(RuntimeError::new(format!("{target} expects Bytes")));
+                                    };
+                                    bytes_concat(&bytes, &other).map(Value::Bytes).map_err(RuntimeError::new)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                    }
+                }
+                Expr::Ident(base) if base == "File" && field == "snapshotMode" => {
+                    expect_arity("File.snapshotMode", 1, args.len())?;
+                    return Err(RuntimeError::new("File.snapshotMode requires native read snapshots"));
+                }
+                Expr::Ident(base) if base == "Process" && (field == "runText" || field == "admitExecutable") => {
+                    let target = format!("Process.{field}");
+                    expect_arity(&target, if field == "runText" { 5 } else { 3 }, args.len())?;
+                    return Err(RuntimeError::new(format!("{target} requires native process grants")));
+                }
+                Expr::Ident(base) if base == "File" && (field == "publishBytes" || field == "publishExecutableBytes") => {
+                    let target = format!("File.{field}");
+                    expect_arity(&target, 2, args.len())?;
+                    return Err(RuntimeError::new(format!("{target} requires native output grants")));
+                }
+                Expr::Ident(base) if base == "Directory" && matches!(field.as_str(), "snapshotMode" | "snapshotIdentity") => {
+                    let target = format!("Directory.{field}");
+                    expect_arity(&target, 1, args.len())?;
+                    return Err(RuntimeError::new(format!("{target} requires native directory snapshots")));
+                }
+                Expr::Ident(base) if base == "Directory" && matches!(field.as_str(), "createNew" | "createChild" | "identity") => {
+                    let target = format!("Directory.{field}");
+                    expect_arity(&target, if field == "createChild" { 2 } else { 1 }, args.len())?;
+                    return Err(RuntimeError::new(format!("{target} requires native new-directory grants")));
+                }
+                Expr::Ident(base) if base == "File" && field == "readBytes" => {
+                    expect_arity("File.readBytes", 1, args.len())?;
+                    let path = expect_string(args.into_iter().next().unwrap(), "File.readBytes")?;
+                    read_bytes_file(&path).map(Value::Bytes).map_err(RuntimeError::new)
+                }
+                Expr::Ident(base) if base == "File" && field == "existsBytes" => {
+                    expect_arity("File.existsBytes", 1, args.len())?;
+                    let path = expect_string(args.into_iter().next().unwrap(), "File.existsBytes")?;
+                    Ok(Value::Bool(Path::new(&path).is_file()))
                 }
                 Expr::Ident(base) if base == "File" && field == "read" => {
                     expect_arity("File.read", 1, args.len())?;
@@ -4598,6 +4707,7 @@ enum BytecodeValue {
     Bool(bool),
     Number(i64),
     String(String),
+    Bytes(Rc<Vec<u8>>),
     Json(Rc<RefCell<JsonValue>>),
     Api(Rc<RefCell<BytecodeApiValue>>),
     Request(BytecodeRequestValue),
@@ -4818,6 +4928,8 @@ struct BytecodeVm {
     call_depth: usize,
     max_call_depth: usize,
     call_stack: Vec<String>,
+    // Runtime.fail aborts synchronously; preserve its kind while String errors unwind.
+    failure_kind: RuntimeErrorKind,
     instruction_steps: usize,
     #[cfg(test)]
     instruction_profile: Option<(HashMap<String, usize>, usize)>,
@@ -5166,6 +5278,7 @@ impl BytecodeVm {
             call_depth: 0,
             max_call_depth,
             call_stack: Vec::new(),
+            failure_kind: RuntimeErrorKind::Fatal,
             instruction_steps: 0,
             #[cfg(test)]
             instruction_profile: None,
@@ -5463,6 +5576,7 @@ impl BytecodeVm {
     }
 
     fn call(&mut self, name: &str, args: Vec<BytecodeValue>) -> Result<BytecodeValue, String> {
+        self.failure_kind = RuntimeErrorKind::Fatal;
         if self.call_depth == 0 {
             self.instruction_steps = 0;
             self.execution_started_at = Instant::now();
@@ -5482,6 +5596,7 @@ impl BytecodeVm {
         args: Vec<BytecodeValue>,
         receiver: Option<BytecodeValue>,
     ) -> Result<BytecodeValue, String> {
+        self.failure_kind = RuntimeErrorKind::Fatal;
         if self.call_depth >= self.max_call_depth {
             let mut trace = self
                 .call_stack
@@ -5523,6 +5638,9 @@ impl BytecodeVm {
         }
         self.call_stack.pop();
         self.call_depth -= 1;
+        if result.is_ok() {
+            self.failure_kind = RuntimeErrorKind::Fatal;
+        }
         if self
             .settings
             .get("runtime.debug_locations")
@@ -5699,9 +5817,35 @@ impl BytecodeVm {
                         return Err("Function.invokeAs signature mismatch".into());
                     }
                     self.call(&target, args.collect())?
+                } else if target == "Function.invokeAsElse" {
+                    if !(3..=256).contains(&args.len()) {
+                        return Err("Function.invokeAsElse arity mismatch".into());
+                    }
+                    let signature = |value: &BytecodeValue| {
+                        let BytecodeValue::Function(name) = value else {
+                            return Err("Function.invokeAsElse expected function".to_string());
+                        };
+                        let signature = self.functions.get(name).and_then(|function| function.signature.as_ref())
+                            .ok_or("Function.invokeAsElse requires declared signatures")?;
+                        Ok(callback_signature_text(signature.parameters.iter(), signature.result.as_ref()))
+                    };
+                    let contract = signature(&args[1])?;
+                    if signature(&args[0])? != contract || signature(&args[2])? != contract {
+                        return Err("Function.invokeAsElse signature mismatch".into());
+                    }
+                    let BytecodeValue::Function(callback) = &args[0] else { unreachable!() };
+                    let BytecodeValue::Function(fallback) = &args[2] else { unreachable!() };
+                    match self.call(callback, args[3..].to_vec()) {
+                        Ok(value) => value,
+                        Err(_) if self.failure_kind == RuntimeErrorKind::ExplicitFailure => {
+                            self.call(fallback, args[3..].to_vec())?
+                        }
+                        Err(error) => return Err(error),
+                    }
                 } else if target == "Runtime.fail" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let message = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    self.failure_kind = RuntimeErrorKind::ExplicitFailure;
                     return Err(if message.is_empty() { "runtime failure".into() } else { message });
                 } else if target == "println" {
                     let text = args
@@ -5805,6 +5949,57 @@ impl BytecodeVm {
                 } else if target == "Id.new" {
                     expect_bytecode_arity(target, 0, args.len())?;
                     BytecodeValue::String(new_identifier())
+                } else if target.starts_with("Bytes.") {
+                    expect_bytecode_arity(target, bytes_arity(target)?, args.len())?;
+                    let mut args = args.into_iter();
+                    match target {
+                        "Bytes.empty" => BytecodeValue::Bytes(Rc::new(Vec::new())),
+                        "Bytes.fromUtf8" => {
+                            let text = expect_bytecode_string(args.next().unwrap(), target)?;
+                            BytecodeValue::Bytes(bounded_bytes(text.into_bytes())?)
+                        }
+                        "Bytes.fromByte" => BytecodeValue::Bytes(byte_value(expect_bytecode_number(args.next().unwrap(), target)?)?),
+                        _ => {
+                            let BytecodeValue::Bytes(bytes) = args.next().unwrap() else {
+                                return Err(format!("{target} expects Bytes"));
+                            };
+                            match target {
+                                "Bytes.sha256" => BytecodeValue::String(sha256_bytes(&bytes)?),
+                                "Bytes.length" => BytecodeValue::Number(bytes.len() as i64),
+                                "Bytes.at" => BytecodeValue::Number(byte_at(&bytes, expect_bytecode_number(args.next().unwrap(), target)?)?),
+                                "Bytes.concat" => {
+                                    let BytecodeValue::Bytes(other) = args.next().unwrap() else {
+                                        return Err(format!("{target} expects Bytes"));
+                                    };
+                                    BytecodeValue::Bytes(bytes_concat(&bytes, &other)?)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                    }
+                } else if target == "File.snapshotMode" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    return Err("File.snapshotMode requires native read snapshots".into());
+                } else if target == "Process.runText" || target == "Process.admitExecutable" {
+                    expect_bytecode_arity(target, if target == "Process.runText" { 5 } else { 3 }, args.len())?;
+                    return Err(format!("{target} requires native process grants"));
+                } else if target == "File.publishBytes" || target == "File.publishExecutableBytes" {
+                    expect_bytecode_arity(target, 2, args.len())?;
+                    return Err(format!("{target} requires native output grants"));
+                } else if matches!(target, "Directory.snapshotMode" | "Directory.snapshotIdentity") {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    return Err(format!("{target} requires native directory snapshots"));
+                } else if matches!(target, "Directory.createNew" | "Directory.createChild" | "Directory.identity") {
+                    expect_bytecode_arity(target, if target == "Directory.createChild" { 2 } else { 1 }, args.len())?;
+                    return Err(format!("{target} requires native new-directory grants"));
+                } else if target == "File.readBytes" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let path = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Bytes(read_bytes_file(&path)?)
+                } else if target == "File.existsBytes" {
+                    expect_bytecode_arity(target, 1, args.len())?;
+                    let path = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
+                    BytecodeValue::Bool(Path::new(&path).is_file())
                 } else if target == "File.read" {
                     expect_bytecode_arity(target, 1, args.len())?;
                     let path = expect_bytecode_string(args.into_iter().next().unwrap(), target)?;
@@ -6292,6 +6487,7 @@ impl BytecodeVm {
             BytecodeValue::Bool(_) => "Bool",
             BytecodeValue::Number(_) => "Number",
             BytecodeValue::String(_) => "String",
+            BytecodeValue::Bytes(_) => "Bytes",
             BytecodeValue::Json(_) => "Json",
             BytecodeValue::Api(_) => "Api",
             BytecodeValue::Request(_) => "Request",
@@ -6716,7 +6912,7 @@ impl BytecodeVm {
     }
 }
 
-const BYTECODE_CAPABILITIES: [&str; 9] = [
+const BYTECODE_CAPABILITIES: [&str; 10] = [
     "cluster",
     "configuration",
     "database",
@@ -6726,6 +6922,7 @@ const BYTECODE_CAPABILITIES: [&str; 9] = [
     "models",
     "server",
     "time_random",
+    "process",
 ];
 
 struct BytecodeModuleHeader {
@@ -7573,6 +7770,7 @@ fn format_bytecode_value(value: &BytecodeValue) -> String {
         BytecodeValue::Bool(value) => value.to_string(),
         BytecodeValue::Number(value) => value.to_string(),
         BytecodeValue::String(value) => value.clone(),
+        BytecodeValue::Bytes(value) => format!("<Bytes {}>", value.len()),
         BytecodeValue::Json(value) => value.borrow().to_string(),
         BytecodeValue::Api(api) => format!("<Api {} routes>", api.borrow().routes.len()),
         BytecodeValue::Request(request) => {
@@ -7978,7 +8176,9 @@ fn emit_expr_bytecode(expr: &Expr, lines: &mut Vec<String>, function_names: &Has
                 emit_expr_bytecode(arg, lines, function_names, class_names);
             }
             let name = callable_name(callee);
-            let target = if class_names.contains("Response") {
+            let target = if class_names.contains("Api") && name == "Api.new" {
+                "httpApiNew"
+            } else if class_names.contains("Response") {
                 response_factory_provider(&name).unwrap_or(&name)
             } else { &name };
             lines.push(format!("call {} {}", target, args.len()));
@@ -8234,6 +8434,7 @@ fn collect_protocols<'a>(program: &'a Program) -> HashMap<&'a str, &'a Protocol>
 fn collect_known_types(program: &Program) -> Result<HashSet<String>, RuntimeError> {
     let mut known = [
         "String",
+        "Bytes",
         "Bool",
         "Int",
         "Number",
@@ -8481,14 +8682,17 @@ fn checked_invocation_contract<'a>(
     args: &[Expr],
     functions: &'a HashMap<&str, FunctionSignature>,
     shadowed: impl Fn(&str) -> bool,
+    invocation: &str,
 ) -> Result<&'a FunctionSignature, RuntimeError> {
-    if args.len() < 2 { return Err(RuntimeError::new("Function.invokeAs requires callback and contract")); }
-    let Expr::Ident(name) = &args[1] else { return Err(RuntimeError::new("Function.invokeAs contract must be an unshadowed function name")); };
-    if shadowed(name) { return Err(RuntimeError::new("Function.invokeAs contract must be an unshadowed function name")); }
+    let prefix = if invocation == "Function.invokeAsElse" { 3 } else { 2 };
+    if args.len() < prefix { return Err(RuntimeError::new(format!("{invocation} requires callback and contract{}", if prefix == 3 { " and fallback" } else { "" }))); }
+    let diagnostic = || RuntimeError::new(format!("{invocation} contract must be an unshadowed function name"));
+    let Expr::Ident(name) = &args[1] else { return Err(diagnostic()); };
+    if shadowed(name) { return Err(diagnostic()); }
     let signature = functions.get(name.as_str())
-        .ok_or_else(|| RuntimeError::new("Function.invokeAs contract must be an unshadowed function name"))?;
-    if args.len() != signature.params.len() + 2 || args.len() > 256 {
-        return Err(RuntimeError::new("Function.invokeAs contract arity mismatch"));
+        .ok_or_else(diagnostic)?;
+    if args.len() != signature.params.len() + prefix || args.len() > 256 {
+        return Err(RuntimeError::new(format!("{invocation} contract arity mismatch")));
     }
     Ok(signature)
 }
@@ -8528,10 +8732,15 @@ fn infer_expr_type(
         Expr::Bool(_) => Ok("Bool".to_string()),
         Expr::Number(_) => Ok("Number".to_string()),
         Expr::Call { callee, args } => {
-            if callable_name(callee) == "Function.invokeAs" {
-                let contract = checked_invocation_contract(args, functions, |name| scope.contains_key(name))?;
+            let invocation = callable_name(callee);
+            if matches!(invocation.as_str(), "Function.invokeAs" | "Function.invokeAsElse") {
+                let prefix = if invocation == "Function.invokeAsElse" { 3 } else { 2 };
+                let contract = checked_invocation_contract(args, functions, |name| scope.contains_key(name), &invocation)?;
                 require_argument_assignable("Function", &infer_expr_type(&args[0], scope, functions, classes)?)?;
-                for (expected, actual) in contract.params.iter().zip(&args[2..]) {
+                if prefix == 3 {
+                    require_argument_assignable("Function", &infer_expr_type(&args[2], scope, functions, classes)?)?;
+                }
+                for (expected, actual) in contract.params.iter().zip(&args[prefix..]) {
                     require_argument_assignable(&expected.name, &infer_expr_type(actual, scope, functions, classes)?)?;
                 }
                 return Ok(contract.return_type.clone());
@@ -8582,6 +8791,15 @@ fn infer_call_type(
     classes: &HashMap<&str, ClassSignature>,
 ) -> Result<String, RuntimeError> {
     let name = callable_name(callee);
+    if classes.contains_key("Api") && name == "Api.new" {
+        let Some(provider) = functions.get("httpApiNew") else {
+            return Err(RuntimeError::new("Api factory provider missing function `httpApiNew`"));
+        };
+        if provider.return_type != "Api" || !provider.params.is_empty() {
+            return Err(RuntimeError::new("Api factory provider signature mismatch `httpApiNew`"));
+        }
+        return infer_call_type(&Expr::Ident("httpApiNew".into()), arg_types, functions, classes);
+    }
     if classes.contains_key("Response") {
         if let Some(target) = response_factory_provider(&name) {
             let expected = static_param_signatures(&name)?;
@@ -8660,6 +8878,7 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "Tcp.readByte" => ("Number", host_params(&["Number"])),
         "Tcp.close" => ("Unit", host_params(&["Number"])),
         "Tcp.write" => ("Bool", host_borrowed_params(&["Number", "String"])),
+        "Tcp.writeBytes" => ("Bool", host_borrowed_params(&["Number", "Bytes"])),
         "Api.new" => ("Api", host_params(&[])),
         "Config.get" => ("String", host_params(&["String"])),
         "Config.set" => ("Unit", host_params(&["String", "String"])),
@@ -8693,6 +8912,13 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "Number.isPositive" => ("Bool", host_params(&["Number"])),
         "Number.add" | "Number.subtract" => ("Number", host_params(&["Number", "Number"])),
         "String.concat" => ("String", host_borrowed_params(&["String", "String"])),
+        "Bytes.empty" => ("Bytes", host_params(&[])),
+        "Bytes.sha256" => ("String", host_borrowed_params(&["Bytes"])),
+        "Bytes.fromUtf8" => ("Bytes", host_borrowed_params(&["String"])),
+        "Bytes.fromByte" => ("Bytes", host_params(&["Number"])),
+        "Bytes.length" => ("Number", host_borrowed_params(&["Bytes"])),
+        "Bytes.at" => ("Number", host_borrowed_params(&["Bytes", "Number"])),
+        "Bytes.concat" => ("Bytes", host_borrowed_params(&["Bytes", "Bytes"])),
         "String.firstLine" | "String.afterFirstLine" => {
             ("String", host_borrowed_params(&["String"]))
         }
@@ -8719,6 +8945,17 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "SourceCursor.new" => ("SourceCursor", host_borrowed_params(&["String"])),
         "TokenCursor.new" => ("TokenCursor", host_borrowed_params(&["String"])),
         "File.read" => ("String", host_borrowed_params(&["String"])),
+        "File.readBytes" => ("Bytes", host_borrowed_params(&["String"])),
+        "File.snapshotMode" => ("Number", host_borrowed_params(&["String"])),
+        "File.publishBytes" | "File.publishExecutableBytes" => ("Number", host_borrowed_params(&["String", "Bytes"])),
+        "Directory.createNew" => ("Number", host_borrowed_params(&["String"])),
+        "Directory.snapshotMode" => ("Number", host_borrowed_params(&["String"])),
+        "Directory.snapshotIdentity" => ("String", host_borrowed_params(&["String"])),
+        "Directory.createChild" => ("Number", host_borrowed_params(&["String", "String"])),
+        "Directory.identity" => ("String", host_borrowed_params(&["String"])),
+        "Process.runText" => ("Json", host_borrowed_params(&["String", "Json", "String", "Number", "Number"])),
+        "Process.admitExecutable" => ("Bool", host_borrowed_params(&["String", "String", "String"])),
+        "File.existsBytes" => ("Bool", host_borrowed_params(&["String"])),
         "File.exists" => ("Bool", host_borrowed_params(&["String"])),
         "Database.open" => ("Database", host_params(&["String"])),
         "Compiler.lex" => ("String", host_borrowed_params(&["String"])),
@@ -9388,9 +9625,10 @@ fn ownership_check_expr(
         Expr::Member { base, .. } => ownership_check_expr(base, ownership, functions, classes),
         Expr::String(_) | Expr::Bool(_) | Expr::Number(_) => Ok(()),
         Expr::Call { callee, args } => {
-            let params = if callable_name(callee) == "Function.invokeAs" {
-                let contract = checked_invocation_contract(args, functions, |name| ownership.contains_key(name))?;
-                let mut params = host_params(&["Function", "Function"]);
+            let invocation = callable_name(callee);
+            let params = if matches!(invocation.as_str(), "Function.invokeAs" | "Function.invokeAsElse") {
+                let contract = checked_invocation_contract(args, functions, |name| ownership.contains_key(name), &invocation)?;
+                let mut params = host_params(if invocation == "Function.invokeAsElse" { &["Function", "Function", "Function"] } else { &["Function", "Function"] });
                 params.extend(contract.params.clone());
                 params
             } else {
@@ -9566,6 +9804,7 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         "Tcp.accept" | "Tcp.port" => host_params(&[]),
         "Tcp.readByte" | "Tcp.close" => host_params(&["Number"]),
         "Tcp.write" => host_borrowed_params(&["Number", "String"]),
+        "Tcp.writeBytes" => host_borrowed_params(&["Number", "Bytes"]),
         "Api.new"
         | "Harness.name"
         | "Model.available"
@@ -9600,7 +9839,12 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         | "Service.route"
         | "Job.start"
         | "Job.listStatus" => host_params(&["String"]),
-        "File.read" | "File.exists" => host_borrowed_params(&["String"]),
+        "File.read" | "File.exists" | "File.readBytes" | "File.existsBytes" | "File.snapshotMode" => host_borrowed_params(&["String"]),
+        "File.publishBytes" | "File.publishExecutableBytes" => host_borrowed_params(&["String", "Bytes"]),
+        "Directory.createNew" | "Directory.identity" | "Directory.snapshotMode" | "Directory.snapshotIdentity" => host_borrowed_params(&["String"]),
+        "Directory.createChild" => host_borrowed_params(&["String", "String"]),
+        "Process.runText" => host_borrowed_params(&["String", "Json", "String", "Number", "Number"]),
+        "Process.admitExecutable" => host_borrowed_params(&["String", "String", "String"]),
         "Response.status" => host_params(&["Number", "String"]),
         "Database.open" => host_params(&["String"]),
         "Job.status" | "Job.result" | "Job.cancel" | "Job.await" | "Job.stage" | "Job.json" => {
@@ -9629,6 +9873,13 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         "Number.isPositive" => host_params(&["Number"]),
         "Number.add" | "Number.subtract" => host_params(&["Number", "Number"]),
         "String.concat" => host_borrowed_params(&["String", "String"]),
+        "Bytes.empty" => host_params(&[]),
+        "Bytes.fromUtf8" => host_borrowed_params(&["String"]),
+        "Bytes.sha256" => host_borrowed_params(&["Bytes"]),
+        "Bytes.fromByte" => host_params(&["Number"]),
+        "Bytes.length" => host_borrowed_params(&["Bytes"]),
+        "Bytes.at" => host_borrowed_params(&["Bytes", "Number"]),
+        "Bytes.concat" => host_borrowed_params(&["Bytes", "Bytes"]),
         "String.firstLine" | "String.afterFirstLine" | "String.isEmpty" => {
             host_borrowed_params(&["String"])
         }
@@ -9845,8 +10096,8 @@ fn infer_ownership_expr_type(
         Expr::String(_) => Ok("String".to_string()),
         Expr::Bool(_) => Ok("Bool".to_string()),
         Expr::Number(_) => Ok("Number".to_string()),
-        Expr::Call { callee, args } if callable_name(callee) == "Function.invokeAs" => {
-            Ok(checked_invocation_contract(args, functions, |name| ownership.contains_key(name))?.return_type.clone())
+        Expr::Call { callee, args } if matches!(callable_name(callee).as_str(), "Function.invokeAs" | "Function.invokeAsElse") => {
+            Ok(checked_invocation_contract(args, functions, |name| ownership.contains_key(name), &callable_name(callee))?.return_type.clone())
         }
         Expr::Call { callee, .. } => match callee.as_ref() {
             Expr::Ident(name) if name == "println" => Ok("Unit".to_string()),
@@ -9873,9 +10124,16 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
     let return_type = match name {
         "Tcp.accept" | "Tcp.port" | "Tcp.readByte" => "Number",
         "Tcp.close" => "Unit",
-        "Tcp.write" => "Bool",
+        "Tcp.write" | "Tcp.writeBytes" => "Bool",
         "Api.new" => "Api",
-        "File.exists" => "Bool",
+        "File.exists" | "File.existsBytes" => "Bool",
+        "File.snapshotMode" => "Number",
+        "File.readBytes" => "Bytes",
+        "File.publishBytes" | "File.publishExecutableBytes" => "Number",
+        "Directory.createNew" | "Directory.createChild" | "Directory.snapshotMode" => "Number",
+        "Directory.identity" | "Directory.snapshotIdentity" => "String",
+        "Process.runText" => "Json",
+        "Process.admitExecutable" => "Bool",
         "Database.open" => "Database",
         "Json.object" | "Json.array" | "Json.parse" => "Json",
         "TokenBuffer.new" => "TokenBuffer",
@@ -9930,6 +10188,9 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
         "Number.isPositive" => "Bool",
         "Number.add" | "Number.subtract" => "Number",
         "String.concat" => "String",
+        "Bytes.empty" | "Bytes.fromUtf8" | "Bytes.fromByte" | "Bytes.concat" => "Bytes",
+        "Bytes.sha256" => "String",
+        "Bytes.length" | "Bytes.at" => "Number",
         "String.compare" => "Number",
         "String.codepoint" => "Number",
         "String.fromCodepoint" => "String",
@@ -10305,6 +10566,7 @@ fn format_value(value: &Value) -> String {
         Value::Bool(value) => value.to_string(),
         Value::Number(value) => value.to_string(),
         Value::String(value) => value.clone(),
+        Value::Bytes(value) => format!("<Bytes {}>", value.len()),
         Value::Object(object) => format!("<{}>", object.class_name),
         Value::FunctionRef(name) => format!("<fn {name}>"),
         Value::Api(_) => "<Api>".to_string(),
@@ -10334,11 +10596,69 @@ fn format_value(value: &Value) -> String {
     }
 }
 
+fn read_bytes_file(path: &str) -> Result<Rc<Vec<u8>>, String> {
+    if !fs::metadata(path).map_err(|error| format!("failed to read `{path}`: {error}"))?.is_file() {
+        return Err("binary file requires regular file".to_string());
+    }
+    let file = fs::File::open(path).map_err(|error| format!("failed to read `{path}`: {error}"))?;
+    if !file.metadata().map_err(|error| error.to_string())?.is_file() {
+        return Err("binary file requires regular file".to_string());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_STRING_COMPOSITION_BYTES as u64 + 1).read_to_end(&mut bytes)
+        .map_err(|error| format!("failed to read `{path}`: {error}"))?;
+    bounded_bytes(bytes)
+}
+
+fn bytes_arity(target: &str) -> Result<usize, String> {
+    match target {
+        "Bytes.empty" => Ok(0),
+        "Bytes.fromUtf8" | "Bytes.fromByte" | "Bytes.length" | "Bytes.sha256" => Ok(1),
+        "Bytes.at" | "Bytes.concat" => Ok(2),
+        _ => Err(format!("unknown bytes operation `{target}`")),
+    }
+}
+
+fn bounded_bytes(bytes: Vec<u8>) -> Result<Rc<Vec<u8>>, String> {
+    if bytes.len() > MAX_STRING_COMPOSITION_BYTES {
+        return Err("bytes byte limit exceeded".to_string());
+    }
+    Ok(Rc::new(bytes))
+}
+
+fn byte_value(byte: i64) -> Result<Rc<Vec<u8>>, String> {
+    let byte = u8::try_from(byte).map_err(|_| "invalid byte".to_string())?;
+    Ok(Rc::new(vec![byte]))
+}
+
+fn byte_at(bytes: &[u8], index: i64) -> Result<i64, String> {
+    usize::try_from(index).ok().and_then(|index| bytes.get(index))
+        .map(|byte| i64::from(*byte)).ok_or_else(|| "byte index out of bounds".to_string())
+}
+
+fn sha256_bytes(bytes: &[u8]) -> Result<String, String> {
+    if bytes.len() > MAX_STRING_COMPOSITION_BYTES {
+        return Err("digest byte limit exceeded".into());
+    }
+    Ok(format!("{:x}", <Sha256 as sha2::Digest>::digest(bytes)))
+}
+
+fn bytes_concat(a: &[u8], b: &[u8]) -> Result<Rc<Vec<u8>>, String> {
+    if b.len() > MAX_STRING_COMPOSITION_BYTES || a.len() > MAX_STRING_COMPOSITION_BYTES - b.len() {
+        return Err("bytes byte limit exceeded".to_string());
+    }
+    let mut bytes = Vec::with_capacity(a.len() + b.len());
+    bytes.extend_from_slice(a);
+    bytes.extend_from_slice(b);
+    Ok(Rc::new(bytes))
+}
+
 fn type_name(value: &Value) -> &'static str {
     match value {
         Value::Bool(_) => "Bool",
         Value::Number(_) => "Int",
         Value::String(_) => "String",
+        Value::Bytes(_) => "Bytes",
         Value::Object(_) => "Object",
         Value::FunctionRef(_) => "Function",
         Value::Api(_) => "Api",
@@ -13823,7 +14143,70 @@ fn generated_image_path() -> Result<PathBuf, RuntimeError> {
         .duration_since(UNIX_EPOCH)
         .map_err(|err| RuntimeError::new(format!("system clock error: {err}")))?
         .as_millis();
-    Ok(dir.join(format!("image-{millis}.png")))
+    let mut nonce = [0u8; 16];
+    rand::rng().fill_bytes(&mut nonce);
+    Ok(dir.join(format!("image-{millis}-{}.png", hex_encode(&nonce))))
+}
+
+fn load_onnx_image_output(output: &Path) -> Result<Vec<u8>, RuntimeError> {
+    let read_error = |err| RuntimeError::new(format!(
+        "ONNX executor did not produce an image at `{}`: {err}", output.display()
+    ));
+    let regular_file_error = || RuntimeError::new(format!(
+        "ONNX image at `{}` requires a regular file", output.display()
+    ));
+    if !fs::symlink_metadata(output).map_err(read_error)?.file_type().is_file() {
+        return Err(regular_file_error());
+    }
+    let file = fs::File::open(output).map_err(read_error)?;
+    if !file.metadata().map_err(read_error)?.is_file() {
+        return Err(regular_file_error());
+    }
+    let mut bytes = Vec::new();
+    file.take((MAX_MEDIA_BYTES + 1) as u64)
+        .read_to_end(&mut bytes).map_err(read_error)?;
+    if bytes.len() > MAX_MEDIA_BYTES {
+        return Err(RuntimeError::new(format!(
+            "ONNX image at `{}` exceeds {MAX_MEDIA_BYTES} bytes", output.display()
+        )));
+    }
+    if bytes.is_empty() {
+        return Err(RuntimeError::new(format!(
+            "ONNX image at `{}` is empty", output.display()
+        )));
+    }
+    validate_onnx_png(&bytes)?;
+    Ok(bytes)
+}
+
+fn validate_onnx_png(bytes: &[u8]) -> Result<(), RuntimeError> {
+    let invalid = |error| RuntimeError::new(format!("ONNX image is invalid PNG: {error}"));
+    let mut input = std::io::Cursor::new(bytes);
+    let mut options = png::DecodeOptions::default();
+    options.set_ignore_checksums(false);
+    options.set_skip_ancillary_crc_failures(false);
+    options.set_ignore_text_chunk(true);
+    options.set_ignore_iccp_chunk(true);
+    let mut decoder = png::Decoder::new_with_options(&mut input, options);
+    decoder.set_limits(png::Limits { bytes: 8 * 1024 * 1024 });
+    let mut reader = decoder.read_info().map_err(invalid)?;
+    let info = reader.info();
+    if info.width != 512 || info.height != 512 || info.bit_depth != png::BitDepth::Eight
+        || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba)
+        || info.animation_control.is_some()
+    {
+        return Err(RuntimeError::new("ONNX image requires a single 512x512 8-bit RGB/RGBA PNG"));
+    }
+    let size = reader.output_buffer_size().filter(|size| *size <= 512 * 512 * 4)
+        .ok_or_else(|| RuntimeError::new("ONNX image decoded buffer exceeds 1 MiB"))?;
+    let mut pixels = vec![0; size];
+    reader.next_frame(&mut pixels).map_err(invalid)?;
+    reader.finish().map_err(invalid)?;
+    drop(reader);
+    if input.position() != bytes.len() as u64 {
+        return Err(RuntimeError::new("ONNX image has trailing bytes after PNG"));
+    }
+    Ok(())
 }
 
 fn generated_image_result(output: &Path, bytes: &[u8]) -> String {
@@ -13858,25 +14241,103 @@ fn image_progress_path(id: u64) -> Result<PathBuf, RuntimeError> {
 }
 
 fn load_image_progress(path: &Path) -> Result<Option<(i64, String)>, RuntimeError> {
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    let body = fs::read_to_string(path).map_err(|err| {
+    let read_error = |err| {
         RuntimeError::new(format!(
             "failed to read progress file `{}`: {err}",
             path.display()
         ))
+    };
+    let regular_file_error = || RuntimeError::new(format!(
+        "progress file `{}` requires a regular file", path.display()
+    ));
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(read_error(err)),
+    };
+    if !metadata.file_type().is_file() {
+        return Err(regular_file_error());
+    }
+    let file = fs::File::open(path).map_err(read_error)?;
+    if !file.metadata().map_err(read_error)?.is_file() {
+        return Err(regular_file_error());
+    }
+    let mut bytes = Vec::new();
+    file.take(4097).read_to_end(&mut bytes).map_err(read_error)?;
+    if bytes.len() > 4096 {
+        return Err(RuntimeError::new(format!(
+            "progress file `{}` exceeds 4096 bytes",
+            path.display()
+        )));
+    }
+    let body = String::from_utf8(bytes).map_err(|err| {
+        RuntimeError::new(format!(
+            "progress file `{}` is not valid UTF-8: {err}",
+            path.display()
+        ))
     })?;
-    let progress = extract_json_number_field(&body, "progress").unwrap_or(0);
-    let stage = extract_json_string_field(&body, "stage").unwrap_or_default();
-    Ok(Some((progress.clamp(0, 100), stage)))
+    parse_image_progress(&body, true).map(Some).map_err(|err| {
+        RuntimeError::new(format!(
+            "progress file `{}` has invalid progress JSON: {err}",
+            path.display()
+        ))
+    })
 }
 
 fn executor_progress_update(line: &str) -> Option<(i64, String)> {
-    let progress = extract_json_number_field(line, "progress")?;
-    let stage = extract_json_string_field(line, "stage")?;
-    Some((progress.clamp(0, 100), stage))
+    parse_image_progress(line, false).ok()
+}
+
+fn parse_image_progress(body: &str, allow_missing: bool) -> Result<(i64, String), String> {
+    let UniqueJsonObject(object) = serde_json::from_str(body).map_err(|err| err.to_string())?;
+    let progress = match object.get("progress") {
+        None if allow_missing => 0,
+        Some(value) => value.as_i64().ok_or("progress must be an integer")?,
+        None => return Err("missing progress".to_string()),
+    };
+    let stage = match object.get("stage") {
+        None if allow_missing => "",
+        Some(value) => value.as_str().ok_or("stage must be a string")?,
+        None => return Err("missing stage".to_string()),
+    };
+    Ok((progress.clamp(0, 100), stage.to_string()))
+}
+
+fn read_onnx_progress(
+    reader: impl Read,
+    sender: mpsc::SyncSender<(i64, String)>,
+) -> std::io::Result<()> {
+    let mut line = Vec::new();
+    let mut oversized = false;
+    let publish = |line: &[u8]| {
+        if let Ok(text) = std::str::from_utf8(line) {
+            if let Some(update) = executor_progress_update(text) {
+                // Progress is advisory; a slow consumer must not block executor output.
+                let _ = sender.try_send(update);
+            }
+        }
+    };
+    for byte in BufReader::new(reader).bytes() {
+        let byte = byte?;
+        if byte == b'\n' {
+            if !oversized {
+                publish(&line);
+            }
+            line.clear();
+            oversized = false;
+        } else if !oversized {
+            if line.len() < 4096 {
+                line.push(byte);
+            } else {
+                line.clear();
+                oversized = true;
+            }
+        }
+    }
+    if !oversized && !line.is_empty() {
+        publish(&line);
+    }
+    Ok(())
 }
 
 fn apply_image_job_progress(
@@ -14027,22 +14488,22 @@ fn cancel_persisted_job(id: u64) -> Result<JobValue, RuntimeError> {
     Ok(job)
 }
 
-fn finish_worker_job(running: JobValue, result: Result<String, RuntimeError>) {
+fn finish_worker_job(running: JobValue, result: Result<String, RuntimeError>) -> bool {
     let _process_guard = job_admission_lock();
     let Ok(_file_guard) = acquire_job_admission_file_lock() else {
-        return;
+        return false;
     };
     let Ok(Some(persisted)) = load_job(running.id) else {
-        return;
+        return false;
     };
     if persisted.status != JobStatus::Running || persisted.generation != running.generation {
-        return;
+        return false;
     }
     let (status, result) = match result {
         Ok(result) => (JobStatus::Complete, result),
         Err(error) => (JobStatus::Failed, error.message),
     };
-    let finished = JobValue {
+    let mut finished = JobValue {
         id: persisted.id,
         name: persisted.name,
         status,
@@ -14054,7 +14515,32 @@ fn finish_worker_job(running: JobValue, result: Result<String, RuntimeError>) {
         created_at: persisted.created_at,
         updated_at: now_epoch_ms(),
     };
-    let _ = save_job(&finished);
+    match save_job(&finished) {
+        Ok(()) => true,
+        Err(error) => {
+            finished.status = JobStatus::Failed;
+            finished.result = Some(format!(
+                "failed to persist job result: {}",
+                error.message.chars().take(4096).collect::<String>()
+            ));
+            let _ = save_job(&finished);
+            false
+        }
+    }
+}
+
+fn finish_image_worker_job(running: JobValue, result: Result<OnnxJobOutput, RuntimeError>) {
+    match result {
+        Ok(OnnxJobOutput {
+            result,
+            mut artifacts,
+        }) => {
+            artifacts.retain_output = finish_worker_job(running, Ok(result));
+        }
+        Err(error) => {
+            finish_worker_job(running, Err(error));
+        }
+    }
 }
 
 fn update_worker_job_progress(job: &JobValue) -> Result<bool, RuntimeError> {
@@ -14082,13 +14568,50 @@ fn generate_image_for_job(
     prompt: &str,
     job: &mut JobValue,
     timeout_ms: usize,
-) -> Result<String, RuntimeError> {
+) -> Result<OnnxJobOutput, RuntimeError> {
     match model.provider {
         ImageModelProvider::Native => Err(RuntimeError::new(format!(
             "native image generation backend is not installed yet for prompt `{prompt}`"
         ))),
         ImageModelProvider::Onnx => {
             generate_onnx_image_for_job(&model.model, prompt, job, timeout_ms)
+        }
+    }
+}
+
+#[derive(Debug)]
+struct OnnxGenerationArtifacts {
+    output: PathBuf,
+    progress: Option<PathBuf>,
+    retain_output: bool,
+}
+
+#[derive(Debug)]
+struct OnnxJobOutput {
+    result: String,
+    artifacts: OnnxGenerationArtifacts,
+}
+
+struct OnnxExecutorGuard<'a> {
+    child: &'a mut std::process::Child,
+}
+
+impl Drop for OnnxExecutorGuard<'_> {
+    fn drop(&mut self) {
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+impl Drop for OnnxGenerationArtifacts {
+    fn drop(&mut self) {
+        if !self.retain_output {
+            let _ = fs::remove_file(&self.output);
+        }
+        if let Some(progress) = &self.progress {
+            let _ = fs::remove_file(progress);
         }
     }
 }
@@ -14105,32 +14628,18 @@ fn generate_onnx_image_for_worker(model_path: &str, prompt: &str) -> Result<Stri
 
     let executor = onnx_image_executor_script()?;
     let output = generated_image_path()?;
-    let status = Command::new(python_executable())
-        .arg(&executor)
-        .arg(model_path)
-        .arg(prompt)
-        .arg(&output)
-        .output()
-        .map_err(|err| RuntimeError::new(format!("failed to start ONNX executor: {err}")))?;
+    let mut artifacts = OnnxGenerationArtifacts {
+        output: output.clone(), progress: None, retain_output: false,
+    };
+    let mut command = onnx_python_command();
+    command.arg(&executor).arg(model_path).arg(prompt).arg(&output);
+    run_onnx_executor_command(&mut command, Duration::from_secs(300), "ONNX image generation")?;
 
-    if !status.status.success() {
-        let stderr = String::from_utf8_lossy(&status.stderr).trim().to_string();
-        let detail = if stderr.is_empty() {
-            "ONNX executor failed without an error message".to_string()
-        } else {
-            stderr
-        };
-        return Err(RuntimeError::new(detail));
-    }
+    let bytes = load_onnx_image_output(&output)?;
 
-    let bytes = fs::read(&output).map_err(|err| {
-        RuntimeError::new(format!(
-            "ONNX executor did not produce an image at `{}`: {err}",
-            output.display()
-        ))
-    })?;
-
-    Ok(generated_image_result(&output, &bytes))
+    let result = generated_image_result(&output, &bytes);
+    artifacts.retain_output = true;
+    Ok(result)
 }
 
 fn generate_onnx_image_for_job(
@@ -14138,7 +14647,7 @@ fn generate_onnx_image_for_job(
     prompt: &str,
     job: &mut JobValue,
     timeout_ms: usize,
-) -> Result<String, RuntimeError> {
+) -> Result<OnnxJobOutput, RuntimeError> {
     let model_dir = Path::new(model_path);
     let missing_files = missing_onnx_diffusion_files(model_dir);
     if !missing_files.is_empty() {
@@ -14151,28 +14660,42 @@ fn generate_onnx_image_for_job(
     let executor = onnx_image_executor_script()?;
     let output = generated_image_path()?;
     let progress_path = image_progress_path(job.id)?;
+    let mut command = onnx_python_command();
+    command.arg(&executor)
+        .arg("--progress").arg(&progress_path)
+        .arg(model_path).arg(prompt).arg(&output);
+    run_onnx_image_job_command(&mut command, output, progress_path, job, timeout_ms)
+}
+
+fn run_onnx_image_job_command(
+    command: &mut Command,
+    output: PathBuf,
+    progress_path: PathBuf,
+    job: &mut JobValue,
+    timeout_ms: usize,
+) -> Result<OnnxJobOutput, RuntimeError> {
+    let mut artifacts = OnnxGenerationArtifacts {
+        output: output.clone(), progress: None, retain_output: false,
+    };
+    artifacts.progress = Some(progress_path.clone());
     let _ = fs::remove_file(&progress_path);
-    let mut child = Command::new(python_executable())
-        .arg(&executor)
-        .arg("--progress")
-        .arg(&progress_path)
-        .arg(model_path)
-        .arg(prompt)
-        .arg(&output)
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| RuntimeError::new(format!("failed to start ONNX executor: {err}")))?;
+    // Drop the executor before the earlier artifact guard on every return path.
+    let executor_guard = OnnxExecutorGuard { child: &mut child };
+    let child = &mut *executor_guard.child;
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| RuntimeError::new("ONNX executor stdout was not captured"))?;
-    let (progress_sender, progress_receiver) = mpsc::channel();
-    let progress_reader = thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let _ = progress_sender.send(line);
-        }
-    });
+    let stderr = child.stderr.take()
+        .ok_or_else(|| RuntimeError::new("ONNX executor stderr was not captured"))?;
+    let stderr_receiver = capture_onnx_stderr(stderr);
+    let (progress_sender, progress_receiver) = mpsc::sync_channel(32);
+    let progress_completion = capture_onnx_progress(stdout, progress_sender);
 
     let started = Instant::now();
     let timeout = Duration::from_millis(timeout_ms as u64);
@@ -14184,18 +14707,25 @@ fn generate_onnx_image_for_job(
             return Err(RuntimeError::new("ONNX image generation canceled"));
         }
 
-        for line in progress_receiver.try_iter() {
-            if let Some((progress, stage)) = executor_progress_update(&line) {
-                if !apply_image_job_progress(job, progress, stage)? {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = fs::remove_file(&progress_path);
-                    return Err(RuntimeError::new("ONNX image generation canceled"));
-                }
+        for (progress, stage) in progress_receiver.try_iter().take(32) {
+            if !apply_image_job_progress(job, progress, stage)? {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&progress_path);
+                return Err(RuntimeError::new("ONNX image generation canceled"));
             }
         }
 
-        if let Some((progress, stage)) = load_image_progress(&progress_path)? {
+        let file_progress = match load_image_progress(&progress_path) {
+            Ok(progress) => progress,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&progress_path);
+                return Err(error);
+            }
+        };
+        if let Some((progress, stage)) = file_progress {
             if !apply_image_job_progress(job, progress, stage)? {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -14225,31 +14755,19 @@ fn generate_onnx_image_for_job(
     }
 
     let output_status = child
-        .wait_with_output()
+        .wait()
         .map_err(|err| RuntimeError::new(format!("failed to read ONNX executor output: {err}")))?;
-    let _ = progress_reader.join();
+    finish_onnx_progress(progress_completion)?;
+    let stderr = finish_onnx_stderr(stderr_receiver)?;
+    onnx_executor_result(std::process::Output {
+        status: output_status, stdout: Vec::new(), stderr,
+    }, "ONNX image generation")?;
 
-    if !output_status.status.success() {
-        let stderr = String::from_utf8_lossy(&output_status.stderr)
-            .trim()
-            .to_string();
-        let detail = if stderr.is_empty() {
-            "ONNX executor failed without an error message".to_string()
-        } else {
-            stderr
-        };
-        return Err(RuntimeError::new(detail));
-    }
-
-    let bytes = fs::read(&output).map_err(|err| {
-        RuntimeError::new(format!(
-            "ONNX executor did not produce an image at `{}`: {err}",
-            output.display()
-        ))
-    })?;
+    let bytes = load_onnx_image_output(&output)?;
 
     let _ = fs::remove_file(progress_path);
-    Ok(generated_image_result(&output, &bytes))
+    let result = generated_image_result(&output, &bytes);
+    Ok(OnnxJobOutput { result, artifacts })
 }
 
 fn job_store_dir() -> PathBuf {
@@ -14612,48 +15130,153 @@ fn save_job(job: &JobValue) -> Result<(), RuntimeError> {
         "updatedAt": job.updated_at,
     }))?;
     let path = job_store_path(job.id);
-    let temporary_path = dir.join(format!(".{}-{}.tmp", job.id, now_epoch_ms()));
-    fs::write(&temporary_path, body).map_err(|error| {
+    let temporary_path = dir.join(format!(".{}-{}.tmp", job.id, new_job_generation()));
+    publish_job_state(&path, &temporary_path, body.as_bytes())
+}
+
+struct JobStateStaging {
+    path: PathBuf,
+    file: Option<fs::File>,
+    published: bool,
+}
+
+impl Drop for JobStateStaging {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        if !self.published {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn publish_job_state(path: &Path, temporary_path: &Path, body: &[u8]) -> Result<(), RuntimeError> {
+    let file = fs::OpenOptions::new().write(true).create_new(true)
+        .open(temporary_path).map_err(|error| {
+            RuntimeError::new(format!(
+                "failed to create temporary job state `{}`: {error}", temporary_path.display()
+            ))
+        })?;
+    let mut staging = JobStateStaging {
+        path: temporary_path.to_path_buf(), file: Some(file), published: false,
+    };
+    staging.file.as_mut().unwrap().write_all(body).map_err(|error| {
         RuntimeError::new(format!(
             "failed to write temporary job state `{}`: {error}",
             temporary_path.display()
         ))
     })?;
-    fs::rename(&temporary_path, &path).map_err(|error| {
-        let _ = fs::remove_file(&temporary_path);
+    drop(staging.file.take());
+    fs::rename(temporary_path, path).map_err(|error| {
         RuntimeError::new(format!(
             "failed to publish job state `{}`: {error}",
             path.display()
         ))
-    })
+    })?;
+    staging.published = true;
+    Ok(())
+}
+
+struct UniqueJsonObject(serde_json::Map<String, JsonValue>);
+
+impl<'de> serde::Deserialize<'de> for UniqueJsonObject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = UniqueJsonObject;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON object with unique top-level fields")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut fields = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(serde::de::Error::custom(format!("duplicate top-level field `{key}`")));
+                    }
+                    fields.insert(key, map.next_value::<JsonValue>()?);
+                }
+                Ok(UniqueJsonObject(fields))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
 }
 
 fn load_job(id: u64) -> Result<Option<JobValue>, RuntimeError> {
     let path = job_store_path(id);
-    if !path.exists() {
-        return Ok(None);
-    }
-
-    let body = fs::read_to_string(&path).map_err(|error| {
+    let read_error = |error| {
         RuntimeError::new(format!(
             "failed to read job state `{}`: {error}",
             path.display()
         ))
+    };
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(read_error(error)),
+    };
+    let regular_file_error = || RuntimeError::new(format!(
+        "job state `{}` requires a regular file", path.display()
+    ));
+    if !metadata.file_type().is_file() {
+        return Err(regular_file_error());
+    }
+    let file = fs::File::open(&path).map_err(read_error)?;
+    if !file.metadata().map_err(read_error)?.is_file() {
+        return Err(regular_file_error());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_STRING_COMPOSITION_BYTES as u64 + 1)
+        .read_to_end(&mut bytes).map_err(read_error)?;
+    if bytes.len() > MAX_STRING_COMPOSITION_BYTES {
+        return Err(RuntimeError::new(format!(
+            "job state `{}` exceeds {MAX_STRING_COMPOSITION_BYTES} bytes", path.display()
+        )));
+    }
+    let body = String::from_utf8(bytes).map_err(|error| RuntimeError::new(format!(
+        "invalid UTF-8 job state `{}`: {error}", path.display()
+    )))?;
+    let UniqueJsonObject(object) = serde_json::from_str(&body).map_err(|error| {
+        RuntimeError::new(format!("invalid job state `{}`: {error}", path.display()))
     })?;
-    let generation = extract_json_string_field(&body, "generation").unwrap_or_default();
-    let name = extract_json_string_field(&body, "name")
-        .ok_or_else(|| RuntimeError::new(format!("job state `{}` missing name", path.display())))?;
-    let status = extract_json_string_field(&body, "status").ok_or_else(|| {
-        RuntimeError::new(format!("job state `{}` missing status", path.display()))
-    })?;
-    let progress = extract_json_number_field(&body, "progress").unwrap_or(0);
-    let stage = extract_json_string_field(&body, "stage").unwrap_or_default();
-    let result = extract_json_string_field(&body, "result").filter(|value| !value.is_empty());
-    let on_complete =
-        extract_json_string_field(&body, "onComplete").filter(|value| !value.is_empty());
+    if let Some(stored_id) = object.get("id") {
+        let stored_id = stored_id.as_u64().ok_or_else(|| RuntimeError::new(format!(
+            "job state `{}` field `id` requires an unsigned integer", path.display()
+        )))?;
+        if stored_id != id {
+            return Err(RuntimeError::new(format!(
+                "job state `{}` has id {stored_id}, expected {id}", path.display()
+            )));
+        }
+    }
+    let string_field = |field: &str, required: bool| -> Result<String, RuntimeError> {
+        match object.get(field) {
+            Some(value) => value.as_str().map(str::to_string).ok_or_else(|| {
+                RuntimeError::new(format!("job state `{}` field `{field}` requires a string", path.display()))
+            }),
+            None if !required => Ok(String::new()),
+            None => Err(RuntimeError::new(format!("job state `{}` missing {field}", path.display()))),
+        }
+    };
+    let number_field = |field: &str, fallback: i64| -> Result<i64, RuntimeError> {
+        match object.get(field) {
+            Some(value) => value.as_i64().ok_or_else(|| {
+                RuntimeError::new(format!("job state `{}` field `{field}` requires an integer", path.display()))
+            }),
+            None => Ok(fallback),
+        }
+    };
+    let generation = string_field("generation", false)?;
+    let name = string_field("name", true)?;
+    let status = string_field("status", true)?;
+    let progress = number_field("progress", 0)?;
+    let stage = string_field("stage", false)?;
+    let result = Some(string_field("result", false)?).filter(|value| !value.is_empty());
+    let on_complete = Some(string_field("onComplete", false)?).filter(|value| !value.is_empty());
     let fallback_time = path_modified_epoch_ms(&path).unwrap_or_else(now_epoch_ms);
-    let created_at = extract_json_number_field(&body, "createdAt").unwrap_or(fallback_time);
-    let updated_at = extract_json_number_field(&body, "updatedAt").unwrap_or(fallback_time);
+    let created_at = number_field("createdAt", fallback_time)?;
+    let updated_at = number_field("updatedAt", fallback_time)?;
     Ok(Some(JobValue {
         id,
         name,
@@ -14668,24 +15291,145 @@ fn load_job(id: u64) -> Result<Option<JobValue>, RuntimeError> {
     }))
 }
 
+fn onnx_python_command() -> Command {
+    let mut command = Command::new(python_executable());
+    command.arg("-X").arg("faulthandler");
+    command
+}
+
 fn check_onnx_executor(model_path: &str) -> Result<(), RuntimeError> {
     let executor = onnx_image_executor_script()?;
-    let status = Command::new(python_executable())
-        .arg(&executor)
-        .arg("--check")
-        .arg(model_path)
-        .output()
-        .map_err(|err| RuntimeError::new(format!("failed to start ONNX executor: {err}")))?;
+    let mut command = onnx_python_command();
+    command.arg(&executor).arg("--check").arg(model_path);
+    check_onnx_executor_command(&mut command, Duration::from_secs(120))
+}
 
-    if status.status.success() {
+fn check_onnx_executor_command(
+    command: &mut Command,
+    timeout: Duration,
+) -> Result<(), RuntimeError> {
+    run_onnx_executor_command(command, timeout, "ONNX executor check")
+}
+
+fn run_onnx_executor_command(
+    command: &mut Command,
+    timeout: Duration,
+    context: &str,
+) -> Result<(), RuntimeError> {
+    let mut child = command.stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+        .map_err(|err| RuntimeError::new(format!("failed to start ONNX executor: {err}")))?;
+    let executor_guard = OnnxExecutorGuard { child: &mut child };
+    let child = &mut *executor_guard.child;
+    let stderr = child.stderr.take().expect("configured ONNX stderr pipe");
+    let receiver = capture_onnx_stderr(stderr);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(RuntimeError::new(format!("failed to poll ONNX executor: {error}")));
+            }
+        }
+        if started.elapsed() >= timeout {
+            child.kill().map_err(|error| {
+                RuntimeError::new(format!("{context} timed out; failed to stop executor: {error}"))
+            })?;
+            child.wait().map_err(|error| {
+                RuntimeError::new(format!("{context} timed out; failed to reap executor: {error}"))
+            })?;
+            return Err(RuntimeError::new(format!(
+                "{context} exceeded {}ms; executor stopped",
+                timeout.as_millis()
+            )));
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let stderr = finish_onnx_stderr(receiver)?;
+    onnx_executor_result(std::process::Output { status, stdout: Vec::new(), stderr }, context)
+}
+
+fn capture_onnx_progress(
+    reader: impl Read + Send + 'static,
+    sender: mpsc::SyncSender<(i64, String)>,
+) -> mpsc::Receiver<std::io::Result<()>> {
+    let (completion_sender, completion_receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = completion_sender.send(read_onnx_progress(reader, sender));
+    });
+    completion_receiver
+}
+
+fn finish_onnx_progress(
+    receiver: mpsc::Receiver<std::io::Result<()>>,
+) -> Result<(), RuntimeError> {
+    receiver.recv_timeout(Duration::from_secs(1))
+        .map_err(|error| RuntimeError::new(format!("failed to finish ONNX progress capture: {error}")))?
+        .map_err(|error| RuntimeError::new(format!("failed to read ONNX progress: {error}")))
+}
+
+fn capture_onnx_stderr(
+    mut reader: impl Read + Send + 'static,
+) -> mpsc::Receiver<(std::io::Result<Vec<u8>>, bool)> {
+    let (sender, receiver) = mpsc::channel();
+    // Drain the pipe continuously, but retain only bounded diagnostic bytes.
+    thread::spawn(move || {
+        let mut captured = Vec::new();
+        let mut buffer = [0; 4096];
+        let mut truncated = false;
+        let result = loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break Ok(captured),
+                Ok(count) => {
+                    let retained = count.min(16384 - captured.len());
+                    captured.extend_from_slice(&buffer[..retained]);
+                    truncated |= retained < count;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => break Err(error),
+            }
+        };
+        let _ = sender.send((result, truncated));
+    });
+    receiver
+}
+
+fn finish_onnx_stderr(
+    receiver: mpsc::Receiver<(std::io::Result<Vec<u8>>, bool)>,
+) -> Result<Vec<u8>, RuntimeError> {
+    let (stderr, truncated) = receiver.recv_timeout(Duration::from_secs(1))
+        .map_err(|error| RuntimeError::new(format!("failed to finish ONNX stderr capture: {error}")))?;
+    let mut stderr = stderr
+        .map_err(|error| RuntimeError::new(format!("failed to read ONNX stderr: {error}")))?;
+    if truncated {
+        stderr.extend_from_slice(b" [stderr capture truncated]");
+    }
+    Ok(stderr)
+}
+
+#[cfg(test)]
+fn onnx_executor_check_result(output: std::process::Output) -> Result<(), RuntimeError> {
+    onnx_executor_result(output, "ONNX executor check")
+}
+
+fn onnx_executor_result(output: std::process::Output, context: &str) -> Result<(), RuntimeError> {
+    if output.status.success() {
         return Ok(());
     }
 
-    let stderr = String::from_utf8_lossy(&status.stderr).trim().to_string();
-    if stderr.is_empty() {
-        Err(RuntimeError::new("ONNX executor check failed"))
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut characters = stderr.trim().chars();
+    let mut diagnostic: String = characters.by_ref().take(4096).collect();
+    if characters.next().is_some() {
+        diagnostic.push_str(" [stderr truncated]");
+    }
+    let failure = format!("{context} failed ({})", output.status);
+    if diagnostic.is_empty() {
+        Err(RuntimeError::new(failure))
     } else {
-        Err(RuntimeError::new(stderr))
+        Err(RuntimeError::new(format!("{failure}: {diagnostic}")))
     }
 }
 
@@ -19782,6 +20526,132 @@ end
     }
 
     #[test]
+    fn native_lower_releases_registry_roots_and_preserves_reuse() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let program = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let backend = vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+            let fixture = Parser::new("class Box { var value: String; init value: String { self.value = value; } msg read -> String { return self.value; } } fn main() { let box = Box value: \"retained\"; println([box read]); }").unwrap().parse_program().unwrap();
+            let module = compiler_bytecode_summary(&fixture);
+            let fragments = vm.send_bytecode_message(backend.clone(), "fragments:", vec![BytecodeValue::String(module.clone())]).unwrap();
+            let expected = vm.send_bytecode_message(fragments, "text", vec![]).unwrap();
+            for _ in 0..2 {
+                assert_eq!(vm.send_bytecode_message(backend.clone(), "lower:", vec![BytecodeValue::String(module.clone())]).unwrap(), expected);
+                for field in ["names", "locals", "labels", "classes", "fields", "selectors"] {
+                    let table = vm.bytecode_object_field(backend.clone(), field).unwrap();
+                    assert_eq!(vm.send_bytecode_message(table, "count", vec![]).unwrap(), BytecodeValue::Number(0), "{field}");
+                }
+                for field in ["constants", "literalData", "fieldRecords", "methods", "initializers"] {
+                    let table = vm.bytecode_object_field(backend.clone(), field).unwrap();
+                    assert_eq!(vm.send_bytecode_message(table, "count", vec![]).unwrap(), BytecodeValue::Number(0), "{field}");
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn native_json_gc_high_water_preserves_roots_reuse_and_exact_capacity() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let program = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let backend = vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+            let BytecodeValue::String(generated) = vm.send_bytecode_message(backend, "lower:", vec![BytecodeValue::String("oox-bytecode 1\nmodule gc\nentry main\nfn main\nend\n".into())]).unwrap() else { panic!("expected C") };
+            assert_eq!(generated.matches("i<=json_entry_high_water").count(), 2);
+            assert!(generated.contains("if(i>json_entry_high_water)json_entry_high_water=i;"));
+            assert!(generated.contains("int main(int argc,char **argv)"));
+            let mut generated = generated.replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
+            generated.push_str(r#"
+#include <assert.h>
+int main(int argc,char **argv){
+ (void)argv; assert(clock_gettime(CLOCK_MONOTONIC,&started)==0);
+ V roots[3]={val(0,0),val(0,0),val(0,0)};Frame q={0};enter(&q,roots);q.arity=3;
+ assert(json_entry_high_water==0);uint64_t before=steps;collect();uint64_t empty_work=steps-before;
+ roots[0]=new_json(8);roots[1]=roots[0];
+ V key=val(3,0);key.bytes=(unsigned char *)"key";key.length=3;key.no_cr=1;
+ unsigned char *p=reserve(4);memcpy(p,"kept",4);roots[2]=span(p,4);
+ json_set(roots[0],key,roots[2],3);roots[2]=val(0,0);
+ assert(json_entry_high_water==1);collect();
+ V retained=json_get(roots[1],key,3);assert(retained.length==4&&!memcmp(retained.bytes,"kept",4));
+ for(unsigned i=0;i<70000;++i){roots[1]=new_json(9);json_append(roots[1],val(1,1),1);}
+ roots[1]=val(0,0);collect();
+ retained=json_get(roots[0],key,3);assert(retained.length==4&&!memcmp(retained.bytes,"kept",4));
+ assert(json_entry_high_water==65536);roots[0]=val(0,0);collect();
+ for(unsigned i=1;i<=65536;++i)assert(!json_entries[i].live);
+ roots[0]=new_json(9);for(unsigned i=0;i<65536;++i)json_append(roots[0],val(1,1),1);
+ collect();for(unsigned i=1;i<=65536;++i)assert(json_entries[i].live&&json_entries[i].marked);
+ V encoded=json_encode(roots[0]);assert(encoded.length==131073&&encoded.bytes[0]==91&&encoded.bytes[131072]==93);
+ if(argc>1){json_append(roots[0],val(1,1),1);return 99;}
+ roots[0]=val(0,0);collect();for(unsigned i=1;i<=65536;++i)assert(!json_entries[i].live);
+ assert(json_entry_high_water==65536);roots[0]=new_json(9);json_append(roots[0],val(1,7),1);
+ collect();encoded=json_encode(roots[0]);assert(encoded.length==3&&!memcmp(encoded.bytes,"[7]",3));
+ printf("%llu\n",(unsigned long long)empty_work);return 0;
+}
+"#);
+            let directory = env::temp_dir().join(format!("oxide-json-high-water-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            for sanitized in [false, true] {
+                let mut costs = Vec::new();
+                for baseline in [true, false] {
+                    let source = directory.join("gc.c");
+                    let binary = directory.join("gc");
+                    let code = if baseline { generated.replace("i<=json_entry_high_water", "i<=65536") } else { generated.clone() };
+                    fs::write(&source, code).unwrap();
+                    let mut command = std::process::Command::new("cc");
+                    command.args(["-std=c11", if sanitized { "-O1" } else { "-O2" }]);
+                    if sanitized { command.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]); }
+                    let compiled = command.arg(&source).arg("-o").arg(&binary).output().unwrap();
+                    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+                    let run = |args: &[&str]| std::process::Command::new(&binary).args(args).current_dir(&directory).env_clear().env("ASAN_OPTIONS", "symbolize=0").env("UBSAN_OPTIONS", "halt_on_error=1").output().unwrap();
+                    let output = run(&[]);
+                    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+                    costs.push(String::from_utf8(output.stdout).unwrap().trim().parse::<u64>().unwrap());
+                    let exhausted = run(&["overflow"]);
+                    assert_eq!(exhausted.status.code(), Some(1));
+                    assert!(exhausted.stdout.is_empty());
+                    assert_eq!(String::from_utf8(exhausted.stderr).unwrap(), "native-error: JSON entry budget exceeded\n");
+                }
+                assert_eq!(costs[0] - costs[1], 2 * 65536);
+            }
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn native_instruction_loop_preserves_c_and_reduces_lowering_work() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let current = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+            let source = include_str!("../../../runtime/native-c.oox");
+            let optimized = "        let emitting = true;\n        while emitting {\n            if [instructionsCursor isEmpty] {\n                emitting = false;\n            } else {\n                [output append: [self instruction: [instructionsCursor next]]];\n            }\n        }";
+            let original = "        while [self not: [instructionsCursor isEmpty]] {\n            [output append: [self instruction: [instructionsCursor next]]];\n        }";
+            assert_eq!(source.matches(optimized).count(), 1);
+            let mut reference = source.replacen(optimized, original, 1);
+            reference = reference.replacen("        let scanning = true;\n        while scanning {\n            if String.isEmpty(text) {\n                return String.concat(result, \"\");\n            }", "        while [self not: String.isEmpty(text)] {", 1);
+            reference = reference.replacen("        let scanning = true;\n        while scanning {\n            if String.isEmpty(text) {\n                return \"\";\n            }", "        while [self not: String.isEmpty(text)] {", 1);
+            let parsed = Parser::new(&reference).unwrap().parse_program().unwrap();
+            let mut baseline = current.clone();
+            let old = parsed.items.into_iter().find(|item| matches!(item, Item::Class(class) if class.name == "NativeC")).unwrap();
+            let slot = baseline.items.iter_mut().find(|item| matches!(item, Item::Class(class) if class.name == "NativeC")).unwrap();
+            *slot = old;
+            let module = format!("oox-bytecode 1\nmodule loop\nentry main\nfn main\n{}end\n", "push_number 1\npop\n".repeat(1000));
+            let mut results = Vec::new();
+            for program in [baseline, current] {
+                let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+                let backend = vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+                vm.instruction_steps = 0;
+                let output = vm.send_bytecode_message(backend, "lower:", vec![BytecodeValue::String(module.clone())]).unwrap();
+                results.push((output, vm.instruction_steps));
+            }
+            assert_eq!(results[0].0, results[1].0);
+            assert!(results[1].1 < results[0].1, "{results:?}");
+            eprintln!("lowering loop steps: baseline={} current={}", results[0].1, results[1].1);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn native_c_substring_skip_search_matches_reference_and_charges_work() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -19965,6 +20835,15 @@ int main(int argc,char **argv){
             assert_eq!(lower(&artifact), generated, "emission must reset deterministically");
             assert!(!generated.contains("switch("));
             assert_eq!(generated.matches("V args[257]").count(), 3, "one argument array per function, not per instruction");
+            assert_eq!(generated.matches("static __attribute__((noinline)) void push(Frame").count(), 1,
+                "operand push has one explicit inlining boundary");
+            assert_eq!(generated.matches("static __attribute__((noinline)) V pop(Frame").count(), 1);
+            assert_eq!(generated.matches("static __attribute__((noinline)) V load(Frame").count(), 1);
+            assert_eq!(generated.matches("static __attribute__((noinline)) V *binding(Frame").count(), 1);
+            assert_eq!(generated.matches("static __attribute__((noinline)) V finish(Frame").count(), 1);
+            assert_eq!(generated.matches("static __attribute__((noinline)) void arguments(Frame").count(), 1);
+            assert_eq!(generated.matches("__attribute__((noinline))").count(), 6,
+                "only operand and frame helpers have explicit inlining boundaries");
             let c_path = directory.join("output.c");
             let executable = directory.join("program");
             let run_with_grants = |text: &str, grants: &[String]| {
@@ -19991,7 +20870,7 @@ int main(int argc,char **argv){
             assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
             let callback_expected = execute_bytecode_for_host(&callbacks).unwrap().join("\n") + "\n";
             assert_eq!(output.stdout, callback_expected.as_bytes());
-            let missing_reference_trace = callback_c.replace("if((v.kind==3||v.kind==10)&&v.owner)", "if(v.kind==3&&v.owner)");
+            let missing_reference_trace = callback_c.replace("if((v.kind==3||v.kind==10||v.kind==11)&&v.owner)", "if((v.kind==3||v.kind==11)&&v.owner)");
             assert_ne!(missing_reference_trace, callback_c);
             let output = run(&missing_reference_trace);
             assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -20003,7 +20882,9 @@ int main(int argc,char **argv){
             assert_eq!(lower(&callbacks), callback_c, "reference failures must not leak name/literal state");
             assert_eq!(callback_expected, "<Function first>\nfirst body\n<Function later>\nlater body\n<Function main>\nfirst body\nlater body\n42\nlater body\nkept string\nfirst body\n");
             let application = compile(&root.join("runtime/http-application-driver.oox"));
-            assert!(application.contains("send_local callback invokeBorrowed:with: 2\n"));
+            assert!(application.contains("call Function.invokeAsElse 5\n"));
+            assert!(application.contains("call Function.invokeAsElse 4\n"));
+            assert!(!application.contains("send_local callback invokeBorrowed:with: 2\n"));
             let output = run(&lower(&application));
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -20162,6 +21043,74 @@ int main(int argc,char **argv){
                 assert!(String::from_utf8_lossy(&output.stderr).contains("source grant open failed"));
             }
             let no_caps = "oox-bytecode 1\nmodule grants\nentry main\nfn main\nend\n";
+            let publication_artifact = compile(&root.join("fixtures/file-publication.oox"));
+            assert!(publication_artifact.contains("capability filesystem\n"));
+            assert!(execute_bytecode_for_host(&publication_artifact).unwrap_err().to_string().contains("requires native output grants"));
+            let publication_c = lower(&publication_artifact);
+            let destination = directory.join("published.bin");
+            let publication_grants = vec!["--output".into(), "state/data".into(), destination.to_string_lossy().into_owned()];
+            let output = run_with_grants(&publication_c, &publication_grants);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"1\n");
+            assert_eq!(fs::read(&destination).unwrap(), (0..=255).collect::<Vec<u8>>());
+            let executable_artifact = publication_artifact.replace("File.publishBytes", "File.publishExecutableBytes");
+            assert!(execute_bytecode_for_host(&executable_artifact).unwrap_err().to_string().contains("File.publishExecutableBytes requires native output grants"));
+            let executable_c = lower(&executable_artifact);
+            let output = run_with_grants(&executable_c, &publication_grants);
+            assert!(output.status.success());
+            assert_eq!(output.stdout, b"-1\n", "ordinary output grant must not authorize execution");
+            let executable_grants = vec!["--output-executable".into(), "state/data".into(), destination.to_string_lossy().into_owned()];
+            let output = run_with_grants(&executable_c, &executable_grants);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"1\n");
+            #[cfg(unix)] {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(fs::metadata(&destination).unwrap().permissions().mode() & 0o7777, 0o755);
+            }
+            let output = run_with_grants(&publication_c, &executable_grants);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("executable publication not declared"));
+            assert!(lower(&publication_artifact.replace("capability filesystem\n", "")).contains("requires capability filesystem"));
+            let invalid_publication = "oox-bytecode 1\nmodule invalid\ncapability filesystem\nentry main\nfn main\ncall File.publishBytes 1\npop\nend\n";
+            assert!(lower(invalid_publication).contains("File.publishBytes arity"));
+            let output = run_with_grants(&publication_c, &["--asset".into(), "state/data".into(), destination.to_string_lossy().into_owned()]);
+            assert!(output.status.success());
+            assert_eq!(output.stdout, b"-1\n", "read grants must never authorize writes");
+            let output = run_with_grants(&lower(no_caps), &publication_grants);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("filesystem capability not declared"));
+            assert!(run(&lower(no_caps)).status.success(), "publication state must reset between emissions");
+            let time_artifact = compile(&root.join("fixtures/time-random.oox"));
+            assert!(time_artifact.contains("capability time_random\n"));
+            let time_c = lower(&time_artifact);
+            let time_grants = vec!["--time-random".into(), "system".into(), "system".into()];
+            let output = run_with_grants(&time_c, &time_grants);
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, b"time/random checks passed\n");
+            for (args, diagnostic) in [
+                (vec![], "time_random capability requires grant"),
+                (vec!["--time-random", "none", "system"], "clock provider not granted"),
+                (vec!["--time-random", "system", "none"], "random provider not granted"),
+                (vec!["--time-random", "invalid", "system"], "invalid clock grant"),
+                (vec!["--time-random", "system", "invalid"], "invalid random grant"),
+                (vec!["--time-random", "system", "system", "--time-random", "system", "system"], "duplicate time_random grant"),
+            ] {
+                let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+                let output = run_with_grants(&time_c, &args);
+                assert!(!output.status.success());
+                assert!(output.stdout.is_empty());
+                assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic));
+            }
+            assert!(lower(&time_artifact.replace("capability time_random\n", "")).contains("requires capability time_random"));
+            assert!(lower(&time_artifact.replace("capability time_random\n", "capability time_random\ncapability time_random\n")).contains("duplicate capability time_random"));
+            for target in ["Clock.now", "Id.new"] {
+                let invalid = format!("oox-bytecode 1\nmodule time\ncapability time_random\nentry main\nfn main\ncall {target} 1\npop\nend\n");
+                assert!(lower(&invalid).contains(&format!("{target} arity")));
+            }
+            let output = run_with_grants(&lower(no_caps), &time_grants);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("time_random capability not declared"));
+            assert!(run(&lower(no_caps)).status.success(), "time capability must reset between emissions");
             let mut epoch_c = lower(no_caps).replace("int main(int argc,char **argv)", "int generated_main(int argc,char **argv)");
             epoch_c.push_str(r#"
 int main(int argc,char **argv){
@@ -20229,6 +21178,22 @@ int main(int argc,char **argv){
                 assert!(!output.status.success());
                 assert!(output.stdout.is_empty());
                 assert!(String::from_utf8_lossy(&output.stderr).contains("instruction budget exceeded"));
+            }
+            let mut deadline_c = profile_c.split("int main(int argc,char **argv){\n").next().unwrap().to_owned();
+            deadline_c.push_str(r#"
+int main(int argc,char **argv){
+ if(clock_gettime(CLOCK_MONOTONIC,&started))die("clock unavailable");
+ host_init(argc,argv,0,0);
+ started.tv_sec-=181;steps=1022;tick();
+ if(steps!=1023)die("instruction tick regression");
+ print_value(val(1,(int64_t)steps));tick();return 0;
+}
+"#);
+            for profile in ["default", "compiler"] {
+                let output = run_with_grants(&deadline_c, &["--resource-profile".into(), profile.into()]);
+                assert!(!output.status.success());
+                assert_eq!(output.stdout, b"1023\n", "deadline sampling remains every 1024 charged instructions");
+                assert!(String::from_utf8_lossy(&output.stderr).contains("execution deadline exceeded"));
             }
             let mut memory_c = profile_c.split("int main(int argc,char **argv){\n").next().unwrap().to_owned();
             memory_c.push_str("int main(int argc,char **argv){clock_gettime(CLOCK_MONOTONIC,&started);host_init(argc,argv,0,0);reserve(8388609);return 0;}\n");
@@ -21039,6 +22004,40 @@ int main(void){
     }
 
     #[test]
+    fn compiler_intrinsic_capability_fast_path_preserves_metadata_and_reduces_work() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let guards = "        if String.startsWith(target, \"String.\") {\n            return \"\";\n        }\n        if String.startsWith(target, \"Number.\") {\n            return \"\";\n        }\n";
+            assert_eq!(source.matches(guards).count(), 1);
+            let baseline = source.replacen(guards, "", 1);
+            let mut results = Vec::new();
+            for input in [&baseline, source] {
+                let program = Parser::new(input).unwrap().parse_program().unwrap();
+                let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+                let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let before = vm.instruction_steps;
+                for _ in 0..1000 {
+                    for target in ["String.concat", "Number.add", "String.File.read", "Number.Clock.now"] {
+                        vm.send_bytecode_message(receiver.clone(), "bytecodeRecordCapability:", vec![BytecodeValue::String(target.into())]).unwrap();
+                    }
+                }
+                let cost = vm.instruction_steps - before;
+                assert_eq!(vm.bytecode_object_field(receiver.clone(), "bytecodeCapabilities").unwrap(), BytecodeValue::String("".into()));
+                for target in ["Tcp.port", "Api.ok", "Config.get", "File.readBytes", "Database.query", "Media.read", "Model.run", "EmbeddingModel.run", "ImageModel.run", "Tool.call", "Job.run", "Service.call", "Clock.now", "Id.new", "Bytes.sha256", "String", "Number", "Stringish.File.read", "Numberish.Clock.now", ""] {
+                    vm.send_bytecode_message(receiver.clone(), "bytecodeRecordCapability:", vec![BytecodeValue::String(target.into())]).unwrap();
+                }
+                let names = vm.bytecode_object_field(receiver.clone(), "bytecodeCapabilities").unwrap();
+                let metadata = vm.send_bytecode_message(receiver, "bytecodeCapabilityMetadata:", vec![names.clone()]).unwrap();
+                results.push((names, metadata, cost));
+            }
+            assert_eq!(results[0].0, results[1].0);
+            assert_eq!(results[0].1, results[1].1);
+            assert_eq!(results[1].1, BytecodeValue::String("capability cluster\ncapability configuration\ncapability database\ncapability filesystem\ncapability jobs\ncapability media\ncapability models\ncapability server\ncapability time_random\n".into()));
+            assert!(results[1].2 < results[0].2);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn compiler_combined_entry_compiles_within_package_instruction_budget() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -21542,8 +22541,17 @@ int main(void){
             let start = source.find("    msg tokenForWord ").unwrap();
             let end = start + source[start..].find("\n    msg tokenForSymbol ").unwrap();
             let keywords = ["import", "fn", "class", "protocol", "var", "init", "msg", "let", "try", "if", "else", "while", "return", "true", "false", "mut"];
-            let checks = keywords.iter().map(|word| format!("        if String.equals(word, \"{word}\") {{ return \"{word}\"; }}\n")).collect::<String>();
-            let prior = format!("    msg tokenForWord word: &String -> String {{\n{checks}        return String.concat(\"ident \", word);\n    }}\n");
+            let prior = r#"    msg tokenForWord word: &String -> String {
+        if String.contains(word, "\n") {
+            return String.concat("ident ", word);
+        }
+        let key = String.concat("\n", String.concat(word, "\n"));
+        if String.contains("\nimport\nfn\nclass\nprotocol\nvar\ninit\nmsg\nlet\ntry\nif\nelse\nwhile\nreturn\ntrue\nfalse\nmut\n", key) {
+            return String.concat(word, "");
+        }
+        return String.concat("ident ", word);
+    }
+"#;
             let baseline = format!("{}{}{}", &source[..start], prior, &source[end..]);
             let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
             let mut inputs = vec![String::new(), "fn\nclass".into(), "class\nprotocol".into(), "\nif".into(), "if\n".into()];
@@ -21700,6 +22708,409 @@ int main(void){
     }
 
     #[test]
+    fn compiler_library_main_prefilter_preserves_depth_and_trailing_tokens() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg bytecodeWithoutLibraryMain ").unwrap();
+        let end = start + source[start..].find("    msg bytecodeImportedTokens ").unwrap();
+        let mut baseline = source.to_owned();
+        baseline.replace_range(start..end, r#"    msg bytecodeWithoutLibraryMain tokens: &String -> String {
+        let cursor = TokenCursor.new(tokens);
+        let normalized = [cursor remaining];
+        if String.contains(normalized, "fn\nident main") {
+
+        } else {
+            return normalized;
+        }
+        let output = TokenBuffer.new();
+        let depth = 0;
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                return [output join];
+            }
+            let token = [cursor next];
+            if String.equals(token, "fn") {
+                let keep = true;
+                if String.equals(Number.toString(depth), "0") {
+                    if String.equals([cursor peek], "ident main") {
+                        cursor = TokenCursor.new([self afterBlock: [cursor remaining]]);
+                        keep = false;
+                    }
+                }
+                if keep {
+                    [output append: token];
+                }
+            } else {
+                [output append: token];
+                if String.equals(token, "lbrace") {
+                    depth = Number.add(depth, 1);
+                } else {
+                    if String.equals(token, "rbrace") {
+                        depth = Number.subtract(depth, 1);
+                    }
+                }
+            }
+        }
+        return [output join];
+    }
+
+"#);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let main = "fn\nident main\nlparen\nrparen\nlbrace\nrbrace";
+        let long = format!("{main}\n{}", "ident value\nsemicolon\n".repeat(8192));
+        for input in [String::new(), main.into(), "fn\nident main".into(),
+            format!("class\nident C\nlbrace\n{main}\nrbrace\n{main}\nident tail"),
+            format!("rbrace\n{main}\nlbrace\n{main}"),
+            format!("{main}\nbrace\nr\nlbrace_tail\nfn\nident other"),
+            "fn\r\nident main\r\nlparen\r\nrparen\r\nlbrace\r\nrbrace\r\nident tail".into(), long.clone()] {
+            let mut states = Vec::new();
+            let mut costs = Vec::new();
+            for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+                vm.set_bytecode_object_field(receiver.clone(), "bytecodeBlockError", BytecodeValue::String("".into())).unwrap();
+                let before = vm.instruction_steps;
+                let output = vm.send_bytecode_message(receiver.clone(), "bytecodeWithoutLibraryMain:", vec![BytecodeValue::String(input.clone())]).unwrap();
+                costs.push(vm.instruction_steps - before);
+                states.push((output, vm.bytecode_object_field(receiver.clone(), "bytecodeBlockError").unwrap()));
+            }
+            assert_eq!(states[0], states[1], "{input:?}");
+            if input == long {
+                assert!(costs[1] * 10 < costs[0] * 9, "library prefilter must save at least 10%: {costs:?}");
+                eprintln!("library scan instructions: baseline={} current={}", costs[0], costs[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_block_prefilter_preserves_tokens_boundaries_and_diagnostics() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg bytecodeNextBlockStatement ").unwrap();
+        let end = start + source[start..].find("    msg hasNextStatementToken ").unwrap();
+        let mut baseline = source.to_owned();
+        baseline.replace_range(start..end, r#"    msg bytecodeNextBlockStatement cursor: &TokenCursor buffer tokens: &TokenBuffer {
+        let depth = 0;
+        let entered = false;
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                [self bytecodeBlockFailure: "expected closing block"];
+                return;
+            }
+            let token = [cursor next];
+            [tokens append: token];
+            if String.equals(token, "lbrace") {
+                depth = Number.add(depth, 1);
+                entered = true;
+            } else {
+                if String.equals(token, "rbrace") {
+                    if entered {
+                        depth = Number.subtract(depth, 1);
+                        if Number.isPositive(depth) {
+
+                        } else {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+"#);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let long = format!("true\nlbrace\n{}rbrace\ntail", "ident value\nsemicolon\n".repeat(8192));
+        for input in [String::new(), "true".into(), "lbrace".into(), "rbrace\nlbrace\nrbrace\ntail".into(),
+            "lbrace\nlbrace\nrbrace\nrbrace\ntail".into(), "lbrace\nbrace\nr\n\nlbrace\nrbrace\nrbrace".into(),
+            "lbrace\r\nident value\r\nrbrace\r\ntail".into(), long.clone()] {
+            let mut states = Vec::new();
+            let mut costs = Vec::new();
+            for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+                vm.set_bytecode_object_field(receiver.clone(), "bytecodeBlockError", BytecodeValue::String("".into())).unwrap();
+                let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue {
+                    tokens: input.lines().map(str::to_owned).collect(), cursor: 0,
+                })));
+                let buffer = BytecodeValue::TokenBuffer(Rc::new(RefCell::new(TokenBufferValue {
+                    tokens: vec![], cursor: 0, bytes: 0,
+                })));
+                let before = vm.instruction_steps;
+                vm.send_bytecode_message(receiver.clone(), "bytecodeNextBlockStatement:buffer:", vec![cursor.clone(), buffer.clone()]).unwrap();
+                costs.push(vm.instruction_steps - before);
+                states.push((vm.send_bytecode_message(buffer, "join", vec![]).unwrap(),
+                    vm.send_bytecode_message(cursor, "remaining", vec![]).unwrap(),
+                    vm.bytecode_object_field(receiver.clone(), "bytecodeBlockError").unwrap()));
+            }
+            assert_eq!(states[0], states[1], "{input:?}");
+            if input == long {
+                assert!(costs[1] * 10 < costs[0] * 9, "block prefilter must save at least 10%: {costs:?}");
+                eprintln!("block extraction instructions: baseline={} current={}", costs[0], costs[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_static_signature_tables_preserve_exact_lookups_and_reduce_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let replacements = [
+            ("bytecodeStringStaticParameterTypes", r#"    msg bytecodeStringStaticParameterTypes name: &String -> String {
+        if String.equals(name, "codepoint") {
+            return "String";
+        }
+        if String.equals(name, "fromCodepoint") {
+            return "Number";
+        }
+        if String.equals(name, "compare") {
+            return "String\nString";
+        }
+        if String.equals(name, "concat") {
+            return "String\nString";
+        }
+        if String.equals(name, "startsWith") {
+            return "String\nString";
+        }
+        if String.equals(name, "contains") {
+            return "String\nString";
+        }
+        if String.equals(name, "equals") {
+            return "String\nString";
+        }
+        if String.equals(name, "firstLine") {
+            return "String";
+        }
+        if String.equals(name, "afterFirstLine") {
+            return "String";
+        }
+        if String.equals(name, "isEmpty") {
+            return "String";
+        }
+        if String.equals(name, "firstChar") {
+            return "String";
+        }
+        if String.equals(name, "afterFirstChar") {
+            return "String";
+        }
+        if String.equals(name, "isWhitespace") {
+            return "String";
+        }
+        if String.equals(name, "isIdentifierStart") {
+            return "String";
+        }
+        if String.equals(name, "isIdentifierContinue") {
+            return "String";
+        }
+        if String.equals(name, "isDigit") {
+            return "String";
+        }
+        return "";
+    }
+"#),
+            ("bytecodeNumberStaticParameterTypes", r#"    msg bytecodeNumberStaticParameterTypes name: &String -> String {
+        if String.equals(name, "parse") {
+            return "String";
+        }
+        if String.equals(name, "parseOr") {
+            return "String\nNumber";
+        }
+        if String.equals(name, "toString") {
+            return "Number";
+        }
+        if String.equals(name, "isPositive") {
+            return "Number";
+        }
+        if String.equals(name, "add") {
+            return "Number\nNumber";
+        }
+        if String.equals(name, "subtract") {
+            return "Number\nNumber";
+        }
+        return "";
+    }
+"#),
+            ("bytecodeStringStaticArity", r#"    msg bytecodeStringStaticArity name: &String -> String {
+        if String.equals(name, "codepoint") {
+            return "1";
+        }
+        if String.equals(name, "fromCodepoint") {
+            return "1";
+        }
+        if String.equals(name, "compare") {
+            return "2";
+        }
+        if String.equals(name, "concat") {
+            return "2";
+        }
+        if String.equals(name, "startsWith") {
+            return "2";
+        }
+        if String.equals(name, "contains") {
+            return "2";
+        }
+        if String.equals(name, "equals") {
+            return "2";
+        }
+        if String.equals(name, "firstLine") {
+            return "1";
+        }
+        if String.equals(name, "afterFirstLine") {
+            return "1";
+        }
+        if String.equals(name, "isEmpty") {
+            return "1";
+        }
+        if String.equals(name, "firstChar") {
+            return "1";
+        }
+        if String.equals(name, "afterFirstChar") {
+            return "1";
+        }
+        if String.equals(name, "isWhitespace") {
+            return "1";
+        }
+        if String.equals(name, "isIdentifierStart") {
+            return "1";
+        }
+        if String.equals(name, "isIdentifierContinue") {
+            return "1";
+        }
+        if String.equals(name, "isDigit") {
+            return "1";
+        }
+        return "";
+    }
+"#),
+            ("bytecodeNumberStaticArity", r#"    msg bytecodeNumberStaticArity name: &String -> String {
+        if String.equals(name, "parse") {
+            return "1";
+        }
+        if String.equals(name, "parseOr") {
+            return "2";
+        }
+        if String.equals(name, "toString") {
+            return "1";
+        }
+        if String.equals(name, "isPositive") {
+            return "1";
+        }
+        if String.equals(name, "add") {
+            return "2";
+        }
+        if String.equals(name, "subtract") {
+            return "2";
+        }
+        return "";
+    }
+"#),
+        ];
+        let mut baseline = source.to_owned();
+        for (name, original) in replacements {
+            let start = baseline.find(&format!("    msg {name} ")).unwrap();
+            let end = start + baseline[start..].find("\n    }\n").unwrap() + "\n    }\n".len();
+            baseline.replace_range(start..end, original);
+        }
+        let artifacts = [&baseline, source].map(|text| {
+            let program = Parser::new(text).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            compiler_bytecode_summary(&program)
+        });
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let names = ["", "codepoint", "fromCodepoint", "compare", "concat", "startsWith", "contains", "equals",
+            "firstLine", "afterFirstLine", "isEmpty", "firstChar", "afterFirstChar", "isWhitespace",
+            "isIdentifierStart", "isIdentifierContinue", "isDigit", "parse", "parseOr", "toString",
+            "isPositive", "add", "subtract", "unknown", "equals:", "Equals", "equals\n", "equals\r",
+            "compare\nconcat", "add\nsubtract", "é", "\0"];
+        let mut costs = [0_usize; 2];
+        for name in names {
+            for method in ["bytecodeStringStaticArity:", "bytecodeNumberStaticArity:",
+                "bytecodeStringStaticParameterTypes:", "bytecodeNumberStaticParameterTypes:"] {
+                let mut outputs = Vec::new();
+                for (index, (vm, receiver)) in vms.iter_mut().zip(&receivers).enumerate() {
+                    let before = vm.instruction_steps;
+                    outputs.push(vm.send_bytecode_message(receiver.clone(), method, vec![BytecodeValue::String(name.into())]).unwrap());
+                    costs[index] += vm.instruction_steps - before;
+                }
+                assert_eq!(outputs[0], outputs[1], "{method} {name:?}");
+            }
+        }
+        assert!(costs[1] * 5 < costs[0] * 3, "signature tables must save at least 40%: {costs:?}");
+        eprintln!("signature lookup instructions: baseline={} current={}", costs[0], costs[1]);
+    }
+
+    #[test]
+    fn compiler_symbol_fast_path_preserves_lexer_output_and_reduces_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg lexCursor ").unwrap();
+        let end = start + source[start..].find("    msg lexIdentifierCursor ").unwrap();
+        let mut baseline = source.to_owned();
+        baseline.replace_range(start..end, r#"    msg lexCursor cursor: &SourceCursor buffer tokens: &TokenBuffer {
+        while self.lexing {
+            while String.isWhitespace([cursor peek]) { [cursor next]; }
+            if [cursor isEmpty] { self.lexing = false; } else {
+                let character = [cursor next];
+                if String.isIdentifierStart(character) {
+                    [self lexIdentifierCursor: cursor word: character buffer: tokens];
+                } else {
+                    if String.isDigit(character) {
+                        [self lexNumberCursor: cursor value: character buffer: tokens];
+                    } else {
+                        if String.startsWith(character, "\"") {
+                            [self lexStringCursor: cursor value: "" buffer: tokens];
+                        } else {
+                            if String.startsWith(character, "/") {
+                                if String.startsWith([cursor peek], "/") {
+                                    [cursor next]; [self skipCommentCursor: cursor buffer: tokens];
+                                } else { [tokens append: String.concat("unexpected ", character)]; self.lexing = false; }
+                            } else {
+                                if String.startsWith(character, "-") {
+                                    if String.startsWith([cursor peek], ">") {
+                                        [cursor next]; [tokens append: "arrow"];
+                                    } else { [tokens append: String.concat("unexpected ", character)]; self.lexing = false; }
+                                } else {
+                                    if String.contains("(){}[]:;,.&=<>", character) {
+                                        [tokens append: [self.symbolTokens string: character]];
+                                    } else { [tokens append: String.concat("unexpected ", character)]; self.lexing = false; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+"#);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::from([("runtime.max_execution_ms".into(), "120000".into())])).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let long = "(){}[]:;,.&=<>".repeat(4096);
+        let mut inputs = vec![String::new(), source.into(), include_str!("../../../runtime/native-c.oox").into(), long.clone()];
+        for prefix in ["", "name_9 ", "123 ", "\"escaped\\\"quote\" ", "// comment\n", "-> ", "\u{2003}", "\u{1f600}", "@", "\0"] {
+            for suffix in ["", "(){}[]:;,.&=<>", "-", "->", "/", "// eof", "\"unfinished", " name"] {
+                inputs.push(format!("{prefix}{suffix}"));
+            }
+        }
+        for input in inputs {
+            let mut outputs = Vec::new();
+            let mut costs = Vec::new();
+            for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                let output = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(input.clone())]).unwrap();
+                let flags = ["lexing", "lexStringActive", "lexCommentActive"].map(|name| vm.bytecode_object_field(receiver.clone(), name).unwrap());
+                outputs.push((output, flags));
+                costs.push(vm.instruction_steps);
+            }
+            assert_eq!(outputs[0], outputs[1], "lexer mismatch for {} input bytes", input.len());
+            if input == long {
+                assert!(costs[0] - costs[1] > 500000, "symbol classification should bypass unrelated tests: {costs:?}");
+                eprintln!("symbol lexer differential: baseline={} current={} saved={}", costs[0], costs[1], costs[0] - costs[1]);
+            }
+        }
+    }
+
+    #[test]
     fn compiler_string_lexer_combines_special_character_checks_without_changing_tokens() {
         let source = include_str!("../../../compiler/ooxc.oox");
         let start = source.find("    msg lexStringCursor ").unwrap();
@@ -21799,6 +23210,51 @@ int main(void){
     }
 
     #[test]
+    fn compiler_signature_lookup_preserves_exact_names_and_missing_types() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        for (source, name, result, parameters) in [
+            ("", "missing", "", ""),
+            ("fn targetExtra(value: Number) -> Number {} fn target(value: String) -> String {}", "target", "String", "String\n"),
+            ("fn target(value: &String, count: &mut Number) {}", "target", "Unit", "String\nNumber\n"),
+            ("fn other(value: String) -> String {}", "missing", "", ""),
+            ("fn target() {}", "target", "Unit", ""),
+        ] {
+            let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            for (selector, expected) in [("functionReturnTypeFor:name:", result), ("functionParameterTypesFor:name:", parameters)] {
+                assert_eq!(vm.send_bytecode_message(compiler.clone(), selector, vec![tokens.clone(), BytecodeValue::String(name.into())]).unwrap(), BytecodeValue::String(expected.into()), "{selector} {source:?}");
+            }
+            let suffix = vm.send_bytecode_message(compiler.clone(), "bytecodeFunctionParameterTokensUncached:name:", vec![tokens.clone(), BytecodeValue::String(name.into())]).unwrap();
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeFunctionParameterTypesFrom:", vec![suffix]).unwrap(), BytecodeValue::String(parameters.into()), "uncached {source:?}");
+        }
+    }
+
+    #[test]
+    fn compiler_json_field_encode_is_not_a_response_selector_prefix() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::from([("runtime.max_call_depth".into(), "256".into())])).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("bytecode".into())]).unwrap();
+            let source = "class Reply { msg encode head: Bool body value: String bytes limit: Number -> String { return value; } } class Holder { var data: Json; init { self.data = Json.object(); } msg value -> String { return [self.data encode]; } } fn main() { let holder = Holder; println([holder value]); }";
+            let tokens = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            let output = vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![tokens]).unwrap();
+            let BytecodeValue::String(output) = output else { panic!("compiler must return text"); };
+                assert!(output.contains("send encode 0"), "{output}");
+                assert_eq!(execute_bytecode_for_host(&format!("oox-bytecode 1\nmodule json-field\nentry main\n{output}")).unwrap(), vec!["{}"]);
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeCurrentClass", BytecodeValue::String("Holder".into())).unwrap();
+        vm.send_bytecode_message(receiver.clone(), "bytecodeFieldValueMessage:tokens:selector:pushes:count:", vec![
+            BytecodeValue::String("load_local self\nload_field data".into()),
+            BytecodeValue::String("rbracket".into()),
+            BytecodeValue::String("encode".into()),
+            BytecodeValue::String("push_number 1".into()),
+            BytecodeValue::String("1".into()),
+        ]).unwrap();
+        assert_eq!(vm.bytecode_object_field(receiver, "bytecodeMessageError").unwrap(), BytecodeValue::String("message encode expects 0 arguments, got 1".into()));
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn compiler_lexer_child_uses_bounded_buffers_above_old_allocation_ceiling() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut child = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
@@ -21833,6 +23289,23 @@ int main(void){
             assert_eq!(vm.bytecode_object_field(receiver.clone(), "nextBuffer").unwrap(), BytecodeValue::Number(3));
             assert_eq!(vm.bytecode_object_field(receiver.clone(), "error").unwrap(), BytecodeValue::String("".into()));
         }
+    }
+
+    #[test]
+    fn compiler_debug_metadata_skips_imports_only_for_single_main() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeImportedPaths", BytecodeValue::String("entry.oox\nmissing-import.oox".into())).unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeFunctionNames", BytecodeValue::String("main".into())).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeDebugMetadata:", vec![BytecodeValue::String("missing-import.oox".into())]).unwrap(), BytecodeValue::String("".into()));
+        let directory = env::temp_dir().join(format!("oxide-debug-metadata-{}-{}", std::process::id(), now_epoch_ms()));
+        fs::create_dir(&directory).unwrap();
+        let imported = directory.join("helper.oox");
+        fs::write(&imported, "fn main() {}\n\nfn helper() {}\n").unwrap();
+        vm.set_bytecode_object_field(receiver.clone(), "bytecodeFunctionNames", BytecodeValue::String("main\nhelper".into())).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver, "bytecodeDebugMetadata:", vec![BytecodeValue::String(imported.to_string_lossy().into_owned())]).unwrap(), BytecodeValue::String(format!("debug helper {} 3\n", imported.display())));
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -21947,6 +23420,32 @@ int main(void){
     }
 
     #[test]
+    fn compiler_parameter_tail_index_preserves_cold_lookups_and_reduces_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let call = "            [self bytecodeIndexFunctionParameterTokens: tokens];\n";
+        assert_eq!(source.matches(call).count(), 1);
+        let baseline = source.replacen(call, "", 1);
+        let tokens = (0..100).map(|i| format!("fn\nident f{i}\nlparen\nident arg\ncolon\namp\nident String\nrparen\narrow\nident String\nlbrace\nreturn\nident arg\nsemicolon\nrbrace\n")).collect::<String>();
+        let mut results = Vec::new();
+        for source in [&baseline, source] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let before = vm.instruction_steps;
+            let mut tails = Vec::new();
+            for i in (0..100).rev() {
+                tails.push(vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterTokensFor:name:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String(format!("f{i}"))]).unwrap());
+                let cursor = vm.bytecode_object_field(receiver.clone(), "lookupTokenCursor").unwrap();
+                assert!(matches!(cursor, BytecodeValue::TokenCursor(_)));
+                assert_eq!(vm.send_bytecode_message(cursor, "remaining", vec![]).unwrap(), *tails.last().unwrap());
+            }
+            results.push((tails, vm.instruction_steps - before));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[1].1 * 2 < results[0].1, "index costs: {} versus {}", results[1].1, results[0].1);
+    }
+
+    #[test]
     fn compiler_parameter_tail_cache_preserves_signatures_and_source_changes() {
         let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
         let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
@@ -21991,9 +23490,12 @@ int main(void){
         let start = source.find("    msg bytecodeFunctionParameterTokensUncached ").unwrap();
         let end = source[start..].find("    msg bytecodeFunctionParameterTypesFrom ").unwrap() + start;
         let current = &source[start..end];
-        let before = "        let scanning = true;\n        while scanning {\n            if [self.lookupTokenCursor isEmpty] {\n                return \"\";\n            }\n";
+        let before = "        let scanning = true;\n        while scanning {\n            if [cursor isEmpty] {\n                return \"\";\n            }\n";
         assert_eq!(current.matches(before).count(), 1);
-        let baseline = current.replace(before, "        while [self hasNextLookupToken] {\n");
+        let baseline = current
+            .replace(before, "        while [self hasNextLookupToken] {\n")
+            .replace("        let cursor = self.lookupTokenCursor;\n", "")
+            .replace("[cursor ", "[self.lookupTokenCursor ");
         let old_source = format!("{}{}{}", &source[..start], baseline, &source[end..]);
         let artifacts = [&old_source, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
         for tokens in ["", "fn", "fn\nident target", "fn\r\nident target\r\nlparen\r\nrparen\r\n\r\n", "fn\nident target\nlparen\nrparen\nfn\nident target\nident arg\ncolon\nident Number", "ident ignored\nfn\nstring ignored\nfn\nident other\nlbrace\nrbrace"] {
@@ -22051,6 +23553,52 @@ int main(void){
             assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeAllowedImportPath:previous:",
                 vec![BytecodeValue::String("雪".repeat(count)), BytecodeValue::String("".into())]).unwrap(),
                 BytecodeValue::Bool(expected), "import character boundary {count}");
+        }
+    }
+
+    #[test]
+    fn compiler_block_prefilter_preserves_exact_tokens() {
+        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let mut candidates = vec![String::new(), "ident lbrace".into(), "string rbrace".into(), "lbrace_tail".into(), "prefix_rbrace".into()];
+        let membership = "lbrace\nrbrace";
+        for start in 0..membership.len() {
+            for end in start + 1..=membership.len() {
+                let token = &membership[start..end];
+                if !["lbrace", "rbrace"].contains(&token) { candidates.push(token.into()); }
+            }
+        }
+        candidates.extend((0..=127).filter_map(char::from_u32).chain(['\u{e9}', '\u{1f600}', '\u{10ffff}']).map(|c| c.to_string()));
+        for token in candidates {
+            for statement in [false, true] {
+                let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let tokens = vec!["rbrace".into(), "lbrace".into(), token.clone(), "rbrace".into(), "ident tail".into()];
+                let cursor = Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.clone(), cursor: 0 }));
+                let value = BytecodeValue::TokenCursor(cursor.clone());
+                if statement {
+                    let buffer = BytecodeValue::TokenBuffer(Rc::new(RefCell::new(TokenBufferValue { tokens: vec![], cursor: 0, bytes: 0 })));
+                    assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeNextBlockStatement:buffer:", vec![value, buffer.clone()]).unwrap(), BytecodeValue::Unit);
+                    assert_eq!(vm.send_bytecode_message(buffer, "join", vec![]).unwrap(), BytecodeValue::String(tokens[..4].join("\n")), "statement token {token:?}");
+                } else {
+                    vm.send_bytecode_message(receiver.clone(), "skipBlock:", vec![value]).unwrap();
+                }
+                assert_eq!(cursor.borrow().cursor, 4, "token {token:?}, statement={statement}");
+                assert_eq!(vm.bytecode_object_field(receiver, "bytecodeBlockError").unwrap(), BytecodeValue::String("".into()));
+            }
+        }
+        for (tokens, diagnostic) in [(vec![], "expected opening block"), (vec!["ident prefix"], "expected opening block"), (vec!["lbrace", "ident body"], "expected closing block")] {
+            for statement in [false, true] {
+                let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: tokens.iter().map(|s| (*s).into()).collect(), cursor: 0 })));
+                if statement {
+                    let buffer = BytecodeValue::TokenBuffer(Rc::new(RefCell::new(TokenBufferValue { tokens: vec![], cursor: 0, bytes: 0 })));
+                    vm.send_bytecode_message(receiver.clone(), "bytecodeNextBlockStatement:buffer:", vec![cursor, buffer]).unwrap();
+                } else {
+                    vm.send_bytecode_message(receiver.clone(), "skipBlock:", vec![cursor]).unwrap();
+                }
+                let expected = if statement { "expected closing block" } else { diagnostic };
+                assert_eq!(vm.bytecode_object_field(receiver, "bytecodeBlockError").unwrap(), BytecodeValue::String(expected.into()));
+            }
         }
     }
 
@@ -22166,6 +23714,46 @@ int main(void){
     }
 
     #[test]
+    fn compiler_qualified_members_do_not_resolve_as_global_calls() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let directory = env::temp_dir().join(format!("oxide-qualified-call-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            let path = directory.join("case.oox");
+            let compile = |source: &str| {
+                fs::write(&path, source).unwrap();
+                let mut runtime = Runtime::with_options(&compiler, RuntimeOptions {
+                    settings: HashMap::from([
+                        ("compiler.mode".into(), "bytecode-value".into()),
+                        ("compiler.input".into(), path.to_string_lossy().into_owned()),
+                    ]), ..RuntimeOptions::default()
+                }.for_compiler_invocation());
+                let Value::String(result) = runtime.run_main().unwrap() else { panic!("expected bytecode text") };
+                result
+            };
+            let valid = include_str!("../../../fixtures/compiler-builtin-member-collision.oox");
+            typecheck_program(&Parser::new(valid).unwrap().parse_program().unwrap()).unwrap();
+            let artifact = compile(valid);
+            assert!(artifact.starts_with("oox-bytecode 1\n"), "{artifact}");
+            assert_eq!(execute_bytecode_for_host(&artifact).unwrap(), ["<Bytes 0>", "ab", "1", "global", "7", "nested 9"]);
+            for source in [
+                "fn empty(value: Number) -> Number { return value; } fn main() { Bytes.empty(1); }",
+                "fn length(value: String) -> String { return value; } fn main() { Bytes.length(1); }",
+                "fn empty(value: Number) -> Number { return value; } fn main() { empty(); }",
+                "fn concat(value: Number) -> Number { return value; } fn main() { concat(\"bad\"); }",
+                "fn concat(value: Number) -> Number { return value; } fn main() { String.concat(\"a\", Number.toString(concat())); }",
+                "fn length(value: String) -> String { return value; } fn main() { String.concat(\"a\", length(1)); }",
+                "fn nope(value: Number) -> Number { return value; } fn main() { Bytes.nope(1); }",
+            ] {
+                let result = compile(source);
+                assert!(result.starts_with("compiler-error\n"), "{source}: {result}");
+            }
+            assert_eq!(compile(valid), artifact, "qualified calls must recover after invalid calls");
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn compiler_call_arity_scan_bounds_nested_argument_work() {
         let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
         let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
@@ -22188,6 +23776,46 @@ int main(void){
             ("number 1\ncomma\nnumber 2\nrparen", "8", "9"),
         ] {
             assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(tokens.into()), BytecodeValue::String(seed.into())]).unwrap(), BytecodeValue::String(expected.into()), "{tokens}");
+        }
+    }
+
+    #[test]
+    fn compiler_call_arity_shared_identifier_tail_preserves_cursor_and_counts() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let shared = r#"                                        }
+                                        self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                                        if String.equals([self.lookupTokenCursor peek], "lparen") {
+                                            [self skipBytecodeCallStaticArgument];
+                                        }
+"#;
+        assert_eq!(source.matches(shared).count(), 1);
+        let baseline = source.replacen(shared, r#"                                            self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                                            if String.equals([self.lookupTokenCursor peek], "lparen") {
+                                                [self skipBytecodeCallStaticArgument];
+                                            }
+                                        } else {
+                                            self.bytecodeArity = [self nextBytecodeArity: self.bytecodeArity];
+                                            if String.equals([self.lookupTokenCursor peek], "lparen") {
+                                                [self skipBytecodeCallStaticArgument];
+                                            }
+                                        }
+"#, 1);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let long = format!("{}rparen\ntrailing", "ident object\ndot\nident field\nlparen\nnumber 1\nrparen\ncomma\nident f\nlparen\nnumber 2\nrparen\ncomma\n".repeat(256));
+        for input in ["", "ident value", "ident value\nrparen\ntrailing", "ident object\ndot", "ident object\ndot\nident field\ndot",
+            "ident object\ndot\nident field\ndot\nident value\ncomma\nnumber 1\nrparen\ntrailing",
+            "ident f\nlparen\nnumber 1", "ident object\ndot\nident call\nlparen\nlbracket\nident self\nident read\nrbracket\nrparen\nrparen\ntrailing",
+            "true\ncomma\nfalse\ncomma\nstring x\nrparen\ntrailing", "ident value\r\nrparen\r\ntrailing", &long] {
+            for seed in ["0", "3", "8"] {
+                let states = vms.iter_mut().zip(&receivers).map(|(vm, receiver)| {
+                    let result = vm.send_bytecode_message(receiver.clone(), "bytecodeCallArity:count:", vec![BytecodeValue::String(input.into()), BytecodeValue::String(seed.into())]).unwrap();
+                    let cursor = vm.bytecode_object_field(receiver.clone(), "lookupTokenCursor").unwrap();
+                    (result, vm.bytecode_object_field(receiver.clone(), "bytecodeArity").unwrap(), vm.send_bytecode_message(cursor, "remaining", vec![]).unwrap())
+                }).collect::<Vec<_>>();
+                assert_eq!(states[0], states[1], "input={input:?}, seed={seed}");
+            }
         }
     }
 
@@ -22220,6 +23848,7 @@ int main(void){
             assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeClassInitializers:", vec![tokens]).unwrap(), BytecodeValue::String("".into()), "{source}");
         }
     }
+
 
     #[test]
     fn compiler_branch_body_tail_preserves_execution_and_bounds_emission() {
@@ -22275,15 +23904,18 @@ int main(void){
             ("rbrace\nident tail", "rbrace", "ident tail"),
         ] {
             let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: input.lines().map(str::to_owned).collect(), cursor: 0 })));
-            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeNextStatement:", vec![cursor.clone()]).unwrap(), BytecodeValue::String(expected.into()), "{input}");
+            let buffer = BytecodeValue::TokenBuffer(Rc::new(RefCell::new(TokenBufferValue { tokens: vec![], cursor: 0, bytes: 0 })));
+            assert_eq!(vm.send_bytecode_message(compiler.clone(), "bytecodeNextStatement:buffer:", vec![cursor.clone(), buffer.clone()]).unwrap(), BytecodeValue::Unit);
+            assert_eq!(vm.send_bytecode_message(buffer, "join", vec![]).unwrap(), BytecodeValue::String(expected.into()), "{input}");
             let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
             let cursor = cursor.borrow();
             assert_eq!(cursor.tokens[cursor.cursor..].join("\n"), remaining, "{input}");
         }
         let input = format!("if\ntrue\nlbrace\n{}rbrace\nident tail", "ident body\n".repeat(2000));
         let cursor = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue { tokens: input.lines().map(str::to_owned).collect(), cursor: 0 })));
+        let buffer = BytecodeValue::TokenBuffer(Rc::new(RefCell::new(TokenBufferValue { tokens: vec![], cursor: 0, bytes: 0 })));
         let before = vm.instruction_steps;
-        vm.send_bytecode_message(compiler.clone(), "bytecodeNextStatement:", vec![cursor.clone()]).unwrap();
+        vm.send_bytecode_message(compiler.clone(), "bytecodeNextStatement:buffer:", vec![cursor.clone(), buffer]).unwrap();
         let instructions = vm.instruction_steps - before;
         assert!(instructions < 52_000, "statement scan used {instructions} instructions");
         let BytecodeValue::TokenCursor(cursor) = cursor else { unreachable!() };
@@ -23143,6 +24775,46 @@ int main(void){
     }
 
     #[test]
+    fn compiler_tool_validation_only_visits_identifiers() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("                if String.equals(token, \"ident Tool\") {").unwrap();
+        let declaration = start + source[start..].find("            } else {\n                let declaration").unwrap();
+        let end = declaration + source[declaration..].find("        }\n        self.validationLocalScope = \"\";").unwrap();
+        let baseline = format!("{}{}{}{}", &source[..start], &source[declaration..end], &source[start..declaration], &source[end..]);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        for input in [
+            "fn main() { Tool.available(); Tool.named(\"ok\"); }",
+            "fn main() { Tool.available(1); }",
+            "fn main() { Tool.named(true); }",
+            "fn main() { Tool.register(\"name\", 1); }",
+            "class Holder { init { Tool.named(true); } msg check { Tool.available(1); } }",
+            "fn main() { Directory.createNew(\"tree\"); Directory.createChild(\"tree\", 1); }",
+            "fn main() { let x = \"ident Tool\"; if true { Number.add(1, 2); } }",
+        ] {
+            let mut observations = Vec::new();
+            for artifact in &artifacts {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
+                vm.send_bytecode_message(compiler.clone(), "bytecodeCollectNames:", vec![lexical.clone()]).unwrap();
+                vm.send_bytecode_message(compiler.clone(), "bytecodeValidateStaticCalls:source:", vec![lexical.clone(), lexical]).unwrap();
+                observations.push(vm.bytecode_object_field(compiler, "unknownType").unwrap());
+            }
+            assert_eq!(observations[0], observations[1], "{input}");
+        }
+        let tokens = "lbrace\nrbrace\nsemicolon\n".repeat(10000);
+        let mut costs = Vec::new();
+        for artifact in &artifacts {
+            let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.instruction_steps = 0;
+            vm.send_bytecode_message(compiler, "bytecodeValidateStaticCalls:source:", vec![BytecodeValue::String(tokens.clone()), BytecodeValue::String(tokens.clone())]).unwrap();
+            costs.push(vm.instruction_steps);
+        }
+        assert!(costs[0] - costs[1] >= 150000, "non-identifiers must skip Tool dispatch: {costs:?}");
+    }
+
+    #[test]
     fn compiler_static_validation_captures_scopes_lazily_and_preserves_diagnostics() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
             let source = include_str!("../../../compiler/ooxc.oox");
@@ -23151,9 +24823,12 @@ int main(void){
             let method = &source[start..end];
             let capture = "                                if scopeReady {\n\n                                } else {\n                                    scopePosition = [self validationScopeFor: scopeDeclaration cursor: self.tokenCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];\n                                    scopeReady = true;\n                                }\n";
             assert_eq!(method.matches(capture).count(), 1, "lazy capture reference anchor must match");
+            let checked_capture = "                                        if scopeReady {\n\n                                        } else {\n                                            scopePosition = [self validationScopeFor: scopeDeclaration cursor: self.tokenCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];\n                                            scopeReady = true;\n                                        }\n";
+            assert_eq!(method.matches(checked_capture).count(), 1, "checked invocation lazy capture reference anchor must match");
             let eager = method.replace("        let scopeStart = 0;\n        let scopeDeclaration = \"\";\n        let scopeReady = true;\n", "")
                 .replace("                    scopeDeclaration = String.concat(token, \"\");\n                    scopeStart = position;\n                    scopeReady = false;", "                    scopePosition = [self validationScopeFor: token cursor: self.tokenCursor position: position scope: scopeCursor captured: scopePosition source: tokens];")
-                .replace(capture, "");
+                .replace(capture, "")
+                .replace(checked_capture, "");
             assert!(!eager.contains("scopeReady"));
             let baseline = format!("{}{}{}", &source[..start], eager, &source[end..]);
             let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
@@ -23166,12 +24841,15 @@ int main(void){
                 ("fn main() { Number.add(1); String.concat(1, 2); }", "function Number.add expects 2 arguments, got 1"),
                 ("fn main() { Number.add(Number.add(1, 2), 3); }", ""),
                 ("fn main() { String; Tool; Unknown.inspect(); }", ""),
+                ("fn contract(value: &String) -> String { return value; } fn target(value: &String) -> String { return value; } fn main() { let value = \"ok\"; Function.invokeAs(target, contract, value); }", ""),
+                ("fn contract(value: &String) -> String { return value; } fn target(value: &String) -> String { return value; } fn main() { let value = 7; Function.invokeAs(target, contract, value); }", "function Function.invokeAs argument expects String but got Number"),
             ];
             for artifact in &artifacts {
                 for (input, expected) in cases {
                     let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
                     let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
                     let lexical = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
+                    vm.send_bytecode_message(compiler.clone(), "bytecodeCollectNames:", vec![lexical.clone()]).unwrap();
                     vm.send_bytecode_message(compiler.clone(), "bytecodeValidateStaticCalls:source:", vec![lexical.clone(), lexical]).unwrap();
                     assert_eq!(vm.bytecode_object_field(compiler.clone(), "unknownType").unwrap(), BytecodeValue::String(expected.into()), "{input}");
                     assert_eq!(vm.bytecode_object_field(compiler, "validationLocalScope").unwrap(), BytecodeValue::String("".into()));
@@ -23888,6 +25566,36 @@ int main(void){
     }
 
     #[test]
+    fn compiler_unsupported_token_cursor_preserves_diagnostics_and_reuse() {
+        let cases = [
+            ("", ""),
+            ("ident String\ndot\nident concat\nlparen", ""),
+            ("ident String\ndot\nident missing\nlparen", "unsupported bootstrap bytecode static call"),
+            ("ident object\ndot\nident child\ndot\nident value", ""),
+            ("ident object\ndot\nident child\ndot\nident value\nlparen", "unsupported bootstrap bytecode field call"),
+            ("ident object\ndot\nident child\ndot\nrparen", "field read expects field name"),
+            ("ident object\ndot\nsemicolon", "unsupported bootstrap bytecode static call"),
+            ("ident self\ndot\nident method\nlparen", ""),
+            ("ident Directory\ndot\nident snapshotMode\nlparen", ""),
+        ];
+        let mut program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        let mut driver = "fn main() { let compiler = OxCompiler target: \"oox-ir\";".to_string();
+        for (tokens, _) in cases {
+            driver.push_str(&format!("println([compiler bytecodeUnsupportedTokens: {}]);", serde_json::to_string(tokens).unwrap()));
+        }
+        driver.push('}');
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        let expected: Vec<_> = cases.into_iter().map(|(_, diagnostic)| diagnostic.to_string()).collect();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, expected);
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        vm.call("main", vec![]).unwrap();
+        assert_eq!(vm.output, expected);
+    }
+
+    #[test]
     fn json_alias_mutation_and_nested_snapshots_match_source_and_bytecode() {
         let source = r#"
             fn change(payload: &mut Json) {
@@ -23981,6 +25689,243 @@ int main(void){
             .unwrap_err(),
             "runtime output budget exceeded (max 1 bytes)"
         );
+    }
+
+    #[test]
+    fn immutable_bytes_source_vm_parity_and_fatal_bounds() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("fixtures/bytes.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        let mut expected = vec!["256".to_string()];
+        expected.extend((0..256).map(|byte| byte.to_string()));
+        expected.extend(["256", "262", "4", "65", "0", "195", "169", "<Bytes 0>", "<Bytes 256>"].map(str::to_string));
+        assert_eq!(runtime.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        for (expression, diagnostic) in [
+            ("Bytes.fromByte(Number.subtract(0, 1))", "invalid byte"),
+            ("Bytes.fromByte(256)", "invalid byte"),
+            ("Bytes.at(Bytes.empty(), 0)", "byte index out of bounds"),
+            ("Bytes.at(Bytes.fromByte(255), 1)", "byte index out of bounds"),
+            ("Bytes.at(Bytes.fromByte(0), Number.subtract(0, 1))", "byte index out of bounds"),
+        ] {
+            let source = format!("fn main() {{ println({expression}); println(\"unreachable\"); }}");
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            let error = runtime.run_main().unwrap_err();
+            assert_eq!(error.kind, RuntimeErrorKind::Fatal);
+            assert_eq!(error.message, diagnostic);
+            assert!(runtime.output.is_empty());
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert_eq!(vm.call("main", vec![]).unwrap_err(), diagnostic);
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+            assert!(vm.output.is_empty());
+        }
+        for source in [
+            "fn main() { Bytes.length(\"text\"); }",
+            "fn main() { String.concat(Bytes.empty(), \"text\"); }",
+            "fn main() { Bytes.fromByte(true); }",
+            "fn main() { Bytes.at(Bytes.empty()); }",
+        ] {
+            assert!(typecheck_program(&Parser::new(source).unwrap().parse_program().unwrap()).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn immutable_bytes_composition_exact_limit() {
+        let bytes = vec![255; MAX_STRING_COMPOSITION_BYTES];
+        assert_eq!(bounded_bytes(bytes.clone()).unwrap().len(), MAX_STRING_COMPOSITION_BYTES);
+        assert_eq!(bytes_concat(&bytes, &[]).unwrap().len(), MAX_STRING_COMPOSITION_BYTES);
+        assert_eq!(bytes_concat(&bytes, &[0]).unwrap_err(), "bytes byte limit exceeded");
+        assert_eq!(bounded_bytes(vec![0; MAX_STRING_COMPOSITION_BYTES + 1]).unwrap_err(), "bytes byte limit exceeded");
+    }
+
+    #[test]
+    fn crypto_sha256_source_vm_parity_and_borrowed_types() {
+        assert_eq!(sha256_bytes(&vec![0; MAX_STRING_COMPOSITION_BYTES + 1]).unwrap_err(), "digest byte limit exceeded");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("fixtures/crypto-sha256.oox")).unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        let expected = vec![
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "3",
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+            "40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880",
+            "global function",
+        ];
+        assert_eq!(runtime.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        for source in [
+            "fn main() { Bytes.sha256(); }",
+            "fn main() { Bytes.sha256(Bytes.empty(), Bytes.empty()); }",
+            "fn main() { Bytes.sha256(\"abc\"); }",
+            "fn main() { Bytes.sha256(1); }",
+            "fn main() { Bytes.sha224(Bytes.empty()); }",
+        ] {
+            assert!(typecheck_program(&Parser::new(source).unwrap().parse_program().unwrap()).is_err(), "{source}");
+        }
+        for (ir, diagnostic) in [
+            ("call Bytes.sha256 0", "bytecode `Bytes.sha256` expected 1 arguments, got 0"),
+            ("push_number 1\ncall Bytes.sha256 1", "Bytes.sha256 expects Bytes"),
+        ] {
+            let mut vm = BytecodeVm::parse(&format!("oox-bytecode 1\nmodule invalid\nentry main\nfn main\n{ir}\nend\n"), HashMap::new()).unwrap();
+            assert_eq!(vm.call("main", vec![]).unwrap_err(), diagnostic);
+            assert!(vm.output.is_empty());
+        }
+    }
+
+    #[test]
+    fn binary_file_bytes_source_vm_parity_and_bounds() {
+        let directory = env::temp_dir().join(format!("oxide-binary-file-{}-{}", std::process::id(), now_epoch_ms()));
+        fs::create_dir(&directory).unwrap();
+        let file = directory.join("all-octets.bin");
+        fs::write(&file, (0..=255u8).collect::<Vec<_>>()).unwrap();
+        let source = format!("fn main() {{ let path = {}; println(File.existsBytes(path)); let bytes = File.readBytes(path); println(Bytes.length(bytes)); let i = 0; while Number.isPositive(Number.subtract(256, i)) {{ println(Bytes.at(bytes, i)); i = Number.add(i, 1); }} }}", serde_json::to_string(&file.to_string_lossy()).unwrap());
+        let program = Parser::new(&source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut source = Runtime::new(&program);
+        source.run_main().unwrap();
+        let mut expected = vec!["true".to_string(), "256".to_string()];
+        expected.extend((0..256).map(|byte| byte.to_string()));
+        assert_eq!(source.output, expected);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+        fs::write(&file, vec![255; MAX_STRING_COMPOSITION_BYTES]).unwrap();
+        assert_eq!(read_bytes_file(file.to_str().unwrap()).unwrap().len(), MAX_STRING_COMPOSITION_BYTES);
+        fs::write(&file, vec![255; MAX_STRING_COMPOSITION_BYTES + 1]).unwrap();
+        assert_eq!(read_bytes_file(file.to_str().unwrap()).unwrap_err(), "bytes byte limit exceeded");
+        assert_eq!(read_bytes_file(directory.to_str().unwrap()).unwrap_err(), "binary file requires regular file");
+        for source in ["fn main() { File.readBytes(1); }", "fn main() { File.existsBytes(); }", "fn main() { Tcp.writeBytes(1, \"text\"); }", "fn main() { File.publishBytes(\"state/data\", \"text\"); }", "fn main() { File.publishBytes(Bytes.empty(), Bytes.empty()); }", "fn main() { File.publishBytes(\"state/data\"); }"] {
+            assert!(typecheck_program(&Parser::new(source).unwrap().parse_program().unwrap()).is_err(), "{source}");
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn native_instruction_emission_omits_redundant_whitespace() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let backend = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&backend), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let receiver = vm.construct_bytecode_object("NativeC", vec![]).unwrap();
+        let module = "oox-bytecode 1\nmodule compact\nentry main\nfn main\npush_number 1\nstore_local value\nload_local value\ncall Number.toString 1\ncall println 1\npop\nend\n";
+        let BytecodeValue::String(generated) = vm.send_bytecode_message(receiver, "lower:", vec![BytecodeValue::String(module.into())]).unwrap() else { panic!("expected native C"); };
+        assert!(!generated.starts_with("compiler-error"), "{generated}");
+        assert!(generated.contains("#define T tick\n"));
+        assert!(generated.contains("T();P(&q,L(&q,0));"));
+        assert!(generated.contains("T();{V stored=O(&q);*B(&q,0)=stored;}"));
+        assert!(generated.contains("T();{A(&q,args,1);P(&q,"));
+        assert!(!generated.contains("tick(); push(&q,"));
+        assert!(!generated.contains("tick(); { arguments(&q,args,"));
+        assert_eq!(execute_bytecode_for_host(module).unwrap(), ["1"]);
+    }
+
+    #[test]
+    fn executable_publication_is_typed_but_never_falls_back_to_bootstrap_writes() {
+        let program = Parser::new("fn main() { println(File.publishExecutableBytes(\"state/program\", Bytes.fromUtf8(\"body\"))); }").unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        assert!(artifact.contains("call File.publishExecutableBytes 2\n"));
+        let mut source = Runtime::new(&program);
+        assert!(source.run_main().unwrap_err().to_string().contains("File.publishExecutableBytes requires native output grants"));
+        assert!(source.output.is_empty());
+        assert!(execute_bytecode_for_host(&artifact).unwrap_err().to_string().contains("File.publishExecutableBytes requires native output grants"));
+        for expression in ["File.publishExecutableBytes(\"state/program\")", "File.publishExecutableBytes(1, Bytes.empty())", "File.publishExecutableBytes(\"state/program\", \"text\")"] {
+            let source = format!("fn main() {{ {expression}; }}");
+            assert!(typecheck_program(&Parser::new(&source).unwrap().parse_program().unwrap()).is_err(), "{expression}");
+        }
+    }
+
+    #[test]
+    fn directory_snapshot_mode_is_typed_and_native_only() {
+        let program = Parser::new("fn main() { println(Number.add(Directory.snapshotMode(\"image\"), 1)); }").unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().to_string().contains("Directory.snapshotMode requires native directory snapshots"));
+        assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err().to_string().contains("Directory.snapshotMode requires native directory snapshots"));
+        for expression in ["Directory.snapshotMode()", "Directory.snapshotMode(1)", "Directory.snapshotMode(Bytes.empty())", "Directory.snapshotMode(\"image\", \"other\")"] {
+            let program = Parser::new(&format!("fn main() {{ {expression}; }}")).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&program).is_err());
+        }
+    }
+
+    #[test]
+    fn directory_snapshot_identity_is_typed_and_native_only() {
+        let program = Parser::new("fn main() { println(String.concat(Directory.snapshotIdentity(\"image\"), \"\")); }").unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().to_string().contains("Directory.snapshotIdentity requires native directory snapshots"));
+        assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err().to_string().contains("Directory.snapshotIdentity requires native directory snapshots"));
+        for expression in ["Directory.snapshotIdentity()", "Directory.snapshotIdentity(1)", "Directory.snapshotIdentity(Bytes.empty())", "Directory.snapshotIdentity(\"image\", \"other\")", "Number.add(Directory.snapshotIdentity(\"image\"), 1)"] {
+            let source = format!("fn main() {{ {expression}; }}");
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&program).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn snapshot_mode_is_typed_and_has_no_ambient_bootstrap_fallback() {
+        let program = Parser::new("fn main() { println(Number.add(File.snapshotMode(\"input\"), 1)); }").unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().to_string().contains("File.snapshotMode requires native read snapshots"));
+        assert!(runtime.output.is_empty());
+        assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err().to_string().contains("File.snapshotMode requires native read snapshots"));
+        for expression in ["File.snapshotMode()", "File.snapshotMode(1)", "File.snapshotMode(Bytes.empty())", "File.snapshotMode(\"input\", \"extra\")"] {
+            let source = format!("fn main() {{ {expression}; }}");
+            assert!(typecheck_program(&Parser::new(&source).unwrap().parse_program().unwrap()).is_err(), "{expression}");
+        }
+    }
+
+    #[test]
+    fn directory_creation_is_typed_and_rejects_bootstrap_execution() {
+        for expression in ["Directory.createNew(\"image\")", "Directory.createChild(\"image\", \"bin\")", "Directory.identity(\"image\")"] {
+            let source = format!("fn main() {{ println({expression}); }}");
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert!(runtime.run_main().unwrap_err().to_string().contains("requires native new-directory grants"));
+            assert!(runtime.output.is_empty());
+            assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err().to_string().contains("requires native new-directory grants"));
+        }
+        for expression in ["Directory.createNew()", "Directory.createNew(1)", "Directory.createChild(\"image\")", "Directory.createChild(\"image\", Bytes.empty())", "Directory.identity(1)"] {
+            let source = format!("fn main() {{ {expression}; }}");
+            assert!(typecheck_program(&Parser::new(&source).unwrap().parse_program().unwrap()).is_err(), "{expression}");
+        }
+    }
+
+    #[test]
+    fn process_text_is_typed_and_native_only() {
+        let source = "fn main() { let args = Json.array(); let result = Process.runText(\"compiler\", args, \"scratch\", 1000, 4096); println([result number: \"exitCode\"]); }";
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().to_string().contains("Process.runText requires native process grants"));
+        assert!(runtime.output.is_empty());
+        assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err().to_string().contains("Process.runText requires native process grants"));
+        for expression in ["Process.runText()", "Process.runText(1, Json.array(), \"scratch\", 1000, 4096)", "Process.runText(\"compiler\", \"args\", \"scratch\", 1000, 4096)", "Process.runText(\"compiler\", Json.array(), 1, 1000, 4096)", "Process.runText(\"compiler\", Json.array(), \"scratch\", true, 4096)", "Process.runText(\"compiler\", Json.array(), \"scratch\", 1000, false)"] {
+            let source = format!("fn main() {{ {expression}; }}");
+            assert!(typecheck_program(&Parser::new(&source).unwrap().parse_program().unwrap()).is_err(), "{expression}");
+        }
+    }
+
+    #[test]
+    fn process_executable_admission_is_typed_and_native_only() {
+        let source = "fn main() { println(Process.admitExecutable(\"new\", \"work\", \"generated\")); }";
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert!(runtime.run_main().unwrap_err().to_string().contains("Process.admitExecutable requires native process grants"));
+        assert!(runtime.output.is_empty());
+        assert!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err().to_string().contains("Process.admitExecutable requires native process grants"));
+        for expression in ["Process.admitExecutable()", "Process.admitExecutable(1, \"work\", \"generated\")", "Process.admitExecutable(\"new\", false, \"generated\")", "Process.admitExecutable(\"new\", \"work\", Bytes.empty())"] {
+            let source = format!("fn main() {{ {expression}; }}");
+            assert!(typecheck_program(&Parser::new(&source).unwrap().parse_program().unwrap()).is_err(), "{expression}");
+        }
     }
 
     #[test]
@@ -24467,6 +26412,184 @@ end
     }
 
     #[test]
+    fn oox_checked_invocation_validates_contract_argument_types_in_local_scopes() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let artifact = compiler_bytecode_summary(&compiler);
+            let directory = env::temp_dir().join(format!("oxide-callback-types-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            let input = directory.join("input.oox");
+            let base = "fn contract(value: String) -> String { return value; } fn target(value: String) -> String { return value; } fn number() -> Number { return 7; }";
+            for (body, expected) in [
+                ("Function.invokeAs(target, contract, \"ok\");", ""),
+                ("Function.invokeAs(7, contract, \"ok\");", "function Function.invokeAs argument expects Function but got Number"),
+                ("Function.invokeAs(target, contract, 7);", "function Function.invokeAs argument expects String but got Number"),
+                ("Function.invokeAs(target, contract, number());", "function Function.invokeAs argument expects String but got Number"),
+                ("let value = 7; Function.invokeAs(target, contract, value);", "function Function.invokeAs argument expects String but got Number"),
+                ("let value = \"ok\"; Function.invokeAs(target, contract, value);", ""),
+                ("let callback = \"not a function\"; Function.invokeAs(callback, contract, \"ok\");", "function Function.invokeAs argument expects Function but got String"),
+            ] {
+                let source = format!("{base} fn main() {{ {body} }}");
+                let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let tokens = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(source.clone())]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "bytecodeCollectNames:", vec![tokens.clone()]).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "bytecodeValidateStaticCalls:source:", vec![tokens.clone(), tokens]).unwrap();
+                assert_eq!(vm.bytecode_object_field(receiver, "unknownType").unwrap(), BytecodeValue::String(expected.into()), "{source}");
+                fs::write(&input, &source).unwrap();
+                let mut integrated = BytecodeVm::parse(&artifact, HashMap::from([
+                    ("compiler.input".into(), input.to_string_lossy().into_owned()),
+                    ("compiler.mode".into(), "bytecode-value".into()),
+                    ("runtime.max_call_depth".into(), "256".into()),
+                ])).unwrap();
+                let BytecodeValue::String(output) = integrated.call("main", vec![]).unwrap() else { panic!("expected compiler output"); };
+                if expected.is_empty() {
+                    assert!(output.starts_with("oox-bytecode 1\n"), "{output}");
+                } else {
+                    assert!(output.starts_with("compiler-error\n"), "{output}");
+                    assert!(output.contains(expected), "{output}");
+                }
+            }
+            for (declaration, expected) in [
+                ("fn dispatch(value: Number) { Function.invokeAs(target, contract, value); }", "function Function.invokeAs argument expects String but got Number"),
+                ("fn dispatch(value: String) { Function.invokeAs(target, contract, value); }", ""),
+                ("fn dispatch(value: &Number) { Function.invokeAs(target, contract, value); }", "function Function.invokeAs argument expects String but got Number"),
+                ("fn dispatch(value: &mut Number) { Function.invokeAs(target, contract, value); }", "function Function.invokeAs argument expects String but got Number"),
+                ("fn dispatch(callback: Number) { Function.invokeAs(callback, contract, \"ok\"); }", "function Function.invokeAs argument expects Function but got Number"),
+                ("class Dispatch { msg call value: Number { Function.invokeAs(target, contract, value); } }", "function Function.invokeAs argument expects String but got Number"),
+                ("class Dispatch { init value: Number { Function.invokeAs(target, contract, value); } }", "function Function.invokeAs argument expects String but got Number"),
+                ("fn other(value: Number) {} fn dispatch(value: String) { Function.invokeAs(target, contract, value); }", ""),
+            ] {
+                fs::write(&input, format!("{base} {declaration} fn main() {{}}")).unwrap();
+                let mut vm = BytecodeVm::parse(&artifact, HashMap::from([
+                    ("compiler.input".into(), input.to_string_lossy().into_owned()),
+                    ("compiler.mode".into(), "bytecode-value".into()),
+                    ("runtime.max_call_depth".into(), "256".into()),
+                ])).unwrap();
+                let BytecodeValue::String(output) = vm.call("main", vec![]).unwrap() else { panic!("expected compiler output"); };
+                if expected.is_empty() {
+                    assert!(output.starts_with("oox-bytecode 1\n"), "{output}");
+                } else {
+                    assert!(output.starts_with("compiler-error\n"), "{output}");
+                    assert!(output.contains(expected), "{output}");
+                }
+            }
+            let source = format!("{base} fn other() {{ let value = 7; }} fn main() {{ let value = \"ok\"; Function.invokeAs(target, contract, value); }}");
+            let mut vm = BytecodeVm::parse(&artifact, HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let tokens = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(source)]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "bytecodeCollectNames:", vec![tokens.clone()]).unwrap();
+            vm.send_bytecode_message(receiver.clone(), "bytecodeValidateStaticCalls:source:", vec![tokens.clone(), tokens]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver, "unknownType").unwrap(), BytecodeValue::String("".into()));
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_initializer_prefix_preserves_inference_and_reduces_cursor_work() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let source = include_str!("../../../compiler/ooxc.oox");
+            let optimized = r#"                            if String.startsWith(initializer, "ident Function\ndot\n") {
+                                if String.startsWith(initializer, "ident Function\ndot\nident invokeAs\nlparen") {
+                                    initializer = String.concat("ident Function\ndot\nident invokeAs\n", [scopeCursor callTokensAfter: 5]);
+                                }
+                                if String.startsWith(initializer, "ident Function\ndot\nident invokeAsElse\nlparen") {
+                                    initializer = String.concat("ident Function\ndot\nident invokeAsElse\n", [scopeCursor callTokensAfter: 5]);
+                                }
+                            }"#;
+            let previous = r#"                            if String.equals([scopeCursor tokenAt: 2], "ident Function") {
+                                if String.equals([scopeCursor tokenAt: 3], "dot") {
+                                    if String.equals([scopeCursor tokenAt: 4], "ident invokeAs") {
+                                        initializer = String.concat("ident Function\ndot\nident invokeAs\n", [scopeCursor callTokensAfter: 5]);
+                                    }
+                                    if String.equals([scopeCursor tokenAt: 4], "ident invokeAsElse") {
+                                        initializer = String.concat("ident Function\ndot\nident invokeAsElse\n", [scopeCursor callTokensAfter: 5]);
+                                    }
+                                }
+                            }"#;
+            assert_eq!(source.matches(optimized).count(), 1);
+            let baseline = source.replace(optimized, previous);
+            let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+            let declarations = "fn contract(value: String) -> String { return value; } fn target(value: String) -> String { return value; } fn number() -> Number { return 7; } fn factory() -> Function { return target; }";
+            let mut saved = 0;
+            for initializer in ["7", "\"ok\"", "true", "target", "Function.invokeAs(target, contract, \"ok\")", "Function.invokeAs(factory(), contract, \"ok\")", "Function.invokeAs(target, contract, number())", "Function.invokeAs(target, contract)", "Function.invokeAs(target)", "Function.invokeAs", "Function.invokeAsElse(target, contract)", "Function.other(target, contract)"] {
+                let mut results = Vec::new();
+                let mut costs = Vec::new();
+                for artifact in &artifacts {
+                    let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                    vm.max_call_depth = 256;
+                    let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                    let global = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(declarations.into())]).unwrap();
+                    vm.send_bytecode_message(receiver.clone(), "bytecodeCollectNames:", vec![global.clone()]).unwrap();
+                    let scope = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(format!("fn main() {{ let value = {initializer}; }}"))]).unwrap();
+                    let BytecodeValue::String(scope) = scope else { panic!("expected tokens"); };
+                    vm.instruction_steps = 0;
+                    vm.send_bytecode_message(receiver.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), BytecodeValue::String(scope.split_once('\n').unwrap().1.into())]).unwrap();
+                    costs.push(vm.instruction_steps);
+                    results.push(vm.send_bytecode_message(receiver, "localLiteralType:tokens:", vec![BytecodeValue::String("value".into()), global]).unwrap());
+                }
+                assert_eq!(results[0], results[1], "initializer: {initializer}");
+                saved += costs[0] as i64 - costs[1] as i64;
+            }
+            assert!(saved > 0, "prefix classification must reduce cursor work: {saved}");
+            eprintln!("initializer prefix differential saved {saved} steps across 12 cases");
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn oox_checked_invocation_infers_results_across_calls_locals_and_returns() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let artifact = compiler_bytecode_summary(&compiler);
+            let directory = env::temp_dir().join(format!("oxide-callback-results-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            let input = directory.join("input.oox");
+            let base = "fn contract(value: String) -> String { return value; } fn target(value: String) -> String { return value; } fn boolContract() -> Bool { return true; } fn boolTarget() -> Bool { return true; } fn number(value: Number) {} fn text(value: String) {}";
+            for (extra, body, expected) in [
+                ("", "text(Function.invokeAs(target, contract, \"ok\"));", ""),
+                ("class Dispatch { msg call -> String { return Function.invokeAs(target, contract, \"ok\"); } }", "let dispatch = Dispatch; println([dispatch call]);", ""),
+                ("", "number(Function.invokeAs(target, contract, \"ok\"));", "function number argument expects Number but got String"),
+                ("fn unitContract() {} fn unitTarget() {}", "number(Function.invokeAs(unitTarget, unitContract));", "function number argument expects Number but got Unit"),
+                ("fn unitContract() {} fn unitTarget() {}", "Function.invokeAs(unitTarget, unitContract);", ""),
+                ("fn unitContract() {} fn unitTarget() {}", "let value = Function.invokeAs(unitTarget, unitContract); number(value);", "function number argument expects Number but got Unit"),
+                ("fn unitContract() {} fn unitTarget() {} fn result() -> Number { return Function.invokeAs(unitTarget, unitContract); }", "", "function result returns Unit but declares Number"),
+                ("fn unitContract() {} fn unitTarget() {} fn result() { return Function.invokeAs(unitTarget, unitContract); }", "result();", ""),
+                ("fn unitContract() {} fn unitTarget() {}", "if Function.invokeAs(unitTarget, unitContract) { println(\"bad\"); }", "if condition expects Bool but got Unit"),
+                ("fn unitTarget() {}", "number(unitTarget());", "function number argument expects Number but got Unit"),
+                ("", "let value = Function.invokeAs(target, contract, \"ok\"); text(value);", ""),
+                ("", "let value = Function.invokeAs(target, contract, \"ok\"); number(value);", "function number argument expects Number but got String"),
+                ("fn result() -> String { return Function.invokeAs(target, contract, \"ok\"); }", "text(result());", ""),
+                ("fn result() -> Number { return Function.invokeAs(target, contract, \"ok\"); }", "", "function result returns String but declares Number"),
+                ("fn result() -> Number { let value = Function.invokeAs(target, contract, \"ok\"); return value; }", "", "function result returns String but declares Number"),
+                ("", "if Function.invokeAs(boolTarget, boolContract) { println(\"yes\"); }", ""),
+                ("", "if Function.invokeAs(target, contract, \"ok\") { println(\"bad\"); }", "if condition expects Bool but got String"),
+                ("fn other() { let value = Function.invokeAs(target, contract, \"ok\"); }", "let value = 7; number(value);", ""),
+                ("class Box {} class Other {} fn boxContract() -> Box { return Box; } fn boxTarget() -> Box { return Box; } fn takeBox(value: Box) {}", "let value = Function.invokeAs(boxTarget, boxContract); takeBox(value);", ""),
+                ("class Box {} class Other {} fn boxContract() -> Box { return Box; } fn boxTarget() -> Box { return Box; } fn takeOther(value: Other) {}", "let value = Function.invokeAs(boxTarget, boxContract); takeOther(value);", "function takeOther argument expects Other but got Box"),
+                ("class Box {} class Other {} fn boxContract() -> Box { return Box; } fn boxTarget() -> Box { return Box; } fn result() -> Other { return Function.invokeAs(boxTarget, boxContract); }", "", "function result returns Box but declares Other"),
+            ] {
+                fs::write(&input, format!("{base} {extra} fn main() {{ {body} }}")).unwrap();
+                let mut vm = BytecodeVm::parse(&artifact, HashMap::from([
+                    ("compiler.input".into(), input.to_string_lossy().into_owned()),
+                    ("compiler.mode".into(), "bytecode-value".into()),
+                    ("runtime.max_call_depth".into(), "256".into()),
+                ])).unwrap();
+                let BytecodeValue::String(output) = vm.call("main", vec![]).unwrap() else { panic!("expected compiler output"); };
+                if expected.is_empty() {
+                    assert!(output.starts_with("oox-bytecode 1\n"), "{body}: {output}");
+                    execute_bytecode_for_host(&output).unwrap();
+                } else {
+                    assert!(output.starts_with("compiler-error\n"), "{body}: {output}");
+                    assert!(output.contains(expected), "{body}: {output}");
+                }
+            }
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn oox_checked_invocation_contract_stays_inside_call_and_executes() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
         let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
@@ -24519,6 +26642,62 @@ end
         }
         fs::remove_dir_all(directory).unwrap();
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn checked_callbacks_preserve_mutable_nominal_identity_and_reborrow() {
+        let base = r#"
+            class Counter {
+                var value: Number;
+                init value: Number { self.value = value; }
+            }
+            fn mutationContract(counter: &mut Counter, amount: Number) -> Number {
+                Runtime.fail("contract body ran"); return 0;
+            }
+            fn mutate(counter: &mut Counter, amount: Number) -> Number {
+                counter.value = Number.add(counter.value, amount); return counter.value;
+            }
+            fn readContract(counter: &Counter) -> Number {
+                Runtime.fail("read contract body ran"); return 0;
+            }
+            fn read(counter: &Counter) -> Number { return counter.value; }
+            fn forward(callback: Function, counter: &mut Counter, amount: Number) -> Number {
+                return Function.invokeAs(callback, mutationContract, counter, amount);
+            }
+        "#;
+        let source = format!(r#"{base} fn main() {{
+            let counter = Counter value: 4;
+            println(Function.invokeAs(mutate, mutationContract, counter, 3));
+            println(counter.value);
+            println(forward(mutate, counter, 5));
+            println(Function.invokeAs(read, readContract, counter));
+            println(Function.invokeAs(mutate, mutationContract, counter, 2));
+            println(counter.value);
+        }}"#);
+        let program = Parser::new(&source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        assert_eq!(runtime.output, ["7", "7", "12", "12", "14", "14"]);
+        assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+        for mode in ["&", ""] {
+            let source = format!(r#"{base}
+                fn wrong(counter: {mode}Counter, amount: Number) -> Number {{
+                    println("body ran"); return 99;
+                }}
+                fn main() {{
+                    let counter = Counter value: 4;
+                    Function.invokeAs(wrong, mutationContract, counter, 3);
+                }}"#);
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            assert_eq!(runtime.run_main().unwrap_err().message, "Function.invokeAs signature mismatch");
+            assert!(runtime.output.is_empty());
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert_eq!(vm.call("main", vec![]).unwrap_err(), "Function.invokeAs signature mismatch");
+            assert!(vm.output.is_empty());
+        }
     }
 
     #[test]
@@ -26024,6 +28203,83 @@ end
         let _ = fs::remove_file(path);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn image_progress_files_reject_non_regular_paths_and_preserve_link_target() {
+        use std::os::unix::fs::symlink;
+        use std::os::unix::net::UnixListener;
+        let directory = env::temp_dir().join(format!(
+            "op-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("target.json");
+        let body = r#"{"progress":72,"stage":"denoising"}"#;
+        fs::write(&target, body).unwrap();
+        let link = directory.join("link.json");
+        symlink(&target, &link).unwrap();
+        let dangling = directory.join("dangling.json");
+        symlink(directory.join("absent.json"), &dangling).unwrap();
+        let fifo = directory.join("fifo.json");
+        assert!(Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap().success());
+        let socket = directory.join("s");
+        let listener = UnixListener::bind(&socket).unwrap();
+        for path in [&directory, &link, &dangling, &fifo, &socket] {
+            assert!(load_image_progress(path).unwrap_err().message.contains("requires a regular file"));
+        }
+        {
+            let _artifacts = OnnxGenerationArtifacts {
+                output: directory.join("absent.png"), progress: Some(link.clone()), retain_output: false,
+            };
+        }
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), body);
+        assert_eq!(load_image_progress(&target).unwrap(), Some((72, "denoising".to_string())));
+        assert_eq!(load_image_progress(&directory.join("absent.json")).unwrap(), None);
+        assert!(load_image_progress(&target.join("child.json")).unwrap_err().message
+            .contains("failed to read progress file"));
+        drop(listener);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn image_progress_files_bound_bytes_and_recover_after_invalid_input() {
+        let path = env::temp_dir().join(format!(
+            "oxide-progress-bound-{}-{}.json",
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        assert_eq!(load_image_progress(&path).unwrap(), None);
+        let mut body = br#"{"progress":125,"stage":"saving"}"#.to_vec();
+        body.resize(4096, b' ');
+        fs::write(&path, &body).unwrap();
+        assert_eq!(
+            load_image_progress(&path).unwrap(),
+            Some((100, "saving".to_string()))
+        );
+        for length in [4097, 100_000] {
+            body.resize(length, b' ');
+            fs::write(&path, &body).unwrap();
+            assert!(load_image_progress(&path)
+                .unwrap_err()
+                .to_string()
+                .contains("exceeds 4096 bytes"));
+        }
+        fs::write(&path, [0xff]).unwrap();
+        assert!(load_image_progress(&path)
+            .unwrap_err()
+            .to_string()
+            .contains("not valid UTF-8"));
+        fs::write(&path, r#"{"progress":-5,"stage":"starting"}"#).unwrap();
+        assert_eq!(
+            load_image_progress(&path).unwrap(),
+            Some((0, "starting".to_string()))
+        );
+        fs::write(&path, "{}").unwrap();
+        assert_eq!(load_image_progress(&path).unwrap(), Some((0, String::new())));
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load_image_progress(&path).unwrap(), None);
+    }
+
     #[test]
     fn executor_progress_streams_parse_bounded_stage_updates() {
         assert_eq!(
@@ -26036,6 +28292,96 @@ end
         );
         assert!(executor_progress_update(r#"{"progress":20}"#).is_none());
         assert!(executor_progress_update("not-json").is_none());
+    }
+
+    #[test]
+    fn image_progress_files_validate_json_and_field_types() {
+        let path = env::temp_dir().join(format!(
+            "oxide-progress-json-{}-{}.json",
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        for body in [
+            r#"{"progress":72,"stage":"saving""#,
+            r#"{"progress":72,"stage":"saving"} trailing"#,
+            r#"[{"progress":72,"stage":"saving"}]"#,
+            r#"{"progress":"72","stage":"saving"}"#,
+            r#"{"progress":72.5,"stage":"saving"}"#,
+            r#"{"progress":18446744073709551615,"stage":"saving"}"#,
+            r#"{"progress":null,"stage":"saving"}"#,
+            r#"{"progress":72,"stage":false}"#,
+        ] {
+            fs::write(&path, body).unwrap();
+            assert!(
+                load_image_progress(&path)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("invalid progress JSON"),
+                "accepted {body}"
+            );
+        }
+        fs::write(&path, r#"{"nested":{"progress":99,"stage":"wrong"}}"#).unwrap();
+        assert_eq!(load_image_progress(&path).unwrap(), Some((0, String::new())));
+        fs::write(
+            &path,
+            r#"{"progress":72,"stage":"saving\n\u2603","extra":true}"#,
+        ).unwrap();
+        assert_eq!(
+            load_image_progress(&path).unwrap(),
+            Some((72, "saving\n\u{2603}".to_string()))
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn executor_progress_streams_ignore_invalid_json_and_nested_fields() {
+        let invalid = [
+            r#"{"progress":72,"stage":"saving""#,
+            r#"{"progress":72,"stage":"saving"} trailing"#,
+            r#"[{"progress":72,"stage":"saving"}]"#,
+            r#"{"nested":{"progress":72,"stage":"saving"}}"#,
+            r#"{"progress":"72","stage":"saving"}"#,
+            r#"{"progress":72.5,"stage":"saving"}"#,
+            r#"{"progress":true,"stage":"saving"}"#,
+            r#"{"progress":72,"stage":null}"#,
+            r#"{"progress":72}"#,
+        ];
+        let mut stream = invalid.join("\n");
+        stream.push_str("\n{\"progress\":-5,\"stage\":\"starting\\n\\u2603\",\"extra\":true}");
+        let (sender, receiver) = mpsc::sync_channel(32);
+        read_onnx_progress(stream.as_bytes(), sender).unwrap();
+        assert_eq!(
+            receiver.into_iter().collect::<Vec<_>>(),
+            vec![(0, "starting\n\u{2603}".to_string())]
+        );
+    }
+
+    #[test]
+    fn image_progress_rejects_duplicate_top_level_fields_and_recovers() {
+        let path = env::temp_dir().join(format!(
+            "oxide-progress-unique-{}-{}.json", std::process::id(), now_epoch_ms()
+        ));
+        let invalid = [
+            r#"{"progress":20,"progress":90,"stage":"saving"}"#,
+            r#"{"progress":20,"progress":20,"stage":"saving"}"#,
+            r#"{"progress":20,"stage":"loading","stage":"finished"}"#,
+            r#"{"progress":20,"pro\u0067ress":90,"stage":"saving"}"#,
+            r#"{"progress":20,"stage":"saving","extra":1,"extra":2}"#,
+        ];
+        for body in invalid {
+            fs::write(&path, body).unwrap();
+            assert!(load_image_progress(&path).unwrap_err().message
+                .contains("duplicate top-level field"), "{body}");
+            assert!(executor_progress_update(body).is_none(), "{body}");
+        }
+        let valid = r#"{"progress":72,"stage":"saving","nested":{"extra":1,"extra":2}}"#;
+        fs::write(&path, valid).unwrap();
+        assert_eq!(load_image_progress(&path).unwrap(), Some((72, "saving".to_string())));
+        let stream = format!("{}\n{valid}\n", invalid.join("\n"));
+        let (sender, receiver) = mpsc::sync_channel(32);
+        read_onnx_progress(stream.as_bytes(), sender).unwrap();
+        assert_eq!(receiver.into_iter().collect::<Vec<_>>(), vec![(72, "saving".to_string())]);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -26129,6 +28475,187 @@ end
         assert_eq!(job.status, JobStatus::Complete);
         assert_eq!(job.result.as_deref(), Some("done"));
         assert_eq!(reloaded, job);
+    }
+
+    #[test]
+    fn job_state_publication_owns_staging_and_cleans_failed_rename() {
+        let directory = env::temp_dir().join(format!(
+            "oxide-job-staging-{}-{}", std::process::id(), new_job_generation()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("job.json");
+        let staging = directory.join("staged.tmp");
+        fs::write(&target, "previous").unwrap();
+        fs::write(&staging, "not ours").unwrap();
+        assert!(publish_job_state(&target, &staging, b"new").is_err());
+        assert_eq!(fs::read(&staging).unwrap(), b"not ours");
+        assert_eq!(fs::read(&target).unwrap(), b"previous");
+        fs::remove_file(&staging).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, &staging).unwrap();
+            assert!(publish_job_state(&target, &staging, b"new").is_err());
+            assert!(fs::symlink_metadata(&staging).unwrap().file_type().is_symlink());
+            assert_eq!(fs::read(&target).unwrap(), b"previous");
+            fs::remove_file(&staging).unwrap();
+        }
+        let blocked = directory.join("blocked");
+        fs::create_dir(&blocked).unwrap();
+        let error = publish_job_state(&blocked, &staging, b"new").unwrap_err();
+        assert!(error.message.contains("failed to publish job state"));
+        assert!(blocked.is_dir());
+        assert!(!staging.exists());
+        publish_job_state(&target, &staging, b"recovered").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"recovered");
+        assert!(!staging.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn job_state_json_rejects_duplicate_top_level_fields() {
+        let _guard = job_store_test_lock();
+        let id = 42106;
+        fs::create_dir_all(job_store_dir()).unwrap();
+        let path = job_store_path(id);
+        for body in [
+            r#"{"id":42106,"id":42106,"name":"job","status":"running"}"#,
+            r#"{"id":42107,"id":42106,"name":"job","status":"running"}"#,
+            r#"{"name":"job","status":"canceled","status":"running"}"#,
+            r#"{"name":"job","status":"running","\u0073tatus":"complete"}"#,
+            r#"{"name":"job","status":"running","generation":"old","generation":"new"}"#,
+            r#"{"name":"job","status":"running","extra":1,"extra":2}"#,
+        ] {
+            fs::write(&path, body).unwrap();
+            assert!(load_job(id).unwrap_err().message.contains("duplicate top-level field"), "{body}");
+            assert!(cancel_persisted_job(id).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), body);
+        }
+        fs::write(&path, r#"{"name":"job","status":"running","extra":{"status":"canceled"}}"#).unwrap();
+        assert_eq!(load_job(id).unwrap().unwrap().status, JobStatus::Running);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn job_state_ids_must_match_the_requested_record() {
+        let _guard = job_store_test_lock();
+        let id = 42104;
+        fs::create_dir_all(job_store_dir()).unwrap();
+        let path = job_store_path(id);
+        for stored_id in [
+            serde_json::json!(42105), serde_json::json!(-1),
+            serde_json::json!(1.5), serde_json::json!("42104"), JsonValue::Null,
+        ] {
+            let body = serde_json::json!({
+                "id": stored_id, "name": "copied", "status": "running",
+                "generation": "same-generation",
+            }).to_string();
+            fs::write(&path, &body).unwrap();
+            assert!(load_job(id).is_err(), "accepted {body}");
+        }
+        let mismatched = serde_json::json!({
+            "id": id + 1, "name": "copied", "status": "running",
+            "generation": "same-generation",
+        }).to_string();
+        fs::write(&path, &mismatched).unwrap();
+        let running = JobValue {
+            id, name: "worker".to_string(), status: JobStatus::Running,
+            progress: 0, stage: "starting".to_string(), result: None,
+            on_complete: None, generation: "same-generation".to_string(),
+            created_at: 1000, updated_at: 1000,
+        };
+        assert!(!finish_worker_job(running.clone(), Ok("result".to_string())));
+        assert!(cancel_persisted_job(id).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), mismatched);
+        save_job(&running).unwrap();
+        assert_eq!(load_job(id).unwrap().unwrap(), running);
+        fs::remove_file(&path).unwrap();
+        let max_path = job_store_path(u64::MAX);
+        fs::write(&max_path, serde_json::json!({
+            "id": u64::MAX, "name": "max", "status": "complete",
+        }).to_string()).unwrap();
+        assert_eq!(load_job(u64::MAX).unwrap().unwrap().id, u64::MAX);
+        fs::remove_file(max_path).unwrap();
+    }
+
+    #[test]
+    fn job_state_reads_enforce_byte_limit_and_recover_after_rejection() {
+        let _guard = job_store_test_lock();
+        let id = 42101;
+        fs::create_dir_all(job_store_dir()).unwrap();
+        let path = job_store_path(id);
+        let mut body = br#"{"name":"bounded","status":"running"}"#.to_vec();
+        body.resize(MAX_STRING_COMPOSITION_BYTES, b' ');
+        fs::write(&path, &body).unwrap();
+        assert_eq!(load_job(id).unwrap().unwrap().name, "bounded");
+        body.push(b' ');
+        fs::write(&path, &body).unwrap();
+        assert!(load_job(id).unwrap_err().message.contains("exceeds 8388608 bytes"));
+        body.resize(MAX_STRING_COMPOSITION_BYTES * 2, b' ');
+        fs::write(&path, &body).unwrap();
+        assert!(load_job(id).unwrap_err().message.contains("exceeds 8388608 bytes"));
+        fs::write(&path, [0xff]).unwrap();
+        assert!(load_job(id).unwrap_err().message.contains("invalid UTF-8"));
+        fs::write(&path, br#"{"name":"recovered","status":"complete"}"#).unwrap();
+        assert_eq!(load_job(id).unwrap().unwrap().status, JobStatus::Complete);
+        fs::remove_file(path).unwrap();
+        assert!(load_job(id).unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn job_state_reads_reject_non_regular_files_without_following_links() {
+        let _guard = job_store_test_lock();
+        let id = 42102;
+        fs::create_dir_all(job_store_dir()).unwrap();
+        let path = job_store_path(id);
+        let target = job_store_path(42103);
+        fs::write(&target, br#"{"name":"target","status":"complete"}"#).unwrap();
+        std::os::unix::fs::symlink(fs::canonicalize(&target).unwrap(), &path).unwrap();
+        assert!(load_job(id).unwrap_err().message.contains("requires a regular file"));
+        fs::remove_file(&path).unwrap();
+        assert!(load_job(42103).unwrap().is_some());
+        fs::remove_file(&target).unwrap();
+        std::os::unix::fs::symlink("missing-job.json", &path).unwrap();
+        assert!(load_job(id).unwrap_err().message.contains("requires a regular file"));
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(load_job(id).unwrap_err().message.contains("requires a regular file"));
+        fs::remove_dir(&path).unwrap();
+        assert!(Command::new("/usr/bin/mkfifo").arg(&path).status().unwrap().success());
+        assert!(load_job(id).unwrap_err().message.contains("requires a regular file"));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn job_state_json_rejects_malformed_nested_and_wrong_type_fields() {
+        let _guard = job_store_test_lock();
+        let id = 42100;
+        fs::create_dir_all(job_store_dir()).unwrap();
+        let path = job_store_path(id);
+        for body in [
+            r#"{"name":"job","status":"running""#,
+            r#"{"name":"job","status":"running"} trailing"#,
+            r#"[{"name":"job","status":"running"}]"#,
+            r#"{"nested":{"name":"job","status":"running"}}"#,
+            r#"{"name":"job","status":"running","generation":42}"#,
+            r#"{"name":"job","status":"running","progress":1.5}"#,
+            r#"{"name":"job","status":"running","result":null}"#,
+            r#"{"name":"job","status":"running","createdAt":"1"}"#,
+        ] {
+            fs::write(&path, body).unwrap();
+            assert!(load_job(id).is_err(), "accepted {body}");
+        }
+        fs::write(&path, r#"{"name":"escaped\\name\u0021","status":"running","stage":"line\nnext","result":"\"status\":\"failed\"","nested":{"progress":99,"generation":"nested"},"createdAt":1000,"updatedAt":2000}"#).unwrap();
+        let job = load_job(id).unwrap().unwrap();
+        assert_eq!(job.name, "escaped\\name!");
+        assert_eq!(job.stage, "line\nnext");
+        assert_eq!(job.result.as_deref(), Some("\"status\":\"failed\""));
+        assert_eq!(job.status, JobStatus::Running);
+        assert_eq!(job.progress, 0);
+        assert!(job.generation.is_empty());
+        save_job(&job).unwrap();
+        assert_eq!(load_job(id).unwrap().unwrap(), job);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -27059,24 +29586,498 @@ end
     }
 
     #[test]
+    fn compiler_known_type_cursor_alias_preserves_metadata_and_reduces_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg collectKnownTypes tokens:").unwrap();
+        let end = start + source[start..].find("    msg hasNextToken ").unwrap();
+        let current = &source[start..end];
+        let previous = current.replace("        let cursor = self.tokenCursor;\n", "").replace("[cursor ", "[self.tokenCursor ");
+        assert_ne!(previous, current);
+        let mut baseline = format!("{}{}{}", &source[..start], previous, &source[end..]);
+        let entry_start = baseline.find("    msg entryFunctionName tokens:").unwrap();
+        let entry_end = entry_start + baseline[entry_start..].find("    msg entryFunctionTokens ").unwrap();
+        let current_entry = &baseline[entry_start..entry_end];
+        let old_entry = current_entry
+            .replace("        let cursor = self.tokenCursor;\n", "")
+            .replace("        let scanning = true;\n        while scanning {\n            if [cursor isEmpty] {\n                return \"\";\n            }", "        while [self hasNextToken] {")
+            .replace("[cursor ", "[self.tokenCursor ");
+        assert_ne!(old_entry, current_entry);
+        baseline = format!("{}{}{}", &baseline[..entry_start], old_entry, &baseline[entry_end..]);
+        let protocol_start = baseline.find("    msg collectKnownProtocols tokens:").unwrap();
+        let protocol_end = protocol_start + baseline[protocol_start..].find("    msg collectKnownProtocolsCursor ").unwrap();
+        let current_protocols = &baseline[protocol_start..protocol_end];
+        let previous_protocols = current_protocols
+            .replace("        let cursor = self.tokenCursor;\n", "")
+            .replace("        let scanning = true;\n        while scanning {\n            if [cursor isEmpty] {\n                return;\n            }", "        while [self hasNextToken] {")
+            .replace("[cursor ", "[self.tokenCursor ");
+        assert_ne!(previous_protocols, current_protocols);
+        baseline = format!("{}{}{}", &baseline[..protocol_start], previous_protocols, &baseline[protocol_end..]);
+        let tokens = format!("{}class\nident Custom\nprotocol\nident Contract\nclass\nident Custom\nfn\nident mainHelper\nfn\nident main\nclass\n", "ident unrelated\n".repeat(1000));
+        let mut results = Vec::new();
+        for input in [&baseline, source] {
+            let program = Parser::new(input).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let before = vm.instruction_steps;
+            vm.send_bytecode_message(receiver.clone(), "collectKnownProtocols:", vec![BytecodeValue::String(tokens.clone())]).unwrap();
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), "knownProtocols").unwrap(), BytecodeValue::String("Contract\n".into()));
+            vm.send_bytecode_message(receiver.clone(), "collectKnownTypes:", vec![BytecodeValue::String(tokens.clone())]).unwrap();
+            let cost = vm.instruction_steps - before;
+            let types = vm.bytecode_object_field(receiver.clone(), "knownTypes").unwrap();
+            let cursor = vm.bytecode_object_field(receiver, "tokenCursor").unwrap();
+            let remaining = vm.send_bytecode_message(cursor, "remaining", vec![]).unwrap();
+            results.push((types, remaining, cost));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert_eq!(results[0].1, results[1].1);
+        assert!(results[1].2 < results[0].2);
+        for input in [&baseline, source] {
+            let program = Parser::new(input).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            assert_eq!(vm.send_bytecode_message(receiver.clone(), "entryFunctionName:", vec![BytecodeValue::String(tokens.clone())]).unwrap(), BytecodeValue::String("main".into()));
+            for (name, classes, arities, expected) in [
+                ("Box", "Other\nBox\nBox", "1\n2\n3", "2"),
+                ("Box", "BoxExtra\nOther", "1\n2", "0"),
+                ("Box", "Box", "", ""),
+                ("Box", "Other\r\nBox\r\n", "1\r\n2\r\n", "2"),
+                ("", "", "", "0"),
+            ] {
+                assert_eq!(vm.send_bytecode_message(receiver.clone(), "bytecodeInitializerArity:classes:arities:",
+                    vec![BytecodeValue::String(name.into()), BytecodeValue::String(classes.into()), BytecodeValue::String(arities.into())]).unwrap(), BytecodeValue::String(expected.into()));
+            }
+            for missing in ["", "fn", "fn\nident mainHelper", "fn\nstring main"] {
+                assert_eq!(vm.send_bytecode_message(receiver.clone(), "entryFunctionName:", vec![BytecodeValue::String(missing.into())]).unwrap(), BytecodeValue::String(String::new()));
+            }
+            for (name, tokens, expected) in [
+                ("value", "let\nident value\neq\nstring text\nsemicolon", "String"),
+                ("value", "let\nident value\neq\nnumber 7\nsemicolon", "Number"),
+                ("missing", "let\nident value\neq\nstring text\nsemicolon", ""),
+                ("value", "lparen\nident value\ncolon\namp\nident Number\nrparen\nlbrace\nrbrace", "Number"),
+            ] {
+                assert_eq!(vm.send_bytecode_message(receiver.clone(), "localLiteralTypeUncached:tokens:",
+                    vec![BytecodeValue::String(name.into()), BytecodeValue::String(tokens.into())]).unwrap(), BytecodeValue::String(expected.into()));
+            }
+        }
+    }
+
+    #[test]
+    fn public_api_factory_binding_uses_declared_provider_and_rejects_missing_signatures() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let compiler_program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler_program), HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            for (input, diagnostic) in [
+                ("class Api { var value: String = \"provider\"; } fn httpApiNew() -> Api { return Api; } fn main() { let app = Api.new(); println(app.value); }", None),
+                ("class Api {} fn main() { Api.new(); }", Some("Api factory provider missing function `httpApiNew`")),
+                ("class Api {} fn httpApiNew(value: String) -> Api { return Api; } fn main() { Api.new(); }", Some("Api factory provider signature mismatch `httpApiNew`")),
+                ("class Api {} fn httpApiNew() -> String { return \"wrong\"; } fn main() { Api.new(); }", Some("Api factory provider signature mismatch `httpApiNew`")),
+                ("fn httpApiNew() -> String { return \"unused\"; } fn main() { Api.new(); }", None),
+            ] {
+                let program = Parser::new(input).unwrap().parse_program().unwrap();
+                let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
+                let BytecodeValue::String(compiled) = vm.send_bytecode_message(compiler.clone(), "bytecode:", vec![tokens]).unwrap() else { unreachable!() };
+                if let Some(diagnostic) = diagnostic {
+                    assert_eq!(typecheck_program(&program).unwrap_err().message, diagnostic);
+                    assert!(compiled.contains(diagnostic), "{compiled}");
+                } else {
+                    typecheck_program(&program).unwrap();
+                    let mut runtime = Runtime::new(&program);
+                    runtime.run_main().unwrap();
+                    if input.starts_with("class Api") {
+                        assert_eq!(runtime.output, ["provider"]);
+                        assert!(compiled.contains("call httpApiNew 0"), "{compiled}");
+                        assert!(!compiled.contains("call Api.new 0"));
+                        let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(compiler.clone(), "bytecodeConstants").unwrap() else { unreachable!() };
+                        let module = format!("oox-bytecode 1\nmodule api-provider\n{}{compiled}", constants.borrow().tokens.concat());
+                        assert_eq!(execute_bytecode_for_host(&module).unwrap(), runtime.output);
+                        assert!(compiler_bytecode_summary(&program).contains("call httpApiNew 0"));
+                    } else {
+                        assert!(compiled.contains("call Api.new 0"), "{compiled}");
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn compiler_return_cursor_scan_preserves_boundaries_diagnostics_and_reduces_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let mut baseline = source.to_string();
+        for (method, next, exit) in [
+            ("functionBodyTokens", "validateReturnedCallsInBlock", "return [body join];"),
+            ("validateReturnedCallsInBlock", "returnedExpressionType", "return;"),
+        ] {
+            let start = baseline.find(&format!("    msg {method} ")).unwrap();
+            let end = start + baseline[start..].find(&format!("    msg {next} ")).unwrap();
+            let current = &baseline[start..end];
+            let guard = format!("        let scanning = true;\n        while scanning {{\n            if [cursor isEmpty] {{\n                {exit}\n            }}");
+            assert_eq!(current.matches(&guard).count(), 1);
+            let previous = current.replace(&guard, "        while [self hasNextCursorToken: cursor] {");
+            baseline = format!("{}{}{}", &baseline[..start], previous, &baseline[end..]);
+        }
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut saved = 0;
+        for (input, expected, diagnostic) in [
+            ("", "Number", ""),
+            ("(value: Number) -> Number { if true { return 7; } return 9; } fn ignored() { return \"bad\"; }", "Number", ""),
+            ("() -> Number { if true { return \"bad\"; } return 9; }", "Number", "function checked returns String but declares Number"),
+            ("() { return true; }", "Unit", "function checked returns Bool but declares Unit"),
+            ("() -> String { return \"ok\";", "String", ""),
+        ] {
+            let mut results = Vec::new();
+            for artifact in &artifacts {
+                let mut vm = BytecodeVm::parse(artifact, HashMap::new()).unwrap();
+                vm.max_call_depth = 256;
+                let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+                let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
+                let before = vm.instruction_steps;
+                let body = vm.send_bytecode_message(compiler.clone(), "functionBodyTokens:", vec![tokens.clone()]).unwrap();
+                vm.send_bytecode_message(compiler.clone(), "validateReturnedCallsInBlock:functionName:expected:source:scope:",
+                    vec![body.clone(), BytecodeValue::String("checked".into()), BytecodeValue::String(expected.into()), tokens, body.clone()]).unwrap();
+                let cost = vm.instruction_steps - before;
+                let error = vm.bytecode_object_field(compiler, "unknownType").unwrap();
+                assert_eq!(error, BytecodeValue::String(diagnostic.into()));
+                results.push((body, error, cost));
+            }
+            assert_eq!(results[0].0, results[1].0);
+            assert_eq!(results[0].1, results[1].1);
+            assert!(results[1].2 <= results[0].2);
+            saved += results[0].2 - results[1].2;
+        }
+        assert!(saved > 0);
+    }
+
+    #[test]
+    fn source_recovery_compiler_and_execution_parity() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let fixture = include_str!("../../../fixtures/function-invoke-as-else.oox");
+            let program = Parser::new(fixture).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            runtime.run_main().unwrap();
+            assert_eq!(runtime.output, ["11", "7", "7", "before failure", "original changed recovered", "original changed", "unit recovery", "bool recovery"]);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), runtime.output);
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            typecheck_program(&compiler).unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let tokens = vm.send_bytecode_message(receiver.clone(), "lex:", vec![BytecodeValue::String(fixture.into())]).unwrap();
+            let BytecodeValue::String(emitted) = vm.send_bytecode_message(receiver.clone(), "bytecode:", vec![tokens]).unwrap() else { unreachable!() };
+            assert!(!emitted.starts_with("compiler-error"), "{emitted}");
+            assert!(emitted.contains("call Function.invokeAsElse 4"), "{emitted}");
+            let BytecodeValue::TokenBuffer(constants) = vm.bytecode_object_field(receiver, "bytecodeConstants").unwrap() else { unreachable!() };
+            let artifact = format!("oox-bytecode 1\nmodule recovery\n{}{emitted}", constants.borrow().tokens.concat());
+            assert_eq!(execute_bytecode_for_host(&artifact).unwrap(), runtime.output);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn source_recovery_rejections_and_fatal_errors_stay_distinct() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let directory = env::temp_dir().join(format!("oxide-source-recovery-{}-{}", std::process::id(), now_epoch_ms()));
+            fs::create_dir(&directory).unwrap();
+            let input = directory.join("input.oox");
+            let base = r#"
+                fn contract(value: &String) -> String { Runtime.fail("contract ran"); return value; }
+                fn target(value: &String) -> String { return value; }
+                fn fallback(value: &String) -> String { return value; }
+                fn number(value: Number) {}
+                fn unitContract() {}
+                fn unitTarget() {}
+            "#;
+            let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::new()).unwrap();
+            vm.max_call_depth = 256;
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            for (body, diagnostic) in [
+                ("Function.invokeAsElse(target, contract);", "Function.invokeAsElse contract arity mismatch"),
+                ("Function.invokeAsElse(target, contract, fallback);", "Function.invokeAsElse contract arity mismatch"),
+                ("Function.invokeAsElse(target, contract, fallback, \"ok\", \"extra\");", "Function.invokeAsElse contract arity mismatch"),
+                ("Function.invokeAsElse(1, contract, fallback, \"ok\");", "function Function.invokeAsElse argument expects Function but got Number"),
+                ("Function.invokeAsElse(target, contract, 1, \"ok\");", "function Function.invokeAsElse argument expects Function but got Number"),
+                ("Function.invokeAsElse(target, contract, fallback, 1);", "function Function.invokeAsElse argument expects String but got Number"),
+                ("let value = 1; Function.invokeAsElse(target, contract, fallback, value);", "function Function.invokeAsElse argument expects String but got Number"),
+                ("let alias = contract; Function.invokeAsElse(target, alias, fallback, \"ok\");", "Function.invokeAsElse contract must be an unshadowed function name"),
+                ("let contract = target; Function.invokeAsElse(target, contract, fallback, \"ok\");", "Function.invokeAsElse contract must be an unshadowed function name"),
+                ("number(Function.invokeAsElse(target, contract, fallback, \"ok\"));", "function number argument expects Number but got String"),
+                ("let returned = Function.invokeAsElse(target, contract, fallback, \"ok\"); number(returned);", "function number argument expects Number but got String"),
+                ("number(Function.invokeAsElse(unitTarget, unitContract, unitTarget));", "function number argument expects Number but got Unit"),
+            ] {
+                let source = format!("{base} fn main() {{ {body} }}");
+                let program = Parser::new(&source).unwrap().parse_program().unwrap();
+                assert!(typecheck_program(&program).is_err(), "{body}");
+                fs::write(&input, source).unwrap();
+                let BytecodeValue::String(emitted) = vm.send_bytecode_message(receiver.clone(), "bytecodeText:", vec![BytecodeValue::String(input.to_string_lossy().into_owned())]).unwrap() else { unreachable!() };
+                assert!(emitted.starts_with("compiler-error") && emitted.contains(diagnostic), "{body}: {emitted}");
+            }
+            // A rejected compile must not poison the compiler instance's next request.
+            fs::write(&input, format!("{base} fn main() {{ println(Function.invokeAsElse(target, contract, fallback, \"ok\")); }}")).unwrap();
+            let BytecodeValue::String(emitted) = vm.send_bytecode_message(receiver, "bytecodeText:", vec![BytecodeValue::String(input.to_string_lossy().into_owned())]).unwrap() else { unreachable!() };
+            assert!(!emitted.starts_with("compiler-error"), "{emitted}");
+            for (callback, fallback, diagnostic, kind) in [
+                ("accepted", "wrong", "Function.invokeAsElse signature mismatch", RuntimeErrorKind::Fatal),
+                ("rejected", "failed", "fallback failure", RuntimeErrorKind::ExplicitFailure),
+            ] {
+                let source = format!(r#"
+                    fn contract() -> Number {{ Runtime.fail("contract ran"); return 0; }}
+                    fn accepted() -> Number {{ return 11; }}
+                    fn rejected() -> Number {{ Runtime.fail("rejected"); return 0; }}
+                    fn failed() -> Number {{ Runtime.fail("fallback failure"); return 0; }}
+                    fn wrong() -> String {{ println("wrong body ran"); return "wrong"; }}
+                    fn main() {{ Function.invokeAsElse({callback}, contract, {fallback}); }}
+                "#);
+                let program = Parser::new(&source).unwrap().parse_program().unwrap();
+                typecheck_program(&program).unwrap();
+                let mut runtime = Runtime::new(&program);
+                let error = runtime.run_main().unwrap_err();
+                assert_eq!(error.message, diagnostic);
+                assert_eq!(error.kind, kind);
+                assert!(runtime.output.is_empty());
+                assert_eq!(runtime.call_depth, 0);
+                assert!(runtime.call_stack.is_empty());
+                assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap_err(), diagnostic);
+            }
+            let source = r#"
+                fn contract() -> Number { Runtime.fail("contract ran"); return 0; }
+                fn rejected() -> Number { Runtime.fail("rejected"); return 0; }
+                fn fallback() -> Number { return 7; }
+                fn main() {
+                    let remaining = 1200;
+                    while Number.isPositive(remaining) {
+                        Function.invokeAsElse(rejected, contract, fallback);
+                        remaining = Number.subtract(remaining, 1);
+                    }
+                }
+            "#;
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let mut runtime = Runtime::new(&program);
+            runtime.max_execution_steps = 1000;
+            let error = runtime.run_main().unwrap_err();
+            assert!(error.message.contains("instruction budget exceeded"));
+            assert_eq!(error.kind, RuntimeErrorKind::Fatal);
+            assert_eq!(runtime.call_depth, 0);
+            assert!(runtime.call_stack.is_empty());
+            let mut runtime = Runtime::new(&program);
+            runtime.max_call_depth = 1;
+            let error = runtime.run_main().unwrap_err();
+            assert!(error.message.contains("call depth exceeded"));
+            assert_eq!(error.kind, RuntimeErrorKind::Fatal);
+            assert_eq!(runtime.call_depth, 0);
+            let owned = r#"
+                fn contract(value: String) -> String { return value; }
+                fn target(value: String) -> String { return value; }
+                fn main() {
+                    let value = "owned";
+                    Function.invokeAsElse(target, contract, target, value);
+                    println(value);
+                }
+            "#;
+            let owned = Parser::new(owned).unwrap().parse_program().unwrap();
+            assert!(typecheck_program(&owned).is_err(), "owned recovery arguments must still move");
+            fs::remove_dir_all(directory).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn bytecode_recovery_only_catches_explicit_failure() {
+        let helpers = r#"
+            fn contract() -> Number { Runtime.fail("contract executed"); return 0; }
+            fn accepted() -> Number { return 11; }
+            fn rejected() -> Number { Runtime.fail("rejected"); return 0; }
+            fn fallback() -> Number { return 7; }
+            fn fallbackFail() -> Number { Runtime.fail("fallback rejected"); return 0; }
+            fn wrong() -> String { println("wrong body executed"); return "wrong"; }
+            fn dispatch(callback: Function, fallback: Function) -> Number {
+                return Function.invokeAs(callback, contract);
+            }
+            fn nested() -> Number { return dispatch(rejected, fallbackFail); }
+            fn nestedSuccess() -> Number {
+                dispatch(accepted, fallbackFail); Runtime.fail("after inner success"); return 0;
+            }
+        "#;
+        let module = |body: &str| {
+            let source = format!("{helpers} fn main() {{ {body} }}");
+            let program = Parser::new(&source).unwrap().parse_program().unwrap();
+            typecheck_program(&program).unwrap();
+            let ir = compiler_bytecode_summary(&program);
+            assert!(ir.contains("call Function.invokeAs 2"));
+            ir.replace("call Function.invokeAs 2", "load_local fallback\ncall Function.invokeAsElse 3")
+        };
+        for (body, expected) in [
+            ("println(dispatch(accepted, fallbackFail));", vec!["11"]),
+            ("println(dispatch(rejected, fallback));", vec!["7"]),
+            ("println(dispatch(nested, fallback));", vec!["7"]),
+            ("println(dispatch(nestedSuccess, fallback));", vec!["7"]),
+            ("let count = 1200; while Number.isPositive(count) { println(dispatch(rejected, fallback)); count = Number.subtract(count, 1); }", vec!["7"; 1200]),
+        ] {
+            let mut vm = BytecodeVm::parse(&module(body), HashMap::new()).unwrap();
+            vm.call("main", vec![]).unwrap();
+            assert_eq!(vm.output, expected);
+            assert_eq!(vm.call_depth, 0);
+            assert!(vm.call_stack.is_empty());
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+        }
+        for (body, diagnostic, kind) in [
+            ("dispatch(rejected, fallbackFail);", "fallback rejected", RuntimeErrorKind::ExplicitFailure),
+            ("dispatch(accepted, wrong);", "Function.invokeAsElse signature mismatch", RuntimeErrorKind::Fatal),
+            ("dispatch(wrong, fallback);", "Function.invokeAsElse signature mismatch", RuntimeErrorKind::Fatal),
+        ] {
+            let mut vm = BytecodeVm::parse(&module(body), HashMap::new()).unwrap();
+            assert_eq!(vm.call("main", vec![]).unwrap_err(), diagnostic);
+            assert_eq!(vm.failure_kind, kind);
+            assert!(vm.output.is_empty());
+            assert_eq!(vm.call_depth, 0);
+            assert!(vm.call_stack.is_empty());
+            // Reuse after an explicit failure must not classify a later fatal error as recoverable.
+            assert!(vm.call("missing", vec![]).unwrap_err().contains("unknown bytecode function"));
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+            assert_eq!(vm.call("accepted", vec![]).unwrap(), BytecodeValue::Number(11));
+        }
+        let mut vm = BytecodeVm::parse(&module("let count = 1200; while Number.isPositive(count) { dispatch(rejected, fallback); count = Number.subtract(count, 1); }"), HashMap::new()).unwrap();
+        vm.max_instruction_steps = 1000;
+        assert!(vm.call("main", vec![]).unwrap_err().contains("instruction budget exceeded"));
+        assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+        assert_eq!(vm.call_depth, 0);
+        assert!(vm.call_stack.is_empty());
+        let mut vm = BytecodeVm::parse(&module("dispatch(rejected, fallback);"), HashMap::new()).unwrap();
+        vm.max_call_depth = 2;
+        assert!(vm.call("main", vec![]).unwrap_err().contains("call depth exceeded"));
+        assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+        assert_eq!(vm.call_depth, 0);
+        assert!(vm.call_stack.is_empty());
+        let malformed = module("dispatch(accepted, fallback);")
+            .replace("push_number 11", "push_string \"wrong result\"");
+        let mut vm = BytecodeVm::parse(&malformed, HashMap::new()).unwrap();
+        assert!(vm.call("main", vec![]).unwrap_err().contains("result type mismatch"));
+        assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+        let missing_metadata = "entry main\nfn callback\npush_number 1\nreturn_value\nend\nfn main\npush_function callback\npush_function callback\npush_function callback\ncall Function.invokeAsElse 3\nend\n";
+        assert_eq!(execute_bytecode_for_host(missing_metadata).unwrap_err(), "Function.invokeAsElse requires declared signatures");
+        let invalid_parameter = module("dispatch(accepted, fallback);").replace("push_function accepted", "push_number 1");
+        assert_eq!(execute_bytecode_for_host(&invalid_parameter).unwrap_err(), "Function `dispatch` parameter type mismatch: expected Function");
+        let valid = module("dispatch(accepted, fallback);");
+        assert!(valid.contains("load_local callback\npush_function contract"));
+        let invalid_function = valid.replace("load_local callback\npush_function contract", "push_number 1\npush_function contract");
+        assert_eq!(execute_bytecode_for_host(&invalid_function).unwrap_err(), "Function.invokeAsElse expected function");
+        for arity in [0, 1, 2] {
+            let raw = format!("entry main\nfn main\n{}call Function.invokeAsElse {arity}\nend\n", "push_number 1\n".repeat(arity));
+            assert_eq!(execute_bytecode_for_host(&raw).unwrap_err(), "Function.invokeAsElse arity mismatch");
+        }
+    }
+
+    #[test]
+    fn bytecode_recovery_forwards_objects_without_rolling_back_mutation() {
+        let source = r#"
+            class Holder { var value: Number; init value: Number { self.value = value; } }
+            fn contract(value: &mut Holder) -> Holder { Runtime.fail("contract ran"); return Holder value: 0; }
+            fn rejected(value: &mut Holder) -> Holder {
+                value.value = Number.add(value.value, 1);
+                println("before failure"); Runtime.fail("rejected"); return Holder value: 0;
+            }
+            fn fallback(value: &mut Holder) -> Holder { return Holder value: value.value; }
+            fn dispatch(callback: Function, fallback: Function, value: &mut Holder) -> Holder {
+                return Function.invokeAs(callback, contract, value);
+            }
+            fn main() {
+                let value = Holder value: 41;
+                let returned = dispatch(rejected, fallback, value);
+                println(returned.value); println(value.value);
+            }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let ir = compiler_bytecode_summary(&program);
+        assert!(ir.contains("load_local value\ncall Function.invokeAs 3"));
+        let ir = ir.replace("load_local value\ncall Function.invokeAs 3", "load_local fallback\nload_local value\ncall Function.invokeAsElse 4");
+        let mut vm = BytecodeVm::parse(&ir, HashMap::new()).unwrap();
+        vm.call("main", vec![]).unwrap();
+        assert_eq!(vm.output, ["before failure", "42", "42"]);
+        assert_eq!(vm.call_depth, 0);
+        assert!(vm.call_stack.is_empty());
+        assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+        let mut vm = BytecodeVm::parse(&ir, HashMap::new()).unwrap();
+        vm.max_output_bytes = 3;
+        assert!(vm.call("main", vec![]).unwrap_err().contains("output budget exceeded"));
+        assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+        assert!(vm.output.is_empty());
+        assert_eq!(vm.call_depth, 0);
+        assert!(vm.call_stack.is_empty());
+    }
+
+    #[test]
     fn runtime_fail_preserves_diagnostics_and_stops_execution() {
-        for message in ["factory rejected", "", "line\nnext", "non-ASCII \u{e9}", "nul\0tail"] {
+        for message in ["factory rejected", "", "line\nnext", "non-ASCII \u{e9}", "nul\0tail", "bytecode instruction budget exceeded"] {
             let expected = if message.is_empty() { "runtime failure" } else { message };
             let source = "fn reject(message: &String) { Runtime.fail(message); println(\"unreachable\"); } fn main() {}";
             let program = Parser::new(source).unwrap().parse_program().unwrap();
             typecheck_program(&program).unwrap();
             let mut runtime = Runtime::new(&program);
-            assert_eq!(runtime.call_function("reject", vec![Value::String(message.into())]).unwrap_err().message, expected);
+            let error = runtime.call_function("reject", vec![Value::String(message.into())]).unwrap_err();
+            assert_eq!(error.message, expected);
+            assert_eq!(error.kind, RuntimeErrorKind::ExplicitFailure);
+            assert!(error.stack.contains(&"reject()".to_string()));
             assert!(runtime.output.is_empty());
             let bytecode = compiler_bytecode_summary(&program);
             let mut vm = BytecodeVm::parse(&bytecode, HashMap::new()).unwrap();
             assert_eq!(vm.call("reject", vec![BytecodeValue::String(message.into())]).unwrap_err(), expected);
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::ExplicitFailure);
+            assert!(vm.call("reject", vec![BytecodeValue::Number(1)]).is_err());
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
             assert!(vm.output.is_empty());
         }
+        assert_eq!(RuntimeError::new("runtime failure").kind, RuntimeErrorKind::Fatal);
         for source in ["fn main() { Runtime.fail(); }", "fn main() { Runtime.fail(1); }", "fn main() { Runtime.fail(\"x\", \"y\"); }"] {
             let program = Parser::new(source).unwrap().parse_program().unwrap();
             assert!(typecheck_program(&program).is_err());
+            let mut runtime = Runtime::new(&program);
+            assert_eq!(runtime.run_main().unwrap_err().kind, RuntimeErrorKind::Fatal);
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            assert!(vm.call("main", vec![]).is_err());
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
         }
+    }
+
+    #[test]
+    fn language_http_handler_recovery_contains_explicit_failures_not_quotas() {
+        thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let program = crate::imports::load_import_program(&root.join("runtime/http-handler-recovery-driver.oox")).unwrap();
+            typecheck_program(&program).unwrap();
+            let mut source = Runtime::new(&program);
+            source.run_main().unwrap();
+            assert_eq!(source.output, vec!["true"; 19]);
+            assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), source.output);
+            let mut fatal = program.clone();
+            fatal.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main" || function.name == "recoveryReturned"));
+            fatal.items.extend(Parser::new(r#"
+                fn recoveryReturned(request: &HttpApplicationRequest) -> Response {
+                    while true {}
+                    return Response.text("unreachable");
+                }
+                fn main() {
+                    let application = HttpApplication router: recoveryRouter() body: 64 headers: 4 head: 512;
+                    let response = [application dispatch: recoveryFrame("GET", "/returned")];
+                    println("quota incorrectly recovered");
+                }
+            "#).unwrap().parse_program().unwrap().items);
+            typecheck_program(&fatal).unwrap();
+            let mut source = Runtime::new(&fatal);
+            source.max_execution_steps = 500000;
+            let error = source.run_main().unwrap_err();
+            assert_eq!(error.kind, RuntimeErrorKind::Fatal);
+            assert!(error.message.contains("instruction budget exceeded"), "{error:?}");
+            assert!(source.output.is_empty());
+            assert_eq!(source.call_depth, 0);
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&fatal), HashMap::new()).unwrap();
+            vm.max_instruction_steps = 500000;
+            let error = vm.call("main", vec![]).unwrap_err();
+            assert!(error.contains("instruction budget exceeded"), "{error}");
+            assert_eq!(vm.failure_kind, RuntimeErrorKind::Fatal);
+            assert!(vm.output.is_empty());
+        }).unwrap().join().unwrap();
     }
 
     fn run_language_http_framing(driver: &str) -> Vec<String> {
@@ -29100,6 +32101,764 @@ end
         let error = onnx_image_backend_ready_for_host("build/missing-onnx-model").unwrap_err();
 
         assert!(error.contains("model directory is missing"));
+    }
+
+    #[test]
+    fn onnx_executor_stderr_capture_has_exact_retention_boundaries() {
+        for length in [0, 16384, 16385, 200000] {
+            let captured = finish_onnx_stderr(capture_onnx_stderr(
+                std::io::Cursor::new(vec![b'x'; length]),
+            )).unwrap();
+            let retained = length.min(16384);
+            assert!(captured[..retained].iter().all(|byte| *byte == b'x'));
+            let tail = if length > 16384 { b" [stderr capture truncated]".as_slice() } else { b"" };
+            assert_eq!(&captured[retained..], tail);
+        }
+    }
+
+    #[test]
+    fn onnx_progress_reader_bounds_lines_and_recovers_after_noise() {
+        let valid = r#"{"progress":25,"stage":"rendering"}"#;
+        let exact = format!("{valid}{}\n", " ".repeat(4096 - valid.len()));
+        let oversized = format!("{valid}{}\n", " ".repeat(4097 - valid.len()));
+        let mut input = b"warning\n\xff\n".to_vec();
+        input.extend_from_slice(exact.as_bytes());
+        input.extend_from_slice(oversized.as_bytes());
+        input.extend_from_slice(&vec![b'x'; 100000]);
+        input.extend_from_slice(format!("{valid}\n{valid}").as_bytes());
+        let (sender, receiver) = mpsc::sync_channel(32);
+        read_onnx_progress(std::io::Cursor::new(input), sender).unwrap();
+        assert_eq!(receiver.try_iter().collect::<Vec<_>>(),
+            vec![(25, "rendering".into()), (25, "rendering".into())]);
+    }
+
+    #[test]
+    fn onnx_progress_reader_drains_flood_with_bounded_queue() {
+        let input = "{\"progress\":999,\"stage\":\"denoising\"}\n".repeat(10000);
+        let (sender, receiver) = mpsc::sync_channel(32);
+        read_onnx_progress(std::io::Cursor::new(input.into_bytes()), sender).unwrap();
+        let updates = receiver.try_iter().collect::<Vec<_>>();
+        assert_eq!(updates.len(), 32);
+        assert!(updates.iter().all(|update| update == &(100, "denoising".into())));
+        let (sender, receiver) = mpsc::sync_channel(32);
+        drop(receiver);
+        read_onnx_progress(std::io::Cursor::new(b"{\"progress\":1,\"stage\":\"loading\"}\n"), sender).unwrap();
+    }
+
+    #[test]
+    fn onnx_executor_stderr_read_errors_are_not_silently_successful() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("capture failed"))
+            }
+        }
+        let error = finish_onnx_stderr(capture_onnx_stderr(Broken)).unwrap_err();
+        assert!(error.message.contains("failed to read ONNX stderr: capture failed"));
+    }
+
+    #[test]
+    fn onnx_progress_capture_finishes_and_preserves_final_update() {
+        let (sender, receiver) = mpsc::sync_channel(32);
+        let input = std::io::Cursor::new(
+            br#"{"progress":100,"stage":"finished"}"#.to_vec(),
+        );
+        finish_onnx_progress(capture_onnx_progress(input, sender)).unwrap();
+        assert_eq!(receiver.into_iter().collect::<Vec<_>>(),
+            vec![(100, "finished".to_string())]);
+    }
+
+    #[test]
+    fn onnx_progress_capture_reports_read_and_completion_errors() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("progress pipe failed"))
+            }
+        }
+        let (sender, _receiver) = mpsc::sync_channel(32);
+        let error = finish_onnx_progress(capture_onnx_progress(Broken, sender)).unwrap_err();
+        assert!(error.message.contains("failed to read ONNX progress: progress pipe failed"));
+        let (sender, receiver) = mpsc::channel();
+        drop(sender);
+        assert!(finish_onnx_progress(receiver).unwrap_err().message
+            .contains("failed to finish ONNX progress capture"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_progress_capture_bounds_inherited_pipe_after_executor_exit() {
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("sleep 2 & printf '{\"progress\":100,\"stage\":\"finished\"}\\n'; exit 0")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, receiver) = mpsc::sync_channel(32);
+        let (completion_sender, completion_receiver) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            let _ = completion_sender.send(read_onnx_progress(stdout, sender));
+        });
+        assert!(child.wait().unwrap().success());
+        let started = Instant::now();
+        let error = finish_onnx_progress(completion_receiver).unwrap_err();
+        assert!(error.message.contains("failed to finish ONNX progress capture"));
+        assert!(started.elapsed() < Duration::from_millis(1800));
+        assert_eq!(receiver.recv_timeout(Duration::from_millis(100)).unwrap(),
+            (100, "finished".to_string()));
+        // Wait for the short-lived test descendant to release the pipe.
+        reader.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_generation_diagnostics_preserve_failure_context() {
+        use std::os::unix::process::ExitStatusExt;
+        let error = onnx_executor_result(std::process::Output {
+            status: std::process::ExitStatus::from_raw(6),
+            stdout: Vec::new(),
+            stderr: b"native crash".to_vec(),
+        }, "ONNX image generation").unwrap_err().message;
+        assert!(error.starts_with("ONNX image generation failed (signal: 6"));
+        assert!(error.ends_with(": native crash"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_readiness_stops_stalled_subprocess() {
+        let started = Instant::now();
+        let error = check_onnx_executor_command(
+            Command::new("/bin/sh").arg("-c").arg("exec sleep 30"),
+            Duration::from_millis(50),
+        ).unwrap_err().message;
+        assert!(error.contains("ONNX executor check exceeded 50ms"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_readiness_drains_noisy_subprocess_and_keeps_status() {
+        let error = check_onnx_executor_command(
+            Command::new("/bin/sh").arg("-c").arg("i=0; while [ $i -lt 20000 ]; do printf 'noisy failure\\n' >&2; i=$((i+1)); done; exit 7"),
+            Duration::from_secs(10),
+        ).unwrap_err().message;
+        assert!(error.contains("exit status: 7"));
+        assert!(error.ends_with(" [stderr truncated]"));
+        assert!(error.chars().count() < 4200);
+        assert!(check_onnx_executor_command(
+            Command::new("/bin/sh").arg("-c").arg("printf warning >&2"),
+            Duration::from_secs(2),
+        ).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_generation_stops_stalled_subprocess_and_cleans_image() {
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-deadline-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("image.png");
+        let started = Instant::now();
+        let error = (|| {
+            let _artifacts = OnnxGenerationArtifacts {
+                output: output.clone(), progress: None, retain_output: false,
+            };
+            run_onnx_executor_command(
+                Command::new("/bin/sh").arg("-c")
+                    .arg("printf complete > \"$1\"; exec sleep 30")
+                    .arg("executor").arg(&output),
+                Duration::from_millis(100), "ONNX image generation",
+            )
+        })().unwrap_err().message;
+        assert!(error.contains("ONNX image generation exceeded 100ms; executor stopped"));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!output.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_guard_reaps_child_on_early_error() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = Command::new("/bin/sh")
+            .arg("-c").arg("exec sleep 30")
+            .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let started = Instant::now();
+        let result = (|| {
+            let _guard = OnnxExecutorGuard { child: &mut child };
+            Err::<(), _>(RuntimeError::new("progress persistence failed"))
+        })();
+        assert_eq!(result.unwrap_err().message, "progress persistence failed");
+        assert_eq!(child.try_wait().unwrap().unwrap().signal(), Some(9));
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let mut remaining = Vec::new();
+        child.stdout.take().unwrap().read_to_end(&mut remaining).unwrap();
+        assert!(remaining.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_guard_reaps_child_on_unwind() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = Command::new("/bin/sh")
+            .arg("-c").arg("exec sleep 30")
+            .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = OnnxExecutorGuard { child: &mut child };
+            panic!("executor consumer failed");
+        }));
+        assert!(result.is_err());
+        assert_eq!(child.try_wait().unwrap().unwrap().signal(), Some(9));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_guard_preserves_already_reaped_status() {
+        let mut child = Command::new("/bin/sh")
+            .arg("-c").arg("exit 7")
+            .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let status = child.wait().unwrap();
+        {
+            let _guard = OnnxExecutorGuard { child: &mut child };
+        }
+        assert_eq!(child.try_wait().unwrap(), Some(status));
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_job_supervisor_integrates_exit_progress_cleanup_and_terminal_state() {
+        let _lock = job_store_test_lock();
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-job-supervisor-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let fixture = onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false);
+        let fixture_path = directory.join("fixture.png");
+        fs::write(&fixture_path, &fixture).unwrap();
+        let finished = "printf '{\"progress\":100,\"stage\":\"finished\"}\\n' > \"$2.tmp\"; mv \"$2.tmp\" \"$2\"; cat \"$2\";";
+        let cases = [
+            (format!("printf fixture > \"$1\"; {finished} sleep 0.15; ulimit -c 0; kill -ABRT $$"), "signal: 6", 5000),
+            ("printf fixture > \"$1\"; printf '{' > \"$2\"; exec sleep 30".to_string(), "invalid progress JSON", 5000),
+            (format!("cp \"$4\" \"$1\"; {finished}"), "", 5000),
+            (format!("printf fixture > \"$1\"; {finished}"), "invalid PNG", 5000),
+            (finished.to_string(), "did not produce an image", 5000),
+            ("printf fixture > \"$1\"; exec sleep 30".to_string(), "jobs.image_timeout_ms (250ms)", 250),
+            (format!(": > \"$1\"; {finished}"), "is empty", 5000),
+            (format!("dd if=/dev/zero of=\"$1\" bs=1048576 count=13 2>/dev/null; {finished}"), "exceeds 12582912 bytes", 5000),
+            ("printf fixture > \"$1\"; /usr/bin/mkfifo \"$2\"; exec sleep 30".to_string(), "requires a regular file", 5000),
+            ("printf fixture > \"$1\"; printf '{\"progress\":20,\"progress\":90,\"stage\":\"saving\"}' > \"$2\"; exec sleep 30".to_string(), "duplicate top-level field", 5000),
+        ];
+        for (index, (script, expected_error, timeout_ms)) in cases.into_iter().enumerate() {
+            let id = 41000 + index as u64;
+            let mut job = JobValue {
+                id, name: "image-generation".to_string(), status: JobStatus::Running,
+                progress: 0, stage: "starting".to_string(), result: None,
+                on_complete: None, generation: new_job_generation(),
+                created_at: now_epoch_ms(), updated_at: now_epoch_ms(),
+            };
+            save_job(&job).unwrap();
+            let output = directory.join(format!("image-{index}.png"));
+            let progress = directory.join(format!("progress-{index}.json"));
+            let pid_path = directory.join(format!("executor-{index}.pid"));
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c")
+                .arg(format!("printf '%s' \"$$\" > \"$3\"; {script}"))
+                .arg("executor").arg(&output).arg(&progress).arg(&pid_path).arg(&fixture_path);
+            let started = Instant::now();
+            let result = run_onnx_image_job_command(
+                &mut command, output.clone(), progress.clone(), &mut job, timeout_ms,
+            );
+            assert!(started.elapsed() < Duration::from_secs(4), "case {index}");
+            let pid: u32 = fs::read_to_string(&pid_path).unwrap().parse().unwrap();
+            assert!(!Command::new("/bin/kill").arg("-0").arg(pid.to_string())
+                .output().unwrap().status.success(), "executor still exists in case {index}");
+            assert!(!progress.exists(), "case {index}");
+            let success = expected_error.is_empty();
+            assert_eq!(output.exists(), success, "case {index}");
+            if success {
+                let value: serde_json::Value = serde_json::from_str(&result.as_ref().unwrap().result).unwrap();
+                assert_eq!(value["path"], output.to_string_lossy().as_ref());
+                assert_eq!(fs::read(&output).unwrap(), fixture);
+            } else {
+                assert!(result.as_ref().unwrap_err().message.contains(expected_error), "case {index}");
+            }
+            if index == 0 {
+                assert_eq!(job.progress, 100);
+                assert_eq!(job.stage, "finished");
+            }
+            finish_image_worker_job(job, result);
+            assert_eq!(output.exists(), success, "case {index} after commit");
+            let persisted = load_job(id).unwrap().unwrap();
+            assert_eq!(persisted.status, if success { JobStatus::Complete } else { JobStatus::Failed });
+            if !success {
+                assert!(persisted.result.unwrap().contains(expected_error), "case {index}");
+            }
+            fs::remove_file(job_store_path(id)).unwrap();
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_job_output_retention_requires_terminal_commit_ownership() {
+        let _lock = job_store_test_lock();
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-job-commit-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let fixture_path = directory.join("fixture.png");
+        fs::write(&fixture_path, onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false)).unwrap();
+        for (index, mode) in ["complete", "cancel", "replace", "missing", "corrupt"].into_iter().enumerate() {
+            let id = 42000 + index as u64;
+            let mut job = JobValue {
+                id, name: "image-generation".to_string(), status: JobStatus::Running,
+                progress: 0, stage: "starting".to_string(), result: None,
+                on_complete: None, generation: new_job_generation(),
+                created_at: now_epoch_ms(), updated_at: now_epoch_ms(),
+            };
+            save_job(&job).unwrap();
+            let output = directory.join(format!("image-{index}.png"));
+            let progress = directory.join(format!("progress-{index}.json"));
+            let mut command = Command::new("/bin/sh");
+            command.arg("-c")
+                .arg("cp \"$3\" \"$1\"; printf '{\"progress\":100,\"stage\":\"finished\"}\\n' > \"$2.tmp\"; mv \"$2.tmp\" \"$2\"")
+                .arg("executor").arg(&output).arg(&progress).arg(&fixture_path);
+            let generated = run_onnx_image_job_command(
+                &mut command, output.clone(), progress.clone(), &mut job, 5000,
+            ).unwrap();
+            assert!(output.exists());
+            let expected = match mode {
+                "cancel" => Some(cancel_persisted_job(id).unwrap()),
+                "replace" => {
+                    let mut replacement = job.clone();
+                    replacement.generation = new_job_generation();
+                    replacement.progress = 25;
+                    replacement.stage = "replacement".to_string();
+                    save_job(&replacement).unwrap();
+                    Some(replacement)
+                }
+                "missing" => { fs::remove_file(job_store_path(id)).unwrap(); None }
+                "corrupt" => { fs::write(job_store_path(id), "{").unwrap(); None }
+                _ => None,
+            };
+            finish_image_worker_job(job, Ok(generated));
+            assert_eq!(output.exists(), mode == "complete", "{mode}");
+            assert!(!progress.exists(), "{mode}");
+            match mode {
+                "complete" => assert_eq!(load_job(id).unwrap().unwrap().status, JobStatus::Complete),
+                "missing" => assert!(load_job(id).unwrap().is_none()),
+                "corrupt" => assert!(load_job(id).is_err()),
+                _ => assert_eq!(load_job(id).unwrap(), expected),
+            }
+            if mode != "missing" { fs::remove_file(job_store_path(id)).unwrap(); }
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn onnx_job_result_encoding_failure_persists_failure_and_discards_image() {
+        let _lock = job_store_test_lock();
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-result-limit-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("image.png");
+        let progress = directory.join("progress.json");
+        fs::write(&output, "fixture").unwrap();
+        fs::write(&progress, "{}").unwrap();
+        let job = JobValue {
+            id: 42010, name: "image-generation".to_string(), status: JobStatus::Running,
+            progress: 95, stage: "decode".to_string(), result: None,
+            on_complete: None, generation: new_job_generation(),
+            created_at: now_epoch_ms(), updated_at: now_epoch_ms(),
+        };
+        save_job(&job).unwrap();
+        // A valid-size image can exceed the job JSON ceiling after base64 encoding.
+        let result = generated_image_result(&output, &vec![0; 7 * 1024 * 1024]);
+        assert!(result.len() > MAX_STRING_COMPOSITION_BYTES);
+        finish_image_worker_job(job.clone(), Ok(OnnxJobOutput {
+            result,
+            artifacts: OnnxGenerationArtifacts {
+                output: output.clone(), progress: Some(progress.clone()), retain_output: false,
+            },
+        }));
+        let failed = load_job(job.id).unwrap().unwrap();
+        assert_eq!(failed.status, JobStatus::Failed);
+        assert_eq!(failed.generation, job.generation);
+        assert_eq!(failed.progress, 100);
+        assert_eq!(failed.stage, "finished");
+        assert!(failed.result.unwrap().starts_with("failed to persist job result: JSON encoding exceeds"));
+        assert!(!output.exists());
+        assert!(!progress.exists());
+        let mut retry = job;
+        retry.generation = new_job_generation();
+        save_job(&retry).unwrap();
+        assert!(finish_worker_job(retry.clone(), Ok("recovered".to_string())));
+        assert_eq!(load_job(retry.id).unwrap().unwrap().status, JobStatus::Complete);
+        fs::remove_file(job_store_path(retry.id)).unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_image_output_rejects_non_regular_paths_and_preserves_link_target() {
+        use std::os::unix::fs::symlink;
+        use std::os::unix::net::UnixListener;
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-file-types-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("target.png");
+        let fixture = onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false);
+        fs::write(&target, &fixture).unwrap();
+        let link = directory.join("link.png");
+        symlink(&target, &link).unwrap();
+        let dangling = directory.join("dangling.png");
+        symlink(directory.join("absent.png"), &dangling).unwrap();
+        let fifo = directory.join("fifo.png");
+        assert!(Command::new("/usr/bin/mkfifo").arg(&fifo).status().unwrap().success());
+        let socket = directory.join("socket.png");
+        let listener = UnixListener::bind(&socket).unwrap();
+        for path in [&directory, &link, &dangling, &fifo, &socket] {
+            assert!(load_onnx_image_output(path).unwrap_err().message.contains("requires a regular file"));
+        }
+        {
+            let _artifacts = OnnxGenerationArtifacts {
+                output: link.clone(), progress: None, retain_output: false,
+            };
+        }
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert_eq!(load_onnx_image_output(&target).unwrap(), fixture);
+        drop(listener);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_generation_classifies_actual_abort() {
+        let error = run_onnx_executor_command(
+            Command::new("/bin/sh").arg("-c").arg("ulimit -c 0; kill -ABRT $$"),
+            Duration::from_secs(2), "ONNX image generation",
+        ).unwrap_err().message;
+        assert!(error.starts_with("ONNX image generation failed (signal: 6"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_python_fault_handler_preserves_real_abort_trace_and_status() {
+        let mut command = onnx_python_command();
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["-X", "faulthandler"]);
+        command.arg("-c").arg(
+            "import os, resource; resource.setrlimit(resource.RLIMIT_CORE, (0, 0)); os.abort()"
+        );
+        let error = run_onnx_executor_command(
+            &mut command, Duration::from_secs(5), "ONNX image generation",
+        ).unwrap_err().message;
+        assert!(error.starts_with("ONNX image generation failed (signal: 6"), "{error}");
+        assert!(error.contains("Fatal Python error: Aborted"), "{error}");
+        assert!(error.contains("<string>"), "{error}");
+        assert!(error.chars().count() < 4300, "fault traces must retain bounded diagnostics");
+        let mut recovered = onnx_python_command();
+        recovered.arg("-c").arg("import faulthandler; assert faulthandler.is_enabled()");
+        run_onnx_executor_command(
+            &mut recovered, Duration::from_secs(5), "ONNX executor check",
+        ).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_generation_drains_noise_and_discards_stdout() {
+        let error = run_onnx_executor_command(
+            Command::new("/bin/sh").arg("-c")
+                .arg("i=0; while [ $i -lt 20000 ]; do printf noisy >&2; printf ignored; i=$((i+1)); done; exit 7"),
+            Duration::from_secs(10), "ONNX image generation",
+        ).unwrap_err().message;
+        assert!(error.contains("exit status: 7"));
+        assert!(error.ends_with(" [stderr truncated]"));
+        assert!(error.chars().count() < 4200);
+        assert!(run_onnx_executor_command(
+            Command::new("/bin/sh").arg("-c").arg("printf warning >&2"),
+            Duration::from_secs(2), "ONNX image generation",
+        ).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_readiness_classifies_exit_and_signal_failures() {
+        use std::os::unix::process::ExitStatusExt;
+        let output = |status, stderr: &[u8]| std::process::Output {
+            status: std::process::ExitStatus::from_raw(status),
+            stdout: Vec::new(),
+            stderr: stderr.to_vec(),
+        };
+        assert!(onnx_executor_check_result(output(0, b"dependency warning")).is_ok());
+        let exit = onnx_executor_check_result(output(1 << 8, b" missing dependency \n"))
+            .unwrap_err()
+            .message;
+        assert!(exit.contains("exit status: 1"));
+        assert!(exit.ends_with(": missing dependency"));
+        let abort = onnx_executor_check_result(output(6, b"recursive_mutex lock failed"))
+            .unwrap_err()
+            .message;
+        assert!(abort.contains("signal: 6"));
+        assert!(abort.ends_with(": recursive_mutex lock failed"));
+        let empty = onnx_executor_check_result(output(9, b" \n"))
+            .unwrap_err()
+            .message;
+        assert!(empty.contains("signal: 9"));
+    }
+
+    #[test]
+    fn onnx_generation_artifacts_clean_failures_and_keep_successful_images() {
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-artifacts-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("image.png");
+        let progress = directory.join("progress.json");
+        for (retain_output, with_progress) in [(false, false), (false, true), (true, true)] {
+            fs::write(&output, b"complete image").unwrap();
+            if with_progress {
+                fs::write(&progress, br#"{"progress":100,"stage":"finished"}"#).unwrap();
+            }
+            {
+                let _artifacts = OnnxGenerationArtifacts {
+                    output: output.clone(),
+                    progress: with_progress.then(|| progress.clone()),
+                    retain_output,
+                };
+            }
+            assert_eq!(output.exists(), retain_output);
+            assert!(!progress.exists());
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn onnx_generation_output_names_do_not_share_timestamp_paths() {
+        let mut paths = HashSet::new();
+        for _ in 0..128 {
+            let path = generated_image_path().unwrap();
+            assert_eq!(path.parent(), Some(Path::new("media/generated")));
+            assert_eq!(path.extension().and_then(|value| value.to_str()), Some("png"));
+            assert!(!path.exists());
+            assert!(paths.insert(path));
+        }
+    }
+
+    #[test]
+    fn onnx_image_output_reads_bound_bytes_and_recover_after_rejection() {
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-output-bound-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("image.png");
+        assert!(load_onnx_image_output(&output).unwrap_err().message
+            .contains("did not produce an image"));
+        fs::write(&output, []).unwrap();
+        assert!(load_onnx_image_output(&output).unwrap_err().message.contains("is empty"));
+        fs::write(&output, vec![b'x'; MAX_MEDIA_BYTES]).unwrap();
+        assert!(load_onnx_image_output(&output).unwrap_err().message.contains("invalid PNG"));
+        for length in [MAX_MEDIA_BYTES + 1, MAX_MEDIA_BYTES * 2] {
+            fs::write(&output, vec![b'x'; length]).unwrap();
+            let result = (|| {
+                let _artifacts = OnnxGenerationArtifacts {
+                    output: output.clone(), progress: None, retain_output: false,
+                };
+                load_onnx_image_output(&output)
+            })();
+            assert!(result.unwrap_err().message.contains("exceeds 12582912 bytes"));
+            assert!(!output.exists());
+        }
+        let recovered = onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false);
+        fs::write(&output, &recovered).unwrap();
+        assert_eq!(load_onnx_image_output(&output).unwrap(), recovered);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn onnx_png_fixture(width: u32, color: png::ColorType, depth: png::BitDepth, animated: bool) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, width, 512);
+            encoder.set_color(color);
+            encoder.set_depth(depth);
+            if animated { encoder.set_animated(1, 0).unwrap(); }
+            let mut writer = encoder.write_header().unwrap();
+            let sample_bytes = if depth == png::BitDepth::Sixteen { 2 } else { 1 };
+            writer.write_image_data(&vec![0; width as usize * 512 * color.samples() * sample_bytes]).unwrap();
+            writer.finish().unwrap();
+        }
+        bytes
+    }
+
+    #[test]
+    fn onnx_png_decoder_accepts_rgb_and_rgba() {
+        for color in [png::ColorType::Rgb, png::ColorType::Rgba] {
+            validate_onnx_png(&onnx_png_fixture(512, color, png::BitDepth::Eight, false)).unwrap();
+        }
+    }
+
+    #[test]
+    fn onnx_png_decoder_accepts_independent_pillow_fixture() {
+        // Pillow 12.3.0 encoding of a black 512x512 RGB image.
+        let encoded = "iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAADEklEQVR4nO3BgQAAAADDoPlTX+EAVQEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEC3AQK0AAFHZ0wUAAAAAElFTkSuQmCC";
+        validate_onnx_png(&decode_base64(encoded).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn onnx_png_decoder_refuses_dimensions_depth_mode_and_animation() {
+        for (width, color, depth, animated) in [
+            (513, png::ColorType::Rgb, png::BitDepth::Eight, false),
+            (512, png::ColorType::Grayscale, png::BitDepth::Eight, false),
+            (512, png::ColorType::Rgb, png::BitDepth::Sixteen, false),
+            (512, png::ColorType::Rgb, png::BitDepth::Eight, true),
+        ] {
+            assert!(validate_onnx_png(&onnx_png_fixture(width, color, depth, animated))
+                .unwrap_err().message.contains("single 512x512"));
+        }
+    }
+
+    #[test]
+    fn onnx_png_decoder_refuses_corruption_truncation_and_trailing_bytes() {
+        let valid = onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false);
+        let mut corrupt = valid.clone(); corrupt[29] ^= 1;
+        let mut trailing = valid.clone(); trailing.push(0);
+        for bytes in [b"not PNG".to_vec(), valid[..40].to_vec(), corrupt,
+            valid[..valid.len() - 12].to_vec(), trailing] {
+            assert!(validate_onnx_png(&bytes).is_err());
+        }
+        let mut bad_pixels = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bad_pixels, 512, 512);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_chunk(png::chunk::IDAT, &[0, 0]).unwrap();
+        }
+        assert!(validate_onnx_png(&bad_pixels).unwrap_err().message.contains("invalid PNG"));
+    }
+
+    #[test]
+    fn onnx_png_decoder_checks_zlib_checksum_across_idat_chunks() {
+        let fixture = onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false);
+        let mut compressed = Vec::new();
+        let mut offset = 8;
+        while offset < fixture.len() {
+            let length = u32::from_be_bytes(fixture[offset..offset + 4].try_into().unwrap()) as usize;
+            if &fixture[offset + 4..offset + 8] == b"IDAT" {
+                compressed.extend_from_slice(&fixture[offset + 8..offset + 8 + length]);
+            }
+            offset += length + 12;
+        }
+        assert!(compressed.len() > 4);
+        for corrupt_checksum in [false, true] {
+            let mut payload = compressed.clone();
+            if corrupt_checksum {
+                let last = payload.len() - 1;
+                payload[last] ^= 1;
+            }
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut bytes, 512, 512);
+                encoder.set_color(png::ColorType::Rgb);
+                encoder.set_depth(png::BitDepth::Eight);
+                let mut writer = encoder.write_header().unwrap();
+                // Split the zlib trailer across CRC-valid PNG chunks.
+                let split = payload.len() - 2;
+                writer.write_chunk(png::chunk::IDAT, &payload[..split]).unwrap();
+                writer.write_chunk(png::chunk::IDAT, &payload[split..]).unwrap();
+            }
+            let result = validate_onnx_png(&bytes);
+            if corrupt_checksum {
+                assert!(result.unwrap_err().message.contains("invalid PNG"));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn onnx_png_decoder_checks_iend_crc_and_truncation() {
+        let valid = onnx_png_fixture(512, png::ColorType::Rgb, png::BitDepth::Eight, false);
+        let mut corrupt = valid.clone();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 1;
+        assert!(validate_onnx_png(&corrupt).is_err());
+        for removed in 1..=12 {
+            assert!(validate_onnx_png(&valid[..valid.len() - removed]).is_err(),
+                "accepted IEND truncated by {removed} bytes");
+        }
+        validate_onnx_png(&valid).unwrap();
+    }
+
+    #[test]
+    fn onnx_png_decoder_checks_ancillary_crc_after_pixels() {
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 512, 512);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&vec![0; 512 * 512 * 3]).unwrap();
+            writer.write_chunk(png::chunk::tEXt, b"note\0valid").unwrap();
+            writer.finish().unwrap();
+        }
+        validate_onnx_png(&bytes).unwrap();
+        // The CRC immediately before the 12-byte IEND belongs to the text chunk.
+        let crc_byte = bytes.len() - 13;
+        bytes[crc_byte] ^= 1;
+        assert!(validate_onnx_png(&bytes).unwrap_err().message.contains("invalid PNG"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_generation_abort_after_finished_cleans_published_image() {
+        use std::os::unix::process::ExitStatusExt;
+        let directory = env::temp_dir().join(format!(
+            "oxide-onnx-abort-{}-{}", std::process::id(), now_epoch_ms()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let output = directory.join("image.png");
+        let progress = directory.join("progress.json");
+        fs::write(&output, b"complete image").unwrap();
+        fs::write(&progress, br#"{"progress":100,"stage":"finished"}"#).unwrap();
+        let result = (|| {
+            let _artifacts = OnnxGenerationArtifacts {
+                output: output.clone(), progress: Some(progress.clone()), retain_output: false,
+            };
+            onnx_executor_result(std::process::Output {
+                status: std::process::ExitStatus::from_raw(6),
+                stdout: br#"{"progress":100,"stage":"finished"}"#.to_vec(),
+                stderr: b"recursive_mutex lock failed".to_vec(),
+            }, "ONNX image generation")?;
+            Ok::<(), RuntimeError>(())
+        })();
+        assert!(result.unwrap_err().message.contains("signal: 6"));
+        assert!(!output.exists());
+        assert!(!progress.exists());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn onnx_executor_readiness_bounds_lossy_stderr_diagnostics() {
+        use std::os::unix::process::ExitStatusExt;
+        let mut stderr = vec![255; 5000];
+        stderr.extend_from_slice(b"hidden-tail");
+        let error = onnx_executor_check_result(std::process::Output {
+            status: std::process::ExitStatus::from_raw(2 << 8),
+            stdout: Vec::new(),
+            stderr,
+        })
+        .unwrap_err()
+        .message;
+        assert!(error.contains("exit status: 2"));
+        assert!(error.ends_with(" [stderr truncated]"));
+        assert!(!error.contains("hidden-tail"));
+        assert!(error.chars().count() < 4200);
     }
 
     #[test]

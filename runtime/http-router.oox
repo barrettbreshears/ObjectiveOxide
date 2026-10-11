@@ -9,6 +9,10 @@ class HttpRouteMatch {
 
     var callable: Bool = false;
 
+    var returnsResponse: Bool = false;
+
+    var publicRequest: Bool = false;
+
     var path: String = "";
 
     var query: String = "";
@@ -38,6 +42,10 @@ class HttpRouteEntry {
     var callback: Function;
 
     var callable: Bool = false;
+
+    var returnsResponse: Bool = false;
+
+    var publicRequest: Bool = false;
 
     var segments: TokenBuffer;
 
@@ -297,18 +305,28 @@ class HttpRouter {
     }
 
     msg bind method: &String path path: &String callback callback: Function -> String {
+        let signature = [callback signature];
+        let returnsResponse = String.equals(signature, "{\"parameters\":\"&HttpApplicationRequest\",\"result\":\"Response\"}");
+        let publicRequest = String.equals(signature, "{\"parameters\":\"&Request\",\"result\":\"Response\"}");
+        if publicRequest {
+            returnsResponse = true;
+        }
         if String.isEmpty(self.error) {
-            if String.equals([callback signature], "{\"parameters\":\"&HttpApplicationRequest\\n&mut HttpApplicationResponse\",\"result\":\"()\"}") {
+            if [self.sizes not: returnsResponse] {
+                if String.equals(signature, "{\"parameters\":\"&HttpApplicationRequest\\n&mut HttpApplicationResponse\",\"result\":\"()\"}") {
 
-            } else {
-                self.error = "invalid HTTP handler signature";
-                return self.error;
+                } else {
+                    self.error = "invalid HTTP handler signature";
+                    return self.error;
+                }
             }
         }
         let error = [self add: method path: path handler: "callback"];
         if String.isEmpty(error) {
             self.first.callback = callback;
             self.first.callable = true;
+            self.first.returnsResponse = returnsResponse;
+            self.first.publicRequest = publicRequest;
         }
         return error;
     }
@@ -409,6 +427,8 @@ class HttpRouter {
                         priority = rank;
                         result.handler = entry.handler;
                         result.callable = entry.callable;
+                        result.returnsResponse = entry.returnsResponse;
+                        result.publicRequest = entry.publicRequest;
                         if entry.callable {
                             result.callback = entry.callback;
                         }

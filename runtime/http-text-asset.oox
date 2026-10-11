@@ -1,0 +1,38 @@
+import "http-public-response.oox";
+
+import "source-files.oox";
+
+fn httpTextAssetFailure(error: &String) -> Response {
+    let response = Response status: 500 body: "" contentType: "text/plain; charset=utf-8";
+    response.error = String.concat(error, "");
+    return response;
+}
+
+fn httpResponseGrantedText(path: &String, contentType: &String, bytes: Number) -> Response {
+    let policy = SourceFiles files: 1 characters: 4096;
+    let error = [policy validate: path];
+    if String.isEmpty(error) {
+
+    } else {
+        return httpTextAssetFailure(error);
+    }
+    if String.startsWith(Number.toString(bytes), "-") {
+        return httpTextAssetFailure("invalid text asset byte limit");
+    }
+    if File.exists(path) {
+
+    } else {
+        return Response status: 404 body: "" contentType: String.concat(contentType, "");
+    }
+    let response = Response status: 200 body: File.read(path) contentType: String.concat(contentType, "");
+    let size = [response.syntax byteSize: response.body ceiling: bytes];
+    if String.startsWith(Number.toString(size), "-") {
+        response.body = "";
+        response.error = "text asset byte limit exceeded";
+    }
+    return response;
+}
+
+fn main() {
+
+}

@@ -1,0 +1,4 @@
+name "native bootstrap evidence policy"
+check conformance ../runtime/native-bootstrap-evidence-policy-driver.oox
+check bootstrap-vm ../runtime/native-bootstrap-evidence-policy-driver.oox
+expect-output "bootstrap evidence policy checks passed"

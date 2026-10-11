@@ -1,0 +1,4 @@
+name "time-random-contract"
+check conformance ../fixtures/time-random.oox
+check bootstrap-vm ../fixtures/time-random.oox
+expect-output "time/random checks passed"

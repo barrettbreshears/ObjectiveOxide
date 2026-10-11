@@ -1,0 +1,31 @@
+import "native-image-integrity.oox";
+
+fn imageCheck(value: Bool) {
+    if value {
+
+    } else {
+        Runtime.fail("image integrity assertion failed");
+    }
+}
+
+fn imagePolicy(text: &String, expected: &String) {
+    let verifier = NativeImageIntegrity;
+    let hash = Bytes.sha256(Bytes.fromUtf8(text));
+    imageCheck(String.equals([verifier verify: text expected: hash platform: "darwin" architecture: "arm64"], expected));
+}
+
+fn main() {
+    imagePolicy("{", "invalid image manifest JSON");
+    imagePolicy("[]", "invalid image manifest schema");
+    imagePolicy("{}", "invalid image manifest schema");
+    let prefix = "{\"formatVersion\":3,\"kind\":\"objective-oxide-native-compiler\",\"platform\":\"darwin\",\"architecture\":\"arm64\",\"entrypoint\":\"bin/oox-native\",\"commandEntrypoint\":\"bin/oox\",\"installedRustCommandReplaced\":false,\"modes\":[\"bytecode\",\"lower\",\"compile\"],\"commands\":[\"bytecode\",\"compile\",\"lower\",\"build\",\"run\",\"serve\"],\"files\":";
+    imagePolicy(String.concat(prefix, "[]}"), "invalid image file inventory");
+    imagePolicy(String.concat(prefix, "[{}]}"), "invalid image file record");
+    imagePolicy(String.concat(prefix, "[],\"formatVersion\":3}"), "invalid image manifest schema");
+    imagePolicy(String.concat(prefix, "[],\"unknown\":true}"), "invalid image manifest schema");
+    imagePolicy(String.concat(prefix, "[{\"path\":\"../escape\",\"bytes\":1,\"sha256\":\"00\"}]}"), "unsafe image path");
+    imagePolicy(String.concat(prefix, "[{\"path\":\"bin/oox\",\"bytes\":1,\"sha256\":\"00\"}]}"), "invalid image file digest");
+    let verifier = NativeImageIntegrity;
+    imageCheck(String.equals([verifier verify: "{}" expected: "bad" platform: "darwin" architecture: "arm64"], "invalid image manifest digest"));
+    println("image integrity policy checks passed");
+}

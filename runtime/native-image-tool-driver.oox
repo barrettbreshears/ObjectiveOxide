@@ -1,0 +1,260 @@
+import "native-image-manifest.oox";
+
+fn main() {
+    let operation = Config.get("operation");
+    if String.equals(operation, "emit-bootstrap-report") {
+        let policy = NativeImageManifest;
+        println([policy bootstrapReport: Config.get("platform") architecture: Config.get("architecture")]);
+        return;
+    }
+    if String.equals(operation, "inspect-bootstrap-seed-image") {
+        let verifier = NativeImageVerification;
+        let error = [verifier verify: File.read("manifest.json") expected: Config.get("expected") platform: Config.get("platform") architecture: Config.get("architecture")];
+        if String.isEmpty(error) {
+            println("native bootstrap seed image verified");
+            return;
+        }
+        Runtime.fail(error);
+    }
+    if String.equals(operation, "inspect-bootstrap-child") {
+        let policy = NativeBootstrapEvidence;
+        let error = [policy stagePlan: Config.get("stage.index") name: Config.get("stage.name") generation: Config.get("stage.generation") profile: Config.get("stage.profile")];
+        if [policy not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        if [policy not: File.exists("child.report")] {
+            Runtime.fail("bootstrap child report not granted");
+        }
+        let report = File.read("child.report");
+        error = [policy childResult: report status: Config.get("child.status") signal: Config.get("child.signal")];
+        if String.isEmpty(error) {
+            println([policy childJson: report]);
+            return;
+        }
+        Runtime.fail(error);
+    }
+    if String.equals(operation, "inspect-bootstrap-completion") {
+        let policy = NativeBootstrapEvidence;
+        let error = [policy programComplete: Config.get("stage.count")];
+        if String.isEmpty(error) {
+            println("native bootstrap program complete");
+            return;
+        }
+        Runtime.fail(error);
+    }
+    if String.equals(operation, "emit-bootstrap-program") {
+        let policy = NativeBootstrapEvidence;
+        println([policy program]);
+        return;
+    }
+    if String.equals(operation, "inspect-bootstrap-tool-regeneration") {
+        let policy = NativeBootstrapEvidence;
+        let error = [policy toolRegeneration];
+        if String.isEmpty(error) {
+            println("native bootstrap tool regenerated");
+            return;
+        }
+        Runtime.fail(error);
+    }
+    let stagePlanning = String.equals(operation, "plan-bootstrap-stage");
+    if stagePlanning {
+
+    } else {
+        stagePlanning = String.equals(operation, "inspect-bootstrap-stage");
+    }
+    if stagePlanning {
+        let policy = NativeBootstrapEvidence;
+        let ordinal = Config.get("stage.index");
+        let error = [policy stagePlan: ordinal name: Config.get("stage.name") generation: Config.get("stage.generation") profile: Config.get("stage.profile")];
+        if String.isEmpty(error) {
+
+        } else {
+            Runtime.fail(error);
+        }
+        if String.equals(operation, "plan-bootstrap-stage") {
+            println("native bootstrap stage planned");
+            return;
+        }
+        error = [policy stageOutput: ordinal];
+        if String.isEmpty(error) {
+            println(String.concat("native bootstrap stage accepted", [policy stageCapture: ordinal]));
+            return;
+        }
+        Runtime.fail(error);
+    }
+    if String.equals(operation, "inspect-bootstrap-inputs") {
+        let policy = NativeImageManifest;
+        let error = [policy verifyBootstrapInputs];
+        if String.isEmpty(error) {
+            println("native bootstrap inputs verified");
+            return;
+        }
+        Runtime.fail(error);
+    }
+    if String.equals(operation, "inspect-tool-sources") {
+        let policy = NativeImageManifest;
+        let error = [policy verifyToolSources];
+        if String.isEmpty(error) {
+            println("native image tool sources verified");
+            return;
+        }
+        Runtime.fail(error);
+    }
+    let ownedVerification = String.equals(operation, "verify-owned");
+    if String.equals(operation, "inspect-directories") {
+        ownedVerification = true;
+    }
+    if ownedVerification {
+        let policy = NativeImageManifest;
+        let error = [policy snapshotOwnedDirectories: Config.get("directory.identity")];
+        if String.isEmpty(error) {
+
+        } else {
+            Runtime.fail(error);
+        }
+        if String.equals(operation, "inspect-directories") {
+            println("native image directories verified");
+            return;
+        }
+        operation = "verify";
+    }
+    let imagePublication = String.equals(operation, "publish-image");
+    let preparation = String.equals(operation, "prepare-image");
+    let generation = String.equals(operation, "emit-manifest");
+    let checkedGeneration = String.equals(operation, "inspect-manifest");
+    if String.equals(operation, "publish-checked-manifest") {
+        checkedGeneration = true;
+    }
+    if checkedGeneration {
+        let policy = NativeImageManifest;
+        let directories = [policy snapshotDirectories];
+        if String.isEmpty(directories) {
+
+        } else {
+            Runtime.fail(directories);
+        }
+        let error = [policy snapshotPermissions];
+        if String.isEmpty(error) {
+            generation = true;
+        } else {
+            Runtime.fail(error);
+        }
+    }
+    if String.equals(operation, "publish-manifest") {
+        generation = true;
+    }
+    if imagePublication {
+        generation = true;
+    }
+    if preparation {
+        generation = true;
+    }
+    if generation {
+        let writer = NativeImageManifest;
+        let result = [writer create: Config.get("platform") architecture: Config.get("architecture")];
+        let error = [result string: "error"];
+        if String.isEmpty(error) {
+            if preparation {
+                let created = Directory.createNew("image");
+                if Number.isPositive(Number.subtract(0, created)) {
+                    Runtime.fail("image directory creation not committed");
+                }
+                println(String.concat("native image directory identity: ", Directory.identity("image")));
+                if Number.isPositive(created) {
+
+                } else {
+                    Runtime.fail("image directory committed without acknowledgement");
+                }
+                let paths = TokenCursor.new([writer directories]);
+                let policy = NativeImageIntegrity;
+                while [policy not: [paths isEmpty]] {
+                    let path = [paths next];
+                    let created = Directory.createChild("image", path);
+                    if Number.isPositive(created) {
+
+                    } else {
+                        Runtime.fail(String.concat("image child directory creation not acknowledged: ", path));
+                    }
+                }
+                println("native image directories prepared");
+                return;
+            }
+            let publication = String.equals(operation, "publish-manifest");
+            if String.equals(operation, "publish-checked-manifest") {
+                publication = true;
+            }
+            if imagePublication {
+                publication = true;
+                let paths = TokenCursor.new([writer paths]);
+                let policy = NativeImageIntegrity;
+                while [policy not: [paths isEmpty]] {
+                    let path = [paths next];
+                    let committed = 0;
+                    if [writer executable: path] {
+                        committed = File.publishExecutableBytes(path, File.readBytes(path));
+                    } else {
+                        committed = File.publishBytes(path, File.readBytes(path));
+                    }
+                    if Number.isPositive(Number.subtract(0, committed)) {
+                        Runtime.fail(String.concat("image payload publication not committed: ", path));
+                    } else {
+                        if Number.isPositive(committed) {
+
+                        } else {
+                            Runtime.fail(String.concat("image payload committed without directory sync acknowledgement: ", path));
+                        }
+                    }
+                }
+            }
+            if publication {
+                let bytes = Bytes.fromUtf8(String.concat([result string: "manifest"], "\n"));
+                let committed = File.publishBytes("manifest.json", bytes);
+                if Number.isPositive(Number.subtract(0, committed)) {
+                    Runtime.fail("image manifest publication not committed");
+                } else {
+                    if Number.isPositive(committed) {
+                        if imagePublication {
+                            println("native image payloads and manifest published");
+                        } else {
+                            println("native image manifest published");
+                        }
+                    } else {
+                        Runtime.fail("image manifest committed without directory sync acknowledgement");
+                    }
+                }
+            } else {
+                println([result string: "manifest"]);
+            }
+        } else {
+            Runtime.fail(error);
+        }
+    } else {
+        if String.equals(operation, "verify") {
+            let verifier = NativeImageVerification;
+            let error = [verifier verify: File.read(Config.get("manifest")) expected: Config.get("expected") platform: Config.get("platform") architecture: Config.get("architecture")];
+            if String.isEmpty(error) {
+                let policy = NativeImageManifest;
+                let directories = [policy snapshotDirectories];
+                if String.isEmpty(directories) {
+
+                } else {
+                    Runtime.fail(directories);
+                }
+                let error = [policy snapshotPermissions];
+                if String.isEmpty(error) {
+                    if String.equals(Number.toString(File.snapshotMode("manifest.json")), "384") {
+                        println("native image snapshots verified");
+                    } else {
+                        Runtime.fail("invalid image snapshot permissions: manifest.json");
+                    }
+                } else {
+                    Runtime.fail(error);
+                }
+            } else {
+                Runtime.fail(error);
+            }
+        } else {
+            Runtime.fail("unsupported native image operation");
+        }
+    }
+}

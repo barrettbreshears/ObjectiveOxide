@@ -1,0 +1,19 @@
+fn sha256(value: &Bytes) -> String {
+    return "global function";
+}
+
+fn main() {
+    println(Bytes.sha256(Bytes.empty()));
+    let abc = Bytes.fromUtf8("abc");
+    println(Bytes.sha256(abc));
+    println(Bytes.length(abc));
+    println(Bytes.sha256(Bytes.fromUtf8("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")));
+    let body = Bytes.empty();
+    let i = 0;
+    while Number.isPositive(Number.subtract(256, i)) {
+        body = Bytes.concat(body, Bytes.fromByte(i));
+        i = Number.add(i, 1);
+    }
+    println(Bytes.sha256(body));
+    println(sha256(body));
+}

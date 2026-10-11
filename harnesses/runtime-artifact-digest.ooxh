@@ -1,0 +1,4 @@
+name "artifact snapshot digest verification"
+check conformance ../runtime/artifact-digest-driver.oox
+check bootstrap-vm ../runtime/artifact-digest-driver.oox
+expect-output "artifact digest checks passed"

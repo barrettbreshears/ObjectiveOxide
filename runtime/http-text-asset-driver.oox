@@ -1,0 +1,41 @@
+import "http-text-asset.oox";
+
+fn main() {
+    let response = httpResponseGrantedText("media/http-text-asset.txt", "text/plain; charset=utf-8", 7);
+    println(String.equals(Number.toString(response.status), "200"));
+    println(String.equals(response.body, "asset!\n"));
+    println(String.isEmpty(response.error));
+    let framing = [response framing: 7 headers: 1 head: 128];
+    println(String.equals([framing encode: response.status body: response.body head: false], "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nasset!\n"));
+    response = httpResponseGrantedText("media/http-text-asset.txt", "text/plain", 6);
+    println(String.equals(response.error, "text asset byte limit exceeded"));
+    println(String.isEmpty(response.body));
+    response = httpResponseGrantedText("media/http-text-asset-missing.txt", "text/plain", 7);
+    println(String.equals(Number.toString(response.status), "404"));
+    println(String.isEmpty(response.body));
+    response = httpResponseGrantedText("../secret", "text/plain", 7);
+    println(String.equals(response.error, "unsafe source path"));
+    response = httpResponseGrantedText("/secret", "text/plain", 7);
+    println(String.equals(response.error, "unsafe source path"));
+    response = httpResponseGrantedText("media/http-text-asset.txt", "text/plain", Number.parse("-9223372036854775808"));
+    println(String.equals(response.error, "invalid text asset byte limit"));
+    let asset = httpResponseGrantedText("media/http-text-asset.txt", "text/plain; charset=utf-8", 7);
+    let secured = [asset withHeader: "X-Content-Type-Options" value: "nosniff"];
+    println(String.isEmpty(asset.fields));
+    let secureFrame = [secured framing: 7 headers: 2 head: 256];
+    println(String.equals(secureFrame.fields, "Content-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n"));
+    let reserved = [asset withHeader: "Transfer-Encoding" value: "chunked"];
+    println(String.equals(reserved.error, "response framing header is reserved"));
+    let injected = [asset withHeader: "X-Test" value: "ok\nInjected: yes"];
+    println(String.equals(injected.error, "invalid response header"));
+    let unicodeBody = String.concat(String.fromCodepoint(233), String.concat(String.fromCodepoint(128512), "\n"));
+    let unicode = httpResponseGrantedText("media/http-text-asset-utf8.txt", "text/plain; charset=utf-8", 7);
+    println(String.equals(unicode.body, unicodeBody));
+    println(String.isEmpty(unicode.error));
+    let unicodeFrame = [unicode framing: 7 headers: 1 head: 128];
+    println(String.equals([unicodeFrame encode: unicode.status body: unicode.body head: false], String.concat("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n", unicodeBody)));
+    println(String.equals([unicodeFrame encode: unicode.status body: unicode.body head: true], "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n"));
+    unicode = httpResponseGrantedText("media/http-text-asset-utf8.txt", "text/plain", 6);
+    println(String.equals(unicode.error, "text asset byte limit exceeded"));
+    println(String.isEmpty(unicode.body));
+}

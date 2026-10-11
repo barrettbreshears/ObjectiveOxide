@@ -1,5 +1,60 @@
 # Native HTTP Application Dispatch
 
+## Public Api Provider
+
+Import `runtime/http-api.oox` (or its relative import path) to bind `Api.new()`
+to the declared `.oox` `httpApiNew() -> Api` provider. The compiler requires
+exact zero-parameter/Api-result metadata when class Api is declared; a missing
+or mismatched provider is a diagnostic, not a Rust fallback. Without that
+class, legacy host Api compilation remains unchanged.
+
+The language Api owns an application and transport. `get:use:`, `post:use:`,
+`put:use:`, `patch:use:` and `delete:use:` register only
+`&Request -> Response` callbacks; invalid signatures and router errors remain
+sticky and do not increment route count. Defaults are 64 routes, 2,048 target
+characters, 16,384 route bytes, 1 MiB request/response bodies, 32 headers,
+8,192 head characters and 2,048 line characters. The application/transport
+objects remain inspectable; admission applies the existing HTTP profiles.
+
+`listen:` returns `HttpServerResult` and runs the shared `.oox` server loop.
+It rejects ports outside 0 through 65535 before consulting TCP. A positive
+port must equal the explicitly granted listener's bound port; zero selects
+that grant's port, including an ephemeral listener. It never creates an
+implicit network grant. Use installed native `serve` for the service profile.
+Native capability admission requires the listener grant at executable startup
+even when an invalid-port or invalid-handler branch never consults TCP.
+The bundled `runtime/native-server.oox` demonstrates this public API.
+
+This provider does not migrate default host command dispatch, accept legacy
+owned-Request handlers, implement Response.file/streams, or contain fatal
+runtime failures. Source/VM/TCP acceptance is recorded in production-readiness.
+
+## Explicit Handler Failure Recovery
+
+All three language dispatch forms use checked `Function.invokeAsElse` contracts:
+public `&Request -> Response`, internal `&HttpApplicationRequest -> Response`,
+and legacy `(&HttpApplicationRequest, &mut HttpApplicationResponse) -> ()`.
+Only valid explicit `Runtime.fail` recovers. The fallback marks `handlerFailed`;
+dispatch discards the partial response and creates a fresh empty 500 response
+under the original application limits. Partial bodies, headers, redirects and
+handler-expanded limits are never sent. GET and HEAD use the same empty fallback.
+Intentional returned 500 responses do not count as handler failures.
+
+Transport results expose `handlerFailed`, with the redacted diagnostic
+`HTTP handler failed`; private Runtime.fail text is not copied to HTTP output or
+server diagnostics. Server results count `handlerFailures` independently of
+`written`/`failed`: a successfully written fallback increments both `written`
+and `handlerFailures`, not `failed`. A failed fallback write also increments
+`failed` and reports `response write failed`. Counters are independent per run.
+Resource exhaustion, signature/result admission and other fatal runtime errors
+are not caught. Prior output, shared mutations and external effects are not
+rolled back; this is not a general transaction or descriptor-cleanup boundary.
+
+The packaged `runtime/http-handler-recovery-driver.oox` covers all handler forms,
+nested factory failure, partial response disposal, repeated recovery, following
+healthy dispatch, redaction and accounting. Native and TCP acceptance must use
+a matching fresh compiler image; see the current production-readiness entry.
+
 ## Content-Type Metadata
 
 `[request contentType]` returns an independent `HttpMediaType`: `count`,
@@ -48,8 +103,35 @@ The caller owns the handle and must call `Tcp.close` after every normal return,
 including errors. Exchange neither accepts nor closes connections. Transport
 read errors are `connection byte limit`, `peer failed`, or `read timeout` and
 skip dispatch. Framing rejection continues through application dispatch to an
-HTTP 400 response. Response encoding errors are returned without writing;
-an unsuccessful write returns `response write failed` with `written=false`.
+HTTP 400 response. Before writing, `encodeWithin:body:headers:bytes:` tightens
+response framing to the application's configured body/header/head ceilings.
+A handler replacing its framing with a larger profile cannot enlarge these
+limits; already stricter response ceilings remain stricter. Header counts are
+checked again after tightening, including fields added under the larger profile.
+The transport then replaces framing with `[framing validated]`, a fresh bounded
+copy built by parsing stored CRLF fields and passing every name/value through
+`field:value:` again. Reserved framing headers, control bytes, malformed lines
+and actual header-count overflow are rejected even if a handler assigned raw
+`fields` or forged `headers`. Repeated fields retain order and one canonical
+separator space is consumed/re-emitted; value whitespace and colons survive.
+The single-response transport rejects handler status 100 through 199 with
+`informational response cannot complete HTTP exchange`. These cannot be the
+only response before closing a connection; protocol upgrades and interim/final
+response sequences are not implemented. The error becomes a bounded empty 500,
+including for HEAD. The generic `HttpResponseFraming.encode:` remains capable
+of encoding informational frames; this admission rule belongs to the transport.
+Incoming `Expect` fields are rejected once the complete request head has been
+parsed, before waiting for body bytes. The current transport does not implement
+100-continue negotiation; any Expect presence (including an empty, repeated or
+unknown value) receives an empty 417 Expectation Failed and connection close.
+The request framing parser remains policy-neutral. Ordinary requests without
+Expect retain their existing body-reading behavior.
+Response encoding errors use `encodeOrError:` to attempt a
+fresh, empty HTTP 500 response under the original body/header/head limits. No
+handler headers or body are copied into the fallback. `error` preserves the
+original encoding diagnostic even when `written=true`; a profile too small to
+encode the fallback still closes without writing. An unsuccessful write returns
+`response write failed` with `written=false`.
 There is no retry after a potentially partial response. A successful write sets
 `written=true`. `bodyBytes` reports the admitted body bytes even on failure.
 
@@ -82,13 +164,51 @@ connection; zero disables idle termination. Negative limits return
 continuous serving, not an indefinite-lifetime guarantee.
 
 `[server admission]` checks router/handler admission, inbound parser limits and
-response limits before the first accept. Construction takes ownership of the
+response limits before the first accept. Admission also encodes the empty 500
+fallback with the configured response limits. A positive head ceiling that
+cannot hold that frame returns `HTTP response profile cannot encode error fallback`
+without accepting or waiting on a connection. The current frame requires 76
+bytes; zero body and custom-header allowances are supported. Direct framing and
+transport helpers retain their existing strict/no-write behavior for undersized
+profiles. Construction takes ownership of the
 application and transport values; do not reuse moved arguments or mutate server
 profiles or registration during a run.
-The result is independent per invocation: `accepted`, `written`, `failed`,
+The result is independent per invocation: `accepted`, `written`, `failed`, `handlerFailures`,
 `timeouts`, `lastError`, `error` and `reason`. `written` counts transport writes,
-including HTTP error responses, not HTTP 2xx responses. Exchange failures set
-`lastError` and increment `failed` but do not end the loop. Admission failures
+including HTTP error responses, not HTTP 2xx responses. Exchange diagnostics set
+`lastError`; only unsuccessful writes increment `failed`. Neither ends the loop.
+Request parser and expectation rejection diagnostics are retained even when
+their 400/417 reply writes successfully. Recovered handler failures use the
+redacted handler diagnostic; otherwise response encoding errors take priority
+over request errors. Write failures take priority over all of them. These diagnostics
+remain local result metadata, not response-body content. Later healthy exchanges
+do not erase the server's last error.
+An oversized Content-Length rejected by the parser produces an empty 413
+Content Too Large without reading the advertised body or dispatching a handler.
+Leading-zero and larger-than-integer advertised lengths retain the same bounded
+parser rejection. Malformed lengths still produce 400; Expect rejection remains
+417 when it is the first parser/transport error. Generic parsing is unchanged.
+After a successfully written parser/Expect rejection, transport discards at most
+`maxHead` further bytes before closing. Discarding uses the same absolute
+connection deadline and input-byte grant, retains the original diagnostic and
+does not store/parse bytes or dispatch a handler. EOF, timeout, peer failure or
+byte-grant exhaustion stops it. This avoids reset-on-close for small queued
+header/body tails. A client that stays open can occupy the connection until its
+existing deadline. Beyond the discard ceiling, queued bytes can still cause a
+reset; this is bounded best-effort rejection delivery, not unlimited draining,
+connection reuse or a guarantee of graceful delivery for arbitrary input.
+`HttpTransportResult.discardedBytes` counts only bytes discarded after a written
+rejection, separate from parser `bodyBytes`. `discardReason` is empty when no
+discard is attempted; otherwise it is `eof`, `read timeout`, `peer failed`,
+`connection byte limit` or `discard limit`. Post-write cleanup does not replace
+the original request/response diagnostic or change the successful write count.
+Server run results aggregate `discardedBytes`, `discardTimeouts` and
+`discardLimits` (discard-ceiling or connection-byte exhaustion). They retain
+`lastDiscardReason` across later healthy exchanges, but reset all counters for
+each run. `timeouts` remains accept timeouts only; cleanup timeouts do not count
+as failed writes or replace `lastError`. `[result record: exchange]` centralizes
+exchange accounting without incrementing accepted connections.
+Admission failures
 set `error` with reason `admission`; normal limits produce `request limit` or
 `idle limit`. There is no automatic retry of a partially written response.
 
@@ -100,6 +220,12 @@ on the granted listener. In the explicit service profile, SIGINT/SIGTERM set a
 stop flag. An active exchange retains its existing deadline and byte limits and
 can finish before the next accept closes the listener and returns `-1`.
 `HttpServer` reports reason `stopped` without counting an accept timeout.
+This also applies during post-rejection discard: a stop signal does not cancel
+cleanup or grant a fresh deadline. The native TCP verifier receives the complete
+413 before signaling, sends eight late bytes without closing the peer, and
+requires a cleanup timeout followed by `stopped`, with one successful write,
+zero failed writes/accept timeouts and the original oversized-body diagnostic.
+Both SIGINT and SIGTERM run in ordinary and ASan/UBSan service builds.
 Repeated stopped accepts return `-1`; accepting with an open connection remains
 an error. The signal handler only writes a `sig_atomic_t` flag.
 Default/compiler profiles retain their original signal disposition. Further
@@ -149,18 +275,42 @@ fn main() {
 }
 ```
 
-`bind:path:callback:` first compares `Function.signature` with the exact declared
-contract: `&HttpApplicationRequest`, `&mut HttpApplicationResponse`, and omitted
-(`()`) return, in that order. It then admits the route through existing count,
+`bind:path:callback:` first compares `Function.signature` with an exact
+contract: `(&HttpApplicationRequest, &mut HttpApplicationResponse) -> ()` or
+`(&HttpApplicationRequest) -> Response` or `(&Request) -> Response`.
+It then admits the route through existing count,
 method, pattern and byte-budget checks and attaches the callback to that entry.
 Failed admission does not attach a callback or increment the route count;
 signature rejection also leaves route bytes and the previously admitted callback
 unchanged. Owning parameters, a read-only response, reversed/wrong parameter
-types, missing/extra parameters, non-void results and absent metadata are not
+types, missing/extra parameters, other result types and absent metadata are not
 admitted. Existing router errors remain sticky and take precedence. Handler
 bodies do not run during validation. String-only diagnostic routes still work for
 lookup, but application dispatch returns 500 rather than manufacturing a
 successful empty response.
+
+Returned handlers can use public factories after importing the application:
+`fn page(request: &HttpApplicationRequest) -> Response { return Response.html("<h1>My site</h1>"); }`.
+The application invokes them through `Function.invokeAs` and the global
+`httpApplicationResponseContract`; the contract body never runs. It copies the
+returned body and builds fresh response framing for status, Content-Type,
+Location and cookies under the application limits. The borrowed reply form
+continues to use `invokeBorrowed:with:`. See
+`docs/http-public-response.md` for representation and factory restrictions.
+`harnesses/runtime-http-returned-response.ooxh` and the native returned-response
+smoke cover this form; native TCP smoke verifies HTML, HEAD, redirect/cookie and
+OPTIONS bytes in normal and ASan/UBSan executions. Default production API/listener
+migration and request-local runtime failure containment remain separate gates.
+
+Public handlers can instead declare `fn page(request: &Request) -> Response`.
+Route lookup retains this request kind, and dispatch builds a public Request
+snapshot from framing and matched parameters before invoking
+`httpPublicResponseContract`. Owned Request and non-Response results are rejected
+before registration. Installed native application tests cover decoded
+parameters/query, cookies/forms and HEAD; the 71-case TCP routing suite includes
+public GET and HEAD wire checks in normal and ASan/UBSan builds using image
+`build/install/native-public-lookup-2026-10-07`. This does not migrate the default
+production listener or provide request-local recovery from fatal runtime errors.
 
 `dispatch:` requires complete, error-free request framing. Invalid or incomplete
 requests return 400 without running a handler. Invalid response profiles and
@@ -222,10 +372,11 @@ Content-Type metadata and explicit charset admission are available separately;
 automatic body-policy integration, JSON/form parsing and host `Request` API
 parity remain open.
 
-Handlers mutate `HttpApplicationResponse.status`, `.body` and its bounded
+Borrowed reply handlers mutate `HttpApplicationResponse.status`, `.body` and its bounded
 `.framing` encoder. Header validation, reserved fields, byte ceilings, supported
 status codes and CRLF/HEAD/204 rules remain owned by `HttpResponseFraming`.
-Handler results are ignored; the response object is the output contract.
+These handlers return `()`; returned-response handlers instead supply the
+nominal Response used to populate the output contract.
 
 ## Header Queries
 

@@ -1,0 +1,41 @@
+import "artifact-digest.oox";
+
+fn artifactCheck(value: Bool) {
+    if value {
+
+    } else {
+        Runtime.fail("artifact digest assertion failed");
+    }
+}
+
+fn main() {
+    let verifier = ArtifactDigest;
+    let expected = "f26b68b6994ea006d176890661e1c0401f133bb6cffe91cecfc5bd0570921cb8";
+    artifactCheck(String.isEmpty([verifier verify: "media/http-text-asset-utf8.txt" expected: expected bytes: 7]));
+    artifactCheck(String.equals([verifier verify: "media/http-text-asset-utf8.txt" expected: expected bytes: 6], "artifact snapshot too large"));
+    artifactCheck(String.equals([verifier verify: "media/http-text-asset-utf8.txt" expected: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" bytes: 7], "artifact digest mismatch"));
+    artifactCheck(String.equals([verifier verify: "bundle/not-granted" expected: expected bytes: 7], "artifact snapshot not granted"));
+    artifactCheck(String.equals([verifier verify: "../escape" expected: expected bytes: 7], "unsafe source path"));
+    artifactCheck(String.equals([verifier verify: "bundle/not-granted" expected: expected bytes: Number.subtract(0, 1)], "invalid artifact byte limit"));
+    artifactCheck(String.equals([verifier verify: "bundle/not-granted" expected: expected bytes: Number.parse("-9223372036854775808")], "invalid artifact byte limit"));
+    artifactCheck(String.equals([verifier verify: "bundle/not-granted" expected: expected bytes: Number.parse("9223372036854775807")], "invalid artifact byte limit"));
+    artifactCheck(String.equals([verifier verify: "bundle/not-granted" expected: expected bytes: 8388609], "invalid artifact byte limit"));
+    artifactCheck([verifier validHash: expected]);
+    if [verifier validHash: ""] {
+        Runtime.fail("empty digest accepted");
+    }
+    if [verifier validHash: String.concat(expected, "0")] {
+        Runtime.fail("long digest accepted");
+    }
+    if [verifier validHash: String.afterFirstChar(expected)] {
+        Runtime.fail("short digest accepted");
+    }
+    if [verifier validHash: String.concat("F", String.afterFirstChar(expected))] {
+        Runtime.fail("uppercase digest accepted");
+    }
+    if [verifier validHash: String.concat("g", String.afterFirstChar(expected))] {
+        Runtime.fail("non-hex digest accepted");
+    }
+    artifactCheck(String.equals([verifier verify: "bundle/not-granted" expected: "not-a-digest" bytes: 7], "invalid artifact digest"));
+    println("artifact digest checks passed");
+}

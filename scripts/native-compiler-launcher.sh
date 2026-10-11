@@ -55,7 +55,9 @@ scan_run_options() {
     compiler_count=0
     while [ "$#" -gt 0 ]; do
         case "$1" in
-            --) application_offset=$((compiler_count + 1)); return ;;
+            --)
+                [ "$command" != build ] || { usage >&2; exit 64; }
+                application_offset=$((compiler_count + 1)); return ;;
             --config|--source)
                 [ "$#" -ge 3 ] || { usage >&2; exit 64; }
                 compiler_count=$((compiler_count + 3))
@@ -70,7 +72,7 @@ scan_run_options() {
         esac
     done
 }
-case "$command" in run|serve) scan_run_options "$@" ;; esac
+case "$command" in build|run|serve) scan_run_options "$@" ;; esac
 validate_serve_options() {
     skip=$application_offset
     while [ "$skip" -gt 0 ]; do shift; skip=$((skip - 1)); done
@@ -82,7 +84,7 @@ validate_serve_options() {
                 listener=$((listener + 1))
                 shift 3
                 ;;
-            --config|--source|--connection-bytes)
+                --config|--source|--asset|--output|--output-executable|--directory-new|--connection-bytes|--time-random)
                 [ "$#" -ge 3 ] || { usage >&2; exit 64; }
                 shift 3
                 ;;
@@ -136,8 +138,45 @@ if [ "$drop" -gt 0 ]; then
         drop=$((drop - 1))
     done
 fi
+if [ "$mode" = build-bytecode ]; then
+    # This stage consumes IR, not the compiler's imported source grants.
+    remaining=$#
+    while [ "$remaining" -gt 0 ]; do
+        case "$1" in
+            --source) shift 3; remaining=$((remaining - 3)) ;;
+            --config)
+                set -- "$@" "$1" "$2" "$3"
+                shift 3; remaining=$((remaining - 3)) ;;
+            --resource-profile)
+                set -- "$@" "$1" "$2"
+                shift 2; remaining=$((remaining - 2)) ;;
+            *) usage >&2; exit 64 ;;
+        esac
+    done
+    compiler=/usr/bin/cc
+    case "$(/usr/bin/uname -s)" in
+        Darwin) platform=darwin ;;
+        Linux)
+            platform=linux
+            compiler=$(/usr/bin/env -i /usr/bin/readlink -e /usr/bin/cc) || fail 'system compiler resolution failed'
+            case "$compiler" in
+                /usr/bin/*) ;;
+                *) fail 'resolved compiler must be in /usr/bin' ;;
+            esac
+            compiler_name=${compiler#/usr/bin/}
+            case "$compiler_name" in
+                ''|.|..|*[!A-Za-z0-9_.+-]*) fail 'invalid resolved compiler name' ;;
+            esac
+            [ -f "$compiler" ] && [ ! -L "$compiler" ] && [ -x "$compiler" ] || fail 'resolved compiler must be a regular executable'
+            ;;
+        *) fail 'unsupported native build platform' ;;
+    esac
+    set -- "$@" --config build.platform "$platform" \
+        --output build.source "$scratch/program.c" \
+        --execute build.compiler "$compiler" --execute-directory build.work "$scratch"
+fi
 input_key=compiler.input
-[ "$mode" != lower ] || input_key=native.input
+case "$mode" in lower|build-bytecode) input_key=native.input ;; esac
 if run_child /usr/bin/env -i "$root/bin/oox-native" \
     --config compiler.mode "$mode" --config "$input_key" "$stage_logical" \
     --source "$stage_logical" "$stage_input" "$@" > "$stage_output"; then
@@ -152,6 +191,12 @@ if [ "$first" = compiler-error ]; then
     cat "$stage_output" >&2
     exit 1
 fi
+if [ "$mode" = build-bytecode ]; then
+    printf '%s\n' 'native compiler build complete' > "$scratch/expected-receipt"
+    /usr/bin/cmp -s "$stage_output" "$scratch/expected-receipt" || fail 'native compiler returned an invalid build acknowledgement; no host build fallback'
+    [ -f "$scratch/program" ] && [ ! -L "$scratch/program" ] && [ -x "$scratch/program" ] || fail 'native compiler did not produce an executable'
+    return
+fi
 expected='#define _POSIX_C_SOURCE 200809L'
 [ "$mode" != bytecode ] || expected='oox-bytecode 1'
 [ "$first" = "$expected" ] || fail 'native compiler returned an invalid output envelope'
@@ -159,18 +204,25 @@ expected='#define _POSIX_C_SOURCE 200809L'
 case "$command" in
     build|run|serve)
         native_stage bytecode "$logical" "$input" "$scratch/program.ooxbc" "$@"
-        native_stage lower program.ooxbc "$scratch/program.ooxbc" "$scratch/source.c" "$@"
+        native_stage build-bytecode program.ooxbc "$scratch/program.ooxbc" "$scratch/build-receipt" "$@"
         ;;
     *) native_stage "$command" "$logical" "$input" "$scratch/source.c" "$@" ;;
 esac
 case "$command" in
     bytecode|compile|lower) cat "$scratch/source.c" ;;
     build|run|serve)
-        run_child /usr/bin/cc -std=c11 -O2 "$scratch/source.c" -o "$scratch/program"
         if [ "$command" = build ]; then
-            # Exclusive creation also refuses destinations appearing during compilation.
-            mkdir "$output"
-            ln "$scratch/program" "$output/program"
+            run_child /usr/bin/env -i "$root/bin/oox-native" \
+                --config compiler.mode create-build-destination --resource-profile compiler \
+                --directory-new build.destination "$output" > "$scratch/directory-receipt"
+            run_child /usr/bin/env -i "$root/bin/oox-native" \
+                --config compiler.mode publish-build-destination --resource-profile compiler \
+                --source build.receipt "$scratch/directory-receipt" \
+                --directory-read build.destination "$output" \
+                --asset build.executable "$scratch/program" \
+                --output-executable build.program "$output/program" > "$scratch/publication-receipt"
+            printf '%s\n' 'native build publication complete' > "$scratch/expected-publication"
+            /usr/bin/cmp -s "$scratch/publication-receipt" "$scratch/expected-publication" || fail 'native compiler returned an invalid publication acknowledgement; no host publication fallback'
         else
             while [ "$application_offset" -gt 0 ]; do
                 shift

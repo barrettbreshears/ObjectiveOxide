@@ -1,0 +1,212 @@
+import "artifact-digest.oox";
+
+import "json-syntax-parser.oox";
+
+class NativeImageIntegrity {
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg object text: &String keys keys: &String count expectedCount: Number -> Json {
+        let result = Json.object();
+        [result setString: "error" value: ""];
+        let input = SourceCursor.new(text);
+        let scanning = String.startsWith(text, "{");
+        if scanning {
+            [input next];
+        } else {
+            [result setString: "error" value: "invalid object"];
+        }
+        let syntax = JsonSyntaxParser characters: 16384 items: 512 depth: 8;
+        let codec = JsonStringCodec characters: 16384;
+        let seen = "\n";
+        let count = 0;
+        while scanning {
+            if String.equals([input peek], "}") {
+                scanning = false;
+            } else {
+                let key = [codec read: input];
+                let marker = String.concat("\n", String.concat(key, "\n"));
+                if String.contains(key, "\n") {
+                    [result setString: "error" value: "invalid object key"];
+                }
+                if [self not: String.contains(keys, marker)] {
+                    [result setString: "error" value: "unknown object key"];
+                }
+                if String.contains(seen, marker) {
+                    [result setString: "error" value: "duplicate object key"];
+                }
+                if String.isEmpty([result string: "error"]) {
+                    seen = String.concat(seen, String.concat(key, "\n"));
+                    [input next];
+                    let fragment = [syntax value: input depth: 0];
+                    if String.isEmpty([syntax diagnostic]) {
+                        [result setString: key value: fragment];
+                        count = Number.add(count, 1);
+                        if String.equals([input peek], ",") {
+                            [input next];
+                        }
+                    } else {
+                        [result setString: "error" value: "invalid object value"];
+                        scanning = false;
+                    }
+                } else {
+                    scanning = false;
+                }
+            }
+        }
+        if String.isEmpty([result string: "error"]) {
+            if [self not: String.equals(Number.toString(count), Number.toString(expectedCount))] {
+                [result setString: "error" value: "invalid object inventory"];
+            }
+        }
+        return result;
+    }
+
+    msg matches object: &Json key key: &String value value: &String -> Bool {
+        let codec = JsonStringCodec characters: 16384;
+        return String.equals([object string: key], [codec quote: value]);
+    }
+
+    msg decode text: &String -> String {
+        let codec = JsonStringCodec characters: 16384;
+        let cursor = SourceCursor.new(text);
+        return [codec read: cursor];
+    }
+
+    msg verify text: &String expected expected: &String platform platform: &String architecture architecture: &String -> String {
+        let digest = ArtifactDigest;
+        if [self not: [digest validHash: expected]] {
+            return "invalid image manifest digest";
+        }
+        let cursor = SourceCursor.new(text);
+        let characters = 0;
+        while [self not: [cursor isEmpty]] {
+            [cursor next];
+            characters = Number.add(characters, 1);
+            if Number.isPositive(Number.subtract(characters, 16384)) {
+                return "image manifest character limit exceeded";
+            }
+        }
+        if [self not: String.equals(Bytes.sha256(Bytes.fromUtf8(text)), expected)] {
+            return "image manifest digest mismatch";
+        }
+        let syntax = JsonSyntaxParser characters: 16384 items: 128 depth: 8;
+        let compact = [syntax parse: text];
+        if [self not: String.isEmpty([syntax diagnostic])] {
+            return "invalid image manifest JSON";
+        }
+        let tree = [self object: compact keys: "\nformatVersion\nkind\nplatform\narchitecture\nentrypoint\ncommandEntrypoint\ninstalledRustCommandReplaced\nmodes\ncommands\nfiles\n" count: 10];
+        if [self not: String.isEmpty([tree string: "error"])] {
+            return "invalid image manifest schema";
+        }
+        if [self not: String.equals([tree string: "formatVersion"], "3")] {
+            return "unsupported image manifest format";
+        }
+        if [self not: [self matches: tree key: "kind" value: "objective-oxide-native-compiler"]] {
+            return "invalid image manifest kind";
+        }
+        if [self not: [self matches: tree key: "platform" value: platform]] {
+            return "image platform mismatch";
+        }
+        if [self not: [self matches: tree key: "architecture" value: architecture]] {
+            return "image architecture mismatch";
+        }
+        if [self not: [self matches: tree key: "entrypoint" value: "bin/oox-native"]] {
+            return "invalid image entrypoint";
+        }
+        if [self not: [self matches: tree key: "commandEntrypoint" value: "bin/oox"]] {
+            return "invalid image command entrypoint";
+        }
+        if [self not: String.equals([tree string: "installedRustCommandReplaced"], "false")] {
+            return "invalid image Rust boundary claim";
+        }
+        if [self not: String.equals([tree string: "modes"], "[\"bytecode\",\"lower\",\"compile\"]")] {
+            return "invalid image modes";
+        }
+        if [self not: String.equals([tree string: "commands"], "[\"bytecode\",\"compile\",\"lower\",\"build\",\"run\",\"serve\"]")] {
+            return "invalid image commands";
+        }
+        let files = [tree string: "files"];
+        if [self not: String.startsWith(files, "[")] {
+            return "invalid image file inventory";
+        }
+        let input = SourceCursor.new(files);
+        [input next];
+        let seen = "\n";
+        let allowed = "\nbin/oox\nbin/oox-native\nshare/bootstrap-verification.json\nshare/compiler.ooxbc\nshare/native-entry.c\nsrc/compiler/ooxc.oox\nsrc/oox-native.oox\nsrc/runtime/json-string-codec.oox\nsrc/runtime/native-c.oox\n";
+        let count = 0;
+        while [self not: String.equals([input peek], "]")] {
+            let parser = JsonSyntaxParser characters: 16384 items: 128 depth: 8;
+            let recordText = [parser value: input depth: 0];
+            let record = [self object: recordText keys: "\npath\nsha256\nbytes\n" count: 3];
+            if [self not: String.isEmpty([record string: "error"])] {
+                return "invalid image file record";
+            }
+            let pathText = [record string: "path"];
+            let hashText = [record string: "sha256"];
+            let sizeValue = [record string: "bytes"];
+            if [self not: String.startsWith(pathText, "\"")] {
+                return "invalid image path type";
+            }
+            if [self not: String.startsWith(hashText, "\"")] {
+                return "invalid image digest type";
+            }
+            if String.startsWith(sizeValue, "\"") {
+                return "invalid image size type";
+            }
+            let path = [self decode: pathText];
+            let policy = SourcePath;
+            if [self not: String.isEmpty([policy validate: path])] {
+                return "unsafe image path";
+            }
+            let marker = String.concat("\n", String.concat(path, "\n"));
+            if [self not: String.contains(allowed, marker)] {
+                return "unexpected image path";
+            }
+            if String.contains(seen, marker) {
+                return "duplicate image path";
+            }
+            seen = String.concat(seen, String.concat(path, "\n"));
+            count = Number.add(count, 1);
+            let expectedHash = [self decode: hashText];
+            if [self not: [digest validHash: expectedHash]] {
+                return "invalid image file digest";
+            }
+            let size = Number.parseOr(sizeValue, Number.subtract(0, 1));
+            if [self not: String.equals(Number.toString(size), sizeValue)] {
+                return "invalid image file size";
+            }
+            if [self not: Number.isPositive(size)] {
+                return "invalid image file size";
+            }
+            if Number.isPositive(Number.subtract(size, 8388608)) {
+                return "invalid image file size";
+            }
+            if [self not: File.existsBytes(path)] {
+                return "image snapshot not granted";
+            }
+            if [self not: String.equals(Number.toString(Bytes.length(File.readBytes(path))), sizeValue)] {
+                return "image file size mismatch";
+            }
+            let error = [digest verify: path expected: expectedHash bytes: size];
+            if [self not: String.isEmpty(error)] {
+                return error;
+            }
+            if String.equals([input peek], ",") {
+                [input next];
+            }
+        }
+        if [self not: String.equals(Number.toString(count), "9")] {
+            return "invalid image file inventory";
+        }
+        return "";
+    }
+}
+
+fn main() {
+
+}

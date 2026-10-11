@@ -1,0 +1,11 @@
+name "function-invoke-as-else"
+check conformance ../fixtures/function-invoke-as-else.oox
+check bootstrap-vm ../fixtures/function-invoke-as-else.oox
+expect-output "11"
+expect-output "7"
+expect-output "7"
+expect-output "before failure"
+expect-output "original changed recovered"
+expect-output "original changed"
+expect-output "unit recovery"
+expect-output "bool recovery"

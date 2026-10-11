@@ -1,22 +1,40 @@
 #!/usr/bin/env python3
 import argparse
+import inspect
+import io
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+IMAGE_SIZE = (512, 512)
 
 
 def write_progress(path, progress, stage):
     snapshot = {"progress": progress, "stage": stage}
-    print(json.dumps(snapshot, separators=(",", ":")), flush=True)
-    if not path:
-        return
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(snapshot, separators=(",", ":")) + "\n")
+    serialized = json.dumps(snapshot, separators=(",", ":"))
+    if path:
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=target.parent,
+            prefix=f".{target.name}.", delete=False
+        ) as temporary:
+            staged = Path(temporary.name)
+            try:
+                temporary.write(serialized + "\n")
+                temporary.close()
+                os.replace(staged, target)
+            finally:
+                staged.unlink(missing_ok=True)
+    print(serialized, flush=True)
 
 
 def load_pipeline(model_dir):
     try:
+        from onnxruntime import ExecutionMode, SessionOptions
         from optimum.onnxruntime import ORTStableDiffusionXLPipeline
     except Exception as exc:
         raise RuntimeError(
@@ -25,9 +43,15 @@ def load_pipeline(model_dir):
         ) from exc
 
     try:
+        # Each diffusion component owns a session; avoid a CPU-sized pool per component.
+        session_options = SessionOptions()
+        session_options.intra_op_num_threads = 1
+        session_options.inter_op_num_threads = 1
+        session_options.execution_mode = ExecutionMode.ORT_SEQUENTIAL
         return ORTStableDiffusionXLPipeline.from_pretrained(
             model_dir,
             provider="CPUExecutionProvider",
+            session_options=session_options,
         )
     except Exception as exc:
         raise RuntimeError(f"failed to load ONNX diffusion model at `{model_dir}`: {exc}") from exc
@@ -36,6 +60,39 @@ def load_pipeline(model_dir):
 def check(model_dir):
     pipe = load_pipeline(model_dir)
     del pipe
+
+
+def validate_staged_image(path):
+    from PIL import Image
+
+    with open(path, "rb") as source:
+        encoded = source.read(MAX_IMAGE_BYTES + 1)
+    if not encoded or len(encoded) > MAX_IMAGE_BYTES:
+        raise RuntimeError("ONNX staged image is empty or exceeds 12 MiB")
+    with Image.open(io.BytesIO(encoded), formats=["PNG"]) as decoded:
+        if decoded.get_format_mimetype() != "image/png" \
+                or decoded.size != IMAGE_SIZE or decoded.mode not in ("RGB", "RGBA") \
+                or getattr(decoded, "n_frames", 1) != 1:
+            raise RuntimeError("ONNX staged image requires a single 512x512 RGB/RGBA PNG")
+        decoded.verify()
+    # verify checks file integrity without decoding; reopen for full pixel validation.
+    with Image.open(io.BytesIO(encoded), formats=["PNG"]) as decoded:
+        decoded.load()
+
+
+def publish_image(image, output):
+    target = Path(output)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=target.parent, prefix=f".{target.name}.", suffix=target.suffix, delete=False
+    ) as temporary:
+        staged = Path(temporary.name)
+    try:
+        image.save(staged)
+        validate_staged_image(staged)
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def generate(model_dir, prompt, output, progress=None):
@@ -50,26 +107,16 @@ def generate(model_dir, prompt, output, progress=None):
         return callback_kwargs
 
     write_progress(progress, 25, "rendering")
-    try:
-        image = pipe(
-            prompt,
-            num_inference_steps=steps,
-            guidance_scale=1.0,
-            height=512,
-            width=512,
-            callback_on_step_end=on_step_end,
-        ).images[0]
-    except TypeError:
-        image = pipe(
-            prompt,
-            num_inference_steps=steps,
-            guidance_scale=1.0,
-            height=512,
-            width=512,
-        ).images[0]
+    options = dict(num_inference_steps=steps, guidance_scale=1.0, height=IMAGE_SIZE[1], width=IMAGE_SIZE[0])
+    parameters = inspect.signature(pipe.__call__).parameters
+    callback = parameters.get("callback_on_step_end")
+    if (callback is not None and callback.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY
+    )) or any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
+        options["callback_on_step_end"] = on_step_end
+    image = pipe(prompt, **options).images[0]
     write_progress(progress, 96, "saving")
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
-    image.save(output)
+    publish_image(image, output)
     write_progress(progress, 100, "finished")
 
 

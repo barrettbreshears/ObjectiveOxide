@@ -1,0 +1,5 @@
+name "native-only-file-publication"
+check conformance-error ../fixtures/file-publication.oox
+expect-error "File.publishBytes requires native output grants"
+check bootstrap-vm-error ../fixtures/file-publication.oox
+expect-error-prefix "File.publishBytes requires native output grants"

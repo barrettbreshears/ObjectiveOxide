@@ -132,6 +132,20 @@ class NativeC {
 
     var server: Bool;
 
+    var timeRandom: Bool;
+
+    var process: Bool;
+
+    var publication: Bool;
+
+    var executablePublication: Bool;
+
+    var directoryCreation: Bool;
+
+    var directorySnapshots: Bool;
+
+    var digest: Bool;
+
     init  {
         self.error = "";
         self.names = NativeNameTable;
@@ -149,6 +163,13 @@ class NativeC {
         self.configuration = false;
         self.filesystem = false;
         self.server = false;
+        self.timeRandom = false;
+        self.process = false;
+        self.publication = false;
+        self.executablePublication = false;
+        self.directoryCreation = false;
+        self.directorySnapshots = false;
+        self.digest = false;
     }
 
     msg not: Bool -> Bool {
@@ -174,7 +195,11 @@ class NativeC {
     msg word line: &String -> String {
         let text = String.concat(line, "");
         let result = "";
-        while [self not: String.isEmpty(text)] {
+        let scanning = true;
+        while scanning {
+            if String.isEmpty(text) {
+                return String.concat(result, "");
+            }
             let character = String.firstChar(text);
             if String.equals(character, " ") {
                 return String.concat(result, "");
@@ -187,7 +212,11 @@ class NativeC {
 
     msg tail line: &String -> String {
         let text = String.concat(line, "");
-        while [self not: String.isEmpty(text)] {
+        let scanning = true;
+        while scanning {
+            if String.isEmpty(text) {
+                return "";
+            }
             let character = String.firstChar(text);
             text = String.afterFirstChar(text);
             if String.equals(character, " ") {
@@ -263,13 +292,55 @@ class NativeC {
                 return "val(0,0)";
             }
             let cursor = SourceCursor.new(decoded);
-            let scalars = "0";
+            let pieces = TokenBuffer.new();
+            let piece = "0";
+            let used = 0;
             let count = 0;
-            while [self not: [cursor isEmpty]] {
-                scalars = String.concat(scalars, String.concat(",", Number.toString(String.codepoint([cursor next]))));
-                count = Number.add(count, 1);
+            let scanning = true;
+            while scanning {
+                if [cursor isEmpty] {
+                    scanning = false;
+                } else {
+                    piece = String.concat(piece, String.concat(",", Number.toString(String.codepoint([cursor next]))));
+                    count = Number.add(count, 1);
+                    used = Number.add(used, 1);
+                    if Number.isPositive(Number.subtract(used, 1023)) {
+                        [pieces append: piece];
+                        piece = "";
+                        used = 0;
+                    }
+                }
             }
+            if String.isEmpty(piece) {
+
+            } else {
+                [pieces append: piece];
+            }
+            let scalars = [pieces text];
+            pieces = TokenBuffer.new();
+            piece = "";
             let identity = String.concat("u", Number.toString([self.literalData count]));
+            if Number.isPositive(Number.subtract(count, 1024)) {
+                let safe = true;
+                if String.contains(value, "\\u") {
+                    safe = false;
+                }
+                if String.contains(value, "\\/") {
+                    safe = false;
+                }
+                if String.contains(decoded, "??") {
+                    safe = false;
+                }
+                if String.contains(decoded, String.fromCodepoint(127)) {
+                    safe = false;
+                }
+                if safe {
+                    if [self not: Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(decoded)), count))] {
+                        [self.literalData append: String.concat("static const unsigned char ", String.concat(identity, String.concat("[]=", String.concat(value, ";\n"))))];
+                        return String.concat("(V){.kind=3,.bytes=(unsigned char *)", String.concat(identity, String.concat(",.length=", String.concat(Number.toString(count), "}"))));
+                    }
+                }
+            }
             [self.literalData append: String.concat("static const uint32_t ", String.concat(identity, String.concat("[]={", String.concat(scalars, "};\n"))))];
             return String.concat("literal(", String.concat(identity, String.concat("+1,", String.concat(Number.toString(count), ")"))));
         }
@@ -411,7 +482,7 @@ class NativeC {
                 [self fail: "invalid constant index"];
             }
         }
-        return String.concat("constants[", String.concat(Number.toString(index), "]"));
+        return String.concat("K[", String.concat(Number.toString(index), "]"));
     }
 
     msg lower module: &String -> String {
@@ -420,6 +491,14 @@ class NativeC {
         self.locals = NativeNameTable;
         self.labels = NativeNameTable;
         self.returnType = "";
+        self.constants = TokenBuffer.new();
+        self.literalData = TokenBuffer.new();
+        self.classes = NativeNameTable;
+        self.fields = NativeNameTable;
+        self.selectors = NativeNameTable;
+        self.fieldRecords = TokenBuffer.new();
+        self.methods = TokenBuffer.new();
+        self.initializers = TokenBuffer.new();
         return [parts text];
     }
 
@@ -428,6 +507,13 @@ class NativeC {
         self.configuration = false;
         self.filesystem = false;
         self.server = false;
+        self.timeRandom = false;
+        self.process = false;
+        self.publication = false;
+        self.executablePublication = false;
+        self.directoryCreation = false;
+        self.directorySnapshots = false;
+        self.digest = false;
         self.names = NativeNameTable;
         self.constants = TokenBuffer.new();
         self.literalData = TokenBuffer.new();
@@ -460,7 +546,21 @@ class NativeC {
                             }
                             self.server = true;
                         } else {
-                            [self fail: String.concat("unsupported capability: ", declaration)];
+                            if String.equals(declaration, "capability time_random") {
+                                if self.timeRandom {
+                                    [self fail: "duplicate capability time_random"];
+                                }
+                                self.timeRandom = true;
+                            } else {
+                                if String.equals(declaration, "capability process") {
+                                    if self.process {
+                                        [self fail: "duplicate capability process"];
+                                    }
+                                    self.process = true;
+                                } else {
+                                    [self fail: String.concat("unsupported capability: ", declaration)];
+                                }
+                            }
                         }
                     }
                 }
@@ -496,11 +596,16 @@ class NativeC {
             [failure append: "compiler-error\nnative-c: expected oox-bytecode 1"];
             return failure;
         }
-        while [self not: [scan isEmpty]] {
-            let line = [scan next];
-            if String.startsWith(line, "constant ") {
-                let constant = [self literal: [self tail: line]];
-                [self.constants append: constant];
+        let scanning = true;
+        while scanning {
+            if [scan isEmpty] {
+                scanning = false;
+            } else {
+                let line = [scan next];
+                if String.startsWith(line, "constant ") {
+                    let constant = [self literal: [self tail: line]];
+                    [self.constants append: constant];
+                }
             }
         }
         let normalized = TokenBuffer.new();
@@ -521,19 +626,24 @@ class NativeC {
         module = [normalized join];
         normalized = TokenBuffer.new();
         scan = TokenCursor.new(module);
-        while [self not: [scan isEmpty]] {
-            let line = [scan next];
-            if String.startsWith(line, "fn ") {
-                let name = [self tail: line];
-                if [self not: Number.isPositive(Number.subtract(0, [self index: name table: self.names]))] {
-                    [self fail: "duplicate function"];
+        scanning = true;
+        while scanning {
+            if [scan isEmpty] {
+                scanning = false;
+            } else {
+                let line = [scan next];
+                if String.startsWith(line, "fn ") {
+                    let name = [self tail: line];
+                    if [self not: Number.isPositive(Number.subtract(0, [self index: name table: self.names]))] {
+                        [self fail: "duplicate function"];
+                    }
+                    [self appendProgram: name table: self.names];
                 }
-                [self appendProgram: name table: self.names];
             }
         }
         let output = TokenBuffer.new();
-        [output append: String.concat("static V constants[", String.concat(Number.toString(Number.add([self.constants count], 1)), "];\n"))];
-        [output append: String.concat("static void mark_constants(void){ for(size_t i=0;i<", String.concat(Number.toString([self.constants count]), ";++i) mark_value(constants[i]); }\n"))];
+        [output append: String.concat("static V K[", String.concat(Number.toString(Number.add([self.constants count], 1)), "];\n"))];
+        [output append: String.concat("static void mark_constants(void){ for(size_t i=0;i<", String.concat(Number.toString([self.constants count]), ";++i) mark_value(K[i]); }\n"))];
         let index = 0;
         while Number.isPositive(Number.subtract([self.names count], index)) {
             [output append: String.concat("static V f", String.concat(Number.toString(index), "(V *,int);\n"))];
@@ -575,6 +685,15 @@ class NativeC {
         if self.server {
             [output append: "tcp_required=1;\n"];
         }
+        if self.timeRandom {
+            [output append: "time_random_required=1;\n"];
+        }
+        if self.process {
+            [output append: "process_required=1;\n"];
+        }
+        if self.executablePublication {
+            [output append: "executable_publication=1;\n"];
+        }
         let configuration = "0";
         let filesystem = "0";
         if self.configuration {
@@ -587,7 +706,7 @@ class NativeC {
         index = 0;
         let constantCursor = TokenCursor.new([self.constants join]);
         while Number.isPositive(Number.subtract([self.constants count], index)) {
-            [output append: String.concat("constants[", String.concat(Number.toString(index), String.concat("]=", String.concat([constantCursor next], ";\n"))))];
+            [output append: String.concat("K[", String.concat(Number.toString(index), String.concat("]=", String.concat([constantCursor next], ";\n"))))];
             index = Number.add(index, 1);
         }
         [output append: String.concat("(void)", String.concat(entrySymbol, "(NULL,0); return 0; }\n"))];
@@ -596,6 +715,8 @@ class NativeC {
             [complete append: [self prelude]];
             [complete append: [self storagePrelude]];
             [complete append: [self stringPrelude]];
+            [complete append: [self bytesPrelude]];
+            [complete append: [self digestPrelude]];
             [complete append: [self failurePrelude]];
             [complete append: [self numberPrelude]];
             [self.literalData reset];
@@ -603,11 +724,17 @@ class NativeC {
                 [complete append: [self.literalData next]];
             }
             [complete append: [self objectPrelude]];
-            [complete append: "static V invoke_as(V *,int);\n"];
+            [complete append: "static V invoke_as(V *,int);\nstatic V invoke_as_else(V *,int);\n"];
             [complete append: [self bufferPrelude]];
             [complete append: [self cursorPrelude]];
             [complete append: [self jsonPrelude]];
+            [complete append: [self timeRandomPrelude]];
+            [complete append: [self processPrelude]];
+            [complete append: "static unsigned output_count,executable_publication;\nstatic void output_grant(V,char *,int);\nstatic void output_cleanup(void);\nstatic unsigned directory_count;\nstatic void directory_grant(V,char *);\nstatic void directory_cleanup(void);\n"];
             [complete append: [self capabilityPrelude]];
+            [complete append: [self publicationPrelude]];
+            [complete append: [self directoryPrelude]];
+            [complete append: "#define T tick\n#define P push\n#define O pop\n#define L load\n#define B binding\n#define A arguments\n#define K constants\n"];
             [output reset];
             while [self not: [output isEmpty]] {
                 [complete append: [output next]];
@@ -732,15 +859,20 @@ class NativeC {
                 [output append: [self signatureCheck: type value: argument diagnostic: "Function parameter type mismatch"]];
             }
             let slot = [self symbol: [parameterCursor next] table: self.locals prefix: ""];
-            [output append: String.concat("*binding(&q,", String.concat(slot, String.concat(")=a[", String.concat(Number.toString(index), "];\n"))))];
+            [output append: String.concat("*B(&q,", String.concat(slot, String.concat(")=a[", String.concat(Number.toString(index), "];\n"))))];
             index = Number.add(index, 1);
         }
         if [self not: [types isEmpty]] {
             [self fail: "function signature arity mismatch"];
         }
         let instructionsCursor = TokenCursor.new([body join]);
-        while [self not: [instructionsCursor isEmpty]] {
-            [output append: [self instruction: [instructionsCursor next]]];
+        let emitting = true;
+        while emitting {
+            if [instructionsCursor isEmpty] {
+                emitting = false;
+            } else {
+                [output append: [self instruction: [instructionsCursor next]]];
+            }
         }
         [output append: [self signatureReturn: "val(0,0)"]];
         [output append: String.concat(" }\nstatic V b", String.concat(function, "(V*a,int n){"))];
@@ -783,6 +915,9 @@ class NativeC {
             }
             if String.equals(name, "String") {
                 kind = "3";
+            }
+            if String.equals(name, "Bytes") {
+                kind = "11";
             }
             if String.equals(name, "TokenBuffer") {
                 kind = "5";
@@ -828,43 +963,43 @@ class NativeC {
             return [self objectCall: operand receiver: "" constructing: true];
         }
         if String.equals(operation, "send") {
-            return [self objectCall: operand receiver: "pop(&q)" constructing: false];
+            return [self objectCall: operand receiver: "O(&q)" constructing: false];
         }
         if String.equals(operation, "send_local") {
             let binding = [self symbol: [self word: operand] table: self.locals prefix: ""];
-            return [self objectCall: [self tail: operand] receiver: String.concat("load(&q,", String.concat(binding, ")")) constructing: false];
+            return [self objectCall: [self tail: operand] receiver: String.concat("L(&q,", String.concat(binding, ")")) constructing: false];
         }
         if String.equals(operation, "load_field") {
-            return String.concat("tick(); push(&q,field(pop(&q),", String.concat([self symbol: operand table: self.fields prefix: ""], "));\n"));
+            return String.concat("T();P(&q,field(O(&q),", String.concat([self symbol: operand table: self.fields prefix: ""], "));\n"));
         }
         if String.equals(operation, "store_field") {
-            return String.concat("tick(); { V receiver=pop(&q); V stored=pop(&q); set_field(receiver,", String.concat([self symbol: operand table: self.fields prefix: ""], ",stored); }\n"));
+            return String.concat("T();{V receiver=O(&q);V stored=O(&q);set_field(receiver,", String.concat([self symbol: operand table: self.fields prefix: ""], ",stored);}\n"));
         }
         if String.equals(operation, "push_string") {
-            return String.concat("tick(); push(&q,", String.concat([self literal: String.concat("string ", operand)], ");\n"));
+            return String.concat("T();P(&q,", String.concat([self literal: String.concat("string ", operand)], ");\n"));
         }
         if String.equals(operation, "push_number") {
-            return String.concat("tick(); push(&q,", String.concat([self literal: String.concat("number ", operand)], ");\n"));
+            return String.concat("T();P(&q,", String.concat([self literal: String.concat("number ", operand)], ");\n"));
         }
         if String.equals(operation, "push_bool") {
-            return String.concat("tick(); push(&q,", String.concat([self literal: String.concat("bool ", operand)], ");\n"));
+            return String.concat("T();P(&q,", String.concat([self literal: String.concat("bool ", operand)], ");\n"));
         }
         if String.equals(operation, "push_function") {
             let identity = [self symbol: operand table: self.names prefix: ""];
             let codec = JsonStringCodec characters: 1048576;
             let name = [self literal: String.concat("string ", [codec quote: operand])];
-            return String.concat("tick(); push(&q,function_reference(", String.concat(identity, String.concat(",", String.concat(name, "));\n"))));
+            return String.concat("T();P(&q,function_reference(", String.concat(identity, String.concat(",", String.concat(name, "));\n"))));
         }
         if String.equals(operation, "label") {
-            return String.concat([self symbol: operand table: self.labels prefix: "L"], ": tick();\n");
+            return String.concat([self symbol: operand table: self.labels prefix: "L"], ": T();\n");
         }
         if String.equals(operation, "jump") {
             code = String.concat("goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
-            return String.concat("tick(); ", String.concat(code, "\n"));
+            return String.concat("T();", String.concat(code, "\n"));
         }
         if String.equals(operation, "jump_if_false") {
-            code = String.concat("if(!boolean(pop(&q))) goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
-            return String.concat("tick(); ", String.concat(code, "\n"));
+            code = String.concat("if(!boolean(O(&q))) goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
+            return String.concat("T();", String.concat(code, "\n"));
         }
         if String.equals(operation, "load_const") {
             let index = Number.parseOr(operand, Number.subtract(0, 1));
@@ -877,38 +1012,38 @@ class NativeC {
                 if [self not: Number.isPositive(Number.subtract([self.constants count], index))] {
                     [self fail: "invalid constant index"];
                 } else {
-                    code = String.concat("push(&q,constants[", String.concat(Number.toString(index), "]);"));
+                    code = String.concat("P(&q,K[", String.concat(Number.toString(index), "]);"));
                 }
             }
-            return String.concat("tick(); ", String.concat(code, "\n"));
+            return String.concat("T();", String.concat(code, "\n"));
         }
         if String.equals(operation, "load_local") {
             let slot = [self symbol: operand table: self.locals prefix: ""];
-            code = String.concat("push(&q,load(&q,", String.concat(slot, "));"));
-            return String.concat("tick(); ", String.concat(code, "\n"));
+            code = String.concat("P(&q,L(&q,", String.concat(slot, "));"));
+            return String.concat("T();", String.concat(code, "\n"));
         }
         if String.equals(operation, "store_local") {
             let slot = [self symbol: operand table: self.locals prefix: ""];
-            code = String.concat("{ V stored=pop(&q); *binding(&q,", String.concat(slot, ")=stored; }"));
-            return String.concat("tick(); ", String.concat(code, "\n"));
+            code = String.concat("{V stored=O(&q);*B(&q,", String.concat(slot, ")=stored;}"));
+            return String.concat("T();", String.concat(code, "\n"));
         }
         if String.equals(line, "pop") {
-            return "tick(); (void)pop(&q);\n";
+            return "T();(void)O(&q);\n";
         }
         if String.equals(line, "return_value") {
-            return String.concat("tick(); ", [self signatureReturn: "pop(&q)"]);
+            return String.concat("T();", [self signatureReturn: "O(&q)"]);
         }
         if String.equals(line, "return_unit") {
-            return String.concat("tick(); ", [self signatureReturn: "val(0,0)"]);
+            return String.concat("T();", [self signatureReturn: "val(0,0)"]);
         }
         if String.equals(line, "push_unit") {
-            return "tick(); push(&q,val(0,0));\n";
+            return "T();P(&q,val(0,0));\n";
         }
         if String.equals(operation, "call") {
-            return String.concat("tick(); ", String.concat([self call: operand], "\n"));
+            return String.concat("T();", String.concat([self call: operand], "\n"));
         }
         [self fail: String.concat("unsupported instruction: ", line)];
-        return String.concat("tick(); ", String.concat(code, "\n"));
+        return String.concat("T();", String.concat(code, "\n"));
     }
 
     msg objectCall operand: &String receiver receiver: &String constructing constructing: Bool -> String {
@@ -943,7 +1078,7 @@ class NativeC {
             }
             expression = String.concat("message(", String.concat(receiver, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))));
         }
-        return String.concat("tick(); { arguments(&q,args,", String.concat(arityText, String.concat("); push(&q,", String.concat(expression, "); }\n"))));
+        return String.concat("T();{A(&q,args,", String.concat(arityText, String.concat(");P(&q,", String.concat(expression, ");}\n"))));
     }
 
     msg functionDispatch -> String {
@@ -999,6 +1134,7 @@ class NativeC {
         }
         [output append: String.concat("if(arity<0)die(\"unknown Function selector\");if(n!=arity+1)die(\"Function selector arity mismatch\");if(a[0].kind!=10||a[0].number<0||a[0].number>=", String.concat(Number.toString([self.names count]), ")die(\"invalid Function target\");if(query)return signature_functions[a[0].number](a+1,n-1);return (borrowed?borrowed_functions:functions)[a[0].number](a+1,n-1);}\n"))];
         [output append: String.concat("static V invoke_as(V*a,int n){if(n<2)die(\"Function.invokeAs requires callback and contract\");for(unsigned i=0;i<2;++i)if(a[i].kind!=10||a[i].number<0||a[i].number>=", String.concat(Number.toString([self.names count]), ")die(\"Function.invokeAs expected function\");V target=signature_functions[a[0].number](NULL,0),contract=signature_functions[a[1].number](NULL,0);if(!target.length||!contract.length)die(\"Function.invokeAs requires declared signatures\");if(!boolean(equal(target,contract)))die(\"Function.invokeAs signature mismatch\");return functions[a[0].number](a+2,n-2);}\n"))];
+        [output append: "static V invoke_as_else(V*a,int n){if(n<3||n>256)die(\"Function.invokeAsElse arity mismatch\");for(unsigned i=0;i<3;++i)if(a[i].kind!=10||a[i].number<0||a[i].number>=(int64_t)(sizeof(functions)/sizeof(*functions)-1))die(\"Function.invokeAsElse expected function\");V contract=signature_functions[a[1].number](NULL,0);if(!contract.length)die(\"Function.invokeAsElse requires declared signatures\");for(unsigned i=0;i<3;i+=2){V signature=signature_functions[a[i].number](NULL,0);if(!signature.length||!boolean(equal(signature,contract)))die(\"Function.invokeAsElse signature mismatch\");}Frame roots={0};enter(&roots,a);roots.arity=(unsigned)n;FailureBoundary boundary={.parent=failure_boundary,.frame=&roots,.depth=depth,.stack=stack_values,.locals=local_values};failure_boundary=&boundary;V result;if(setjmp(boundary.jump)==0){result=functions[a[0].number](a+3,n-3);failure_boundary=boundary.parent;}else{active=boundary.frame;depth=boundary.depth;stack_values=boundary.stack;local_values=boundary.locals;failure_boundary=boundary.parent;result=functions[a[2].number](a+3,n-3);}active=roots.parent;return result;}\n"];
         return [output join];
     }
 
@@ -1117,6 +1253,12 @@ class NativeC {
             }
             expression = String.concat("invoke_as(args,", String.concat(arityText, ")"));
         }
+        if String.equals(target, "Function.invokeAsElse") {
+            if Number.isPositive(Number.subtract(3, arity)) {
+                [self fail: "Function.invokeAsElse requires callback, contract and fallback"];
+            }
+            expression = String.concat("invoke_as_else(args,", String.concat(arityText, ")"));
+        }
         if String.isEmpty(expression) {
             if String.equals(target, "Number.add") {
                 expression = "add(number(args[0]),number(args[1]))";
@@ -1148,14 +1290,53 @@ class NativeC {
                 }
             }
         }
-        return String.concat("{ arguments(&q,args,", String.concat(arityText, String.concat("); push(&q,", String.concat(expression, "); }"))));
+        return String.concat("{A(&q,args,", String.concat(arityText, String.concat(");P(&q,", String.concat(expression, ");}"))));
     }
 
     msg stringCall target: &String arity arity: &String -> String {
         let operation = "";
         let expected = "1";
+        if String.equals(target, "Bytes.sha256") {
+            self.digest = true;
+            operation = "digest_sha256(args[0])";
+        }
+        if String.equals(target, "Bytes.empty") {
+            operation = "bytes_empty()";
+            expected = "0";
+        }
+        if String.equals(target, "Bytes.fromUtf8") {
+            operation = "bytes_utf8(args[0])";
+        }
+        if String.equals(target, "Bytes.fromByte") {
+            operation = "bytes_byte(number(args[0]))";
+        }
+        if String.equals(target, "Bytes.length") {
+            operation = "val(1,(int64_t)bytes_value(args[0]).length)";
+        }
+        if String.equals(target, "Bytes.at") {
+            operation = "bytes_at(args[0],number(args[1]))";
+            expected = "2";
+        }
+        if String.equals(target, "Bytes.concat") {
+            operation = "bytes_concat(args[0],args[1])";
+            expected = "2";
+        }
         if String.equals(target, "Runtime.fail") {
             operation = "fail_value(args[0])";
+        }
+        if String.equals(target, "Clock.now") {
+            if [self not: self.timeRandom] {
+                [self fail: "Clock.now requires capability time_random"];
+            }
+            operation = "clock_now()";
+            expected = "0";
+        }
+        if String.equals(target, "Id.new") {
+            if [self not: self.timeRandom] {
+                [self fail: "Id.new requires capability time_random"];
+            }
+            operation = "identifier_new()";
+            expected = "0";
         }
         if String.startsWith(target, "Tcp.") {
             if [self not: self.server] {
@@ -1176,6 +1357,10 @@ class NativeC {
                 operation = "tcp_write(args[0],args[1])";
                 expected = "2";
             }
+            if String.equals(target, "Tcp.writeBytes") {
+                operation = "tcp_write_bytes(args[0],args[1])";
+                expected = "2";
+            }
             if String.equals(target, "Tcp.close") {
                 operation = "tcp_close(args[0])";
             }
@@ -1185,6 +1370,20 @@ class NativeC {
                 [self fail: "Config.get requires capability configuration"];
             }
             operation = "config_get(args[0])";
+        }
+        if String.equals(target, "Process.runText") {
+            if [self not: self.process] {
+                [self fail: "Process.runText requires capability process"];
+            }
+            operation = "process_run_text(args[0],args[1],args[2],args[3],args[4])";
+            expected = "5";
+        }
+        if String.equals(target, "Process.admitExecutable") {
+            if [self not: self.process] {
+                [self fail: "Process.admitExecutable requires capability process"];
+            }
+            operation = "process_admit(args[0],args[1],args[2])";
+            expected = "3";
         }
         if String.equals(target, "File.exists") {
             if [self not: self.filesystem] {
@@ -1197,6 +1396,77 @@ class NativeC {
                 [self fail: "File.read requires capability filesystem"];
             }
             operation = "file_read(args[0])";
+        }
+        if String.equals(target, "File.readBytes") {
+            if [self not: self.filesystem] {
+                [self fail: "File.readBytes requires capability filesystem"];
+            }
+            operation = "file_read_bytes(args[0])";
+        }
+        if String.equals(target, "File.publishBytes") {
+            if [self not: self.filesystem] {
+                [self fail: "File.publishBytes requires capability filesystem"];
+            }
+            self.publication = true;
+            operation = "file_publish_bytes(args[0],args[1],0)";
+            expected = "2";
+        }
+        if String.equals(target, "File.publishExecutableBytes") {
+            if [self not: self.filesystem] {
+                [self fail: "File.publishExecutableBytes requires capability filesystem"];
+            }
+            self.publication = true;
+            self.executablePublication = true;
+            operation = "file_publish_bytes(args[0],args[1],1)";
+            expected = "2";
+        }
+        if String.equals(target, "File.existsBytes") {
+            if [self not: self.filesystem] {
+                [self fail: "File.existsBytes requires capability filesystem"];
+            }
+            operation = "file_exists_bytes(args[0])";
+        }
+        if String.equals(target, "File.snapshotMode") {
+            if [self not: self.filesystem] {
+                [self fail: "File.snapshotMode requires capability filesystem"];
+            }
+            operation = "file_snapshot_mode(args[0])";
+        }
+        if String.equals(target, "Directory.createNew") {
+            if [self not: self.filesystem] {
+                [self fail: "Directory.createNew requires capability filesystem"];
+            }
+            self.directoryCreation = true;
+            operation = "directory_create_new(args[0])";
+        }
+        if String.equals(target, "Directory.snapshotMode") {
+            if [self not: self.filesystem] {
+                [self fail: "Directory.snapshotMode requires capability filesystem"];
+            }
+            operation = "directory_mode(args[0])";
+            self.directorySnapshots = true;
+        }
+        if String.equals(target, "Directory.snapshotIdentity") {
+            if [self not: self.filesystem] {
+                [self fail: "Directory.snapshotIdentity requires capability filesystem"];
+            }
+            operation = "directory_read_identity(args[0])";
+            self.directorySnapshots = true;
+        }
+        if String.equals(target, "Directory.createChild") {
+            if [self not: self.filesystem] {
+                [self fail: "Directory.createChild requires capability filesystem"];
+            }
+            self.directoryCreation = true;
+            operation = "directory_create_child(args[0],args[1])";
+            expected = "2";
+        }
+        if String.equals(target, "Directory.identity") {
+            if [self not: self.filesystem] {
+                [self fail: "Directory.identity requires capability filesystem"];
+            }
+            self.directoryCreation = true;
+            operation = "directory_identity(args[0])";
         }
         if String.equals(target, "TokenBuffer.new") {
             operation = "new_buffer()";
@@ -1288,8 +1558,12 @@ class NativeC {
         return String.concat(operation, "");
     }
 
+    msg bytesPrelude -> String {
+        return "static V bytes_value(V v){if(v.kind!=11)die(\"expected Bytes\");return v;}\nstatic V bytes_empty(void){V v=val(11,0);v.bytes=(unsigned char *)\"\";return v;}\nstatic V bytes_utf8(V v){v=string(v);if(v.length>8388608)die(\"bytes byte limit exceeded\");v.kind=11;return v;}\nstatic V bytes_byte(int64_t n){if(n<0||n>255)die(\"invalid byte\");unsigned char *p=reserve(1);p[0]=(unsigned char)n;V v=span(p,1);v.kind=11;return v;}\nstatic V bytes_at(V v,int64_t n){v=bytes_value(v);if(n<0||(uint64_t)n>=v.length)die(\"byte index out of bounds\");return val(1,v.bytes[n]);}\nstatic V bytes_concat(V a,V b){a=bytes_value(a);b=bytes_value(b);if(b.length>8388608||a.length>8388608-b.length)die(\"bytes byte limit exceeded\");a.kind=3;b.kind=3;V v=concat(a,b);v.kind=11;return v;}\n";
+    }
+
     msg failurePrelude -> String {
-        return "static V fail_value(V message){message=string(message);if(!message.length)die(\"runtime failure\");if(fwrite(\"native-error: \",1,14,stderr)!=14||fwrite(message.bytes,1,message.length,stderr)!=message.length||fputc(10,stderr)==EOF)die(\"diagnostic write failed\");exit(1);return val(0,0);}\n";
+        return "typedef struct FailureBoundary {jmp_buf jump;struct FailureBoundary *parent;Frame *frame;unsigned depth,stack,locals;} FailureBoundary;\nstatic FailureBoundary *failure_boundary;\nstatic V fail_value(V message){message=string(message);if(failure_boundary)longjmp(failure_boundary->jump,1);if(!message.length)die(\"runtime failure\");if(!diagnostic(message.bytes,message.length))_Exit(1);exit(1);return val(0,0);}\n";
     }
 
     msg bufferPrelude -> String {
@@ -1301,7 +1575,7 @@ class NativeC {
     }
 
     msg jsonPrelude -> String {
-        return "typedef struct {int live,marked,kind;int64_t identity;unsigned head,tail;} Json;\ntypedef struct {int live,marked;V key,value;unsigned next;} JsonEntry;\nstatic Json jsons[1025];static JsonEntry json_entries[65537];static unsigned json_hint=1,json_entry_hint=1,json_work[1024],json_work_count;static int64_t json_identity;\nstatic Json *json(V v){if(v.kind!=8&&v.kind!=9)die(\"expected Json\");if(!v.owner||v.owner>1024||!jsons[v.owner].live||jsons[v.owner].identity!=v.number||jsons[v.owner].kind!=v.kind)die(\"invalid JSON identity\");return &jsons[v.owner];}\nstatic void mark_json(V v){Json *j=json(v);if(!j->marked){j->marked=1;if(json_work_count>=1024)die(\"JSON trace overflow\");json_work[json_work_count++]=v.owner;}}\nstatic void reset_jsons(void){json_work_count=0;for(unsigned i=1;i<=1024;++i){tick();jsons[i].marked=0;}for(unsigned i=1;i<=65536;++i){tick();json_entries[i].marked=0;}}\nstatic void trace_jsons(void){for(unsigned i=0;i<json_work_count;++i){for(unsigned e=jsons[json_work[i]].head;e;e=json_entries[e].next){tick();json_entries[e].marked=1;mark_value(json_entries[e].key);mark_value(json_entries[e].value);}}}\nstatic void sweep_jsons(void){for(unsigned i=1;i<=1024;++i){tick();if(jsons[i].live&&!jsons[i].marked)jsons[i].live=0;}for(unsigned i=1;i<=65536;++i){tick();if(json_entries[i].live&&!json_entries[i].marked)json_entries[i].live=0;}}\nstatic V new_json(int kind){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=json_hint;if(++json_hint>1024)json_hint=1;if(!jsons[i].live){if(json_identity==INT64_MAX)die(\"JSON identity limit exceeded\");jsons[i]=(Json){1,0,kind,++json_identity,0,0};V v=val(kind,json_identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"JSON container budget exceeded\");return val(0,0);}\nstatic unsigned new_json_entry(void){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<65536;++count){tick();unsigned i=json_entry_hint;if(++json_entry_hint>65536)json_entry_hint=1;if(!json_entries[i].live){json_entries[i]=(JsonEntry){1,0,val(0,0),val(0,0),0};return i;}}if(!attempt)collect();}die(\"JSON entry budget exceeded\");return 0;}\nstatic V clone_json(V source,unsigned level){if(level>128)die(\"JSON depth budget exceeded\");Json *from=json(source);V roots[2]={source,val(0,0)};Frame q={0};enter(&q,roots);q.arity=2;V result=new_json(from->kind);roots[1]=result;Json *to=json(result);for(unsigned e=from->head;e;e=json_entries[e].next){tick();unsigned copied=new_json_entry();json_entries[copied].key=json_entries[e].key;json_entries[copied].value=json_entries[e].value;if(to->tail)json_entries[to->tail].next=copied;else to->head=copied;to->tail=copied;if(json_entries[e].value.kind==8||json_entries[e].value.kind==9)json_entries[copied].value=clone_json(json_entries[e].value,level+1);}active=q.parent;return result;}\nstatic V json_typed(V value,int kind){if(kind==3)return string(value);if(kind==1){(void)number(value);return value;}if(kind==2){(void)boolean(value);return value;}(void)json(value);return value;}\nstatic V json_set(V receiver,V key,V value,int kind){key=string(key);value=json_typed(value,kind);Json *j=json(receiver);if(j->kind!=8)die(\"JSON setter requires object\");V roots[3]={receiver,key,value};Frame q={0};enter(&q,roots);q.arity=3;if(kind==8)roots[2]=clone_json(value,2);unsigned previous=0,e=j->head;while(e){tick();int64_t order=compare(json_entries[e].key,key).number;if(order>=0)break;previous=e;e=json_entries[e].next;}if(e&&equal(json_entries[e].key,key).number)json_entries[e].value=roots[2];else{unsigned added=new_json_entry();json_entries[added].key=key;json_entries[added].value=roots[2];json_entries[added].next=e;if(previous)json_entries[previous].next=added;else j->head=added;if(!e)j->tail=added;}active=q.parent;return val(0,0);}\nstatic V json_append(V receiver,V value,int kind){value=json_typed(value,kind);Json *j=json(receiver);if(j->kind!=9)die(\"JSON append requires array\");V roots[2]={receiver,value};Frame q={0};enter(&q,roots);q.arity=2;if(kind==8)roots[1]=clone_json(value,2);unsigned e=new_json_entry();json_entries[e].value=roots[1];if(j->tail)json_entries[j->tail].next=e;else j->head=e;j->tail=e;active=q.parent;return val(0,0);}\nstatic void json_byte(unsigned char *p,size_t *n,unsigned char byte){tick();if(*n>=8388608)die(\"JSON encoding byte limit exceeded\");if(p)p[*n]=byte;++*n;}\nstatic void json_string(V v,unsigned char *p,size_t *n){v=string(v);json_byte(p,n,34);for(size_t i=0;i<v.length;++i){unsigned char c=v.bytes[i];if(c==34||c==92){json_byte(p,n,92);json_byte(p,n,c);}else if(c<32){const char *escape=c==8?\"b\":c==9?\"t\":c==10?\"n\":c==12?\"f\":c==13?\"r\":NULL;json_byte(p,n,92);if(escape)json_byte(p,n,(unsigned char)*escape);else{const char *hex=\"0123456789abcdef\";json_byte(p,n,117);json_byte(p,n,48);json_byte(p,n,48);json_byte(p,n,(unsigned char)hex[c>>4]);json_byte(p,n,(unsigned char)hex[c&15]);}}else json_byte(p,n,c);}json_byte(p,n,34);}\nstatic void json_write(V v,unsigned char *p,size_t *n,unsigned level){if((v.kind==8||v.kind==9)&&level>128)die(\"JSON depth budget exceeded\");if(v.kind==3){json_string(v,p,n);return;}if(v.kind==1){char text[32];int count=snprintf(text,sizeof(text),\"%\" PRId64,v.number);if(count<0||count>=(int)sizeof(text))die(\"JSON number formatting failed\");for(int i=0;i<count;++i)json_byte(p,n,(unsigned char)text[i]);return;}if(v.kind==2){const char *s=v.number?\"true\":\"false\";while(*s)json_byte(p,n,(unsigned char)*s++);return;}Json *j=json(v);json_byte(p,n,j->kind==8?123:91);int first=1;for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(!first)json_byte(p,n,44);first=0;if(j->kind==8){json_string(json_entries[e].key,p,n);json_byte(p,n,58);}json_write(json_entries[e].value,p,n,level+1);}json_byte(p,n,j->kind==8?125:93);}\nstatic V json_encode(V v){(void)json(v);size_t n=0;json_write(v,NULL,&n,1);unsigned char *p=reserve(n);size_t written=0;json_write(v,p,&written,1);V result=span(p,n);result.no_cr=1;return result;}\nstatic V json_get(V receiver,V key,int kind){key=string(key);Json *j=json(receiver);for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(j->kind==8&&equal(json_entries[e].key,key).number){V value=json_entries[e].value;if(value.kind!=kind)die(\"JSON field kind mismatch\");if(kind==8)return clone_json(value,1);if(kind==9)return json_encode(value);return value;}}die(\"JSON field missing\");return val(0,0);}\n";
+        return "typedef struct {int live,marked,kind;int64_t identity;unsigned head,tail;} Json;\ntypedef struct {int live,marked;V key,value;unsigned next;} JsonEntry;\nstatic Json jsons[1025];static JsonEntry json_entries[65537];static unsigned json_hint=1,json_entry_hint=1,json_entry_high_water,json_work[1024],json_work_count;static int64_t json_identity;\nstatic Json *json(V v){if(v.kind!=8&&v.kind!=9)die(\"expected Json\");if(!v.owner||v.owner>1024||!jsons[v.owner].live||jsons[v.owner].identity!=v.number||jsons[v.owner].kind!=v.kind)die(\"invalid JSON identity\");return &jsons[v.owner];}\nstatic void mark_json(V v){Json *j=json(v);if(!j->marked){j->marked=1;if(json_work_count>=1024)die(\"JSON trace overflow\");json_work[json_work_count++]=v.owner;}}\nstatic void reset_jsons(void){json_work_count=0;for(unsigned i=1;i<=1024;++i){tick();jsons[i].marked=0;}for(unsigned i=1;i<=json_entry_high_water;++i){tick();json_entries[i].marked=0;}}\nstatic void trace_jsons(void){for(unsigned i=0;i<json_work_count;++i){for(unsigned e=jsons[json_work[i]].head;e;e=json_entries[e].next){tick();json_entries[e].marked=1;mark_value(json_entries[e].key);mark_value(json_entries[e].value);}}}\nstatic void sweep_jsons(void){for(unsigned i=1;i<=1024;++i){tick();if(jsons[i].live&&!jsons[i].marked)jsons[i].live=0;}for(unsigned i=1;i<=json_entry_high_water;++i){tick();if(json_entries[i].live&&!json_entries[i].marked)json_entries[i].live=0;}}\nstatic V new_json(int kind){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=json_hint;if(++json_hint>1024)json_hint=1;if(!jsons[i].live){if(json_identity==INT64_MAX)die(\"JSON identity limit exceeded\");jsons[i]=(Json){1,0,kind,++json_identity,0,0};V v=val(kind,json_identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"JSON container budget exceeded\");return val(0,0);}\nstatic unsigned new_json_entry(void){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<65536;++count){tick();unsigned i=json_entry_hint;if(++json_entry_hint>65536)json_entry_hint=1;if(!json_entries[i].live){if(i>json_entry_high_water)json_entry_high_water=i;json_entries[i]=(JsonEntry){1,0,val(0,0),val(0,0),0};return i;}}if(!attempt)collect();}die(\"JSON entry budget exceeded\");return 0;}\nstatic V clone_json(V source,unsigned level){if(level>128)die(\"JSON depth budget exceeded\");Json *from=json(source);V roots[2]={source,val(0,0)};Frame q={0};enter(&q,roots);q.arity=2;V result=new_json(from->kind);roots[1]=result;Json *to=json(result);for(unsigned e=from->head;e;e=json_entries[e].next){tick();unsigned copied=new_json_entry();json_entries[copied].key=json_entries[e].key;json_entries[copied].value=json_entries[e].value;if(to->tail)json_entries[to->tail].next=copied;else to->head=copied;to->tail=copied;if(json_entries[e].value.kind==8||json_entries[e].value.kind==9)json_entries[copied].value=clone_json(json_entries[e].value,level+1);}active=q.parent;return result;}\nstatic V json_typed(V value,int kind){if(kind==3)return string(value);if(kind==1){(void)number(value);return value;}if(kind==2){(void)boolean(value);return value;}(void)json(value);return value;}\nstatic V json_set(V receiver,V key,V value,int kind){key=string(key);value=json_typed(value,kind);Json *j=json(receiver);if(j->kind!=8)die(\"JSON setter requires object\");V roots[3]={receiver,key,value};Frame q={0};enter(&q,roots);q.arity=3;if(kind==8)roots[2]=clone_json(value,2);unsigned previous=0,e=j->head;while(e){tick();int64_t order=compare(json_entries[e].key,key).number;if(order>=0)break;previous=e;e=json_entries[e].next;}if(e&&equal(json_entries[e].key,key).number)json_entries[e].value=roots[2];else{unsigned added=new_json_entry();json_entries[added].key=key;json_entries[added].value=roots[2];json_entries[added].next=e;if(previous)json_entries[previous].next=added;else j->head=added;if(!e)j->tail=added;}active=q.parent;return val(0,0);}\nstatic V json_append(V receiver,V value,int kind){value=json_typed(value,kind);Json *j=json(receiver);if(j->kind!=9)die(\"JSON append requires array\");V roots[2]={receiver,value};Frame q={0};enter(&q,roots);q.arity=2;if(kind==8)roots[1]=clone_json(value,2);unsigned e=new_json_entry();json_entries[e].value=roots[1];if(j->tail)json_entries[j->tail].next=e;else j->head=e;j->tail=e;active=q.parent;return val(0,0);}\nstatic void json_byte(unsigned char *p,size_t *n,unsigned char byte){tick();if(*n>=8388608)die(\"JSON encoding byte limit exceeded\");if(p)p[*n]=byte;++*n;}\nstatic void json_string(V v,unsigned char *p,size_t *n){v=string(v);json_byte(p,n,34);for(size_t i=0;i<v.length;++i){unsigned char c=v.bytes[i];if(c==34||c==92){json_byte(p,n,92);json_byte(p,n,c);}else if(c<32){const char *escape=c==8?\"b\":c==9?\"t\":c==10?\"n\":c==12?\"f\":c==13?\"r\":NULL;json_byte(p,n,92);if(escape)json_byte(p,n,(unsigned char)*escape);else{const char *hex=\"0123456789abcdef\";json_byte(p,n,117);json_byte(p,n,48);json_byte(p,n,48);json_byte(p,n,(unsigned char)hex[c>>4]);json_byte(p,n,(unsigned char)hex[c&15]);}}else json_byte(p,n,c);}json_byte(p,n,34);}\nstatic void json_write(V v,unsigned char *p,size_t *n,unsigned level){if((v.kind==8||v.kind==9)&&level>128)die(\"JSON depth budget exceeded\");if(v.kind==3){json_string(v,p,n);return;}if(v.kind==1){char text[32];int count=snprintf(text,sizeof(text),\"%\" PRId64,v.number);if(count<0||count>=(int)sizeof(text))die(\"JSON number formatting failed\");for(int i=0;i<count;++i)json_byte(p,n,(unsigned char)text[i]);return;}if(v.kind==2){const char *s=v.number?\"true\":\"false\";while(*s)json_byte(p,n,(unsigned char)*s++);return;}Json *j=json(v);json_byte(p,n,j->kind==8?123:91);int first=1;for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(!first)json_byte(p,n,44);first=0;if(j->kind==8){json_string(json_entries[e].key,p,n);json_byte(p,n,58);}json_write(json_entries[e].value,p,n,level+1);}json_byte(p,n,j->kind==8?125:93);}\nstatic V json_encode(V v){(void)json(v);size_t n=0;json_write(v,NULL,&n,1);unsigned char *p=reserve(n);size_t written=0;json_write(v,p,&written,1);V result=span(p,n);result.no_cr=1;return result;}\nstatic V json_get(V receiver,V key,int kind){key=string(key);Json *j=json(receiver);for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(j->kind==8&&equal(json_entries[e].key,key).number){V value=json_entries[e].value;if(value.kind!=kind)die(\"JSON field kind mismatch\");if(kind==8)return clone_json(value,1);if(kind==9)return json_encode(value);return value;}}die(\"JSON field missing\");return val(0,0);}\n";
     }
 
     msg objectPrelude -> String {
@@ -1313,15 +1587,54 @@ class NativeC {
     }
 
     msg tcpPrelude -> String {
-        return String.concat([self serviceSignalsPrelude], "#include <errno.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <poll.h>\n#include <sys/socket.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\nstatic int tcp_required,tcp_listener=-1,tcp_connection=-1,tcp_bound_port,tcp_failure;\nstatic int64_t tcp_generation,tcp_timeout,tcp_connection_deadline;\nstatic uint64_t tcp_read_bytes,tcp_written_bytes,tcp_connection_read,tcp_connection_written;\nstatic unsigned tcp_input_limit=16777216,tcp_output_limit=16777216;\nstatic const char *tcp_endpoint,*tcp_timeout_text,*tcp_input_text,*tcp_output_text;\nstatic int64_t tcp_now(void){\n struct timespec now;if(clock_gettime(CLOCK_MONOTONIC,&now)||now.tv_sec<0||(uint64_t)now.tv_sec>INT64_MAX/1000-60000)die(\"TCP clock unavailable\");\n return (int64_t)now.tv_sec*1000+now.tv_nsec/1000000;\n}\nstatic unsigned tcp_decimal(const char *text,unsigned maximum,unsigned max_digits){\n if(!*text)die(\"invalid TCP listener grant\");unsigned value=0,digits=0;\n for(;*text;++text){if(++digits>max_digits||*text<'0'||*text>'9'||value>(maximum-(unsigned)(*text-'0'))/10)die(\"invalid TCP listener grant\");value=value*10+(unsigned)(*text-'0');}\n return value;\n}\nstatic void tcp_cleanup(void){if(tcp_connection>=0)close(tcp_connection);if(tcp_listener>=0)close(tcp_listener);tcp_connection=tcp_listener=-1;}\nstatic void tcp_flags(int fd){\n int flags=fcntl(fd,F_GETFL);if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0||fcntl(fd,F_SETFD,FD_CLOEXEC)<0)die(\"TCP descriptor setup failed\");\n#ifdef __APPLE__\n int one=1;if(setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one)))die(\"TCP SIGPIPE protection unavailable\");\n#endif\n}\nstatic void tcp_grant(const char *endpoint,const char *timeout){\n if(!tcp_required)die(\"server capability not declared\");if(tcp_endpoint)die(\"duplicate TCP listener grant\");\n tcp_endpoint=endpoint;tcp_timeout_text=timeout;\n}\nstatic void tcp_byte_grant(const char *input,const char *output){\n if(!tcp_required)die(\"server capability not declared\");if(tcp_input_text)die(\"duplicate TCP connection byte grant\");tcp_input_text=input;tcp_output_text=output;\n}\nstatic void tcp_start(void){\n if(!tcp_required)return;if(!tcp_endpoint)die(\"server capability requires listener grant\");\n char address[64];size_t n=strlen(tcp_endpoint);if(!n||n>=sizeof(address))die(\"invalid TCP listener grant\");\n memcpy(address,tcp_endpoint,n+1);char *colon=strchr(address,':');if(!colon||strchr(colon+1,':'))die(\"invalid TCP listener grant\");*colon++=0;\n unsigned port=tcp_decimal(colon,65535,5);tcp_timeout=tcp_decimal(tcp_timeout_text,60000,5);if(!tcp_timeout)die(\"invalid TCP listener grant\");\n if(tcp_input_text){tcp_input_limit=tcp_decimal(tcp_input_text,16777216,8);tcp_output_limit=tcp_decimal(tcp_output_text,16777216,8);if(!tcp_input_limit||!tcp_output_limit)die(\"invalid TCP connection byte grant\");}\n struct sockaddr_in addr;memset(&addr,0,sizeof(addr));addr.sin_family=AF_INET;addr.sin_port=htons((uint16_t)port);\n if(inet_pton(AF_INET,address,&addr.sin_addr)!=1)die(\"invalid TCP listener grant\");\n if(atexit(tcp_cleanup))die(\"TCP cleanup unavailable\");tcp_listener=socket(AF_INET,SOCK_STREAM,0);if(tcp_listener<0)die(\"TCP socket failed\");tcp_flags(tcp_listener);\n int one=1;if(setsockopt(tcp_listener,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one)))die(\"TCP listener setup failed\");\n if(bind(tcp_listener,(struct sockaddr *)&addr,sizeof(addr))||listen(tcp_listener,16))die(\"TCP listener bind failed\");\n socklen_t length=sizeof(addr);if(getsockname(tcp_listener,(struct sockaddr *)&addr,&length))die(\"TCP listener address unavailable\");tcp_bound_port=ntohs(addr.sin_port);\n}\nstatic int tcp_wait(int fd,short events,int64_t deadline){\n for(;;){if(service_profile&&tcp_stop_requested&&fd==tcp_listener)return 0;tick();int64_t now=tcp_now();int64_t elapsed=now-((int64_t)started.tv_sec*1000+started.tv_nsec/1000000);\n if(elapsed>=180000)die(\"execution deadline exceeded\");int64_t remaining=deadline-now;if(remaining<=0)return 0;\n if(remaining>180000-elapsed)remaining=180000-elapsed;if(remaining>10)remaining=10;\n struct pollfd item={fd,events,0};int result=poll(&item,1,(int)remaining);\n if(result<0){if(errno==EINTR)continue;die(\"TCP poll failed\");}if(result){if(item.revents&POLLNVAL)die(\"invalid TCP descriptor\");return 1;}}\n}\nstatic void tcp_handle(V value){int64_t handle=number(value);if(tcp_connection<0||handle!=tcp_generation)die(\"invalid TCP handle\");}\nstatic int tcp_peer_error(int error){return error==ECONNRESET||error==ECONNABORTED||error==EPIPE||error==ENOTCONN||error==ETIMEDOUT;}\nstatic V tcp_port(void){if(tcp_listener<0)die(\"TCP listener unavailable\");return val(1,tcp_bound_port);}\nstatic void tcp_request_epoch(void){if(!service_profile)return;if(tcp_connection>=0)die(\"TCP connection limit exceeded\");if(tcp_listener<0)die(\"TCP listener unavailable\");steps=output_bytes=tcp_read_bytes=tcp_written_bytes=0;if(clock_gettime(CLOCK_MONOTONIC,&started))die(\"clock unavailable\");collect();}\nstatic void tcp_stop_listener(void){if(tcp_listener>=0)close(tcp_listener);tcp_listener=-1;}\nstatic V tcp_accept(void){\n if(service_profile&&tcp_stop_requested&&tcp_connection<0){tcp_stop_listener();return val(1,-1);}\n if(tcp_listener<0)die(\"TCP listener unavailable\");if(tcp_connection>=0)die(\"TCP connection limit exceeded\");\n tcp_request_epoch();if(fflush(stdout))die(\"output write failed\");int64_t deadline=tcp_now()+tcp_timeout;\n for(;;){if(!tcp_wait(tcp_listener,POLLIN,deadline)){if(service_profile&&tcp_stop_requested){tcp_stop_listener();return val(1,-1);}return val(1,0);}if(service_profile&&tcp_stop_requested){tcp_stop_listener();return val(1,-1);}\n int fd=accept(tcp_listener,NULL,NULL);if(fd<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK||errno==ECONNABORTED)continue;die(\"TCP accept failed\");}\n tcp_connection=fd;tcp_failure=0;tcp_connection_read=tcp_connection_written=0;tcp_flags(fd);if(tcp_generation==INT64_MAX)die(\"TCP handle generation exhausted\");++tcp_generation;\n tcp_connection_deadline=tcp_now()+tcp_timeout;return val(1,tcp_generation);}\n}\nstatic V tcp_read_byte(V handle){\n tcp_handle(handle);if(tcp_failure)return val(1,-tcp_failure);for(;;){if(tcp_read_bytes==16777216)die(\"TCP input byte limit exceeded\");if(tcp_connection_read==tcp_input_limit){tcp_failure=4;return val(1,-4);}if(!tcp_wait(tcp_connection,POLLIN,tcp_connection_deadline))return val(1,-2);\n unsigned char byte;ssize_t got=recv(tcp_connection,&byte,1,0);if(got==0)return val(1,-1);\n if(got<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;if(tcp_peer_error(errno)){tcp_failure=3;return val(1,-3);}die(\"TCP read failed\");}\n ++tcp_read_bytes;++tcp_connection_read;return val(1,byte);}\n}\nstatic V tcp_write(V handle,V text){\n tcp_handle(handle);text=string(text);if(tcp_failure)return val(2,0);if(text.length>16777216-tcp_written_bytes)die(\"TCP output byte limit exceeded\");if(text.length>tcp_output_limit-tcp_connection_written){tcp_failure=4;return val(2,0);}\n size_t offset=0;while(offset<text.length){if(!tcp_wait(tcp_connection,POLLOUT,tcp_connection_deadline))return val(2,0);\n int flags=0;\n#ifdef MSG_NOSIGNAL\n flags=MSG_NOSIGNAL;\n#endif\n ssize_t sent=send(tcp_connection,text.bytes+offset,text.length-offset,flags);\n if(sent<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;if(tcp_peer_error(errno)){tcp_failure=3;return val(2,0);}die(\"TCP write failed\");}\n if(!sent)return val(2,0);offset+=(size_t)sent;tcp_written_bytes+=(uint64_t)sent;tcp_connection_written+=(uint64_t)sent;}return val(2,1);\n}\nstatic V tcp_close(V handle){tcp_handle(handle);int fd=tcp_connection;tcp_connection=-1;if(close(fd))die(\"TCP close failed\");return val(0,0);}\n");
+        return String.concat([self serviceSignalsPrelude], "#include <errno.h>\n#include <fcntl.h>\n#include <unistd.h>\n#include <poll.h>\n#include <sys/socket.h>\n#include <netinet/in.h>\n#include <arpa/inet.h>\nstatic int tcp_required,tcp_listener=-1,tcp_connection=-1,tcp_bound_port,tcp_failure;\nstatic int64_t tcp_generation,tcp_timeout,tcp_connection_deadline;\nstatic uint64_t tcp_read_bytes,tcp_written_bytes,tcp_connection_read,tcp_connection_written;\nstatic unsigned tcp_input_limit=16777216,tcp_output_limit=16777216;\nstatic const char *tcp_endpoint,*tcp_timeout_text,*tcp_input_text,*tcp_output_text;\nstatic int64_t tcp_now(void){\n struct timespec now;if(clock_gettime(CLOCK_MONOTONIC,&now)||now.tv_sec<0||(uint64_t)now.tv_sec>INT64_MAX/1000-60000)die(\"TCP clock unavailable\");\n return (int64_t)now.tv_sec*1000+now.tv_nsec/1000000;\n}\nstatic unsigned tcp_decimal(const char *text,unsigned maximum,unsigned max_digits){\n if(!*text)die(\"invalid TCP listener grant\");unsigned value=0,digits=0;\n for(;*text;++text){if(++digits>max_digits||*text<'0'||*text>'9'||value>(maximum-(unsigned)(*text-'0'))/10)die(\"invalid TCP listener grant\");value=value*10+(unsigned)(*text-'0');}\n return value;\n}\nstatic void tcp_cleanup(void){if(tcp_connection>=0)close(tcp_connection);if(tcp_listener>=0)close(tcp_listener);tcp_connection=tcp_listener=-1;}\nstatic void tcp_flags(int fd){\n int flags=fcntl(fd,F_GETFL);if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0||fcntl(fd,F_SETFD,FD_CLOEXEC)<0)die(\"TCP descriptor setup failed\");\n#ifdef __APPLE__\n int one=1;if(setsockopt(fd,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one)))die(\"TCP SIGPIPE protection unavailable\");\n#endif\n}\nstatic void tcp_grant(const char *endpoint,const char *timeout){\n if(!tcp_required)die(\"server capability not declared\");if(tcp_endpoint)die(\"duplicate TCP listener grant\");\n tcp_endpoint=endpoint;tcp_timeout_text=timeout;\n}\nstatic void tcp_byte_grant(const char *input,const char *output){\n if(!tcp_required)die(\"server capability not declared\");if(tcp_input_text)die(\"duplicate TCP connection byte grant\");tcp_input_text=input;tcp_output_text=output;\n}\nstatic void tcp_start(void){\n if(!tcp_required)return;if(!tcp_endpoint)die(\"server capability requires listener grant\");\n char address[64];size_t n=strlen(tcp_endpoint);if(!n||n>=sizeof(address))die(\"invalid TCP listener grant\");\n memcpy(address,tcp_endpoint,n+1);char *colon=strchr(address,':');if(!colon||strchr(colon+1,':'))die(\"invalid TCP listener grant\");*colon++=0;\n unsigned port=tcp_decimal(colon,65535,5);tcp_timeout=tcp_decimal(tcp_timeout_text,60000,5);if(!tcp_timeout)die(\"invalid TCP listener grant\");\n if(tcp_input_text){tcp_input_limit=tcp_decimal(tcp_input_text,16777216,8);tcp_output_limit=tcp_decimal(tcp_output_text,16777216,8);if(!tcp_input_limit||!tcp_output_limit)die(\"invalid TCP connection byte grant\");}\n struct sockaddr_in addr;memset(&addr,0,sizeof(addr));addr.sin_family=AF_INET;addr.sin_port=htons((uint16_t)port);\n if(inet_pton(AF_INET,address,&addr.sin_addr)!=1)die(\"invalid TCP listener grant\");\n if(atexit(tcp_cleanup))die(\"TCP cleanup unavailable\");tcp_listener=socket(AF_INET,SOCK_STREAM,0);if(tcp_listener<0)die(\"TCP socket failed\");tcp_flags(tcp_listener);\n int one=1;if(setsockopt(tcp_listener,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one)))die(\"TCP listener setup failed\");\n if(bind(tcp_listener,(struct sockaddr *)&addr,sizeof(addr))||listen(tcp_listener,16))die(\"TCP listener bind failed\");\n socklen_t length=sizeof(addr);if(getsockname(tcp_listener,(struct sockaddr *)&addr,&length))die(\"TCP listener address unavailable\");tcp_bound_port=ntohs(addr.sin_port);\n}\nstatic int tcp_wait(int fd,short events,int64_t deadline){\n for(;;){if(service_profile&&tcp_stop_requested&&fd==tcp_listener)return 0;tick();int64_t now=tcp_now();int64_t elapsed=now-((int64_t)started.tv_sec*1000+started.tv_nsec/1000000);\n if(elapsed>=180000)die(\"execution deadline exceeded\");int64_t remaining=deadline-now;if(remaining<=0)return 0;\n if(remaining>180000-elapsed)remaining=180000-elapsed;if(remaining>10)remaining=10;\n struct pollfd item={fd,events,0};int result=poll(&item,1,(int)remaining);\n if(result<0){if(errno==EINTR)continue;die(\"TCP poll failed\");}if(result){if(item.revents&POLLNVAL)die(\"invalid TCP descriptor\");return 1;}}\n}\nstatic void tcp_handle(V value){int64_t handle=number(value);if(tcp_connection<0||handle!=tcp_generation)die(\"invalid TCP handle\");}\nstatic int tcp_peer_error(int error){return error==ECONNRESET||error==ECONNABORTED||error==EPIPE||error==ENOTCONN||error==ETIMEDOUT;}\nstatic V tcp_port(void){if(tcp_listener<0)die(\"TCP listener unavailable\");return val(1,tcp_bound_port);}\nstatic void tcp_request_epoch(void){if(!service_profile)return;if(tcp_connection>=0)die(\"TCP connection limit exceeded\");if(tcp_listener<0)die(\"TCP listener unavailable\");steps=output_bytes=tcp_read_bytes=tcp_written_bytes=0;if(clock_gettime(CLOCK_MONOTONIC,&started))die(\"clock unavailable\");collect();}\nstatic void tcp_stop_listener(void){if(tcp_listener>=0)close(tcp_listener);tcp_listener=-1;}\nstatic V tcp_accept(void){\n if(service_profile&&tcp_stop_requested&&tcp_connection<0){tcp_stop_listener();return val(1,-1);}\n if(tcp_listener<0)die(\"TCP listener unavailable\");if(tcp_connection>=0)die(\"TCP connection limit exceeded\");\n tcp_request_epoch();if(fflush(stdout))die(\"output write failed\");int64_t deadline=tcp_now()+tcp_timeout;\n for(;;){if(!tcp_wait(tcp_listener,POLLIN,deadline)){if(service_profile&&tcp_stop_requested){tcp_stop_listener();return val(1,-1);}return val(1,0);}if(service_profile&&tcp_stop_requested){tcp_stop_listener();return val(1,-1);}\n int fd=accept(tcp_listener,NULL,NULL);if(fd<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK||errno==ECONNABORTED)continue;die(\"TCP accept failed\");}\n tcp_connection=fd;tcp_failure=0;tcp_connection_read=tcp_connection_written=0;tcp_flags(fd);if(tcp_generation==INT64_MAX)die(\"TCP handle generation exhausted\");++tcp_generation;\n tcp_connection_deadline=tcp_now()+tcp_timeout;return val(1,tcp_generation);}\n}\nstatic V tcp_read_byte(V handle){\n tcp_handle(handle);if(tcp_failure)return val(1,-tcp_failure);for(;;){if(tcp_read_bytes==16777216)die(\"TCP input byte limit exceeded\");if(tcp_connection_read==tcp_input_limit){tcp_failure=4;return val(1,-4);}if(!tcp_wait(tcp_connection,POLLIN,tcp_connection_deadline))return val(1,-2);\n unsigned char byte;ssize_t got=recv(tcp_connection,&byte,1,0);if(got==0)return val(1,-1);\n if(got<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;if(tcp_peer_error(errno)){tcp_failure=3;return val(1,-3);}die(\"TCP read failed\");}\n ++tcp_read_bytes;++tcp_connection_read;return val(1,byte);}\n}\nstatic V tcp_write(V handle,V text){\n tcp_handle(handle);text=string(text);if(tcp_failure)return val(2,0);if(text.length>16777216-tcp_written_bytes)die(\"TCP output byte limit exceeded\");if(text.length>tcp_output_limit-tcp_connection_written){tcp_failure=4;return val(2,0);}\n size_t offset=0;while(offset<text.length){if(!tcp_wait(tcp_connection,POLLOUT,tcp_connection_deadline))return val(2,0);\n int flags=0;\n#ifdef MSG_NOSIGNAL\n flags=MSG_NOSIGNAL;\n#endif\n ssize_t sent=send(tcp_connection,text.bytes+offset,text.length-offset,flags);\n if(sent<0){if(errno==EINTR||errno==EAGAIN||errno==EWOULDBLOCK)continue;if(tcp_peer_error(errno)){tcp_failure=3;return val(2,0);}die(\"TCP write failed\");}\n if(!sent)return val(2,0);offset+=(size_t)sent;tcp_written_bytes+=(uint64_t)sent;tcp_connection_written+=(uint64_t)sent;}return val(2,1);\n}\nstatic V tcp_write_bytes(V handle,V data){tcp_handle(handle);data=bytes_value(data);data.kind=3;return tcp_write(handle,data);}\nstatic V tcp_close(V handle){tcp_handle(handle);int fd=tcp_connection;tcp_connection=-1;if(close(fd))die(\"TCP close failed\");return val(0,0);}\n");
+    }
+
+    msg digestPrelude -> String {
+        if [self not: self.digest] {
+            return "";
+        }
+        return "#define OOX_LINK_CRYPTO 1\n#ifdef __APPLE__\n#include <CommonCrypto/CommonDigest.h>\n#else\n#include <openssl/sha.h>\n#endif\nstatic V digest_sha256(V input){input=bytes_value(input);if(input.length>8388608)die(\"digest byte limit exceeded\");unsigned char digest[32];tick();\n#ifdef __APPLE__\nif(!CC_SHA256(input.bytes,(CC_LONG)input.length,digest))die(\"SHA-256 provider unavailable\");\n#else\nif(!SHA256(input.bytes,input.length,digest))die(\"SHA-256 provider unavailable\");\n#endif\ntick();V result=span(reserve(64),64);const char *hex=\"0123456789abcdef\";for(unsigned i=0;i<32;++i){result.bytes[2*i]=(unsigned char)hex[digest[i]>>4];result.bytes[2*i+1]=(unsigned char)hex[digest[i]&15];}return result;}\n";
+    }
+
+    msg directoryPrelude -> String {
+        if [self not: self.directoryCreation] {
+            return "static void directory_grant(V key,char *path){(void)key;(void)path;die(\"directory creation not declared\");}\nstatic void directory_cleanup(void){}\n";
+        }
+        return "typedef struct {V key;int parent,fd,created,ready;char *locator,*name;dev_t dev;ino_t ino;} NewDirectory;\ntypedef struct {V path;int root,fd,ready;} ChildDirectory;\nstatic NewDirectory directories[16];\nstatic ChildDirectory child_directories[64];static unsigned child_directory_count;\nstatic void directory_cleanup(void){for(unsigned i=0;i<child_directory_count;++i){if(child_directories[i].fd>=0)close(child_directories[i].fd);free(child_directories[i].path.bytes);}for(unsigned i=0;i<directory_count;++i){if(directories[i].fd>=0)close(directories[i].fd);close(directories[i].parent);free(directories[i].locator);}}\nstatic int directory_index(V key){valid_source_path(key);for(unsigned i=0;i<directory_count;++i){tick();if(same_span(directories[i].key,key))return (int)i;}return -1;}\nstatic void directory_grant(V key,char *path){valid_source_path(key);if(directory_count==16)die(\"new directory grant limit exceeded\");if(directory_index(key)>=0)die(\"duplicate new directory grant\");size_t n=strlen(path);if(!n||n>16384)die(\"invalid new directory locator\");char *copy=malloc(n+1);if(!copy)die(\"directory grant allocation failed\");memcpy(copy,path,n+1);char *slash=strrchr(copy,'/'),*name=slash?slash+1:copy;const char *parent=\".\";if(slash){*slash=0;parent=slash==copy?\"/\":copy;}if(!*name||!strcmp(name,\".\")||!strcmp(name,\"..\")){free(copy);die(\"invalid new directory locator\");}int fd=open(parent,O_RDONLY|O_DIRECTORY|O_CLOEXEC);if(fd<0){free(copy);die(\"new directory parent unavailable\");}struct stat st;int exists=fstatat(fd,name,&st,AT_SYMLINK_NOFOLLOW);if(!exists){close(fd);free(copy);die(\"new directory destination exists\");}if(errno!=ENOENT){close(fd);free(copy);die(\"new directory destination unavailable\");}directories[directory_count++]=(NewDirectory){key,fd,-1,0,0,copy,name,0,0};umask(077);}\nstatic int directory_open(int parent,const char *name,struct stat *identity){if(fstatat(parent,name,identity,AT_SYMLINK_NOFOLLOW)||!S_ISDIR(identity->st_mode))die(\"new directory identity unavailable\");int fd=openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);if(fd<0)return -1;struct stat st;if(fstat(fd,&st)||st.st_dev!=identity->st_dev||st.st_ino!=identity->st_ino){close(fd);return -1;}return fd;}\nstatic int directory_acknowledge(int fd,int parent){struct stat st;if(fchmod(fd,0700)||fstat(fd,&st)||(st.st_mode&07777)!=0700||fsync(fd)||fsync(parent))return 0;return 1;}\nstatic V directory_create_new(V key){int index=directory_index(key);if(index<0)return val(1,-1);NewDirectory *root=&directories[index];if(root->created)return val(1,-1);if(mkdirat(root->parent,root->name,0700))return val(1,-1);struct stat st;int fd=directory_open(root->parent,root->name,&st);root->created=1;root->dev=st.st_dev;root->ino=st.st_ino;root->fd=fd;if(fd<0)return val(1,0);root->ready=directory_acknowledge(fd,root->parent);return val(1,root->ready);}\nstatic V directory_identity(V key){int index=directory_index(key);if(index<0||!directories[index].created)die(\"new directory not created\");NewDirectory *root=&directories[index];char text[64];int n=snprintf(text,sizeof(text),\"%ju:%ju\",(uintmax_t)root->dev,(uintmax_t)root->ino);if(n<0||(size_t)n>=sizeof(text))die(\"directory identity encoding failed\");V result=span(reserve((size_t)n),(size_t)n);memcpy(result.bytes,text,(size_t)n);return result;}\nstatic V directory_create_child(V key,V path){int index=directory_index(key);valid_source_path(path);if(index<0||!directories[index].ready)return val(1,-1);if(child_directory_count==64)return val(1,-1);for(unsigned i=0;i<child_directory_count;++i){tick();if(child_directories[i].root==index&&same_span(child_directories[i].path,path))return val(1,-1);}size_t n=path.length;char *copy=malloc(n+1);if(!copy)die(\"child directory allocation failed\");memcpy(copy,path.bytes,n);copy[n]=0;char *slash=strrchr(copy,'/'),*name=slash?slash+1:copy;int parent=directories[index].fd;if(slash){V prefix=host_span((unsigned char *)copy,(size_t)(slash-copy));parent=-1;for(unsigned i=0;i<child_directory_count;++i){tick();ChildDirectory *child=&child_directories[i];if(child->root==index&&child->ready&&same_span(child->path,prefix)){parent=child->fd;break;}}}if(parent<0){free(copy);return val(1,-1);}if(mkdirat(parent,name,0700)){free(copy);return val(1,-1);}struct stat st;int fd=directory_open(parent,name,&st);ChildDirectory *child=&child_directories[child_directory_count++];*child=(ChildDirectory){host_span((unsigned char *)copy,n),index,fd,0};if(fd<0)return val(1,0);child->ready=directory_acknowledge(fd,parent);return val(1,child->ready);}\n";
+    }
+
+    msg publicationPrelude -> String {
+        if [self not: self.publication] {
+            return "static void output_grant(V key,char *path,int executable){(void)key;(void)path;(void)executable;die(\"file publication not declared\");}\nstatic void output_cleanup(void){}\n";
+        }
+        return "typedef struct {V key;int fd,executable;char *locator,*name;} Output;\nstatic Output outputs[64];\nstatic int pub_fd=-1,pub_slot=-1;static char pub_name[64];\nstatic void pub_abort(void){if(pub_fd>=0){int fd=pub_fd;if(close(fd))die(\"publication descriptor cleanup failed\");pub_fd=-1;}if(pub_slot>=0){if(unlinkat(outputs[pub_slot].fd,pub_name,0)&&errno!=ENOENT)die(\"publication temporary cleanup failed\");pub_slot=-1;}}\nstatic void output_cleanup(void){if(pub_fd>=0)close(pub_fd);if(pub_slot>=0)unlinkat(outputs[pub_slot].fd,pub_name,0);for(unsigned i=0;i<output_count;++i){close(outputs[i].fd);free(outputs[i].locator);}}\nstatic int output_regular(int directory,const char *name){struct stat st;if(!fstatat(directory,name,&st,AT_SYMLINK_NOFOLLOW))return S_ISREG(st.st_mode);return errno==ENOENT;}\nstatic void output_grant(V key,char *path,int executable){if(executable&&!executable_publication)die(\"executable publication not declared\");valid_source_path(key);if(output_count==64)die(\"output grant limit exceeded\");for(unsigned i=0;i<output_count;++i)if(same_span(outputs[i].key,key))die(\"duplicate output grant\");size_t n=strlen(path);if(!n||n>16384)die(\"invalid output locator\");char *copy=malloc(n+1);if(!copy)die(\"output grant allocation failed\");memcpy(copy,path,n+1);char *slash=strrchr(copy,'/'),*name=slash?slash+1:copy;const char *parent=\".\";if(slash){*slash=0;parent=slash==copy?\"/\":copy;}if(!*name||!strcmp(name,\".\")||!strcmp(name,\"..\")){free(copy);die(\"invalid output locator\");}int directory=open(parent,O_RDONLY|O_DIRECTORY|O_CLOEXEC);if(directory<0){free(copy);die(\"output directory unavailable\");}if(!output_regular(directory,name)){close(directory);free(copy);die(\"output requires regular file or absent destination\");}outputs[output_count++]=(Output){key,directory,executable,copy,name};}\nstatic V file_publish_bytes(V key,V body,int executable){valid_source_path(key);body=bytes_value(body);if(body.length>8388608)die(\"publication byte limit exceeded\");int index=-1;for(unsigned i=0;i<output_count;++i){tick();if(same_span(outputs[i].key,key)){index=(int)i;break;}}if(index<0)return val(1,-1);Output *output=&outputs[index];if(executable!=output->executable)return val(1,-1);if(!output_regular(output->fd,output->name))return val(1,-1);for(unsigned attempt=0;attempt<16;++attempt){tick();unsigned char random[16];if(getentropy(random,sizeof(random)))return val(1,-1);const char *hex=\"0123456789abcdef\";memcpy(pub_name,\".oox-publish-\",13);for(unsigned i=0;i<16;++i){pub_name[13+2*i]=hex[random[i]>>4];pub_name[14+2*i]=hex[random[i]&15];}pub_name[45]=0;if(!strcmp(pub_name,output->name))continue;pub_fd=openat(output->fd,pub_name,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);if(pub_fd>=0)break;if(errno!=EEXIST)return val(1,-1);}if(pub_fd<0)return val(1,-1);pub_slot=index;if(fchmod(pub_fd,0600)){pub_abort();return val(1,-1);}size_t offset=0;while(offset<body.length){tick();ssize_t count=write(pub_fd,body.bytes+offset,body.length-offset);if(count<0&&errno==EINTR)continue;if(count<=0){pub_abort();return val(1,-1);}offset+=(size_t)count;}if(executable&&fchmod(pub_fd,0755)){pub_abort();return val(1,-1);}if(fsync(pub_fd)){pub_abort();return val(1,-1);}int fd=pub_fd;if(close(fd))die(\"publication descriptor cleanup failed\");pub_fd=-1;if(!output_regular(output->fd,output->name)||renameat(output->fd,pub_name,output->fd,output->name)){pub_abort();return val(1,-1);}pub_slot=-1;return val(1,fsync(output->fd)?0:1);}\n";
+    }
+
+    msg timeRandomPrelude -> String {
+        return "#include <sys/random.h>\nstatic int time_random_required,time_random_seen,clock_granted,random_granted;\nstatic void time_random_grant(const char *clock,const char *random){if(!time_random_required)die(\"time_random capability not declared\");if(time_random_seen++)die(\"duplicate time_random grant\");if(strcmp(clock,\"system\")&&strcmp(clock,\"none\"))die(\"invalid clock grant\");if(strcmp(random,\"system\")&&strcmp(random,\"none\"))die(\"invalid random grant\");clock_granted=!strcmp(clock,\"system\");random_granted=!strcmp(random,\"system\");}\nstatic V clock_now(void){if(!clock_granted)die(\"clock provider not granted\");struct timespec now;if(clock_gettime(CLOCK_REALTIME,&now))die(\"wall clock unavailable\");if(now.tv_nsec<0||now.tv_nsec>=1000000000)die(\"invalid wall clock\");if(now.tv_sec<0)return val(1,0);if((uintmax_t)now.tv_sec>(uintmax_t)INT64_MAX/1000)return val(1,INT64_MAX);return add((int64_t)now.tv_sec*1000,now.tv_nsec/1000000);}\nstatic V identifier_new(void){if(!random_granted)die(\"random provider not granted\");unsigned char bytes[16];if(getentropy(bytes,sizeof(bytes)))die(\"random provider unavailable\");V result=span(reserve(32),32);const char *hex=\"0123456789abcdef\";for(unsigned i=0;i<16;++i){result.bytes[2*i]=(unsigned char)hex[bytes[i]>>4];result.bytes[2*i+1]=(unsigned char)hex[bytes[i]&15];}return result;}\n";
+    }
+
+    msg directoryReadPrelude -> String {
+        if [self not: self.directorySnapshots] {
+            return "static void read_directory(V key,char *path){(void)key;(void)path;die(\"directory snapshots not declared\");}\n";
+        }
+        return "static Grant read_dirs[32];\nstatic char read_ids[32][42];\nstatic void read_directory(V key,char *path){valid_source_path(key);if(read_dir_count==32)die(\"directory snapshot grant limit exceeded\");if(grant_index(read_dirs,read_dir_count,key)>=0)die(\"duplicate directory snapshot grant\");size_t n=strlen(path);if(!n||n>16384||(n>1&&path[n-1]==47))die(\"invalid directory snapshot locator\");int fd=open(path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW);if(fd<0)die(\"directory snapshot open failed\");struct stat st;if(fstat(fd,&st)||!S_ISDIR(st.st_mode)){close(fd);die(\"directory snapshot requires directory\");}if(close(fd))die(\"directory snapshot cleanup failed\");int size=snprintf(read_ids[read_dir_count],42,\"%ju:%ju\",(uintmax_t)st.st_dev,(uintmax_t)st.st_ino);if(size<0||size>=42)die(\"directory snapshot identity failed\");read_dirs[read_dir_count++]=(Grant){key,val(1,st.st_mode&07777)};}\nstatic int directory_read_index(V key){valid_source_path(key);int i=grant_index(read_dirs,read_dir_count,key);if(i<0)die(\"directory snapshot not granted\");return i;}\nstatic V directory_mode(V key){return read_dirs[directory_read_index(key)].value;}\nstatic V directory_read_identity(V key){int i=directory_read_index(key);return host_span((unsigned char*)read_ids[i],strlen(read_ids[i]));}\n";
+    }
+
+    msg processPrelude -> String {
+        if [self not: self.process] {
+            return "#define process_init()\n#define process_check()\n#define process_grant(k,p,d) die(\"process capability not declared\")\n";
+        }
+        return "#include <errno.h>\n#include <fcntl.h>\n#include <dirent.h>\n#include <poll.h>\n#include <signal.h>\n#include <sys/resource.h>\n#include <sys/stat.h>\n#include <sys/wait.h>\n#include <unistd.h>\nstatic int same_span(V,V);\nstatic void valid_source_path(V);\nstatic void valid_utf8(V);\nstatic V argument(char *);\nstatic int process_required;\ntypedef struct { V key; char *path; int fd; dev_t dev; ino_t ino; unsigned scope; } ProcessGrant;\nstatic ProcessGrant process_execs[32],process_dirs[32];\nstatic unsigned process_exec_count,process_dir_count;\nstatic volatile sig_atomic_t process_pid,process_cancelled;\nstatic unsigned char *process_capture[2];\nstatic char *process_arguments[65];\nstatic struct sigaction process_previous_int,process_previous_term;\nstatic void process_stop(int n){\n process_cancelled=n;if(process_pid>0)kill(-(pid_t)process_pid,SIGKILL);\n void (*previous)(int)=n==SIGINT?process_previous_int.sa_handler:process_previous_term.sa_handler;\n if(previous!=SIG_DFL&&previous!=SIG_IGN&&previous!=process_stop)previous(n);\n}\nstatic void process_cleanup(void){\n if(process_pid>0){pid_t pid=(pid_t)process_pid;process_pid=0;kill(-pid,SIGKILL);while(waitpid(pid,NULL,0)<0&&errno==EINTR){}}\n for(unsigned i=0;i<process_exec_count;i++){close(process_execs[i].fd);free(process_execs[i].path);if(process_execs[i].scope)free((void *)process_execs[i].key.bytes);}\n for(unsigned i=0;i<process_dir_count;i++){close(process_dirs[i].fd);free(process_dirs[i].path);}\n free(process_capture[0]);free(process_capture[1]);\n for(unsigned i=1;i<65;i++)free(process_arguments[i]);\n}\nstatic void process_init(void){if(atexit(process_cleanup))die(\"process cleanup unavailable\");}\nstatic void process_check(void){if((process_exec_count||process_dir_count)&&(!process_exec_count||!process_dir_count))die(\"process capability requires executable and directory grants\");}\nstatic void process_grant(V key,char *path,int directory){\n if(!process_required)die(\"process capability not declared\");valid_source_path(key);\n ProcessGrant *grants=directory?process_dirs:process_execs;unsigned *count=directory?&process_dir_count:&process_exec_count;\n if(*count==32)die(\"process grant limit exceeded\");\n for(unsigned i=0;i<*count;i++)if(same_span(grants[i].key,key))die(\"duplicate process grant\");\n size_t n=strlen(path);if(!n||n>16384||path[0]!='/')die(\"invalid process locator\");\n int fd=open(path,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW|(directory?O_DIRECTORY:0));\n if(fd<0)die(\"process grant open failed\");struct stat st;\n if(fstat(fd,&st)||(directory?!S_ISDIR(st.st_mode):!S_ISREG(st.st_mode)||!(st.st_mode&0111)||(st.st_mode&06000))){close(fd);die(\"invalid process grant kind or mode\");}\n char *copy=malloc(n+1);if(!copy){close(fd);die(\"process grant allocation failed\");}memcpy(copy,path,n+1);\n grants[(*count)++]=(ProcessGrant){key,copy,fd,st.st_dev,st.st_ino,directory==2};\n}\nstatic ProcessGrant *process_find(ProcessGrant *grants,unsigned count,V key){\n valid_source_path(key);for(unsigned i=0;i<count;i++)if(same_span(grants[i].key,key))return &grants[i];\n die(\"process key not granted\");return NULL;\n}\nstatic V process_admit(V key,V directory,V name){\n valid_source_path(key);valid_utf8(key);name=string(name);\n ProcessGrant *dir=process_find(process_dirs,process_dir_count,directory);\n if(!dir->scope)die(\"process directory lacks executable admission\");\n if(process_exec_count==32)die(\"process grant limit exceeded\");\n for(unsigned i=0;i<process_exec_count;i++)if(same_span(process_execs[i].key,key))die(\"duplicate process grant\");\n if(!name.length||name.length>255||(name.length==1&&name.bytes[0]=='.')||(name.length==2&&name.bytes[0]=='.'&&name.bytes[1]=='.'))die(\"invalid admitted executable name\");\n for(size_t i=0;i<name.length;i++){unsigned ch=name.bytes[i];if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='_'||ch=='-'||ch=='.'))die(\"invalid admitted executable name\");}\n char locator[258]=\"./\";memcpy(locator+2,name.bytes,name.length);locator[name.length+2]=0;\n int fd=openat(dir->fd,locator+2,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);\n if(fd<0)die(\"admitted executable open failed\");struct stat st;\n if(fstat(fd,&st)||!S_ISREG(st.st_mode)||!(st.st_mode&0111)||(st.st_mode&06000)||st.st_size<1||st.st_size>8388608){close(fd);die(\"invalid admitted executable kind, mode or size\");}\n unsigned char *keycopy=malloc(key.length+1);char *copy=malloc(name.length+3);\n if(!keycopy||!copy){free(keycopy);free(copy);close(fd);die(\"process grant allocation failed\");}\n memcpy(keycopy,key.bytes,key.length);keycopy[key.length]=0;memcpy(copy,locator,name.length+3);\n key.bytes=keycopy;key.owner=0;\n process_execs[process_exec_count++]=(ProcessGrant){key,copy,fd,st.st_dev,st.st_ino,(unsigned)(dir-process_dirs)+1};\n return val(2,1);\n}\nstatic uint64_t process_nanos(void){struct timespec t;if(clock_gettime(CLOCK_MONOTONIC,&t))die(\"process clock failed\");return (uint64_t)t.tv_sec*1000000000+(uint64_t)t.tv_nsec;}\nstatic V process_run_text(V executable,V arguments,V directory,V deadline,V limit){\n int64_t ms=number(deadline),cap=number(limit);\n if(ms<1||ms>190000||cap<1||cap>2097152)die(\"invalid process deadline or capture limit\");\n ProcessGrant *exe=process_find(process_execs,process_exec_count,executable),*dir=process_find(process_dirs,process_dir_count,directory);\n Json *list=json(arguments);if(list->kind!=9)die(\"process arguments require JSON array\");\n char *argv[66]={0};unsigned argc=1;size_t total=0;argv[0]=exe->path;\n for(unsigned e=list->head;e;e=json_entries[e].next){\n  V a=string(json_entries[e].value);valid_utf8(a);\n  if(argc==65||a.length>4096||a.length>65536-total||memchr(a.bytes,0,a.length))die(\"invalid process argument or argument budget\");\n  argv[argc]=malloc(a.length+1);process_arguments[argc]=argv[argc];if(!argv[argc])die(\"process argument allocation failed\");memcpy(argv[argc],a.bytes,a.length);argv[argc++][a.length]=0;total+=a.length;\n }\n struct stat st;int identity;\n if(exe->scope){ProcessGrant *scope=&process_dirs[exe->scope-1];if(scope->dev!=dir->dev||scope->ino!=dir->ino)die(\"admitted executable requires its granting working directory\");identity=fstatat(scope->fd,exe->path+2,&st,AT_SYMLINK_NOFOLLOW);}else identity=lstat(exe->path,&st);\n if(identity||!S_ISREG(st.st_mode)||st.st_dev!=exe->dev||st.st_ino!=exe->ino||(st.st_mode&06000)||!(st.st_mode&0111))die(\"process executable identity changed\");\n int pipes[2][2]={{-1,-1},{-1,-1}};\n for(int i=0;i<2;i++){\n  if(pipe(pipes[i]))die(\"process capture pipe failed\");\n  if(fcntl(pipes[i][0],F_SETFD,FD_CLOEXEC)||fcntl(pipes[i][1],F_SETFD,FD_CLOEXEC)||fcntl(pipes[i][0],F_SETFL,O_NONBLOCK))die(\"process pipe flags failed\");\n  process_capture[i]=malloc((size_t)cap+1);if(!process_capture[i])die(\"process capture allocation failed\");\n }\n process_cancelled=0;struct sigaction action={0};action.sa_handler=process_stop;sigemptyset(&action.sa_mask);\n if(sigaction(SIGINT,NULL,&process_previous_int)||sigaction(SIGTERM,NULL,&process_previous_term)||\n    (process_previous_int.sa_flags&SA_SIGINFO)||(process_previous_term.sa_flags&SA_SIGINFO))die(\"unsupported process signal handler\");\n if(sigaction(SIGINT,&action,NULL)||sigaction(SIGTERM,&action,NULL))die(\"process signal setup failed\");\n uint64_t start=process_nanos();pid_t child=fork();if(child<0)die(\"process fork failed\");\n if(!child){\n  action.sa_handler=SIG_DFL;\n  if(setpgid(0,0)||sigaction(SIGINT,&action,NULL)||sigaction(SIGTERM,&action,NULL)||fchdir(dir->fd))_exit(126);\n  int input=open(\"/dev/null\",O_RDONLY);if(input<0||dup2(input,0)<0||dup2(pipes[0][1],1)<0||dup2(pipes[1][1],2)<0)_exit(126);\n#ifdef __APPLE__\n  DIR *handles=opendir(\"/dev/fd\");\n#else\n  DIR *handles=opendir(\"/proc/self/fd\");\n#endif\n  if(!handles)_exit(126);int listing=dirfd(handles);\n  for(;;){\n   errno=0;struct dirent *entry=readdir(handles);if(!entry){if(errno)_exit(126);break;}\n   char *end;long fd=strtol(entry->d_name,&end,10);\n   if(end!=entry->d_name&&!*end&&fd>=3&&fd<=2147483647&&fd!=listing)close((int)fd);\n  }\n  if(closedir(handles))_exit(126);\n  char *empty_env[]={NULL};execve(exe->path,argv,empty_env);_exit(127);\n }\n process_pid=(sig_atomic_t)child;\n if(setpgid(child,child)&&errno!=EACCES&&errno!=ESRCH){kill(child,SIGKILL);die(\"process group setup failed\");}\n if(process_cancelled)kill(-child,SIGKILL);\n for(unsigned i=1;i<argc;i++){free(argv[i]);process_arguments[i]=NULL;}\n for(int i=0;i<2;i++){close(pipes[i][1]);pipes[i][1]=-1;}\n size_t sizes[2]={0,0};int opened=2,finished=0,timed_out=0,overflow=0,status=0;struct rusage usage={0};\n while(opened||!finished){\n  tick();\n  if(process_nanos()-start>=(uint64_t)ms*1000000){\n   timed_out=1;if(process_pid>0)kill(-(pid_t)process_pid,SIGKILL);\n   if(finished){for(int i=0;i<2;i++)if(pipes[i][0]>=0){close(pipes[i][0]);pipes[i][0]=-1;}opened=0;}\n  }\n  if(process_cancelled&&finished){for(int i=0;i<2;i++)if(pipes[i][0]>=0){close(pipes[i][0]);pipes[i][0]=-1;}opened=0;}\n  if(!finished){\n   siginfo_t info={0};int result=waitid(P_PID,(id_t)child,&info,WEXITED|WNOWAIT|WNOHANG);\n   if(result<0&&errno!=EINTR)die(\"process wait observation failed\");\n   if(!result&&info.si_pid==child){\n    kill(-child,SIGKILL);process_pid=0;pid_t waited;do{waited=wait4(child,&status,0,&usage);}while(waited<0&&errno==EINTR);\n    if(waited!=child)die(\"process reap failed\");process_pid=0;finished=1;\n   }\n  }\n  struct pollfd ready[2]={{pipes[0][0],POLLIN,0},{pipes[1][0],POLLIN,0}};\n  int polled=poll(ready,2,10);if(polled<0&&errno!=EINTR)die(\"process poll failed\");\n  for(int i=0;i<2;i++)if(pipes[i][0]>=0&&(ready[i].revents&(POLLIN|POLLHUP|POLLERR))){\n   unsigned char chunk[4096];ssize_t n=read(pipes[i][0],chunk,sizeof(chunk));\n   if(n>0){\n    if((size_t)n>(size_t)cap-sizes[0]-sizes[1]){overflow=1;if(process_pid>0)kill(-(pid_t)process_pid,SIGKILL);}\n    else if(!overflow){memcpy(process_capture[i]+sizes[i],chunk,(size_t)n);sizes[i]+=(size_t)n;}\n   }else if(!n){close(pipes[i][0]);pipes[i][0]=-1;opened--;}\n   else if(errno!=EAGAIN&&errno!=EINTR)die(\"process capture read failed\");\n  }\n }\n uint64_t elapsed=process_nanos()-start;\n if(sigaction(SIGINT,&process_previous_int,NULL)||sigaction(SIGTERM,&process_previous_term,NULL))die(\"process signal restore failed\");\n if(overflow)die(\"process capture limit exceeded\");\n V roots[3]={val(0,0),val(0,0),val(0,0)};Frame q={0};enter(&q,roots);q.arity=3;\n roots[0]=new_json(8);\n for(int i=0;i<2;i++){roots[i+1]=span(reserve(sizes[i]),sizes[i]);memcpy(roots[i+1].bytes,process_capture[i],sizes[i]);free(process_capture[i]);process_capture[i]=NULL;valid_utf8(roots[i+1]);}\n (void)json_set(roots[0],argument(\"stdout\"),roots[1],3);(void)json_set(roots[0],argument(\"stderr\"),roots[2],3);\n (void)json_set(roots[0],argument(\"exitCode\"),val(1,WIFEXITED(status)?WEXITSTATUS(status):0),1);\n (void)json_set(roots[0],argument(\"signal\"),val(1,WIFSIGNALED(status)?WTERMSIG(status):0),1);\n (void)json_set(roots[0],argument(\"timedOut\"),val(2,timed_out),2);\n (void)json_set(roots[0],argument(\"cancelledSignal\"),val(1,process_cancelled),1);\n (void)json_set(roots[0],argument(\"elapsedNanoseconds\"),val(1,(int64_t)elapsed),1);\n uint64_t rss=(uint64_t)usage.ru_maxrss;\n#ifndef __APPLE__\n rss*=1024;\n#endif\n (void)json_set(roots[0],argument(\"peakResidentBytes\"),val(1,(int64_t)rss),1);\n (void)json_set(roots[0],argument(\"userMicroseconds\"),val(1,(int64_t)((uint64_t)usage.ru_utime.tv_sec*1000000+(uint64_t)usage.ru_utime.tv_usec)),1);\n (void)json_set(roots[0],argument(\"systemMicroseconds\"),val(1,(int64_t)((uint64_t)usage.ru_stime.tv_sec*1000000+(uint64_t)usage.ru_stime.tv_usec)),1);\n V result=roots[0];active=q.parent;return result;\n}\n";
     }
 
     msg capabilityPrelude -> String {
-        return String.concat([self tcpPrelude], "#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#include <unistd.h>\ntypedef struct {V key,value;} Grant;\nstatic Grant config_grants[256],source_grants[256];\nstatic unsigned config_count,source_count;\nstatic size_t config_bytes,source_bytes;\nstatic unsigned char *pending_source;\nstatic int source_adjacent(V a,V b,size_t n){uintptr_t address=(uintptr_t)a.bytes;if(a.length>UINTPTR_MAX-address||(uintptr_t)b.bytes!=address+a.length)return 0;for(unsigned i=0;i<source_count;++i){tick();V source=source_grants[i].value;uintptr_t base=(uintptr_t)source.bytes;if(address>=base&&address-base<=source.length&&n<=source.length-(address-base))return 1;}return 0;}\nstatic V host_span(unsigned char *p,size_t n){V v=val(3,0);v.bytes=p;v.length=n;v.owner=0;return v;}\nstatic void valid_utf8(V v){v=string(v);size_t i=0;while(i<v.length){tick();unsigned c=v.bytes[i++],n=0;uint32_t cp=c,min=0;if(c<128)continue;if(c>=194&&c<=223){n=1;cp=c&31;min=128;}else if(c>=224&&c<=239){n=2;cp=c&15;min=2048;}else if(c>=240&&c<=244){n=3;cp=c&7;min=65536;}else die(\"invalid UTF-8 grant\");if(n>v.length-i)die(\"invalid UTF-8 grant\");while(n--){unsigned b=v.bytes[i++];if((b&192)!=128)die(\"invalid UTF-8 grant\");cp=(cp<<6)|(b&63);}if(cp<min||cp>1114111||(cp>=55296&&cp<=57343))die(\"invalid UTF-8 grant\");}}\nstatic V argument(char *p){V v=host_span((unsigned char *)p,strlen(p));valid_utf8(v);return v;}\nstatic int same_span(V a,V b){return a.length==b.length&&(!a.length||!memcmp(a.bytes,b.bytes,a.length));}\nstatic void valid_source_path(V path){path=string(path);size_t start=0,characters=0;for(size_t i=0;i<=path.length;++i){tick();if(i<path.length){unsigned c=path.bytes[i];if((c&192)!=128&&++characters>4096)die(\"source path character limit exceeded\");if(c<32||c==127||c==':'||c=='\\\\')die(\"unsafe source path\");if(c!='/')continue;}size_t n=i-start;if(!n||(n==1&&path.bytes[start]=='.')||(n==2&&path.bytes[start]=='.'&&path.bytes[start+1]=='.'))die(\"unsafe source path\");start=i+1;}}\nstatic int grant_index(Grant *grants,unsigned count,V key){for(unsigned i=0;i<count;++i){tick();if(same_span(grants[i].key,key))return (int)i;}return -1;}\nstatic V config_get(V key){key=string(key);int i=grant_index(config_grants,config_count,key);if(i<0)die(\"unknown config key\");return config_grants[i].value;}\nstatic V file_exists(V path){valid_source_path(path);return val(2,grant_index(source_grants,source_count,path)>=0);}\nstatic V file_read(V path){valid_source_path(path);int i=grant_index(source_grants,source_count,path);if(i<0)die(\"source file not granted\");return source_grants[i].value;}\nstatic void free_sources(void){free(pending_source);for(unsigned i=0;i<source_count;++i)free(source_grants[i].value.bytes);}\nstatic V source_snapshot(char *locator){int fd=open(locator,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);if(fd<0)die(\"source grant open failed\");struct stat st;if(fstat(fd,&st)||!S_ISREG(st.st_mode)){close(fd);die(\"source grant requires regular file\");}if(st.st_size<0||(uintmax_t)st.st_size>8388608-source_bytes){close(fd);die(\"source grant byte limit exceeded\");}size_t n=(size_t)st.st_size;unsigned char *p=malloc(n+1);if(!p){close(fd);die(\"source grant allocation failed\");}size_t offset=0;while(offset<=n){tick();ssize_t got=read(fd,p+offset,n+1-offset);if(got<0){if(errno==EINTR)continue;free(p);close(fd);die(\"source grant read failed\");}if(!got)break;offset+=(size_t)got;}close(fd);if(offset!=n){free(p);die(\"source grant changed while reading\");}pending_source=p;V v=host_span(p,n);valid_utf8(v);source_bytes+=n;return v;}\nstatic void resource_profile(int argc,char **argv){int seen=0;uint64_t instructions=DEFAULT_INSTRUCTION_LIMIT,output=DEFAULT_OUTPUT_LIMIT;for(int i=1;i<argc;){tick();if(!strcmp(argv[i],\"--resource-profile\")){if(argc-i<2)die(\"missing resource profile\");if(seen++)die(\"duplicate resource profile\");if(!strcmp(argv[i+1],\"compiler\")){instructions=80000000;output=2097152;}else if(!strcmp(argv[i+1],\"service\")){if(!tcp_required)die(\"service profile requires server capability\");service_profile=1;}else if(strcmp(argv[i+1],\"default\"))die(\"unknown resource profile\");i+=2;}else{if(argc-i<3)die(\"invalid native grant arguments\");if(strcmp(argv[i],\"--config\")&&strcmp(argv[i],\"--source\")&&strcmp(argv[i],\"--listen\")&&strcmp(argv[i],\"--connection-bytes\"))die(\"unknown native grant argument\");i+=3;}}instruction_limit=instructions;output_limit=output;}\nstatic void host_init(int argc,char **argv,int configuration,int filesystem){resource_profile(argc,argv);if(atexit(free_sources))die(\"source grant cleanup unavailable\");for(int i=1;i<argc;){tick();if(!strcmp(argv[i],\"--resource-profile\")){i+=2;continue;}if(argc-i<3)die(\"invalid native grant arguments\");V key=argument(argv[i+1]);if(!strcmp(argv[i],\"--config\")){if(!configuration)die(\"configuration capability not declared\");if(config_count==256)die(\"configuration grant limit exceeded\");V value=argument(argv[i+2]);if(grant_index(config_grants,config_count,key)>=0)die(\"duplicate configuration grant\");if(key.length>8388608-config_bytes||value.length>8388608-config_bytes-key.length)die(\"configuration grant byte limit exceeded\");config_bytes+=key.length+value.length;config_grants[config_count++]=(Grant){key,value};}else if(!strcmp(argv[i],\"--source\")){if(!filesystem)die(\"filesystem capability not declared\");valid_source_path(key);if(source_count==256)die(\"source grant limit exceeded\");if(grant_index(source_grants,source_count,key)>=0)die(\"duplicate source grant\");V locator=argument(argv[i+2]);if(locator.length>16384)die(\"source locator byte limit exceeded\");V value=source_snapshot(argv[i+2]);source_grants[source_count++]=(Grant){key,value};pending_source=NULL;}else if(!strcmp(argv[i],\"--listen\")){tcp_grant(argv[i+1],argv[i+2]);}else if(!strcmp(argv[i],\"--connection-bytes\")){tcp_byte_grant(argv[i+1],argv[i+2]);}else die(\"unknown native grant argument\");i+=3;}if(configuration&&!config_count)die(\"configuration capability requires grants\");if(filesystem&&!source_count)die(\"filesystem capability requires grants\");tcp_start();tcp_service_signals();}\n");
+        return String.concat([self tcpPrelude], String.concat("#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#include <unistd.h>\ntypedef struct {V key,value;} Grant;\nstatic Grant config_grants[256],source_grants[256];\nstatic unsigned config_count,source_count,read_dir_count;\nstatic unsigned source_modes[256];\nstatic size_t config_bytes,source_bytes;\nstatic unsigned char *pending_source;\nstatic int source_adjacent(V a,V b,size_t n){uintptr_t address=(uintptr_t)a.bytes;if(a.length>UINTPTR_MAX-address||(uintptr_t)b.bytes!=address+a.length)return 0;for(unsigned i=0;i<source_count;++i){tick();V source=source_grants[i].value;uintptr_t base=(uintptr_t)source.bytes;if(address>=base&&address-base<=source.length&&n<=source.length-(address-base))return 1;}return 0;}\nstatic V host_span(unsigned char *p,size_t n){V v=val(3,0);v.bytes=p;v.length=n;v.owner=0;return v;}\nstatic void valid_utf8(V v){v=string(v);size_t i=0;while(i<v.length){tick();unsigned c=v.bytes[i++],n=0;uint32_t cp=c,min=0;if(c<128)continue;if(c>=194&&c<=223){n=1;cp=c&31;min=128;}else if(c>=224&&c<=239){n=2;cp=c&15;min=2048;}else if(c>=240&&c<=244){n=3;cp=c&7;min=65536;}else die(\"invalid UTF-8 grant\");if(n>v.length-i)die(\"invalid UTF-8 grant\");while(n--){unsigned b=v.bytes[i++];if((b&192)!=128)die(\"invalid UTF-8 grant\");cp=(cp<<6)|(b&63);}if(cp<min||cp>1114111||(cp>=55296&&cp<=57343))die(\"invalid UTF-8 grant\");}}\nstatic V argument(char *p){V v=host_span((unsigned char *)p,strlen(p));valid_utf8(v);return v;}\nstatic int same_span(V a,V b){return a.length==b.length&&(!a.length||!memcmp(a.bytes,b.bytes,a.length));}\nstatic void valid_source_path(V path){path=string(path);size_t start=0,characters=0;for(size_t i=0;i<=path.length;++i){tick();if(i<path.length){unsigned c=path.bytes[i];if((c&192)!=128&&++characters>4096)die(\"source path character limit exceeded\");if(c<32||c==127||c==':'||c=='\\\\')die(\"unsafe source path\");if(c!='/')continue;}size_t n=i-start;if(!n||(n==1&&path.bytes[start]=='.')||(n==2&&path.bytes[start]=='.'&&path.bytes[start+1]=='.'))die(\"unsafe source path\");start=i+1;}}\nstatic int grant_index(Grant *grants,unsigned count,V key){for(unsigned i=0;i<count;++i){tick();if(same_span(grants[i].key,key))return (int)i;}return -1;}\n", String.concat([self directoryReadPrelude], "static V config_get(V key){key=string(key);int i=grant_index(config_grants,config_count,key);if(i<0)die(\"unknown config key\");return config_grants[i].value;}\nstatic V file_exists(V path){valid_source_path(path);int i=grant_index(source_grants,source_count,path);return val(2,i>=0&&source_grants[i].value.kind==3);}\nstatic V file_exists_bytes(V path){valid_source_path(path);return val(2,grant_index(source_grants,source_count,path)>=0);}\nstatic V file_read(V path){valid_source_path(path);int i=grant_index(source_grants,source_count,path);if(i<0)die(\"source file not granted\");V v=source_grants[i].value;if(v.kind!=3)die(\"source grant is not text\");return v;}\nstatic V file_snapshot_mode(V path){valid_source_path(path);int i=grant_index(source_grants,source_count,path);if(i<0)die(\"source file not granted\");return val(1,source_modes[i]);}\nstatic V file_read_bytes(V path){valid_source_path(path);int i=grant_index(source_grants,source_count,path);if(i<0)die(\"source file not granted\");V v=source_grants[i].value;v.kind=11;return v;}\nstatic void free_sources(void){free(pending_source);for(unsigned i=0;i<source_count;++i)free(source_grants[i].value.bytes);}\nstatic V source_snapshot(char *locator,int text){int fd=open(locator,O_RDONLY|O_NONBLOCK|O_CLOEXEC|O_NOFOLLOW);if(fd<0)die(\"source grant open failed\");struct stat st;if(fstat(fd,&st)||!S_ISREG(st.st_mode)){close(fd);die(\"source grant requires regular file\");}if(st.st_size<0||(uintmax_t)st.st_size>8388608-source_bytes){close(fd);die(\"source grant byte limit exceeded\");}source_modes[source_count]=(unsigned)(st.st_mode&07777);size_t n=(size_t)st.st_size;unsigned char *p=malloc(n+1);if(!p){close(fd);die(\"source grant allocation failed\");}size_t offset=0;while(offset<=n){tick();ssize_t got=read(fd,p+offset,n+1-offset);if(got<0){if(errno==EINTR)continue;free(p);close(fd);die(\"source grant read failed\");}if(!got)break;offset+=(size_t)got;}if(close(fd)){free(p);die(\"source grant cleanup failed\");}if(offset!=n){free(p);die(\"source grant changed while reading\");}pending_source=p;V v=host_span(p,n);if(text)valid_utf8(v);else v.kind=11;source_bytes+=n;return v;}\nstatic void resource_profile(int n,char **a){int seen=0;uint64_t instructions=DEFAULT_INSTRUCTION_LIMIT,output=DEFAULT_OUTPUT_LIMIT;for(int i=1;i<n;){tick();if(!strcmp(a[i],\"--resource-profile\")){if(n-i<2)die(\"missing resource profile\");if(seen++)die(\"duplicate resource profile\");if(!strcmp(a[i+1],\"compiler\")){instructions=80000000;output=2097152;}else if(!strcmp(a[i+1],\"service\")){if(!tcp_required)die(\"service profile requires server capability\");service_profile=1;}else if(strcmp(a[i+1],\"default\"))die(\"unknown resource profile\");i+=2;}else{if(n-i<3)die(\"invalid native grant arguments\");if(strcmp(a[i],\"--config\")&&strcmp(a[i],\"--source\")&&strcmp(a[i],\"--asset\")&&strcmp(a[i],\"--listen\")&&strcmp(a[i],\"--connection-bytes\")&&strcmp(a[i],\"--time-random\")&&strcmp(a[i],\"--output\")&&strcmp(a[i],\"--output-executable\")&&strcmp(a[i],\"--directory-new\")&&strcmp(a[i],\"--directory-read\")&&strcmp(a[i],\"--execute\")&&strcmp(a[i],\"--process-directory\")&&strcmp(a[i],\"--execute-directory\"))die(\"unknown native grant argument\");i+=3;}}instruction_limit=instructions;output_limit=output;}\nstatic void host_init(int n,char **a,int configuration,int filesystem){resource_profile(n,a);process_init();if(atexit(free_sources))die(\"source grant cleanup unavailable\");if(atexit(output_cleanup))die(\"output grant cleanup unavailable\");if(atexit(directory_cleanup))die(\"directory grant cleanup unavailable\");for(int i=1;i<n;){tick();if(!strcmp(a[i],\"--resource-profile\")){i+=2;continue;}if(n-i<3)die(\"invalid native grant arguments\");V key=argument(a[i+1]);if(!strcmp(a[i],\"--config\")){if(!configuration)die(\"configuration capability not declared\");if(config_count==256)die(\"configuration grant limit exceeded\");V value=argument(a[i+2]);if(grant_index(config_grants,config_count,key)>=0)die(\"duplicate configuration grant\");if(key.length>8388608-config_bytes||value.length>8388608-config_bytes-key.length)die(\"configuration grant byte limit exceeded\");config_bytes+=key.length+value.length;config_grants[config_count++]=(Grant){key,value};}else if(!strcmp(a[i],\"--source\")||!strcmp(a[i],\"--asset\")){if(!filesystem)die(\"filesystem capability not declared\");valid_source_path(key);if(source_count==256)die(\"source grant limit exceeded\");if(grant_index(source_grants,source_count,key)>=0)die(\"duplicate source grant\");V locator=argument(a[i+2]);if(locator.length>16384)die(\"source locator byte limit exceeded\");V value=source_snapshot(a[i+2],!strcmp(a[i],\"--source\"));source_grants[source_count++]=(Grant){key,value};pending_source=NULL;}else if(!strcmp(a[i],\"--output\")||!strcmp(a[i],\"--output-executable\")){if(!filesystem)die(\"filesystem capability not declared\");output_grant(key,a[i+2],!strcmp(a[i],\"--output-executable\"));}else if(!strcmp(a[i],\"--directory-read\")){if(!filesystem)die(\"filesystem capability not declared\");read_directory(key,a[i+2]);}else if(!strcmp(a[i],\"--directory-new\")){if(!filesystem)die(\"filesystem capability not declared\");directory_grant(key,a[i+2]);}else if(!strcmp(a[i],\"--execute\")||!strcmp(a[i],\"--process-directory\")||!strcmp(a[i],\"--execute-directory\")){process_grant(key,a[i+2],!strcmp(a[i],\"--execute-directory\")?2:!strcmp(a[i],\"--process-directory\"));}else if(!strcmp(a[i],\"--time-random\")){time_random_grant(a[i+1],a[i+2]);}else if(!strcmp(a[i],\"--listen\")){tcp_grant(a[i+1],a[i+2]);}else if(!strcmp(a[i],\"--connection-bytes\")){tcp_byte_grant(a[i+1],a[i+2]);}else die(\"unknown native grant argument\");i+=3;}if(time_random_required&&!time_random_seen)die(\"time_random capability requires grant\");if(configuration&&!config_count)die(\"configuration capability requires grants\");if(filesystem&&!source_count&&!output_count&&!directory_count&&!read_dir_count)die(\"filesystem capability requires grants\");process_check();tcp_start();tcp_service_signals();}\n")));
     }
 
     msg storagePrelude -> String {
-        return "static unsigned char arena[16777216];\ntypedef struct {uintptr_t bytes;size_t length;unsigned owner;int valid,found;} ContainsCache;\nstatic ContainsCache contains_cache[256][2];\nstatic void clear_contains_cache(void){memset(contains_cache,0,sizeof contains_cache);}\ntypedef struct {size_t offset,size;unsigned next;int used,live,marked;} Block;\nstatic Block blocks[65537];static unsigned last_owner,slot_hint=2,free_hint=1,large_hint=1;\nstatic void mark_value(V v){tick();if(v.kind==4){mark_object(v);return;}if(v.kind==5){mark_buffer(v);return;}if(v.kind==6||v.kind==7){mark_cursor(v);return;}if(v.kind==8||v.kind==9){mark_json(v);return;}if((v.kind==3||v.kind==10)&&v.owner){if(v.owner>65536||!blocks[v.owner].used||!blocks[v.owner].live)die(\"invalid string owner\");blocks[v.owner].marked=1;}}\nstatic void collect(void){clear_contains_cache();free_hint=1;reset_objects();reset_buffers();reset_cursors();reset_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();blocks[i].marked=0;}mark_constants();for(unsigned i=0;i<stack_values;++i)mark_value(operands[i]);for(unsigned i=0;i<local_values;++i)mark_value(locals_bank[i]);for(Frame *q=active;q;q=q->parent){tick();for(unsigned i=0;i<q->arity;++i)mark_value(q->args[i]);}trace_objects();trace_buffers();trace_cursors();trace_jsons();sweep_objects();sweep_buffers();sweep_cursors();sweep_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();if(blocks[i].live&&!blocks[i].marked)blocks[i].live=0;}large_hint=1;size_t largest=0;for(unsigned i=1;i;){tick();unsigned next=blocks[i].next;if(next&&!blocks[i].live&&!blocks[next].live){blocks[i].size+=blocks[next].size;blocks[i].next=blocks[next].next;blocks[next].used=0;slot_hint=next;}else{if(!blocks[i].live&&blocks[i].size>largest){largest=blocks[i].size;large_hint=i;}i=next;}}}\nstatic unsigned descriptor(void){for(unsigned count=0;count<65535;++count){tick();unsigned i=slot_hint;if(++slot_hint>65536)slot_hint=2;if(!blocks[i].used)return i;}return 0;}\nstatic unsigned claim(size_t n){unsigned start=(n>=4096&&!blocks[large_hint].live&&blocks[large_hint].size>=n)?large_hint:free_hint,i=start;do{tick();Block *b=&blocks[i];if(!b->live&&b->size>=n){if(n>=4096&&b->size>n){unsigned owner=descriptor();if(!owner)return 0;blocks[owner]=(Block){b->offset+b->size-n,n,b->next,1,1,0};b->size-=n;b->next=owner;large_hint=i;return owner;}if(b->size>n){unsigned remainder=descriptor();if(!remainder)return 0;blocks[remainder]=(Block){b->offset+n,b->size-n,b->next,1,0,0};b->next=remainder;b->size=n;if(large_hint==i)large_hint=remainder;}b->live=1;b->marked=0;free_hint=b->next?b->next:1;return i;}i=b->next?b->next:1;}while(i!=start);return 0;}\nstatic unsigned char *reserve(size_t n){if(n>8388608)die(\"string byte limit exceeded\");if(!n){last_owner=0;return arena;}if(!blocks[1].used)blocks[1]=(Block){0,sizeof(arena),0,1,0,0};unsigned owner=claim(n);if(!owner){collect();owner=claim(n);}if(!owner)die(\"string arena exhausted\");last_owner=owner;return arena+blocks[owner].offset;}\n";
+        return "static unsigned char arena[16777216];\ntypedef struct {uintptr_t bytes;size_t length;unsigned owner;int valid,found;} ContainsCache;\nstatic ContainsCache contains_cache[256][2];\nstatic void clear_contains_cache(void){memset(contains_cache,0,sizeof contains_cache);}\ntypedef struct {size_t offset,size;unsigned next;int used,live,marked;} Block;\nstatic Block blocks[65537];static unsigned last_owner,slot_hint=2,free_hint=1,large_hint=1;\nstatic void mark_value(V v){tick();if(v.kind==4){mark_object(v);return;}if(v.kind==5){mark_buffer(v);return;}if(v.kind==6||v.kind==7){mark_cursor(v);return;}if(v.kind==8||v.kind==9){mark_json(v);return;}if((v.kind==3||v.kind==10||v.kind==11)&&v.owner){if(v.owner>65536||!blocks[v.owner].used||!blocks[v.owner].live)die(\"invalid string owner\");blocks[v.owner].marked=1;}}\nstatic void collect(void){clear_contains_cache();free_hint=1;reset_objects();reset_buffers();reset_cursors();reset_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();blocks[i].marked=0;}mark_constants();for(unsigned i=0;i<stack_values;++i)mark_value(operands[i]);for(unsigned i=0;i<local_values;++i)mark_value(locals_bank[i]);for(Frame *q=active;q;q=q->parent){tick();for(unsigned i=0;i<q->arity;++i)mark_value(q->args[i]);}trace_objects();trace_buffers();trace_cursors();trace_jsons();sweep_objects();sweep_buffers();sweep_cursors();sweep_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();if(blocks[i].live&&!blocks[i].marked)blocks[i].live=0;}large_hint=1;size_t largest=0;for(unsigned i=1;i;){tick();unsigned next=blocks[i].next;if(next&&!blocks[i].live&&!blocks[next].live){blocks[i].size+=blocks[next].size;blocks[i].next=blocks[next].next;blocks[next].used=0;slot_hint=next;}else{if(!blocks[i].live&&blocks[i].size>largest){largest=blocks[i].size;large_hint=i;}i=next;}}}\nstatic unsigned descriptor(void){for(unsigned count=0;count<65535;++count){tick();unsigned i=slot_hint;if(++slot_hint>65536)slot_hint=2;if(!blocks[i].used)return i;}return 0;}\nstatic unsigned claim(size_t n){unsigned start=(n>=4096&&!blocks[large_hint].live&&blocks[large_hint].size>=n)?large_hint:free_hint,i=start;do{tick();Block *b=&blocks[i];if(!b->live&&b->size>=n){if(n>=4096&&b->size>n){unsigned owner=descriptor();if(!owner)return 0;blocks[owner]=(Block){b->offset+b->size-n,n,b->next,1,1,0};b->size-=n;b->next=owner;large_hint=i;return owner;}if(b->size>n){unsigned remainder=descriptor();if(!remainder)return 0;blocks[remainder]=(Block){b->offset+n,b->size-n,b->next,1,0,0};b->next=remainder;b->size=n;if(large_hint==i)large_hint=remainder;}b->live=1;b->marked=0;free_hint=b->next?b->next:1;return i;}i=b->next?b->next:1;}while(i!=start);return 0;}\nstatic unsigned char *reserve(size_t n){if(n>8388608)die(\"string byte limit exceeded\");if(!n){last_owner=0;return arena;}if(!blocks[1].used)blocks[1]=(Block){0,sizeof(arena),0,1,0,0};unsigned owner=claim(n);if(!owner){collect();owner=claim(n);}if(!owner)die(\"string arena exhausted\");last_owner=owner;return arena+blocks[owner].offset;}\n";
     }
 
     msg numberPrelude -> String {
@@ -1333,7 +1646,7 @@ class NativeC {
     }
 
     msg prelude -> String {
-        return "#define _POSIX_C_SOURCE 200809L\n#ifdef __APPLE__\n#define _DARWIN_C_SOURCE 1\n#endif\n#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#include <string.h>\ntypedef struct { int kind; int64_t number; unsigned char *bytes; size_t length; unsigned owner; int no_cr; } V;\ntypedef struct Frame { unsigned size,locals,slots[256]; struct Frame *parent; V *args; unsigned arity; } Frame;\nstatic int source_adjacent(V,V,size_t);\nstatic Frame *active; static void mark_constants(void); static void mark_object(V); static void reset_objects(void); static void trace_objects(void); static void sweep_objects(void); static void collect(void); static void mark_buffer(V); static void reset_buffers(void); static void trace_buffers(void); static void sweep_buffers(void); static int64_t buffer_count(V); static void mark_cursor(V); static void reset_cursors(void); static void trace_cursors(void); static void sweep_cursors(void); static int64_t cursor_position(V); static void mark_json(V); static void reset_jsons(void); static void trace_jsons(void); static void sweep_jsons(void); static V json_encode(V);\nstatic void enter(Frame *q,V *args){q->parent=active;q->args=args;active=q;}\nstatic V operands[1024],locals_bank[1024];\n#define DEFAULT_INSTRUCTION_LIMIT 50000000\n#define DEFAULT_OUTPUT_LIMIT 65536\nstatic int service_profile;\nstatic uint64_t instruction_limit=DEFAULT_INSTRUCTION_LIMIT,output_limit=DEFAULT_OUTPUT_LIMIT;\nstatic unsigned depth,stack_values,local_values; static uint64_t steps,output_bytes; static struct timespec started;\nstatic void die(const char *message){ fprintf(stderr,\"native-error: %s\\n\",message); exit(1); }\nstatic V val(int kind,int64_t number){ V v={kind,number,NULL,0,0,0}; return v; }\nstatic V function_reference(unsigned id,V name){name.kind=10;name.number=id;return name;}\nstatic void tick(void){ if(++steps>instruction_limit) die(\"instruction budget exceeded\"); if((steps&1023)==0){ struct timespec now; if(clock_gettime(CLOCK_MONOTONIC,&now)) die(\"clock unavailable\"); if(now.tv_sec-started.tv_sec>180||(now.tv_sec-started.tv_sec==180&&now.tv_nsec>=started.tv_nsec)) die(\"execution deadline exceeded\"); } }\nstatic void push(Frame *q,V v){ if(stack_values>=1024) die(\"stack budget exceeded\"); operands[stack_values++]=v; ++q->size; q->arity=0; }\nstatic V pop(Frame *q){ if(!q->size) die(\"stack underflow\"); --stack_values; --q->size; return operands[stack_values]; }\nstatic V *binding(Frame *q,unsigned index){ if(!q->slots[index]){ if(local_values>=1024) die(\"local budget exceeded\"); q->slots[index]=++local_values; ++q->locals; } return &locals_bank[q->slots[index]-1]; }\nstatic V load(Frame *q,unsigned index){ if(!q->slots[index]) die(\"unbound local\"); return locals_bank[q->slots[index]-1]; }\nstatic V finish(Frame *q,V v){ stack_values-=q->size; local_values-=q->locals; active=q->parent; --depth; return v; }\nstatic void arguments(Frame *q,V *a,int n){ q->args=a;q->arity=(unsigned)n;for(int i=n;i>0;--i) a[i-1]=pop(q); }\nstatic int64_t number(V v){ if(v.kind!=1) die(\"expected Number\"); return v.number; }\nstatic int boolean(V v){ if(v.kind!=2) die(\"expected Bool\"); return v.number!=0; }\nstatic V add(int64_t a,int64_t b){ if(b>0&&a>INT64_MAX-b) return val(1,INT64_MAX); if(b<0&&a<INT64_MIN-b) return val(1,INT64_MIN); return val(1,a+b); }\nstatic V sub(int64_t a,int64_t b){ if(b<0&&a>INT64_MAX+b) return val(1,INT64_MAX); if(b>0&&a<INT64_MIN+b) return val(1,INT64_MIN); return val(1,a-b); }\nstatic V print_value(V v){ if(v.kind==10){ if(v.length>output_limit||output_limit-v.length<12||output_bytes>output_limit-v.length-12)die(\"output budget exceeded\");output_bytes+=v.length+12;if(fwrite(\"<Function \",1,10,stdout)!=10||fwrite(v.bytes,1,v.length,stdout)!=v.length||fwrite(\">\\n\",1,2,stdout)!=2)die(\"output write failed\");return val(0,0); } if(v.kind==8||v.kind==9)return print_value(json_encode(v)); if(v.kind==3){ if(v.length>=output_limit||output_bytes>output_limit-v.length-1) die(\"output budget exceeded\"); output_bytes+=v.length+1; if(fwrite(v.bytes,1,v.length,stdout)!=v.length||fputc(10,stdout)==EOF) die(\"output write failed\"); return val(0,0); } char text[32]; int n; if(v.kind==1) n=snprintf(text,sizeof(text),\"%\" PRId64 \"\\n\",v.number); else if(v.kind==6||v.kind==7) n=snprintf(text,sizeof(text),\"<%sCursor %\" PRId64 \">\\n\",v.kind==6?\"Source\":\"Token\",cursor_position(v)); else if(v.kind==5) n=snprintf(text,sizeof(text),\"<TokenBuffer %\" PRId64 \">\\n\",buffer_count(v)); else if(v.kind==4) n=snprintf(text,sizeof(text),\"<Object #%\" PRId64 \">\\n\",v.number); else if(v.kind==2) n=snprintf(text,sizeof(text),\"%s\\n\",v.number?\"true\":\"false\"); else n=snprintf(text,sizeof(text),\"()\\n\"); if(n<0||n>=(int)sizeof(text)) die(\"output formatting failed\"); if(output_bytes>output_limit-(uint64_t)n) die(\"output budget exceeded\"); output_bytes+=(uint64_t)n; if(fwrite(text,1,(size_t)n,stdout)!=(size_t)n) die(\"output write failed\"); return val(0,0); }\n";
+        return "#define _POSIX_C_SOURCE 200809L\n#define _DEFAULT_SOURCE 1\n#ifdef __APPLE__\n#define _DARWIN_C_SOURCE 1\n#endif\n#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#include <string.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <signal.h>\n#include <setjmp.h>\ntypedef struct { int kind; int64_t number; unsigned char *bytes; size_t length; unsigned owner; int no_cr; } V;\ntypedef struct Frame { unsigned size,locals,slots[256]; struct Frame *parent; V *args; unsigned arity; } Frame;\nstatic int source_adjacent(V,V,size_t);\nstatic Frame *active; static void mark_constants(void); static void mark_object(V); static void reset_objects(void); static void trace_objects(void); static void sweep_objects(void); static void collect(void); static void mark_buffer(V); static void reset_buffers(void); static void trace_buffers(void); static void sweep_buffers(void); static int64_t buffer_count(V); static void mark_cursor(V); static void reset_cursors(void); static void trace_cursors(void); static void sweep_cursors(void); static int64_t cursor_position(V); static void mark_json(V); static void reset_jsons(void); static void trace_jsons(void); static void sweep_jsons(void); static V json_encode(V);\nstatic void enter(Frame *q,V *args){q->parent=active;q->args=args;active=q;}\nstatic V operands[1024],locals_bank[1024];\n#define DEFAULT_INSTRUCTION_LIMIT 50000000\n#define DEFAULT_OUTPUT_LIMIT 65536\nstatic int service_profile;\nstatic uint64_t instruction_limit=DEFAULT_INSTRUCTION_LIMIT,output_limit=DEFAULT_OUTPUT_LIMIT;\nstatic unsigned depth,stack_values,local_values; static uint64_t steps,output_bytes; static struct timespec started;\nstatic int diagnostic(const unsigned char *message,size_t length){unsigned char text[4096];size_t n=14,i=0;memcpy(text,\"native-error: \",14);const char *hex=\"0123456789abcdef\";while(i<length){unsigned char ch=message[i];size_t width=ch<128?1:ch<224?2:ch<240?3:4;if(width>length-i)width=1;size_t escaped=ch<32||ch==127?4:ch==92?2:width;if(n+escaped>4080)break;if(ch<32||ch==127){text[n++]=92;text[n++]='x';text[n++]=(unsigned char)hex[ch>>4];text[n++]=(unsigned char)hex[ch&15];}else if(ch==92){text[n++]=92;text[n++]=92;}else{memcpy(text+n,message+i,width);n+=width;}i+=width;}if(i<length){memcpy(text+n,\" ...[truncated]\",15);n+=15;}text[n++]=10;int flags=fcntl(STDERR_FILENO,F_GETFL);if(flags<0)return 0;if(!(flags&O_NONBLOCK)&&fcntl(STDERR_FILENO,F_SETFL,flags|O_NONBLOCK)<0)return 0;sigset_t blocked;sigemptyset(&blocked);sigaddset(&blocked,SIGPIPE);ssize_t written=-1;if(!sigprocmask(SIG_BLOCK,&blocked,NULL))written=write(STDERR_FILENO,text,n);if(!(flags&O_NONBLOCK))(void)fcntl(STDERR_FILENO,F_SETFL,flags);return written==(ssize_t)n;}\nstatic void die(const char *message){if(!diagnostic((const unsigned char *)message,strlen(message)))_Exit(1);exit(1);}\nstatic V val(int kind,int64_t number){ V v={kind,number,NULL,0,0,0}; return v; }\nstatic V function_reference(unsigned id,V name){name.kind=10;name.number=id;return name;}\nstatic void tick(void){ if(++steps>instruction_limit) die(\"instruction budget exceeded\"); if((steps&1023)==0){ struct timespec now; if(clock_gettime(CLOCK_MONOTONIC,&now)) die(\"clock unavailable\"); if(now.tv_sec-started.tv_sec>180||(now.tv_sec-started.tv_sec==180&&now.tv_nsec>=started.tv_nsec)) die(\"execution deadline exceeded\"); } }\nstatic __attribute__((noinline)) void push(Frame *q,V v){ if(stack_values>=1024) die(\"stack budget exceeded\"); operands[stack_values++]=v; ++q->size; q->arity=0; }\nstatic __attribute__((noinline)) V pop(Frame *q){ if(!q->size) die(\"stack underflow\"); --stack_values; --q->size; return operands[stack_values]; }\nstatic __attribute__((noinline)) V *binding(Frame *q,unsigned index){ if(!q->slots[index]){ if(local_values>=1024) die(\"local budget exceeded\"); q->slots[index]=++local_values; ++q->locals; } return &locals_bank[q->slots[index]-1]; }\nstatic __attribute__((noinline)) V load(Frame *q,unsigned index){ if(!q->slots[index]) die(\"unbound local\"); return locals_bank[q->slots[index]-1]; }\nstatic __attribute__((noinline)) V finish(Frame *q,V v){ stack_values-=q->size; local_values-=q->locals; active=q->parent; --depth; return v; }\nstatic __attribute__((noinline)) void arguments(Frame *q,V *a,int n){ q->args=a;q->arity=(unsigned)n;for(int i=n;i>0;--i) a[i-1]=pop(q); }\nstatic int64_t number(V v){ if(v.kind!=1) die(\"expected Number\"); return v.number; }\nstatic int boolean(V v){ if(v.kind!=2) die(\"expected Bool\"); return v.number!=0; }\nstatic V add(int64_t a,int64_t b){ if(b>0&&a>INT64_MAX-b) return val(1,INT64_MAX); if(b<0&&a<INT64_MIN-b) return val(1,INT64_MIN); return val(1,a+b); }\nstatic V sub(int64_t a,int64_t b){ if(b<0&&a>INT64_MAX+b) return val(1,INT64_MAX); if(b>0&&a<INT64_MIN+b) return val(1,INT64_MIN); return val(1,a-b); }\nstatic V print_value(V v){ if(v.kind==10){ if(v.length>output_limit||output_limit-v.length<12||output_bytes>output_limit-v.length-12)die(\"output budget exceeded\");output_bytes+=v.length+12;if(fwrite(\"<Function \",1,10,stdout)!=10||fwrite(v.bytes,1,v.length,stdout)!=v.length||fwrite(\">\\n\",1,2,stdout)!=2)die(\"output write failed\");return val(0,0); } if(v.kind==8||v.kind==9)return print_value(json_encode(v)); if(v.kind==3){ if(v.length>=output_limit||output_bytes>output_limit-v.length-1) die(\"output budget exceeded\"); output_bytes+=v.length+1; if(fwrite(v.bytes,1,v.length,stdout)!=v.length||fputc(10,stdout)==EOF) die(\"output write failed\"); return val(0,0); } char text[32]; int n; if(v.kind==11) n=snprintf(text,sizeof(text),\"<Bytes %zu>\\n\",v.length); else if(v.kind==1) n=snprintf(text,sizeof(text),\"%\" PRId64 \"\\n\",v.number); else if(v.kind==6||v.kind==7) n=snprintf(text,sizeof(text),\"<%sCursor %\" PRId64 \">\\n\",v.kind==6?\"Source\":\"Token\",cursor_position(v)); else if(v.kind==5) n=snprintf(text,sizeof(text),\"<TokenBuffer %\" PRId64 \">\\n\",buffer_count(v)); else if(v.kind==4) n=snprintf(text,sizeof(text),\"<Object #%\" PRId64 \">\\n\",v.number); else if(v.kind==2) n=snprintf(text,sizeof(text),\"%s\\n\",v.number?\"true\":\"false\"); else n=snprintf(text,sizeof(text),\"()\\n\"); if(n<0||n>=(int)sizeof(text)) die(\"output formatting failed\"); if(output_bytes>output_limit-(uint64_t)n) die(\"output budget exceeded\"); output_bytes+=(uint64_t)n; if(fwrite(text,1,(size_t)n,stdout)!=(size_t)n) die(\"output write failed\"); return val(0,0); }\n";
     }
 }
 

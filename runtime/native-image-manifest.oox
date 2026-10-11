@@ -1,0 +1,288 @@
+import "native-bootstrap-evidence.oox";
+
+class NativeImageManifest {
+    msg bootstrapReport platform: &String architecture architecture: &String -> String {
+        let evidence = NativeBootstrapEvidence;
+        let fingerprints = Json.object();
+        let inputs = TokenCursor.new([self bootstrapInputs]);
+        while [evidence not: [inputs isEmpty]] {
+            let path = String.concat("bootstrap/", [inputs next]);
+            let expected = Config.get(String.concat(path, ""));
+            let digest = ArtifactDigest;
+            if [evidence not: [digest validHash: expected]] {
+                Runtime.fail("invalid bootstrap input digest");
+            }
+            if [evidence not: File.existsBytes(path)] {
+                Runtime.fail("bootstrap input snapshot not granted");
+            }
+            let bytes = File.readBytes(path);
+            if Number.isPositive(Number.subtract(Bytes.length(bytes), 8388608)) {
+                Runtime.fail("bootstrap input snapshot too large");
+            }
+            let actual = Bytes.sha256(bytes);
+            if [evidence not: String.equals(actual, expected)] {
+                Runtime.fail(String.concat("bootstrap input differs: ", path));
+            }
+            [fingerprints setString: path value: actual];
+        }
+        let report = Json.object();
+        [report setString: "platform" value: platform];
+        [report setString: "architecture" value: architecture];
+        [report setString: "resourceProfile" value: "compiler"];
+        [report setString: "environment" value: "empty"];
+        [report setString: "workingDirectory" value: "isolated"];
+        let sizes = TokenCursor.new("compilerArtifactBytes\nbuild/bytecode/ooxc.oox.ooxbc\ndriverArtifactBytes\nbuild/bytecode/runtime__native-driver.oox.ooxbc\nentryArtifactBytes\nbuild/bytecode/oox-native.oox.ooxbc\n");
+        while [evidence not: [sizes isEmpty]] {
+            let field = [sizes next];
+            let path = String.concat("bootstrap/", [sizes next]);
+            [report setNumber: field value: Bytes.length(File.readBytes(path))];
+        }
+        let hashes = TokenCursor.new("entryArtifactSha256\nbuild/bytecode/oox-native.oox.ooxbc\nentrySourceSha256\noox-native.oox\ncompilerCSha256\nbuild/native-compiler.c\ndriverCSha256\nbuild/native-driver.c\ncompilerSourceSha256\ncompiler/ooxc.oox\nbackendSourceSha256\nruntime/native-c.oox\ndriverSourceSha256\nruntime/native-driver.oox\ncodecSourceSha256\nruntime/json-string-codec.oox\nprocessDriverSourceSha256\nruntime/native-bootstrap-process-driver.oox\nnestedSourceSha256\nexamples/nested-import-main.oox\nnestedLibrarySha256\nexamples/nested/library.oox\n");
+        while [evidence not: [hashes isEmpty]] {
+            let field = [hashes next];
+            let path = String.concat("bootstrap/", [hashes next]);
+            [report setString: field value: [fingerprints string: path]];
+        }
+        [report setString: "entryCSha256" value: Bytes.sha256(File.readBytes("share/native-entry.c"))];
+        [report setBool: "exactNativeEntryRegeneration" value: true];
+        [report setBool: "exactNativeEntrySourceExecution" value: true];
+        [report setBool: "exactNestedImportExecution" value: true];
+        [report setBool: "exactNativeRegeneration" value: true];
+        [report setBool: "rustLauncherInvoked" value: false];
+        [report setBool: "physicalResourceAcceptance" value: false];
+        [report setString: "sourceGrants" value: "immutable snapshots of fingerprinted inputs"];
+        [report setString: "resourceMeasurement" value: "wait4 child peak RSS; monotonic elapsed time includes fork/exec/wait"];
+        let flags = Json.array();
+        [flags appendString: "-std=c11"];
+        [flags appendString: "-O2"];
+        if String.equals(platform, "linux") {
+            [flags appendString: "-B/usr/bin/"];
+        }
+        [report setJson: "nativeBuildFlags" value: flags];
+        let text = String.concat("{\"resources\":", String.concat(File.read("report.resources"), String.concat(",", String.afterFirstChar([report encode]))));
+        let error = [evidence verify: text platform: platform architecture: architecture];
+        if [evidence not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        return text;
+    }
+
+    msg bootstrapInputs -> String {
+        return "oox-native.oox\ncompiler/ooxc.oox\nruntime/native-driver.oox\nruntime/native-c.oox\nruntime/json-string-codec.oox\nexamples/nested-import-main.oox\nexamples/nested/library.oox\nruntime/native-bootstrap-process-driver.oox\nbuild/native-compiler.c\nbuild/native-driver.c\nbuild/bytecode/ooxc.oox.ooxbc\nbuild/bytecode/runtime__native-driver.oox.ooxbc\nbuild/bytecode/examples__nested-import-main.oox.ooxbc\nbuild/bytecode/oox-native.oox.ooxbc\n";
+    }
+
+    msg verifyBootstrapInputs -> String {
+        let paths = TokenCursor.new([self bootstrapInputs]);
+        let policy = NativeImageIntegrity;
+        while [policy not: [paths isEmpty]] {
+            let error = [self verifyBootstrapInput: String.concat("bootstrap/", [paths next])];
+            if String.isEmpty(error) {
+
+            } else {
+                return error;
+            }
+        }
+        return "";
+    }
+
+    msg verifyBootstrapInput path: &String -> String {
+        let digest = ArtifactDigest;
+        let error = [digest verify: path expected: Config.get(String.concat(path, "")) bytes: 8388608];
+        if String.isEmpty(error) {
+            return "";
+        }
+        return String.concat(String.concat("bootstrap input differs: ", path), String.concat(": ", error));
+    }
+
+    msg toolSources -> String {
+        return "native-image-tool-driver.oox\nnative-image-manifest.oox\nnative-bootstrap-evidence.oox\nnative-image-integrity.oox\nartifact-digest.oox\nsource-path.oox\njson-syntax-parser.oox\njson-string-codec.oox\n";
+    }
+
+    msg verifyToolSources -> String {
+        let paths = TokenCursor.new([self toolSources]);
+        let policy = NativeImageIntegrity;
+        while [policy not: [paths isEmpty]] {
+            let error = [self verifyToolSource: String.concat("tool/", [paths next])];
+            if String.isEmpty(error) {
+
+            } else {
+                return error;
+            }
+        }
+        return "";
+    }
+
+    msg verifyToolSource path: &String -> String {
+        let digest = ArtifactDigest;
+        let error = [digest verify: path expected: Config.get(String.concat(path, "")) bytes: 8388608];
+        if String.isEmpty(error) {
+            return "";
+        }
+        return String.concat(String.concat("image tool source differs: ", path), String.concat(": ", error));
+    }
+
+    msg directories -> String {
+        return "bin\nshare\nsrc\nsrc/compiler\nsrc/runtime\n";
+    }
+
+    msg paths -> String {
+        return "bin/oox\nbin/oox-native\nshare/bootstrap-verification.json\nshare/compiler.ooxbc\nshare/native-entry.c\nsrc/compiler/ooxc.oox\nsrc/oox-native.oox\nsrc/runtime/json-string-codec.oox\nsrc/runtime/native-c.oox\n";
+    }
+
+    msg executable: &String -> Bool {
+        if String.equals(value, "bin/oox") {
+            return true;
+        }
+        return String.equals(value, "bin/oox-native");
+    }
+
+    msg snapshotOwnedDirectories identity: &String -> String {
+        let error = [self snapshotDirectories];
+        if String.isEmpty(error) {
+            if String.equals(Directory.snapshotIdentity("image"), identity) {
+                return "";
+            }
+            return "native directory identity differs";
+        }
+        return error;
+    }
+
+    msg snapshotDirectories -> String {
+        if String.equals(Number.toString(Directory.snapshotMode("image")), "448") {
+
+        } else {
+            return "invalid image directory permissions: image";
+        }
+        let paths = TokenCursor.new([self directories]);
+        let policy = NativeImageIntegrity;
+        while [policy not: [paths isEmpty]] {
+            let path = String.concat("image/", [paths next]);
+            if String.equals(Number.toString(Directory.snapshotMode(path)), "448") {
+
+            } else {
+                return String.concat("invalid image directory permissions: ", path);
+            }
+        }
+        return "";
+    }
+
+    msg snapshotPermissions -> String {
+        let paths = TokenCursor.new([self paths]);
+        let policy = NativeImageIntegrity;
+        while [policy not: [paths isEmpty]] {
+            let path = [paths next];
+            let expected = 384;
+            if [self executable: path] {
+                expected = 493;
+            }
+            if String.equals(Number.toString(File.snapshotMode(path)), Number.toString(expected)) {
+
+            } else {
+                return String.concat("invalid image snapshot permissions: ", path);
+            }
+        }
+        return "";
+    }
+
+    msg failed: &String -> Json {
+        let result = Json.object();
+        [result setString: "error" value: value];
+        [result setString: "manifest" value: ""];
+        return result;
+    }
+
+    msg create platform: &String architecture architecture: &String -> Json {
+        if String.equals(platform, "darwin") {
+
+        } else {
+            if String.equals(platform, "linux") {
+
+            } else {
+                return [self failed: "unsupported image platform"];
+            }
+        }
+        if String.equals(architecture, "arm64") {
+
+        } else {
+            if String.equals(architecture, "x64") {
+
+            } else {
+                return [self failed: "unsupported image architecture"];
+            }
+        }
+        if File.exists("share/bootstrap-verification.json") {
+
+        } else {
+            return [self failed: "bootstrap evidence text snapshot not granted"];
+        }
+        let evidence = NativeBootstrapEvidence;
+        let error = [evidence verify: File.read("share/bootstrap-verification.json") platform: platform architecture: architecture];
+        if String.isEmpty(error) {
+
+        } else {
+            return [self failed: error];
+        }
+        let files = Json.array();
+        let paths = TokenCursor.new([self paths]);
+        let policy = NativeImageIntegrity;
+        while [policy not: [paths isEmpty]] {
+            let path = [paths next];
+            if File.existsBytes(path) {
+
+            } else {
+                return [self failed: "image snapshot not granted"];
+            }
+            let bytes = File.readBytes(path);
+            if Number.isPositive(Bytes.length(bytes)) {
+
+            } else {
+                return [self failed: "invalid image file size"];
+            }
+            if Number.isPositive(Number.subtract(Bytes.length(bytes), 8388608)) {
+                return [self failed: "invalid image file size"];
+            }
+            let record = Json.object();
+            [record setString: "path" value: path];
+            [record setNumber: "bytes" value: Bytes.length(bytes)];
+            [record setString: "sha256" value: Bytes.sha256(bytes)];
+            [files appendJson: record];
+        }
+        let manifest = Json.object();
+        [manifest setNumber: "formatVersion" value: 3];
+        [manifest setString: "kind" value: "objective-oxide-native-compiler"];
+        [manifest setString: "platform" value: platform];
+        [manifest setString: "architecture" value: architecture];
+        [manifest setString: "entrypoint" value: "bin/oox-native"];
+        [manifest setString: "commandEntrypoint" value: "bin/oox"];
+        [manifest setBool: "installedRustCommandReplaced" value: false];
+        let modes = Json.array();
+        [modes appendString: "bytecode"];
+        [modes appendString: "lower"];
+        [modes appendString: "compile"];
+        [manifest setJson: "modes" value: modes];
+        let commands = Json.array();
+        [commands appendString: "bytecode"];
+        [commands appendString: "compile"];
+        [commands appendString: "lower"];
+        [commands appendString: "build"];
+        [commands appendString: "run"];
+        [commands appendString: "serve"];
+        [manifest setJson: "commands" value: commands];
+        [manifest setJson: "files" value: files];
+        let text = [manifest encode];
+        error = [policy verify: text expected: Bytes.sha256(Bytes.fromUtf8(text)) platform: platform architecture: architecture];
+        if String.isEmpty(error) {
+
+        } else {
+            return [self failed: error];
+        }
+        let result = Json.object();
+        [result setString: "error" value: ""];
+        [result setString: "manifest" value: text];
+        return result;
+    }
+}
+
+fn main() {
+
+}

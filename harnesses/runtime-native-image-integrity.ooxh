@@ -1,0 +1,4 @@
+name "native image integrity policy"
+check conformance ../runtime/native-image-integrity-policy-driver.oox
+check bootstrap-vm ../runtime/native-image-integrity-policy-driver.oox
+expect-output "image integrity policy checks passed"

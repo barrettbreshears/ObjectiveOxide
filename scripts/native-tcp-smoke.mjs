@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createConnection, createServer } from 'node:net';
@@ -21,6 +21,8 @@ export function routingWireCases() {
   const itemAllow = 'GET, HEAD, OPTIONS';
   return [
     ['GET', '/?query=value', responses.ok],
+    ['GET', '/public/a%2Fb?q=one+two', response(200, 'OK', 'a/b|one two|token').replace('Connection: close', 'Content-Type: text/html; charset=utf-8\r\nConnection: close'), '', ['Cookie:session=token']],
+    ['HEAD', '/public/site?q=x', response(200, 'OK', 'site|x|', '', true).replace('Connection: close', 'Content-Type: text/html; charset=utf-8\r\nConnection: close')],
     ['GET', '/items/a%2Fb?x=1', response(200, 'OK', 'a%2Fb')],
     ['HEAD', '/items/123?q=one', response(200, 'OK', '123', '', true)],
     ['GET', '/items/', responses.missing],
@@ -119,6 +121,55 @@ export function observeAcceptedConnection(source) {
   return source.replace(boundary, 'tcp_connection_deadline=tcp_now()+tcp_timeout;fputs("accepted\\n",stderr);fflush(stderr);return val(1,tcp_generation);');
 }
 
+export function rejectionShutdownHttpSource(source) {
+  const server = serverHttpSource(source, 0, 0);
+  const marker = '    println(result.timeouts);';
+  assert.equal(server.split(marker).length, 2);
+  return server.replace(marker, marker + '\n    println(result.discardedBytes);\n    println(result.discardTimeouts);\n    println(result.discardLimits);\n    println(result.lastDiscardReason);\n    println(result.lastError);');
+}
+
+async function verifyRejectionShutdown(program, cwd, signal, env = {}) {
+  const server = await startServer(program, cwd, 800, env, ['--resource-profile', 'service']);
+  let socket, responseTimer, tailTimer;
+  try {
+    socket = await connect(server.port);
+    const expected = Buffer.from('HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+    const chunks = [];
+    const delivered = new Promise((resolve, reject) => {
+      responseTimer = setTimeout(() => reject(new Error('rejection was not delivered before cleanup deadline')), 500);
+      socket.on('data', data => {
+        chunks.push(data);
+        if (Buffer.concat(chunks).length >= expected.length) {
+          clearTimeout(responseTimer);
+          resolve();
+        }
+      });
+      socket.once('error', reject);
+      socket.once('end', () => socket.end());
+    });
+    socket.write('POST / HTTP/1.1\r\nHost:x\r\nContent-Length:1025\r\n\r\n');
+    await delivered;
+    assert.deepEqual(Buffer.concat(chunks), expected);
+    const signaledAt = Date.now();
+    assert.equal(server.child.kill(signal), true);
+    tailTimer = setTimeout(() => socket.write('xxxxxxxx'), 20);
+    const result = await server.closed;
+    assert.equal(result.signal, null);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.ok(Date.now() - signaledAt < 2000, 'shutdown exceeded existing exchange deadline');
+    assert.deepEqual(Buffer.concat(chunks), expected);
+    assert.equal(result.stdout.split('\n').slice(1).join('\n'),
+      '1\n1\n0\n0\n10\n1\n0\nread timeout\nrequest body too large\n\nstopped\n');
+  } finally {
+    clearTimeout(responseTimer);
+    clearTimeout(tailTimer);
+    socket?.destroy();
+    if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
+    await server.closed;
+  }
+}
+
 async function verifyServiceShutdown(program, cwd, signal, { drain = false, service = true, env = {} } = {}) {
   const server = await startServer(program, cwd, 5000, env, service ? ['--resource-profile', 'service'] : []);
   let socket, acknowledgementTimer;
@@ -175,10 +226,11 @@ async function verifyServiceShutdown(program, cwd, signal, { drain = false, serv
   }
 }
 
-async function verifyRepeatedHttp(program, cwd, cases, env = {}, service = false, serverLoop = false, finishOnIdle = false) {
+async function verifyRepeatedHttp(program, cwd, cases, env = {}, service = false, serverLoop = false, finishOnIdle = false, afterReady = () => {}) {
   const server = await startServer(program, cwd, 2000, env, service ? ['--resource-profile', 'service'] : []);
   let socket;
   try {
+    await afterReady();
     for (const fixture of cases) {
       socket = await connect(server.port);
       const parts = [];
@@ -301,54 +353,120 @@ async function verifyRecovery(program, cwd, expectedOutput, env = {}, request = 
   }
 }
 
-async function verifyServerTimeoutRecovery(program, cwd, request, service) {
-  const server = await startServer(program, cwd, 1000, {}, service ? ['--resource-profile', 'service'] : []);
-  let socket;
+export function checkSlowClientEvidence({ elapsedMs, writes, responseBytes }) {
+  assert.equal(responseBytes, 0, 'incomplete request must not produce a response');
+  assert.ok(Number.isFinite(elapsedMs) && elapsedMs >= 900 && elapsedMs <= 2500,
+    'connection deadline was premature or renewed by incoming bytes');
+  assert.ok(Array.isArray(writes) && writes.length >= 3, 'missing trickle evidence');
+  let previous = 0;
+  for (const time of writes) {
+    assert.ok(Number.isFinite(time) && time >= previous && time <= elapsedMs);
+    assert.ok(time - previous <= 500, 'trickle stalled before the deadline');
+    previous = time;
+  }
+  assert.ok(elapsedMs - previous <= 500, 'trickle stopped before connection closure');
+}
+
+export function checkQueuedClientEvidence({ queuedAtMs, slowClosedMs, healthyClosedMs }) {
+  for (const time of [queuedAtMs, slowClosedMs, healthyClosedMs]) assert.ok(Number.isFinite(time) && time >= 0);
+  assert.ok(queuedAtMs + 100 <= slowClosedMs, 'healthy client did not overlap the slow request');
+  assert.ok(healthyClosedMs >= queuedAtMs && healthyClosedMs <= slowClosedMs + 1500,
+    'queued healthy client did not recover within the bounded observation window');
+}
+
+async function verifyServerTimeoutRecovery(program, cwd, request, service, trickle = false, env = {}, queued = false) {
+  assert.ok(!queued || trickle);
+  const server = await startServer(program, cwd, 1000, env, service ? ['--resource-profile', 'service'] : []);
+  let socket, healthySocket, healthyResult, interval, watchdog, queuedAtMs, healthyClosedMs;
   try {
     socket = await connect(server.port);
     const first = [];
+    const writes = [];
+    const started = performance.now();
+    const exchangeHealthy = async () => {
+      healthySocket = await connect(server.port);
+      queuedAtMs = performance.now() - started;
+      const second = [];
+      await new Promise((resolve, reject) => {
+        healthySocket.setTimeout(3000, () => healthySocket.destroy(new Error('healthy client recovery timeout')));
+        healthySocket.on('data', data => second.push(data));
+        healthySocket.once('error', reject);
+        healthySocket.once('end', () => healthySocket.end());
+        healthySocket.once('close', resolve);
+        healthySocket.end(request);
+      });
+      healthyClosedMs = performance.now() - started;
+      return Buffer.concat(second);
+    };
     await new Promise((resolve, reject) => {
       socket.on('data', data => first.push(data));
       socket.once('error', reject);
-      socket.once('end', () => socket.end());
+      socket.once('end', () => { clearInterval(interval); socket.end(); });
       socket.once('close', resolve);
+      if (trickle) {
+        const write = () => {
+          writes.push(performance.now() - started);
+          socket.write(writes.length === 1 ? 'GET / HTTP/1.1\r\nHost:' : 'x');
+        };
+        write();
+        // Attach rejection admission immediately: this exchange may finish before the slow peer.
+        if (queued) healthyResult = exchangeHealthy().then(output => ({ output }), error => ({ error }));
+        interval = setInterval(write, 100);
+        watchdog = setTimeout(() => socket.destroy(new Error('slow-client deadline exceeded')), 3000);
+      }
     });
+    clearInterval(interval);
+    clearTimeout(watchdog);
+    const slowClosedMs = performance.now() - started;
+    if (trickle) checkSlowClientEvidence({ elapsedMs: slowClosedMs,
+      writes, responseBytes: Buffer.concat(first).length });
     assert.equal(Buffer.concat(first).length, 0);
-    socket = await connect(server.port);
-    const second = [];
-    const received = new Promise((resolve, reject) => {
-      socket.on('data', data => second.push(data));
-      socket.once('error', reject);
-      socket.once('end', () => socket.end());
-      socket.once('close', resolve);
-    });
-    socket.end(request);
-    await received;
-    assert.deepEqual(Buffer.concat(second), Buffer.from(responses.ok));
+    let second;
+    if (queued) {
+      const result = await healthyResult;
+      if ('error' in result) throw result.error;
+      second = result.output;
+      checkQueuedClientEvidence({ queuedAtMs, slowClosedMs, healthyClosedMs });
+    } else second = await exchangeHealthy();
+    assert.deepEqual(second, Buffer.from(responses.ok));
     const result = await server.closed;
     assert.equal(result.signal, null);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '');
     assert.equal(result.stdout.split('\n').slice(1).join('\n'), '2\n1\n1\n0\n\nrequest limit\n');
+    if (queued) return { serviceProfile: service, queuedAtMs, slowClosedMs, healthyClosedMs };
   } finally {
+    clearInterval(interval);
+    clearTimeout(watchdog);
     socket?.destroy();
+    healthySocket?.destroy();
     if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
+    if (healthyResult) await healthyResult;
     await server.closed;
   }
+}
+
+export function serveWireCases() {
+  const body = '{"status":"ok"}';
+  const home = 'Objective Oxide native server\n';
+  const echo = 'a/b|one two';
+  const echoHead = 'site|x';
+  return [
+    ['GET', '/', `HTTP/1.1 200 OK\r\nContent-Length: ${home.length}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${home}`],
+    ['GET', '/health', `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n${body}`],
+    ['HEAD', '/health', `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n`],
+    ['GET', '/missing', responses.missing],
+    ['GET', '/echo/a%2Fb?q=one+two', `HTTP/1.1 200 OK\r\nContent-Length: ${echo.length}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${echo}`],
+    ['HEAD', '/echo/site?q=x', `HTTP/1.1 200 OK\r\nContent-Length: ${echoHead.length}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n`],
+  ];
 }
 
 async function verifyServeCommand(launcher, source, compilerOptions, cwd, signal) {
   const server = await startServer([launcher, 'serve', source, ...compilerOptions, '--'], cwd);
   let socket;
   try {
-    const body = '{"status":"ok"}';
-    const home = 'Objective Oxide native server\n';
-    for (const [method, path, expected] of [
-      ['GET', '/', `HTTP/1.1 200 OK\r\nContent-Length: ${home.length}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${home}`],
-      ['GET', '/health', `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n${body}`],
-      ['HEAD', '/health', `HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n`],
-      ['GET', '/missing', responses.missing],
-    ]) {
+    const cases = serveWireCases();
+    for (const [method, path, expected] of cases) {
       socket = await connect(server.port);
       const parts = [];
       const received = new Promise((resolve, reject) => {
@@ -367,7 +485,7 @@ async function verifyServeCommand(launcher, source, compilerOptions, cwd, signal
     assert.equal(result.signal, null);
     assert.equal(result.status, signal === 'SIGINT' ? 130 : 143, result.stderr);
     assert.equal(result.stderr, '');
-    assert.equal(result.stdout.split('\n').slice(1).join('\n'), 'stopped\n4\n4\n0\n');
+    assert.equal(result.stdout.split('\n').slice(1).join('\n'), `stopped\n${cases.length}\n${cases.length}\n0\n`);
     const rebound = createServer();
     await new Promise((resolve, reject) => { rebound.once('error', reject); rebound.listen(server.port, '127.0.0.1', resolve); });
     await new Promise((resolve, reject) => rebound.close(error => error ? reject(error) : resolve()));
@@ -485,7 +603,7 @@ export async function verifyNativeTcp(imageDirectory) {
     const launcher = join(image, manifest.commandEntrypoint);
     const sourceHashes = {};
     const grants = [];
-    for (const name of ['runtime/native-http-transport-driver.oox', 'runtime/http-transport.oox', 'runtime/http-application.oox', 'runtime/http-request-framing.oox', 'runtime/http-body-framing.oox', 'runtime/http-host.oox', 'runtime/http-response-framing.oox', 'runtime/http-router.oox', 'runtime/http-header-fields.oox', 'runtime/http-media-type.oox', 'runtime/http-server.oox', 'runtime/http-server-driver.oox', 'runtime/http-form.oox', 'runtime/http-url-encoding.oox', 'runtime/http-legacy-url.oox', 'runtime/http-request-form-driver.oox']) {
+    for (const name of ['runtime/native-http-transport-driver.oox', 'runtime/http-transport.oox', 'runtime/http-application.oox', 'runtime/http-request-framing.oox', 'runtime/http-body-framing.oox', 'runtime/http-host.oox', 'runtime/http-response-framing.oox', 'runtime/http-router.oox', 'runtime/http-header-fields.oox', 'runtime/http-media-type.oox', 'runtime/http-server.oox', 'runtime/http-server-driver.oox', 'runtime/http-form.oox', 'runtime/http-url-encoding.oox', 'runtime/http-legacy-url.oox', 'runtime/http-request-form-driver.oox', 'runtime/http-public-response.oox', 'runtime/http-public-request.oox', 'runtime/json-string-codec.oox']) {
       const content = readFileSync(new URL(`../${name}`, import.meta.url));
       const path = join(scratch, name.replaceAll('/', '__'));
       writeFileSync(path, content);
@@ -505,7 +623,273 @@ export async function verifyNativeTcp(imageDirectory) {
       run('/usr/bin/cc', ['-std=c11', '-O2', cPath, '-o', program], scratch, process.env);
       return { program, cPath, ir, c };
     };
+    const assetGrants = [];
+    for (const name of ['runtime/http-text-asset.oox', 'runtime/http-text-asset-driver.oox', 'runtime/source-files.oox', 'runtime/source-path.oox', 'runtime/string-settings.oox']) {
+      const content = readFileSync(new URL(`../${name}`, import.meta.url));
+      const path = join(scratch, name.replaceAll('/', '__'));
+      writeFileSync(path, content);
+      sourceHashes[name] = hash(content);
+      assetGrants.push('--source', name, path);
+    }
+    const assetPath = join(scratch, 'granted text asset.txt');
+    const assetContent = readFileSync(new URL('../media/http-text-asset.txt', import.meta.url));
+    writeFileSync(assetPath, assetContent);
+    sourceHashes['media/http-text-asset.txt'] = hash(assetContent);
+    const assetRuntime = ['--source', 'media/http-text-asset.txt', assetPath];
+    const utf8AssetPath = join(scratch, 'granted UTF-8 asset.txt');
+    const utf8AssetContent = readFileSync(new URL('../media/http-text-asset-utf8.txt', import.meta.url));
+    assert.equal(utf8AssetContent.length, 7);
+    assert.equal([...utf8AssetContent.toString()].length, 3);
+    writeFileSync(utf8AssetPath, utf8AssetContent);
+    sourceHashes['media/http-text-asset-utf8.txt'] = hash(utf8AssetContent);
+    assetRuntime.push('--source', 'media/http-text-asset-utf8.txt', utf8AssetPath);
+    mkdirSync(join(scratch, 'media'));
+    writeFileSync(join(scratch, 'media/absent.txt'), 'ungranted local secret');
+    const assetDriver = compile('runtime/http-text-asset-driver.oox', [...grants, ...assetGrants], 'text asset conformance');
+    const assetExpected = readFileSync(new URL('../harnesses/runtime-http-text-asset.ooxh', import.meta.url), 'utf8')
+      .split('\n').filter(line => line.startsWith('expect-output '))
+      .map(line => JSON.parse(line.slice('expect-output '.length))).join('\n') + '\n';
+    assert.equal(run(assetDriver.program, assetRuntime, scratch).toString(), assetExpected);
+    const assetSanitized = join(scratch, 'text asset conformance sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', assetDriver.cPath, '-o', assetSanitized], scratch, process.env);
+    assert.equal(run(assetSanitized, assetRuntime, scratch, { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }).toString(), assetExpected);
+    const assetServerSource = `import "http-server.oox";
+import "http-text-asset.oox";
+fn asset(request: &HttpApplicationRequest) -> Response {
+ let response = httpResponseGrantedText("media/http-text-asset.txt", "text/plain; charset=utf-8", 7);
+ return [response withHeader: "X-Content-Type-Options" value: "nosniff"];
+}
+fn missingAsset(request: &HttpApplicationRequest) -> Response { return httpResponseGrantedText("media/absent.txt", "text/plain; charset=utf-8", 7); }
+fn unsafeAsset(request: &HttpApplicationRequest) -> Response { return httpResponseGrantedText("../secret", "text/plain", 7); }
+fn oversizedAsset(request: &HttpApplicationRequest) -> Response { return httpResponseGrantedText("media/http-text-asset.txt", "text/plain", 6); }
+fn duplicateAssetType(request: &HttpApplicationRequest) -> Response {
+ let response = httpResponseGrantedText("media/http-text-asset.txt", "text/plain", 7);
+ return [response withHeader: "cOnTeNt-TyPe" value: "text/html"];
+}
+fn utf8Asset(request: &HttpApplicationRequest) -> Response {
+ let response = httpResponseGrantedText("media/http-text-asset-utf8.txt", "text/plain; charset=utf-8", 7);
+ return [response withHeader: "X-Content-Type-Options" value: "nosniff"];
+}
+fn oversizedUtf8Asset(request: &HttpApplicationRequest) -> Response { return httpResponseGrantedText("media/http-text-asset-utf8.txt", "text/plain", 6); }
+fn main() {
+ let router = HttpRouter routes: 7 target: 128 handler: 32 bytes: 256;
+ [router bind: "GET" path: "/asset" callback: asset];
+ [router bind: "GET" path: "/missing" callback: missingAsset];
+ [router bind: "GET" path: "/unsafe" callback: unsafeAsset];
+ [router bind: "GET" path: "/oversized" callback: oversizedAsset];
+ [router bind: "GET" path: "/duplicate-type" callback: duplicateAssetType];
+ [router bind: "GET" path: "/utf8" callback: utf8Asset];
+ [router bind: "GET" path: "/utf8-oversized" callback: oversizedUtf8Asset];
+ let application = HttpApplication router: router body: 7 headers: 2 head: 256;
+ let transport = HttpTransport body: 0 headers: 2 head: 256 line: 128;
+ let server = HttpServer application: application transport: transport;
+ println(Tcp.port());
+ let result = [server run: 12 idle: 1];
+ println(result.accepted); println(result.written); println(result.failed);
+ println(result.timeouts); println(result.error); println(result.reason);
+}
+`;
+    const assetServerPath = join(scratch, 'text asset server.oox');
+    writeFileSync(assetServerPath, assetServerSource);
+    const assetServer = compile('runtime/text-asset-server.oox', ['--source', 'runtime/text-asset-server.oox', assetServerPath, ...grants, ...assetGrants], 'text asset server');
+    const assetHead = 'HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n';
+    const assetFailure = 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n';
+    const assetCases = [['GET', '/asset', assetHead + assetContent.toString()], ['HEAD', '/asset', assetHead],
+      ['GET', '/missing', 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n'],
+      ['GET', '/unsafe', assetFailure], ['GET', '/oversized', assetFailure],
+      ['GET', '/duplicate-type', assetFailure], ['HEAD', '/duplicate-type', assetFailure],
+      ['GET', '/utf8', assetHead + utf8AssetContent.toString()], ['HEAD', '/utf8', assetHead],
+      ['GET', '/utf8-oversized', assetFailure], ['GET', '/utf8', assetHead + utf8AssetContent.toString()],
+      ['GET', '/asset', assetHead + assetContent.toString()]];
+    const assetWireCases = assetCases.map(([method, target, response]) => ({ method, target, response,
+      request: `${method} ${target} HTTP/1.1\r\nHost:x\r\n\r\n` }));
+    const changedAsset = Buffer.from('other!\n');
+    const changeGrantedFiles = () => {
+      writeFileSync(assetPath, changedAsset);
+      rmSync(utf8AssetPath);
+    };
+    await verifyRepeatedHttp([assetServer.program, ...assetRuntime], scratch, assetWireCases, {}, false, true, false, changeGrantedFiles);
+    writeFileSync(assetPath, assetContent);
+    writeFileSync(utf8AssetPath, utf8AssetContent);
+    const assetServerSanitized = join(scratch, 'text asset server sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', assetServer.cPath, '-o', assetServerSanitized], scratch, process.env);
+    await verifyRepeatedHttp([assetServerSanitized, ...assetRuntime], scratch, assetWireCases,
+      { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }, false, true, false, changeGrantedFiles);
+    writeFileSync(utf8AssetPath, utf8AssetContent);
+    const refreshedAssetCases = assetWireCases.map(fixture => fixture.method === 'GET' && fixture.target === '/asset'
+      ? { ...fixture, response: assetHead + changedAsset.toString() } : fixture);
+    await verifyRepeatedHttp([assetServer.program, ...assetRuntime], scratch, refreshedAssetCases, {}, false, true);
     const compiled = compile('runtime/native-http-transport-driver.oox', grants, 'HTTP transport');
+    const oversizedResponse = 'HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n';
+    const oversizedRequests = ['1025', '00001025', '999999999999999999999999']
+      .map(length => `POST / HTTP/1.1\r\nHost:x\r\nContent-Length:${length}\r\n\r\n`);
+    oversizedRequests.push('POST / HTTP/1.1\r\nHost:x\r\nContent-Length:1025\r\n\r\n' + 'x'.repeat(64));
+    const drainDriver = readFileSync(grants[2], 'utf8').replace('        println(result.bodyBytes);',
+      '        println(result.discardedBytes);\n        println(result.discardReason);\n        println(result.bodyBytes);');
+    assert.ok(drainDriver.includes('println(result.discardReason);'));
+    const drainPath = join(scratch, 'rejection drain.oox');
+    writeFileSync(drainPath, drainDriver);
+    const drainFixture = compile('runtime/rejection-drain.oox', ['--source', 'runtime/rejection-drain.oox', drainPath, ...grants.slice(3)], 'rejection drain');
+    const drainSanitized = join(scratch, 'rejection drain sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', drainFixture.cPath, '-o', drainSanitized], scratch, process.env);
+    const rejectedPrefix = 'POST / HTTP/1.1\r\nHost:x\r\nContent-Length:1025\r\n';
+    const drainCases = [
+      { request: rejectedPrefix + '\r\n' + 'x'.repeat(64), bytes: 66, reason: 'eof', halfClose: true },
+      { request: rejectedPrefix + '\r\n', bytes: 2, reason: 'read timeout', deadline: 200 },
+      { request: rejectedPrefix + '\r\n' + 'x'.repeat(300), bytes: 256, reason: 'discard limit', halfClose: true },
+      { request: rejectedPrefix + '\r\n' + 'x'.repeat(8), bytes: 3, reason: 'connection byte limit', halfClose: true,
+        grants: ['--connection-bytes', String(Buffer.byteLength(rejectedPrefix) + 3), '1000'] },
+      { request: rejectedPrefix + '\r\n', bytes: 0, reason: '', halfClose: true, response: '', error: 'response write failed',
+        grants: ['--connection-bytes', '1000', '1'] },
+      { request: 'GET / HTTP/1.1\r\nHost:x\r\n\r\n', bytes: 0, reason: '', response: responses.ok, error: 'true' },
+    ];
+    for (const [program, env] of [[drainFixture.program, {}], [drainSanitized, { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }]]) {
+      for (const fixture of drainCases) {
+        const output = await exchange(program, scratch, [fixture.request], fixture.response ?? oversizedResponse,
+          { env, halfClose: fixture.halfClose, deadline: fixture.deadline ?? 1000, grants: fixture.grants ?? [] });
+        assert.ok(output.endsWith(`${fixture.error ?? 'request body too large'}\n${fixture.bytes}\n${fixture.reason}\n0\nclosed\n`), output);
+      }
+    }
+    for (const request of oversizedRequests) {
+      const output = await exchange(compiled.program, scratch, [request], oversizedResponse);
+      assert.ok(output.endsWith('request body too large\n0\nclosed\n'), output);
+    }
+    const expectationResponse = 'HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n';
+    const expectationRequests = ['Expect: 100-continue', 'eXpEcT: future', 'Expect:', 'Expect: 100-continue\r\nExpect: future']
+      .map(field => `POST / HTTP/1.1\r\nHost:x\r\nContent-Length:3\r\n${field}\r\n\r\n`);
+    for (const request of expectationRequests) {
+      const output = await exchange(compiled.program, scratch, [request], expectationResponse);
+      assert.ok(output.includes('unsupported HTTP expectation\n'), output);
+    }
+    const returnedDriver = readFileSync(new URL('../runtime/http-returned-response-driver.oox', import.meta.url), 'utf8');
+    sourceHashes['runtime/http-returned-response-driver.oox'] = hash(returnedDriver);
+    const pageHead = 'HTTP/1.1 200 OK\r\nContent-Length: 13\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n';
+    const returnedCases = [
+      ['GET', '/page/site', pageHead + '<h1>site</h1>'],
+      ['GET', '/invalid', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['HEAD', '/invalid', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/borrowed-invalid', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/too-large', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/loose-body', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['HEAD', '/loose-body', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/loose-headers', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/loose-head', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/raw-length', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/raw-count', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/raw-incomplete', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/raw-valid', 'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nSet-Cookie: a=b\r\nSet-Cookie: c=d\r\nX-Value:  a:b\t\r\nConnection: close\r\n\r\n'],
+      ...['/duplicate-location', '/raw-location'].flatMap(target => ['GET', 'HEAD'].map(method =>
+        [method, target, 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'])),
+      ['GET', '/interim/100', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/interim/101', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['HEAD', '/interim/103', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/interim/199', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/borrowed-interim', 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'],
+      ['GET', '/page/site', pageHead + '<h1>site</h1>'],
+      ['HEAD', '/page/site', pageHead],
+      ['GET', '/redirect', 'HTTP/1.1 303 See Other\r\nContent-Length: 0\r\nContent-Type: text/plain; charset=utf-8\r\nLocation: /home\r\nSet-Cookie: session=one; Path=/; HttpOnly; Secure; SameSite=Lax\r\nConnection: close\r\n\r\n'],
+      ['OPTIONS', '/page/site', 'HTTP/1.1 204 No Content\r\nAllow: GET, HEAD, OPTIONS\r\nConnection: close\r\n\r\n'],
+    ].map(([method, target, response]) => ({ method, target, response,
+      request: `${method} ${target} HTTP/1.1\r\nHost:x\r\n\r\n` }));
+    returnedCases.splice(returnedCases.findIndex(fixture => fixture.target === '/interim/100'), 0,
+      { method: 'POST', target: '/page/site', request: 'POST /page/site HTTP/1.1\r\nHost:x\r\nContent-Length:1\r\n\r\nx', response: oversizedResponse },
+      { method: 'GET', target: '/page/site', request: 'GET /page/site HTTP/1.1\r\nHost:x\r\n\r\n', response: pageHead + '<h1>site</h1>' },
+    );
+    returnedCases.push(
+      { method: 'GET', target: '/', request: 'GET / HTTP/1.1\r\n\r\n', response: responses.bad },
+      { method: 'GET', target: '/page/site', request: 'GET /page/site HTTP/1.1\r\nHost:x\r\n\r\n', response: pageHead + '<h1>site</h1>' },
+    );
+    const returnedSource = 'import "http-server.oox";\n' + returnedDriver.slice(0, returnedDriver.indexOf('fn main()')) + `
+fn main() {
+    println(Tcp.port());
+    let application = HttpApplication router: returnedRouter() body: 64 headers: 4 head: 512;
+    let transport = HttpTransport body: 0 headers: 2 head: 256 line: 128;
+    let server = HttpServer application: application transport: transport;
+    let result = [server run: ${returnedCases.length - 2} idle: 1];
+    if String.equals(result.lastError, "informational response cannot complete HTTP exchange") {
+
+    } else {
+        Runtime.fail("response encoding diagnostic was lost");
+    }
+    let rejection = [server run: 2 idle: 1];
+    if String.equals(Number.toString(result.discardedBytes), "3") {
+
+    } else {
+        Runtime.fail("server discarded byte aggregate was lost");
+    }
+    if String.equals(Number.toString(rejection.discardedBytes), "0") {
+
+    } else {
+        Runtime.fail("server discard accounting leaked across runs");
+    }
+    if String.equals(result.lastDiscardReason, "eof") {
+
+    } else {
+        Runtime.fail("server discard reason was lost after a healthy request");
+    }
+    if String.equals(rejection.lastError, "missing Host header") {
+
+    } else {
+        Runtime.fail("request rejection diagnostic was lost after a healthy request");
+    }
+    println(Number.add(result.accepted, rejection.accepted));
+    println(Number.add(result.written, rejection.written));
+    println(Number.add(result.failed, rejection.failed));
+    println(Number.add(result.timeouts, rejection.timeouts));
+    println(String.concat(result.error, rejection.error)); println(rejection.reason);
+}
+`;
+    const returnedInput = join(scratch, 'returned-server.oox');
+    writeFileSync(returnedInput, returnedSource);
+    const returnedServer = compile('runtime/returned-server.oox',
+      ['--source', 'runtime/returned-server.oox', returnedInput, ...grants], 'returned response server');
+    await verifyRepeatedHttp(returnedServer.program, scratch, returnedCases, {}, false, true);
+    const returnedSanitized = join(scratch, 'returned response server sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', returnedServer.cPath, '-o', returnedSanitized], scratch, process.env);
+    await verifyRepeatedHttp(returnedSanitized, scratch, returnedCases,
+      { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }, false, true);
+    const recoveryDriver = readFileSync(new URL('../runtime/http-handler-recovery-driver.oox', import.meta.url), 'utf8');
+    const recoveryCases = [];
+    const recoveryFailureWire = 'HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n';
+    const recoveryHealthyWire = 'HTTP/1.1 200 OK\r\nContent-Length: 7\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nhealthy';
+    for (const method of ['GET', 'HEAD']) {
+      for (const target of ['/returned', '/public', '/borrowed', '/factory']) {
+        recoveryCases.push({ method, target, request: `${method} ${target} HTTP/1.1\r\nHost:x\r\n\r\n`, response: recoveryFailureWire });
+        recoveryCases.push({ method: 'GET', target: '/healthy', request: 'GET /healthy HTTP/1.1\r\nHost:x\r\n\r\n', response: recoveryHealthyWire });
+      }
+    }
+    const handlerRecoverySource = recoveryDriver.slice(0, recoveryDriver.indexOf('fn main()')) + `
+fn main() {
+    println(Tcp.port());
+    let application = HttpApplication router: recoveryRouter() body: 64 headers: 4 head: 512;
+    let transport = HttpTransport body: 0 headers: 2 head: 256 line: 128;
+    let server = HttpServer application: application transport: transport;
+    let first = [server run: 8 idle: 1];
+    let second = [server run: 8 idle: 1];
+    if String.equals(Number.toString(first.handlerFailures), "4") {
+    } else { Runtime.fail("first handler failure count lost"); }
+    if String.equals(Number.toString(second.handlerFailures), "4") {
+    } else { Runtime.fail("handler failure accounting leaked between runs"); }
+    if String.equals(first.lastError, "HTTP handler failed") {
+    } else { Runtime.fail("first handler failure diagnostic lost"); }
+    if String.equals(second.lastError, "HTTP handler failed") {
+    } else { Runtime.fail("handler failure diagnostic lost after healthy request"); }
+    println(Number.add(first.accepted, second.accepted));
+    println(Number.add(first.written, second.written));
+    println(Number.add(first.failed, second.failed));
+    println(Number.add(first.timeouts, second.timeouts));
+    println(String.concat(first.error, second.error)); println(second.reason);
+}
+`;
+    const recoveryInput = join(scratch, 'handler-recovery-server.oox');
+    writeFileSync(recoveryInput, handlerRecoverySource);
+    const recoveryServer = compile('runtime/handler-recovery-server.oox',
+      ['--source', 'runtime/handler-recovery-server.oox', recoveryInput, ...grants], 'handler recovery server');
+    await verifyRepeatedHttp(recoveryServer.program, scratch, recoveryCases, {}, false, true);
+    const recoverySanitized = join(scratch, 'handler recovery server sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', recoveryServer.cPath, '-o', recoverySanitized], scratch, process.env);
+    await verifyRepeatedHttp(recoverySanitized, scratch, recoveryCases,
+      { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }, false, true);
     const formAdmission = compile('runtime/http-request-form-driver.oox', grants, 'HTTP request form admission');
     const formHarness = readFileSync(new URL('../harnesses/runtime-http-request-form.ooxh', import.meta.url), 'utf8');
     const formExpected = Buffer.from(formHarness.split('\n').filter(line => line.startsWith('expect-output ')).map(line => JSON.parse(line.slice('expect-output '.length)) + '\n').join(''));
@@ -514,11 +898,22 @@ export async function verifyNativeTcp(imageDirectory) {
     run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', formAdmission.cPath, '-o', formSanitized], scratch, process.env);
     assert.deepEqual(run(formSanitized, [], scratch, { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }), formExpected);
     const serverAdmission = compile('runtime/http-server-driver.oox', grants, 'HTTP server admission');
+    const serverExpected = readFileSync(new URL('../harnesses/runtime-http-server.ooxh', import.meta.url), 'utf8')
+      .split('\n').filter(line => line.startsWith('expect-output '))
+      .map(line => JSON.parse(line.slice('expect-output '.length))).join('\n') + '\n';
     for (const profile of ['default', 'service']) {
       assert.equal(run(serverAdmission.program, ['--resource-profile', profile, '--listen', '127.0.0.1:0', '100'], scratch).toString(),
-        'true\ninvalid HTTP server profile\n0\ninvalid HTTP server profile\ninvalid HTTP server profile\ninvalid HTTP server profile\ninvalid HTTP response profile\ninvalid HTTP response profile\ninvalid HTTP parser profile\ninvalid HTTP response profile\n0\ntrue\n');
+        serverExpected);
     }
-    assert.ok(compiled.ir.toString().includes('send_local callback invokeBorrowed:with: 2\n'));
+    const serverAdmissionSanitized = join(scratch, 'HTTP server admission sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', serverAdmission.cPath, '-o', serverAdmissionSanitized], scratch, process.env);
+    for (const profile of ['default', 'service']) {
+      assert.equal(run(serverAdmissionSanitized, ['--resource-profile', profile, '--listen', '127.0.0.1:0', '100'], scratch,
+        { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }).toString(), serverExpected);
+    }
+    assert.ok(compiled.ir.toString().includes('call Function.invokeAsElse 5\n'));
+    assert.ok(compiled.ir.toString().includes('call Function.invokeAsElse 4\n'));
+    assert.ok(!compiled.ir.toString().includes('send_local callback invokeBorrowed:with: 2\n'));
     for (const name of ['health', 'item', 'inspect']) assert.ok(compiled.ir.toString().includes(`push_function ${name}\n`));
     const get = 'GET / HTTP/1.1\r\nHost: localhost\r\n\r\n';
     const rootSource = grants[2];
@@ -530,7 +925,39 @@ export async function verifyNativeTcp(imageDirectory) {
     writeFileSync(rejectedPath, rejectedSource);
     const rejectedHandler = compile('runtime/invalid-handler.oox', ['--source', 'runtime/invalid-handler.oox', rejectedPath, ...grants.slice(3)], 'invalid handler');
     assert.equal(run(rejectedHandler.program, ['--listen', '127.0.0.1:0', '100'], scratch).toString(), 'invalid HTTP handler signature\n');
-    const compilerOptions = ['--resource-profile', 'compiler', ...aliases];
+    const apiGrants = [];
+    for (const name of ['http-api.oox', 'http-api-driver.oox']) {
+      const content = readFileSync(new URL(`../runtime/${name}`, import.meta.url));
+      const path = join(scratch, name);
+      writeFileSync(path, content);
+      sourceHashes[`runtime/${name}`] = hash(content);
+      apiGrants.push('--source', name, path);
+    }
+    const apiDriver = compile('http-api-driver.oox', [...aliases, ...apiGrants], 'public API admission');
+    const apiExpected = 'true\n'.repeat(12);
+    assert.equal(run(apiDriver.program, ['--listen', '127.0.0.1:0', '100'], scratch).toString(), apiExpected);
+    const apiSanitized = join(scratch, 'public API admission sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', apiDriver.cPath, '-o', apiSanitized], scratch, process.env);
+    assert.equal(run(apiSanitized, ['--listen', '127.0.0.1:0', '100'], scratch,
+      { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }).toString(), apiExpected);
+    const portMismatchPath = join(scratch, 'API port mismatch.oox');
+    writeFileSync(portMismatchPath, 'import "http-api.oox"; fn main() { let app = Api.new(); let result = [app listen: 1]; println(result.error); println(result.reason); println(result.accepted); }');
+    const portMismatch = compile('api-port.oox', ['--source', 'api-port.oox', portMismatchPath, ...aliases, ...apiGrants], 'API port mismatch');
+    const portMismatchExpected = 'HTTP port does not match listener grant\nadmission\n0\n';
+    assert.equal(run(portMismatch.program, ['--listen', '127.0.0.1:0', '100'], scratch).toString(), portMismatchExpected);
+    const portMismatchSanitized = join(scratch, 'API port mismatch sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', portMismatch.cPath, '-o', portMismatchSanitized], scratch, process.env);
+    assert.equal(run(portMismatchSanitized, ['--listen', '127.0.0.1:0', '100'], scratch,
+      { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' }).toString(), portMismatchExpected);
+    for (const declaration of ['', 'fn httpApiNew(value: String) -> Api { return Api; }', 'fn httpApiNew() -> String { return "wrong"; }']) {
+      const rejectedApiPath = join(scratch, 'rejected API provider.oox');
+      writeFileSync(rejectedApiPath, `class Api {} ${declaration} fn main() { Api.new(); }`);
+      const rejectedApi = run(binary, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
+        '--config', 'compiler.input', 'rejected-api.oox', '--source', 'rejected-api.oox', rejectedApiPath], scratch).toString();
+      assert.ok(rejectedApi.startsWith('compiler-error\n'), rejectedApi);
+      assert.ok(rejectedApi.includes(declaration ? 'Api factory provider signature mismatch' : 'Api factory provider missing function'), rejectedApi);
+    }
+    const compilerOptions = ['--resource-profile', 'compiler', ...aliases, ...apiGrants];
     if (manifest.formatVersion >= 3) {
       const serveSource = join(scratch, 'native-server.oox');
       const serveContent = readFileSync(new URL('../runtime/native-server.oox', import.meta.url));
@@ -578,7 +1005,7 @@ export async function verifyNativeTcp(imageDirectory) {
       'GET / HTTP/1.1\r\nHost:user@host\r\n', 'GET / HTTP/1.1\r\nHost:x\r\nhOsT:x\r\n',
       'POST / HTTP/1.1\r\nHost:x\r\nContent-Length:1\r\nContent-Length:2\r\n',
       'POST / HTTP/1.1\r\nTransfer-Encoding:chunked\r\n',
-      'POST / HTTP/1.1\r\nContent-Length:1025\r\n', `GET /${'x'.repeat(129)} HTTP/1.1\r\n`]) {
+      'POST / HTTP/1.1\r\nContent-Length:invalid\r\n', `GET /${'x'.repeat(129)} HTTP/1.1\r\n`]) {
       await exchange(compiled.program, scratch, [request], responses.bad);
       rejected++;
     }
@@ -682,6 +1109,17 @@ export async function verifyNativeTcp(imageDirectory) {
     const shutdownPath = join(scratch, 'HTTP shutdown.oox');
     writeFileSync(shutdownPath, shutdownSource);
     const shutdown = compile('runtime/shutdown.oox', ['--source', 'runtime/shutdown.oox', shutdownPath, ...grants.slice(3)], 'HTTP shutdown');
+    const rejectionShutdownSource = rejectionShutdownHttpSource(driverSource);
+    const rejectionShutdownPath = join(scratch, 'HTTP rejection shutdown.oox');
+    writeFileSync(rejectionShutdownPath, rejectionShutdownSource);
+    const rejectionShutdown = compile('runtime/rejection-shutdown.oox', ['--source', 'runtime/rejection-shutdown.oox', rejectionShutdownPath, ...grants.slice(3)], 'HTTP rejection shutdown');
+    const rejectionShutdownSanitized = join(scratch, 'HTTP rejection shutdown sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', rejectionShutdown.cPath, '-o', rejectionShutdownSanitized], scratch, process.env);
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      await verifyRejectionShutdown(rejectionShutdown.program, scratch, signal);
+      await verifyRejectionShutdown(rejectionShutdownSanitized, scratch, signal,
+        { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' });
+    }
     const drainingC = observeAcceptedConnection(shutdown.c.toString());
     const drainingPath = join(scratch, 'HTTP draining.c');
     const draining = join(scratch, 'HTTP draining');
@@ -711,6 +1149,19 @@ export async function verifyNativeTcp(imageDirectory) {
     writeFileSync(serverRecoveryPath, serverHttpSource(driverSource, 2));
     const lifecycleRecovery = compile('runtime/server-recovery.oox', ['--source', 'runtime/server-recovery.oox', serverRecoveryPath, ...grants.slice(3)], 'HTTP server recovery');
     for (const service of [false, true]) await verifyServerTimeoutRecovery(lifecycleRecovery.program, scratch, get, service);
+    const slowClientSanitized = join(scratch, 'HTTP slow client sanitized');
+    run('/usr/bin/cc', ['-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', lifecycleRecovery.cPath, '-o', slowClientSanitized], scratch, process.env);
+    const queuedSlowClientEvidence = [];
+    for (const service of [false, true]) {
+      await verifyServerTimeoutRecovery(lifecycleRecovery.program, scratch, get, service, true);
+      await verifyServerTimeoutRecovery(slowClientSanitized, scratch, get, service, true,
+        { UBSAN_OPTIONS: 'halt_on_error=1', ASAN_OPTIONS: 'symbolize=0' });
+      queuedSlowClientEvidence.push({ sanitized: false,
+        ...await verifyServerTimeoutRecovery(lifecycleRecovery.program, scratch, get, service, true, {}, true) });
+      queuedSlowClientEvidence.push({ sanitized: true,
+        ...await verifyServerTimeoutRecovery(slowClientSanitized, scratch, get, service, true,
+          { UBSAN_OPTIONS: 'halt_on_error=1', ASAN_OPTIONS: 'symbolize=0' }, true) });
+    }
     const recoverySource = driverSource.replace('    let connection = Tcp.accept();',
       `    let remaining = 2;
     while Number.isPositive(remaining) {
@@ -821,6 +1272,14 @@ export async function verifyNativeTcp(imageDirectory) {
     assert.equal(run(rejectedSanitized, ['--listen', '127.0.0.1:0', '100'], scratch, sanitizerEnvironment).toString(), 'invalid HTTP handler signature\n');
     await exchange(sanitized, scratch, [binaryHead, Buffer.from([...Array(256).keys()])], responses.ok, { env: sanitizerEnvironment });
     await exchange(sanitized, scratch, [headRequest], headResponse, { env: sanitizerEnvironment });
+    for (const request of expectationRequests) {
+      const output = await exchange(sanitized, scratch, [request], expectationResponse, { env: sanitizerEnvironment });
+      assert.ok(output.includes('unsupported HTTP expectation\n'), output);
+    }
+    for (const request of oversizedRequests) {
+      const output = await exchange(sanitized, scratch, [request], oversizedResponse, { env: sanitizerEnvironment });
+      assert.ok(output.endsWith('request body too large\n0\nclosed\n'), output);
+    }
     const sanitizedDeniedResponse = await exchange(sanitized, scratch, [get], '',
       { env: sanitizerEnvironment, grants: ['--connection-bytes', '1000', '1'] });
     assert.ok(sanitizedDeniedResponse.endsWith('response write failed\n0\nclosed\n'), sanitizedDeniedResponse);
@@ -854,6 +1313,9 @@ export async function verifyNativeTcp(imageDirectory) {
       wireTransactionsVerified: 20 + routeCases.length, wireRequestCasesVerified: 19 + routeCases.length, emptyReadDeadlineCases: 1,
       languageOwnedRoutingVerified: true, routingWireCases: routeCases.length, sanitizerRoutingWireCases: routeCases.length,
       languageOwnedCallableHandlersVerified: true,
+      publicApiAdmissionAssertions: 12, publicApiAdmissionSanitizerVerified: true,
+      publicApiPortGrantMismatchRejected: true, publicApiFactoryRejections: 3,
+      installedServePublicApiVerified: manifest.formatVersion >= 3,
       sameProcessHttpRequestsVerified: repeatedCases.length, sanitizerSameProcessHttpRequestsVerified: repeatedCases.length,
       repeatedHttpFixtureHashes: { source: hash(repeatedSource), c: hash(repeated.c) },
       transportWriteFailureResultVerified: true, sanitizerTransportWriteFailureResultVerified: true,
@@ -893,6 +1355,11 @@ export async function verifyNativeTcp(imageDirectory) {
       sanitizerLanguageOwnedServerLoopRequestsVerified: repeatedCases.length,
       languageOwnedServerProfilesVerified: ['default', 'service'],
       serverIdleLimitVerified: true, serverReadTimeoutRecoveryVerified: true,
+      slowClientAbsoluteDeadlineRecoveryCases: 4,
+      slowClientDefaultAndServiceProfilesVerified: true,
+      slowClientSanitizerVerified: true,
+      queuedSlowClientEvidence,
+      queuedSlowClientRecoveryCases: queuedSlowClientEvidence.length,
       serverUnlimitedRequestsVerified: repeatedCases.length,
       serverNativeAdmissionVerified: true,
       serviceShutdownSignalsVerified: ['SIGINT', 'SIGTERM'],
@@ -900,6 +1367,38 @@ export async function verifyNativeTcp(imageDirectory) {
       serviceStoppedListenerRebindVerified: true, defaultSignalExitVerified: true,
       shutdownFixtureHashes: { source: hash(shutdownSource), c: hash(shutdown.c), observedC: hash(drainingC) },
       serverFixtureHashes: { source: hash(serverSource), c: hash(lifecycle.c) },
+      returnedResponseWireRequests: returnedCases.length,
+      handlerFailureAndFollowingWireRequests: recoveryCases.length,
+      handlerFailureAndFollowingSanitizerVerified: true,
+      handlerFailureAccountingAndRunIsolationVerified: true,
+      handlerFailureDiagnosticsRedacted: true,
+      handlerRecoveryFixtureHashes: { source: hash(handlerRecoverySource), c: hash(recoveryServer.c) },
+      duplicateResponseLocationRejected: true,
+      returnedResponseSanitizerVerified: true,
+      invalidResponseFallbackAndFollowingRequestVerified: true,
+      applicationResponseCeilingsVerified: true,
+      rawResponseFieldsRevalidated: true,
+      singleFinalResponseStatusVerified: true,
+      requestRejectionDiagnosticAndFollowingRequestVerified: true,
+      oversizedRequestBodyAdmissionCases: oversizedRequests.length,
+      oversizedRequestBodySanitizerVerified: true,
+      boundedQueuedRejectionDrainVerified: true,
+      rejectionDiscardAccountingCases: drainCases.length,
+      rejectionDiscardAccountingSanitizerVerified: true,
+      serverDiscardAggregationAndRunIsolationVerified: true,
+      grantedTextAssetWireCases: assetWireCases.length,
+      utf8TextAssetByteBoundaryVerified: true,
+      grantedTextAssetStartupSnapshotVerified: true,
+      ungrantedExistingTextAssetDenied: true,
+      restartedTextAssetSnapshotRefreshed: true,
+      grantedTextAssetSanitizerVerified: true,
+      returnedResponseCustomHeadersVerified: true,
+      duplicateResponseContentTypeRejected: true,
+      serviceShutdownDuringRejectionDiscardCases: 4,
+      rejectionDeliveredBeforeCleanupDeadlineVerified: true,
+      expectationRejectionWithoutBodyCases: expectationRequests.length,
+      expectationRejectionSanitizerVerified: true,
+      returnedResponseFixtureHashes: { source: hash(returnedSource), c: hash(returnedServer.c) },
       rustLauncherInvoked: false, productionListenerMigrated: false, physicalResourceAcceptance: false };
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }

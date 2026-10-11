@@ -1,0 +1,124 @@
+import "http-server.oox";
+
+fn recoveryReturned(request: &HttpApplicationRequest) -> Response {
+    Runtime.fail("private returned failure");
+    return Response.text("private");
+}
+
+fn recoveryPublic(request: &Request) -> Response {
+    Runtime.fail("private public failure");
+    return Response.text("private");
+}
+
+fn recoveryBorrowed(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.status = 303;
+    response.body = "private partial body";
+    response.framing = HttpResponseFraming body: 4096 headers: 100 head: 4096;
+    [response.framing field: "Location" value: "/private"];
+    Runtime.fail("private borrowed failure");
+}
+
+fn recoveryFactory(request: &HttpApplicationRequest) -> Response {
+    return Response.redirect("//private");
+}
+
+fn recoveryHealthy(request: &HttpApplicationRequest) -> Response {
+    return Response.text("healthy");
+}
+
+fn recoveryStatus(request: &HttpApplicationRequest) -> Response {
+    return Response.status(500, "intentional");
+}
+
+fn recoveryRouter() -> HttpRouter {
+    let router = HttpRouter routes: 6 target: 128 handler: 32 bytes: 1024;
+    [router bind: "GET" path: "/returned" callback: recoveryReturned];
+    [router bind: "GET" path: "/public" callback: recoveryPublic];
+    [router bind: "GET" path: "/borrowed" callback: recoveryBorrowed];
+    [router bind: "GET" path: "/factory" callback: recoveryFactory];
+    [router bind: "GET" path: "/healthy" callback: recoveryHealthy];
+    [router bind: "GET" path: "/status" callback: recoveryStatus];
+    return router;
+}
+
+fn recoveryFrame(method: &String, path: &String) -> HttpRequestFraming {
+    let request = HttpRequestFraming body: 0 headers: 2 head: 256 line: 128;
+    [request feed: String.concat(method, String.concat(" ", String.concat(path, " HTTP/1.1\r\nHost:x\r\n\r\n")))];
+    return request;
+}
+
+fn recoveryProbe(application: &HttpApplication, method: &String, path: &String) -> Bool {
+    let response = [application dispatch: recoveryFrame(method, path)];
+    if response.handlerFailed {
+        if String.equals(Number.toString(response.status), "500") {
+            if String.isEmpty(response.body) {
+                if String.isEmpty(response.framing.fields) {
+                    return String.equals([response encodeWithin: String.equals(method, "HEAD") body: 64 headers: 4 bytes: 512], "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn main() {
+    let application = HttpApplication router: recoveryRouter() body: 64 headers: 4 head: 512;
+    println(recoveryProbe(application, "GET", "/returned"));
+    println(recoveryProbe(application, "GET", "/public"));
+    println(recoveryProbe(application, "GET", "/borrowed"));
+    println(recoveryProbe(application, "GET", "/factory"));
+    println(recoveryProbe(application, "HEAD", "/returned"));
+    println(recoveryProbe(application, "HEAD", "/public"));
+    println(recoveryProbe(application, "HEAD", "/borrowed"));
+    println(recoveryProbe(application, "HEAD", "/factory"));
+    let remaining = 40;
+    let stable = true;
+    while Number.isPositive(remaining) {
+        if recoveryProbe(application, "GET", "/borrowed") {
+
+        } else {
+            stable = false;
+        }
+        let healthy = [application dispatch: recoveryFrame("GET", "/healthy")];
+        if String.equals(healthy.body, "healthy") {
+
+        } else {
+            stable = false;
+        }
+        if healthy.handlerFailed {
+            stable = false;
+        }
+        remaining = Number.subtract(remaining, 1);
+    }
+    println(stable);
+    let status = [application dispatch: recoveryFrame("GET", "/status")];
+    println(String.equals(status.body, "intentional"));
+    if status.handlerFailed {
+        println(false);
+    } else {
+        println(true);
+    }
+    let transport = HttpTransport body: 0 headers: 2 head: 256 line: 128;
+    let rejected = [application dispatch: recoveryFrame("GET", "/public")];
+    println(String.equals([transport diagnostic: recoveryFrame("GET", "/public") response: rejected], "HTTP handler failed"));
+    let exchange = HttpTransportResult;
+    exchange.handlerFailed = true;
+    exchange.written = true;
+    exchange.error = "HTTP handler failed";
+    let result = HttpServerResult;
+    [result record: exchange];
+    let healthyExchange = HttpTransportResult;
+    healthyExchange.written = true;
+    [result record: healthyExchange];
+    println(String.equals(Number.toString(result.handlerFailures), "1"));
+    println(String.equals(Number.toString(result.written), "2"));
+    println(String.equals(Number.toString(result.failed), "0"));
+    println(String.equals(result.lastError, "HTTP handler failed"));
+    exchange.written = false;
+    exchange.error = "response write failed";
+    [result record: exchange];
+    println(String.equals(Number.toString(result.handlerFailures), "2"));
+    println(String.equals(Number.toString(result.failed), "1"));
+    let fresh = HttpServerResult;
+    println(String.equals(Number.toString(fresh.handlerFailures), "0"));
+}

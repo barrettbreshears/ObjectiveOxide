@@ -3,7 +3,13 @@ import "http-application.oox";
 class HttpTransportResult {
     var bodyBytes: Number = 0;
 
+    var discardedBytes: Number = 0;
+
+    var discardReason: String = "";
+
     var written: Bool = false;
+
+    var handlerFailed: Bool = false;
 
     var error: String = "";
 
@@ -28,10 +34,33 @@ class HttpTransport {
         self.maxLine = line;
     }
 
+    msg expectation request: &HttpRequestFraming -> String {
+        let fields = HttpHeaderFields raw: request.fields;
+        let values = [fields values: "Expect"];
+        if String.isEmpty(values.error) {
+            if Number.isPositive(values.count) {
+                return "unsupported HTTP expectation";
+            }
+            return "";
+        }
+        return String.concat(values.error, "");
+    }
+
+    msg diagnostic request: &HttpRequestFraming response response: &HttpApplicationResponse -> String {
+        if response.handlerFailed {
+            return "HTTP handler failed";
+        }
+        if String.isEmpty(response.framing.error) {
+            return String.concat(request.error, "");
+        }
+        return String.concat(response.framing.error, "");
+    }
+
     msg exchange connection: Number application application: &HttpApplication -> HttpTransportResult {
         let result = HttpTransportResult;
         let request = HttpRequestFraming body: self.maxBody headers: self.maxHeaders head: self.maxHead line: self.maxLine;
         let reading = true;
+        let expectationChecked = false;
         while reading {
             let byte = Tcp.readByte(connection);
             if String.equals(Number.toString(byte), "-4") {
@@ -51,6 +80,16 @@ class HttpTransport {
                             reading = false;
                         } else {
                             [request byte: byte];
+                            if request.headersComplete {
+                                if expectationChecked {
+
+                                } else {
+                                    expectationChecked = true;
+                                    if String.isEmpty(request.error) {
+                                        request.error = [self expectation: request];
+                                    }
+                                }
+                            }
                             if request.complete {
                                 reading = false;
                             }
@@ -67,16 +106,44 @@ class HttpTransport {
         result.bodyBytes = request.bodyBytes;
         if String.isEmpty(result.error) {
             let response = [application dispatch: request];
-            let encoded = [response encode: String.equals(request.method, "HEAD")];
-            if String.isEmpty(response.framing.error) {
-                result.written = Tcp.write(connection, encoded);
-                if result.written {
+            result.handlerFailed = response.handlerFailed;
+            let encoded = [response encodeBytesWithin: String.equals(request.method, "HEAD") body: application.maxBody headers: application.maxHeaders bytes: application.maxHead];
+            result.error = [self diagnostic: request response: response];
+            if String.equals(Number.toString(Bytes.length(encoded)), "0") {
 
+            } else {
+                result.written = Tcp.writeBytes(connection, encoded);
+                if result.written {
+                    if String.isEmpty(request.error) {
+
+                    } else {
+                        let remaining = self.maxHead;
+                        result.discardReason = "discard limit";
+                        let draining = Number.isPositive(remaining);
+                        while draining {
+                            let discarded = Tcp.readByte(connection);
+                            if String.startsWith(Number.toString(discarded), "-") {
+                                result.discardReason = "peer failed";
+                                if String.equals(Number.toString(discarded), "-1") {
+                                    result.discardReason = "eof";
+                                }
+                                if String.equals(Number.toString(discarded), "-2") {
+                                    result.discardReason = "read timeout";
+                                }
+                                if String.equals(Number.toString(discarded), "-4") {
+                                    result.discardReason = "connection byte limit";
+                                }
+                                draining = false;
+                            } else {
+                                result.discardedBytes = Number.add(result.discardedBytes, 1);
+                                remaining = Number.subtract(remaining, 1);
+                                draining = Number.isPositive(remaining);
+                            }
+                        }
+                    }
                 } else {
                     result.error = "response write failed";
                 }
-            } else {
-                result.error = response.framing.error;
             }
         }
         return result;

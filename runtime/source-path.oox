@@ -1,0 +1,64 @@
+class SourcePath {
+    init  {
+
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg componentInvalid: &String -> Bool {
+        if String.isEmpty(value) {
+            return true;
+        }
+        if String.equals(value, ".") {
+            return true;
+        }
+        return String.equals(value, "..");
+    }
+
+    msg validate path: &String -> String {
+        let input = SourceCursor.new(path);
+        let component = "";
+        let count = 0;
+        while [self not: [input isEmpty]] {
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 4096)) {
+                return "source path character budget exceeded";
+            }
+            let character = [input next];
+            if String.equals(character, "\\") {
+                return "unsafe source path";
+            }
+            if String.equals(character, ":") {
+                return "unsafe source path";
+            }
+            let codepoint = String.codepoint(character);
+            if Number.isPositive(Number.subtract(32, codepoint)) {
+                return "unsafe source path";
+            }
+            if String.equals(character, String.fromCodepoint(127)) {
+                return "unsafe source path";
+            }
+            if String.equals(character, "/") {
+                if [self componentInvalid: component] {
+                    return "unsafe source path";
+                }
+                component = "";
+            } else {
+                component = String.concat(component, character);
+            }
+        }
+        if [self componentInvalid: component] {
+            return "unsafe source path";
+        }
+        return "";
+    }
+}
+
+fn main() {
+
+}

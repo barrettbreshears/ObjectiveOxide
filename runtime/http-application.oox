@@ -2,6 +2,10 @@ import "http-request-framing.oox";
 
 import "http-response-framing.oox";
 
+import "http-public-response.oox";
+
+import "http-public-request.oox";
+
 import "http-router.oox";
 
 import "http-header-fields.oox";
@@ -77,16 +81,89 @@ class HttpApplicationRequest {
 class HttpApplicationResponse {
     var status: Number = 200;
 
+    var handlerFailed: Bool = false;
+
     var body: String = "";
+
+    var binary: Bool = false;
+
+    var binaryBody: Bytes;
 
     var framing: HttpResponseFraming;
 
     init body: Number, headers: Number, head: Number {
         self.framing = HttpResponseFraming body: body headers: headers head: head;
+        self.binaryBody = Bytes.empty();
     }
 
     msg encode head: Bool -> String {
+        if self.binary {
+            self.framing.error = "binary response requires byte encoding";
+            return "";
+        }
         return [self.framing encode: self.status body: self.body head: head];
+    }
+
+    msg encodeOrError head: Bool -> String {
+        let encoded = [self encode: head];
+        if String.isEmpty(self.framing.error) {
+            return encoded;
+        }
+        let fallback = HttpResponseFraming body: self.framing.maxBody headers: self.framing.maxHeaders head: self.framing.maxHead;
+        return [fallback encode: 500 body: "" head: head];
+    }
+
+    msg validateWithin body: Number headers headers: Number bytes bytes: Number {
+        let limits = HttpResponseFraming body: body headers: headers head: bytes;
+        if String.isEmpty(self.framing.error) {
+            self.framing.error = limits.error;
+        }
+        if Number.isPositive(Number.subtract(self.framing.maxBody, body)) {
+            self.framing.maxBody = body;
+        }
+        if Number.isPositive(Number.subtract(self.framing.maxHeaders, headers)) {
+            self.framing.maxHeaders = headers;
+        }
+        if Number.isPositive(Number.subtract(self.framing.maxHead, bytes)) {
+            self.framing.maxHead = bytes;
+        }
+        if String.isEmpty(self.framing.error) {
+            if Number.isPositive(Number.subtract(self.framing.headers, self.framing.maxHeaders)) {
+                self.framing.error = "response header count exceeded";
+            }
+        }
+        if String.isEmpty(self.framing.error) {
+            if Number.isPositive(Number.subtract(200, self.status)) {
+                if Number.isPositive(Number.subtract(self.status, 99)) {
+                    self.framing.error = "informational response cannot complete HTTP exchange";
+                }
+            }
+        }
+        self.framing = [self.framing validated];
+    }
+
+    msg encodeWithin head: Bool body body: Number headers headers: Number bytes bytes: Number -> String {
+        [self validateWithin: body headers: headers bytes: bytes];
+        return [self encodeOrError: head];
+    }
+
+    msg encodeBytesWithin head: Bool body body: Number headers headers: Number bytes bytes: Number -> Bytes {
+        [self validateWithin: body headers: headers bytes: bytes];
+        let encoded = Bytes.empty();
+        if self.binary {
+            if String.isEmpty(self.body) {
+                encoded = [self.framing encodeBytes: self.status body: self.binaryBody head: head];
+            } else {
+                self.framing.error = "binary response must not contain text";
+            }
+        } else {
+            encoded = Bytes.fromUtf8([self encode: head]);
+        }
+        if String.isEmpty(self.framing.error) {
+            return encoded;
+        }
+        let fallback = HttpResponseFraming body: self.framing.maxBody headers: self.framing.maxHeaders head: self.framing.maxHead;
+        return Bytes.fromUtf8([fallback encode: 500 body: "" head: head]);
     }
 }
 
@@ -109,6 +186,12 @@ class HttpApplication {
     msg dispatch request: &HttpRequestFraming -> HttpApplicationResponse {
         let response = HttpApplicationResponse body: self.maxBody headers: self.maxHeaders head: self.maxHead;
         response.status = 400;
+        if String.equals(request.error, "request body too large") {
+            response.status = 413;
+        }
+        if String.equals(request.error, "unsupported HTTP expectation") {
+            response.status = 417;
+        }
         if String.isEmpty(response.framing.error) {
             if request.complete {
                 if String.isEmpty(request.error) {
@@ -125,8 +208,31 @@ class HttpApplication {
                         if route.callable {
                             response.status = 200;
                             let callback = route.callback;
-                            let context = HttpApplicationRequest framing: request route: route;
-                            [callback invokeBorrowed: context with: response];
+                            let returnsResponse = route.returnsResponse;
+                            if returnsResponse {
+                                let returned = Response status: 500 body: "" contentType: "text/plain";
+                                if route.publicRequest {
+                                    let context = Request framing: request params: route.params;
+                                    returned = Function.invokeAsElse(callback, httpPublicResponseContract, httpPublicResponseFallback, context);
+                                } else {
+                                    let context = HttpApplicationRequest framing: request route: route;
+                                    returned = Function.invokeAsElse(callback, httpApplicationResponseContract, httpApplicationResponseFallback, context);
+                                }
+                                response.status = returned.status;
+                                response.body = String.concat(returned.body, "");
+                                response.binary = returned.binary;
+                                response.binaryBody = Bytes.concat(returned.binaryBody, Bytes.empty());
+                                response.framing = [returned framing: self.maxBody headers: self.maxHeaders head: self.maxHead];
+                                response.handlerFailed = returned.handlerFailed;
+                            } else {
+                                let context = HttpApplicationRequest framing: request route: route;
+                                Function.invokeAsElse(callback, httpBorrowedResponseContract, httpBorrowedResponseFallback, context, response);
+                            }
+                            if response.handlerFailed {
+                                response = HttpApplicationResponse body: self.maxBody headers: self.maxHeaders head: self.maxHead;
+                                response.status = 500;
+                                response.handlerFailed = true;
+                            }
                         }
                     }
                 }
@@ -136,6 +242,36 @@ class HttpApplication {
         }
         return response;
     }
+}
+
+fn httpApplicationResponseContract(request: &HttpApplicationRequest) -> Response {
+    Runtime.fail("HTTP response contract body must not execute");
+    return Response status: 500 body: "" contentType: "text/plain";
+}
+
+fn httpPublicResponseContract(request: &Request) -> Response {
+    Runtime.fail("HTTP public response contract body must not execute");
+    return Response status: 500 body: "" contentType: "text/plain";
+}
+
+fn httpApplicationResponseFallback(request: &HttpApplicationRequest) -> Response {
+    let response = Response status: 500 body: "" contentType: "text/plain";
+    response.handlerFailed = true;
+    return response;
+}
+
+fn httpPublicResponseFallback(request: &Request) -> Response {
+    let response = Response status: 500 body: "" contentType: "text/plain";
+    response.handlerFailed = true;
+    return response;
+}
+
+fn httpBorrowedResponseContract(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    Runtime.fail("HTTP borrowed response contract body must not execute");
+}
+
+fn httpBorrowedResponseFallback(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.handlerFailed = true;
 }
 
 fn main() {

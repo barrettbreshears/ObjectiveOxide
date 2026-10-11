@@ -1,0 +1,44 @@
+import "compiler/ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let tokens = "if\ntrue\nlbrace\nwhile\nfalse\nlbrace\nreturn\nsemicolon\nrbrace\nrbrace\nelse\nlbrace\nreturn\nsemicolon\nrbrace";
+    let cursor = TokenCursor.new(String.concat(tokens, "\nident next\nsemicolon"));
+    let statement = TokenBuffer.new();
+    [compiler bytecodeNextStatement: cursor buffer: statement];
+    println(String.equals([statement join], tokens));
+    println(String.equals([cursor peek], "ident next"));
+    let next = TokenBuffer.new();
+    [compiler bytecodeNextStatement: cursor buffer: next];
+    println(String.equals([next join], "ident next\nsemicolon"));
+    println([cursor isEmpty]);
+    let empty = TokenBuffer.new();
+    [compiler bytecodeNextStatement: cursor buffer: empty];
+    println([empty isEmpty]);
+    let truncated = TokenCursor.new("while\ntrue\nlbrace\nreturn\nsemicolon");
+    let partial = TokenBuffer.new();
+    [compiler bytecodeNextStatement: truncated buffer: partial];
+    println(String.equals(compiler.bytecodeBlockError, "expected closing block"));
+    [compiler validateBytecodeMessage: "locator" arity: "0"];
+    println(String.equals([compiler cachedBytecodeMessageArity: "locator"], "*0"));
+    [compiler validateBytecodeMessage: "locator" arity: "1"];
+    println(String.equals(compiler.bytecodeMessageError, "message locator expects 0 arguments, got 1"));
+    compiler.bytecodeMessageError = "";
+    [compiler validateBytecodeMessage: "future:" arity: "2"];
+    println(String.equals([compiler cachedBytecodeMessageArity: "future:"], "*"));
+    compiler.bytecodeMessageSelectors = "future:\nlocator\n";
+    compiler.bytecodeMessageArities = "1\n1\n";
+    [compiler invalidateBytecodeTransientMessageArity: "future:"];
+    [compiler validateBytecodeMessage: "future:" arity: "2"];
+    println(String.equals(compiler.bytecodeMessageError, "message future: expects 1 arguments, got 2"));
+    compiler.bytecodeMessageError = "";
+    [compiler invalidateBytecodeTransientMessageArity: "locator"];
+    [compiler validateBytecodeMessage: "locator" arity: "0"];
+    println(String.equals(compiler.bytecodeMessageError, "message locator expects 1 arguments, got 0"));
+    println(String.equals([compiler bytecodeStringStaticArity: "equals"], "2"));
+    println(String.equals([compiler bytecodeNumberStaticArity: "parseOr"], "2"));
+    println(String.equals([compiler bytecodeStringStaticParameterTypes: "fromCodepoint"], "Number"));
+    println(String.isEmpty([compiler bytecodeStringStaticArity: "equals:"]));
+    println(String.isEmpty([compiler bytecodeStringStaticParameterTypes: "equals\nconcat"]));
+    println(String.isEmpty([compiler bytecodeNumberStaticArity: "add\nsubtract"]));
+}

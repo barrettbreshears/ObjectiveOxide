@@ -25,13 +25,15 @@ try {
   const cases = [
     ['"factory rejected"', 'factory rejected'],
     ['""', 'runtime failure'],
-    ['"line\\nnext"', 'line\nnext'],
+    ['"line\\nnext"', 'line\\x0anext'],
     ['String.concat("non-ASCII ", String.fromCodepoint(233))', 'non-ASCII \u00e9'],
-    ['String.concat("nul", String.concat(String.fromCodepoint(0), "tail"))', 'nul\0tail'],
+    ['String.concat("nul", String.concat(String.fromCodepoint(0), "tail"))', 'nul\\x00tail'],
+    ['"after output"', 'after output', 'buffered output\n'],
   ];
-  for (const [index, [expression, diagnostic]] of cases.entries()) {
+  for (const [index, [expression, diagnostic, priorOutput = '']] of cases.entries()) {
     const input = join(scratch, `failure-${index}.oox`);
-    writeFileSync(input, `fn reject(message: &String) { Runtime.fail(message); println("unreachable"); } fn main() { reject(${expression}); println("unreachable main"); }\n`);
+    const printBeforeFailure = priorOutput ? 'println("buffered output");' : '';
+    writeFileSync(input, `fn reject(message: &String) { Runtime.fail(message); println("unreachable"); } fn main() { ${printBeforeFailure} reject(${expression}); println("unreachable main"); }\n`);
     const c = success(join(image, 'bin/oox'), ['compile', input, '--resource-profile', 'compiler']);
     const source = join(scratch, `failure-${index}.c`);
     writeFileSync(source, c);
@@ -41,7 +43,7 @@ try {
       success('/usr/bin/cc', ['-std=c11', ...flags, source, '-o', executable], { PATH: '/usr/bin:/bin' });
       const result = invoke(executable, [], sanitized ? { PATH: '/usr/bin:/bin', UBSAN_OPTIONS: 'halt_on_error=1:print_stacktrace=1' } : {});
       assert.equal(result.status, 1);
-      assert.equal(result.stdout.length, 0, 'failure executed unreachable output');
+      assert.deepEqual(result.stdout, Buffer.from(priorOutput), 'normal failure preserves prior output without executing unreachable code');
       assert.deepEqual(result.stderr, Buffer.from(`native-error: ${diagnostic}\n`));
     }
   }

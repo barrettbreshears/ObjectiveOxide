@@ -1,0 +1,4 @@
+name "native image manifest policy"
+check conformance ../runtime/native-image-manifest-policy-driver.oox
+check bootstrap-vm ../runtime/native-image-manifest-policy-driver.oox
+expect-output "native image manifest policy checks passed"

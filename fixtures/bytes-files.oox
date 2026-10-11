@@ -1,0 +1,9 @@
+fn main() {
+    let path = "media/http-text-asset-utf8.txt";
+    println(File.existsBytes(path));
+    let value = File.readBytes(path);
+    println(Bytes.length(value));
+    println(Bytes.at(value, 0));
+    println(Bytes.at(value, 6));
+    println(value);
+}

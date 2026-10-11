@@ -1,0 +1,290 @@
+import "http-application.oox";
+
+fn returnedPage(request: &HttpApplicationRequest) -> Response {
+    return Response.html(String.concat("<h1>", String.concat([request.params string: "id"], "</h1>")));
+}
+
+fn returnedPublic(request: &Request) -> Response {
+    return Response.html(String.concat([request method], String.concat("|", String.concat([request param: "id"], String.concat("|", String.concat([request query: "q"], String.concat("|", String.concat([request cookie: "session"], String.concat("|", [request form: "text"])))))))));
+}
+
+fn returnedPublicOwned(request: Request) -> Response {
+    Runtime.fail("invalid public handler ran");
+    return Response.html("bad");
+}
+
+fn returnedPublicWrong(request: &Request) -> String {
+    Runtime.fail("invalid public handler ran");
+    return "bad";
+}
+
+fn returnedRedirect(request: &HttpApplicationRequest) -> Response {
+    let response = Response.redirect("/home");
+    return [response withCookie: "session" value: "one"];
+}
+
+fn returnedDuplicateLocation(request: &HttpApplicationRequest) -> Response {
+    let response = Response.redirect("/home");
+    return [response withHeader: "lOcAtIoN" value: "/other"];
+}
+
+fn returnedRawLocation(request: &HttpApplicationRequest) -> Response {
+    let response = Response.redirect("/home");
+    response.fields = "location: /other\r\n";
+    return response;
+}
+
+fn returnedInvalid(request: &HttpApplicationRequest) -> Response {
+    return Response status: 200 body: "bad" contentType: "text/plain\r\nInjected: yes";
+}
+
+fn borrowedInvalid(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.body = "private";
+    [response.framing field: "Content-Length" value: "7"];
+}
+
+fn returnedTooLarge(request: &HttpApplicationRequest) -> Response {
+    return Response.html("0123456789012345678901234567890123456789012345678901234567890123456789");
+}
+
+fn borrowedLooseBody(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.framing = HttpResponseFraming body: 1024 headers: 16 head: 2048;
+    response.body = "0123456789012345678901234567890123456789012345678901234567890123456789";
+}
+
+fn borrowedLooseHeaders(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.framing = HttpResponseFraming body: 1024 headers: 16 head: 2048;
+    [response.framing field: "X-One" value: "1"];
+    [response.framing field: "X-Two" value: "2"];
+    [response.framing field: "X-Three" value: "3"];
+    [response.framing field: "X-Four" value: "4"];
+    [response.framing field: "X-Five" value: "5"];
+}
+
+fn borrowedLooseHead(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.framing = HttpResponseFraming body: 1024 headers: 16 head: 2048;
+    let value = "0123456789012345678901234567890123456789012345678901234567890123456789";
+    value = String.concat(value, value);
+    value = String.concat(value, value);
+    value = String.concat(value, value);
+    [response.framing field: "X-Large" value: value];
+}
+
+fn returnedOwned(request: HttpApplicationRequest) -> Response {
+    println("invalid handler ran");
+    return httpResponseText("bad");
+}
+
+fn returnedInformational(request: &HttpApplicationRequest) -> Response {
+    let status = 199;
+    let code = [request.params string: "code"];
+    if String.equals(code, "100") {
+        status = 100;
+    }
+    if String.equals(code, "101") {
+        status = 101;
+    }
+    if String.equals(code, "103") {
+        status = 103;
+    }
+    return Response status: status body: "" contentType: "text/plain";
+}
+
+fn borrowedInformational(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.status = 103;
+}
+
+fn borrowedRawFields(request: &HttpApplicationRequest, response: &mut HttpApplicationResponse) {
+    response.framing.headers = 0;
+    if String.equals(request.path, "/raw-length") {
+        response.framing.fields = "cOnTeNt-LeNgTh: 999\r\n";
+    }
+    if String.equals(request.path, "/raw-count") {
+        response.framing.fields = "X-One: 1\r\nX-Two: 2\r\nX-Three: 3\r\nX-Four: 4\r\nX-Five: 5\r\n";
+    }
+    if String.equals(request.path, "/raw-incomplete") {
+        response.framing.fields = "X-Private: secret";
+    }
+    if String.equals(request.path, "/raw-valid") {
+        response.framing.fields = "Set-Cookie: a=b\r\nSet-Cookie: c=d\r\nX-Value:  a:b\t\r\n";
+    }
+}
+
+fn returnedWrong(request: &HttpApplicationRequest) -> String {
+    println("invalid handler ran");
+    return "bad";
+}
+
+fn returnedFrame(method: &String, target: &String) -> HttpRequestFraming {
+    let frame = HttpRequestFraming body: 0 headers: 2 head: 256 line: 128;
+    [frame feed: String.concat(method, String.concat(" ", String.concat(target, " HTTP/1.1\r\nHost:example.test\r\n\r\n")))];
+    return frame;
+}
+
+fn returnedRouter() -> HttpRouter {
+    let router = HttpRouter routes: 18 target: 128 handler: 32 bytes: 1024;
+    [router bind: "GET" path: "/page/:id" callback: returnedPage];
+    [router bind: "GET" path: "/redirect" callback: returnedRedirect];
+    [router bind: "GET" path: "/duplicate-location" callback: returnedDuplicateLocation];
+    [router bind: "GET" path: "/raw-location" callback: returnedRawLocation];
+    [router bind: "GET" path: "/invalid" callback: returnedInvalid];
+    [router bind: "GET" path: "/borrowed-invalid" callback: borrowedInvalid];
+    [router bind: "GET" path: "/too-large" callback: returnedTooLarge];
+    [router bind: "GET" path: "/loose-body" callback: borrowedLooseBody];
+    [router bind: "GET" path: "/loose-headers" callback: borrowedLooseHeaders];
+    [router bind: "GET" path: "/loose-head" callback: borrowedLooseHead];
+    [router bind: "GET" path: "/raw-length" callback: borrowedRawFields];
+    [router bind: "GET" path: "/raw-count" callback: borrowedRawFields];
+    [router bind: "GET" path: "/raw-incomplete" callback: borrowedRawFields];
+    [router bind: "GET" path: "/raw-valid" callback: borrowedRawFields];
+    [router bind: "GET" path: "/interim/:code" callback: returnedInformational];
+    [router bind: "GET" path: "/borrowed-interim" callback: borrowedInformational];
+    return router;
+}
+
+fn main() {
+    let router = HttpRouter routes: 4 target: 128 handler: 32 bytes: 256;
+    println(String.isEmpty([router bind: "GET" path: "/page/:id" callback: returnedPage]));
+    println(String.isEmpty([router bind: "GET" path: "/redirect" callback: returnedRedirect]));
+    println(String.isEmpty([router bind: "GET" path: "/invalid" callback: returnedInvalid]));
+    let route = [router lookup: "HEAD" target: "/page/site"];
+    println(route.returnsResponse);
+    let application = HttpApplication router: router body: 64 headers: 4 head: 512;
+    let response = [application dispatch: returnedFrame("GET", "/page/site")];
+    println(String.equals(Number.toString(response.status), "200"));
+    println(String.equals(response.body, "<h1>site</h1>"));
+    println(String.equals([response encode: false], "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<h1>site</h1>"));
+    response = [application dispatch: returnedFrame("HEAD", "/page/site")];
+    println(String.equals([response encode: true], "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"));
+    response = [application dispatch: returnedFrame("GET", "/redirect")];
+    println(String.equals(Number.toString(response.status), "303"));
+    println(String.contains([response encode: false], "Location: /home\r\n"));
+    println(String.contains(response.framing.fields, "Set-Cookie: session=one; Path=/; HttpOnly; Secure; SameSite=Lax\r\n"));
+    response = [application dispatch: returnedFrame("OPTIONS", "/page/site")];
+    println(String.equals(Number.toString(response.status), "204"));
+    println(String.equals(response.framing.fields, "Allow: GET, HEAD, OPTIONS\r\n"));
+    response = [application dispatch: returnedFrame("POST", "/page/site")];
+    println(String.equals(Number.toString(response.status), "405"));
+    response = [application dispatch: returnedFrame("GET", "/missing")];
+    println(String.equals(Number.toString(response.status), "404"));
+    response = [application dispatch: returnedFrame("GET", "/invalid")];
+    println(String.equals(response.framing.error, "invalid response header"));
+    println(String.isEmpty([response encode: false]));
+    let small = HttpApplication router: returnedRouter() body: 3 headers: 4 head: 512;
+    response = [small dispatch: returnedFrame("GET", "/page/site")];
+    println(String.isEmpty([response encode: false]));
+    println(String.equals(response.framing.error, "response body too large"));
+    let noHeaders = HttpApplication router: returnedRouter() body: 64 headers: 0 head: 512;
+    response = [noHeaders dispatch: returnedFrame("GET", "/page/site")];
+    println(String.equals(response.framing.error, "response header count exceeded"));
+    let empty = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    println(String.equals([empty bind: "GET" path: "/owned" callback: returnedOwned], "invalid HTTP handler signature"));
+    println(String.equals(Number.toString(empty.count), "0"));
+    let wrong = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    println(String.equals([wrong bind: "GET" path: "/wrong" callback: returnedWrong], "invalid HTTP handler signature"));
+    println(String.equals(Number.toString(wrong.count), "0"));
+    let failureWire = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    response = [application dispatch: returnedFrame("GET", "/invalid")];
+    println(String.equals([response encodeOrError: false], failureWire));
+    println(String.equals(response.framing.error, "invalid response header"));
+    println(String.equals([response encodeOrError: true], failureWire));
+    response = [small dispatch: returnedFrame("GET", "/page/site")];
+    println(String.equals([response encodeOrError: false], failureWire));
+    println(String.equals(response.framing.error, "response body too large"));
+    response = [noHeaders dispatch: returnedFrame("GET", "/page/site")];
+    println(String.equals([response encodeOrError: false], failureWire));
+    let invalidStatus = HttpApplicationResponse body: 0 headers: 0 head: 512;
+    invalidStatus.status = 600;
+    println(String.equals([invalidStatus encodeOrError: false], failureWire));
+    let bodyless = HttpApplicationResponse body: 64 headers: 0 head: 512;
+    bodyless.status = 204;
+    bodyless.body = "private";
+    println(String.equals([bodyless encodeOrError: false], failureWire));
+    let tooSmall = HttpApplicationResponse body: 0 headers: 0 head: 1;
+    tooSmall.status = 600;
+    println(String.isEmpty([tooSmall encodeOrError: false]));
+    response = [application dispatch: returnedFrame("GET", "/page/site")];
+    println(String.contains([response encodeOrError: false], "<h1>site</h1>"));
+    let bounded = HttpApplication router: returnedRouter() body: 64 headers: 4 head: 512;
+    response = [bounded dispatch: returnedFrame("GET", "/loose-body")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "response body too large"));
+    response = [bounded dispatch: returnedFrame("HEAD", "/loose-body")];
+    println(String.equals([response encodeWithin: true body: 64 headers: 4 bytes: 512], failureWire));
+    response = [bounded dispatch: returnedFrame("GET", "/loose-headers")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "response header count exceeded"));
+    response = [bounded dispatch: returnedFrame("GET", "/loose-head")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "response headers too large"));
+    let strict = HttpApplicationResponse body: 1 headers: 0 head: 512;
+    strict.body = "xx";
+    println(String.equals([strict encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(Number.toString(strict.framing.maxBody), "1"));
+    let invalidLimits = HttpApplicationResponse body: 64 headers: 4 head: 512;
+    println(String.isEmpty([invalidLimits encodeWithin: false body: 64 headers: 4 bytes: 0]));
+    println(String.equals(invalidLimits.framing.error, "invalid HTTP response profile"));
+    response = [bounded dispatch: returnedFrame("GET", "/page/site")];
+    println(String.contains([response encodeWithin: false body: 64 headers: 4 bytes: 512], "<h1>site</h1>"));
+    response = [bounded dispatch: returnedFrame("GET", "/raw-length")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "response framing header is reserved"));
+    response = [bounded dispatch: returnedFrame("GET", "/raw-count")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "response header count exceeded"));
+    response = [bounded dispatch: returnedFrame("GET", "/raw-incomplete")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "invalid stored response fields"));
+    response = [bounded dispatch: returnedFrame("GET", "/raw-valid")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nSet-Cookie: a=b\r\nSet-Cookie: c=d\r\nX-Value:  a:b\t\r\nConnection: close\r\n\r\n"));
+    println(String.equals(Number.toString(response.framing.headers), "3"));
+    response = [bounded dispatch: returnedFrame("GET", "/interim/100")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "informational response cannot complete HTTP exchange"));
+    response = [bounded dispatch: returnedFrame("GET", "/interim/101")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    response = [bounded dispatch: returnedFrame("HEAD", "/interim/103")];
+    println(String.equals([response encodeWithin: true body: 64 headers: 4 bytes: 512], failureWire));
+    response = [bounded dispatch: returnedFrame("GET", "/interim/199")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    response = [bounded dispatch: returnedFrame("GET", "/borrowed-interim")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    let finalResponse = HttpApplicationResponse body: 64 headers: 4 head: 512;
+    finalResponse.status = 200;
+    println(String.startsWith([finalResponse encodeWithin: false body: 64 headers: 4 bytes: 512], "HTTP/1.1 200 OK\r\n"));
+    let lowStatus = HttpApplicationResponse body: 64 headers: 4 head: 512;
+    lowStatus.status = 99;
+    println(String.equals([lowStatus encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(lowStatus.framing.error, "response status must be 100 through 599"));
+    let interimFrame = HttpResponseFraming body: 0 headers: 0 head: 512;
+    println(String.equals([interimFrame encode: 100 body: "" head: false], "HTTP/1.1 100 Continue\r\nConnection: close\r\n\r\n"));
+    response = [bounded dispatch: returnedFrame("GET", "/duplicate-location")];
+    println(String.equals([response encodeWithin: false body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "duplicate response Location"));
+    response = [bounded dispatch: returnedFrame("HEAD", "/raw-location")];
+    println(String.equals([response encodeWithin: true body: 64 headers: 4 bytes: 512], failureWire));
+    println(String.equals(response.framing.error, "duplicate response Location"));
+    response = [bounded dispatch: returnedFrame("GET", "/redirect")];
+    println(String.contains([response encodeWithin: false body: 64 headers: 4 bytes: 512], "Location: /home\r\n"));
+    let publicRouter = HttpRouter routes: 2 target: 128 handler: 32 bytes: 256;
+    println(String.isEmpty([publicRouter bind: "POST" path: "/public/:id" callback: returnedPublic]));
+    println(String.isEmpty([publicRouter bind: "GET" path: "/public/:id" callback: returnedPublic]));
+    let publicRoute = [publicRouter lookup: "HEAD" target: "/public/a%2Fb?q=one+two"];
+    println(publicRoute.publicRequest);
+    println(publicRoute.returnsResponse);
+    let publicApp = HttpApplication router: publicRouter body: 64 headers: 4 head: 512;
+    let publicFrame = HttpRequestFraming body: 32 headers: 4 head: 256 line: 128;
+    [publicFrame feed: "POST /public/a%2Fb?q=one+two HTTP/1.1\r\nHost:x\r\nCookie:session=token\r\nContent-Length:9\r\n\r\ntext=body"];
+    response = [publicApp dispatch: publicFrame];
+    println(String.equals(response.body, "POST|a/b|one two|token|body"));
+    println(String.startsWith([response encodeWithin: false body: 64 headers: 4 bytes: 512], "HTTP/1.1 200 OK\r\n"));
+    response = [publicApp dispatch: returnedFrame("HEAD", "/public/site?q=x")];
+    println(String.equals(response.body, "HEAD|site|x||"));
+    println(String.equals([response encodeWithin: true body: 64 headers: 4 bytes: 512], "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"));
+    let publicOwned = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    println(String.equals([publicOwned bind: "GET" path: "/" callback: returnedPublicOwned], "invalid HTTP handler signature"));
+    println(String.equals(Number.toString(publicOwned.count), "0"));
+    let publicWrong = HttpRouter routes: 1 target: 128 handler: 32 bytes: 256;
+    println(String.equals([publicWrong bind: "GET" path: "/" callback: returnedPublicWrong], "invalid HTTP handler signature"));
+    println(String.equals(Number.toString(publicWrong.count), "0"));
+}

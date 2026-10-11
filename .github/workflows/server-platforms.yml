@@ -18,6 +18,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ONNX executor test decoder
+        run: python -m pip install --requirement scripts/requirements-onnx-tests.txt
+      - name: Test ONNX executor policy and PNG publication without skips
+        run: |
+          python -B -m unittest discover -s scripts -p test_onnx_executor_gate.py
+          python -B scripts/check_onnx_executor_tests.py
+      - name: Verify Linux x64 platform
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p build
+          node scripts/native-platform-preflight.mjs --expect-arch x64 > build/native-platform-preflight.json
+      - name: Install Linux native crypto headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
       - name: Build native release bootstrap
         working-directory: bootstrap/engine
         run: cargo build --locked --release
@@ -92,24 +109,79 @@ jobs:
         run: |
           set -euo pipefail
           ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-driver-emit.ooxh > build/native-driver.c
-          node --test scripts/native-self-profile.test.mjs scripts/native-bootstrap-verify.test.mjs scripts/native-resource-probe.test.mjs scripts/native-compiler-image.test.mjs scripts/native-compiler-launcher.test.mjs scripts/native-http-framing-smoke.test.mjs scripts/native-tcp-smoke.test.mjs
-          node scripts/native-bootstrap-verify.mjs --export build/native-compiler-image > build/native-bootstrap-verification.json
+          node --test scripts/*.test.mjs
+          node scripts/native-bootstrap-verify.mjs --export build/native-c-seed-image > build/native-c-seed-bootstrap-verification.json 2> build/native-c-seed-bootstrap-verification.err
+          node scripts/native-bootstrap-verify.mjs --from-image build/native-c-seed-image --export build/native-compiler-image > build/native-bootstrap-verification.json 2> build/native-bootstrap-verification.err
           node scripts/native-compiler-image.mjs verify build/native-compiler-image
           node scripts/native-compiler-image-smoke.mjs build/native-compiler-image > build/native-image-verification.json
+          node scripts/native-launcher-compiler-smoke.mjs build/native-compiler-image > build/native-launcher-compiler-verification.json
           node scripts/native-http-framing-smoke.mjs build/native-compiler-image > build/native-http-framing-verification.json
-          node scripts/native-tcp-smoke.mjs build/native-compiler-image > build/native-tcp-verification.json
+          node scripts/native-tcp-smoke.mjs build/native-compiler-image > build/native-tcp-verification.json 2> build/native-tcp-verification.err
+          node scripts/native-service-soak.mjs build/native-compiler-image > build/native-service-soak-verification.json
+          node scripts/native-service-soak.mjs build/native-compiler-image --concurrent --peak-resources > build/native-service-concurrent-soak-verification.json 2> build/native-service-concurrent-soak-verification.err
+          node scripts/native-service-soak.mjs build/native-compiler-image --queued-shutdown --peak-resources > build/native-service-queued-shutdown-verification.json 2> build/native-service-queued-shutdown-verification.err
+          node scripts/native-time-random-smoke.mjs build/native-compiler-image > build/native-time-random-verification.json
+          node scripts/native-process-smoke.mjs build/native-compiler-image > build/native-process-verification.json 2> build/native-process-verification.err
+          node scripts/native-process-admission-smoke.mjs build/native-compiler-image > build/native-process-admission-verification.json 2> build/native-process-admission-verification.err
+          node scripts/native-bootstrap-process-smoke.mjs build/native-compiler-image > build/native-bootstrap-process-verification.json
+          node scripts/native-build-publication-smoke.mjs build/native-compiler-image > build/native-build-publication-verification.json
+          node scripts/native-compiler-build-smoke.mjs build/native-compiler-image > build/native-compiler-build-verification.json
+          node scripts/native-file-publication-smoke.mjs build/native-compiler-image > build/native-file-publication-verification.json
+          node scripts/native-directory-smoke.mjs build/native-compiler-image > build/native-directory-verification.json
+          node scripts/native-snapshot-mode-smoke.mjs build/native-compiler-image > build/native-snapshot-mode-verification.json
+          node scripts/native-directory-snapshot-smoke.mjs build/native-compiler-image > build/native-directory-snapshot-verification.json
+          node scripts/native-file-state-smoke.mjs build/native-compiler-image > build/native-file-state-verification.json
+          node scripts/native-static-literals-smoke.mjs build/native-compiler-image > build/native-static-literals-verification.json
+          node scripts/native-sha256-smoke.mjs build/native-compiler-image > build/native-sha256-verification.json
+          node scripts/native-image-integrity-smoke.mjs build/native-compiler-image > build/native-image-integrity-verification.json
+          node scripts/native-bootstrap-evidence-smoke.mjs build/native-compiler-image > build/native-bootstrap-evidence-verification.json
+          node scripts/native-bootstrap-report-smoke.mjs build/native-compiler-image > build/native-bootstrap-report-verification.json
+          node scripts/native-image-verifier-tool-smoke.mjs build/native-compiler-image > build/native-image-verifier-tool-verification.json
+          sh scripts/build-native-image-verifier.sh build/native-compiler-image build/native-selection-verifier
+          node scripts/repo-native-launcher-smoke.mjs build/native-compiler-image build/native-selection-verifier/oox-image-verify > build/native-selection-verification.json 2> build/native-selection-verification.err
           cat build/native-bootstrap-verification.json
+      - name: Validate Linux native completion
+        if: runner.os == 'Linux'
+        run: node scripts/linux-native-evidence.mjs build --ci > build/native-completion.json 2> build/native-completion.err
       - name: Save native bootstrap evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: native-bootstrap-${{ matrix.os }}
           path: |
+            build/native-completion.json
+            build/native-completion.err
+            build/native-*-verification.err
+            build/native-platform-preflight.json
+            build/native-c-seed-bootstrap-verification.json
             build/native-bootstrap-verification.json
             build/native-image-verification.json
+            build/native-launcher-compiler-verification.json
             build/native-http-framing-verification.json
             build/native-tcp-verification.json
+            build/native-service-soak-verification.json
+            build/native-service-concurrent-soak-verification.json
+            build/native-service-queued-shutdown-verification.json
+            build/native-time-random-verification.json
+            build/native-process-verification.json
+            build/native-process-admission-verification.json
+            build/native-bootstrap-process-verification.json
+            build/native-file-publication-verification.json
+            build/native-directory-verification.json
+            build/native-snapshot-mode-verification.json
+            build/native-directory-snapshot-verification.json
+            build/native-file-state-verification.json
+            build/native-static-literals-verification.json
+            build/native-sha256-verification.json
+            build/native-image-integrity-verification.json
+            build/native-bootstrap-evidence-verification.json
+            build/native-bootstrap-report-verification.json
+            build/native-build-publication-verification.json
+            build/native-compiler-build-verification.json
+            build/native-image-verifier-tool-verification.json
+            build/native-selection-verification.json
             build/native-compiler-image/manifest.json
-          if-no-files-found: error
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'warn' }}
       - name: Verify release evidence
         shell: bash
         run: |

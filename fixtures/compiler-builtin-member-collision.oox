@@ -1,0 +1,20 @@
+fn empty(value: Number) -> Number {
+    return value;
+}
+
+fn concat(value: Number) -> Number {
+    return value;
+}
+
+fn length(value: String) -> String {
+    return value;
+}
+
+fn main() {
+    println(Bytes.empty());
+    println(String.concat("a", "b"));
+    println(Bytes.length(Bytes.fromByte(255)));
+    println(length("global"));
+    println(concat(empty(7)));
+    println(String.concat("nested ", Number.toString(empty(9))));
+}

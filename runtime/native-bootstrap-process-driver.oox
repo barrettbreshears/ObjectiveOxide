@@ -1,0 +1,266 @@
+import "native-bootstrap-evidence.oox";
+
+class NativeBootstrapBuildPolicy {
+    msg arguments -> Json {
+        let platform = Config.get("platform");
+        let policy = NativeBootstrapEvidence;
+        if [policy not: String.equals(platform, "darwin")] {
+            if [policy not: String.equals(platform, "linux")] {
+                Runtime.fail("unsupported bootstrap tool platform");
+            }
+        }
+        let arguments = Json.array();
+        [arguments appendString: "-std=c11"];
+        [arguments appendString: "-O2"];
+        if String.equals(platform, "linux") {
+            [arguments appendString: "-B/usr/bin/"];
+        }
+        return arguments;
+    }
+}
+
+class NativeBootstrapStageExecutor {
+    msg run {
+        let policy = NativeBootstrapEvidence;
+        let error = [policy stagePlan: Config.get("stage.index") name: Config.get("stage.name") generation: Config.get("stage.generation") profile: Config.get("stage.profile")];
+        if [policy not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        let operation = Config.get("operation");
+        let building = String.equals(operation, "build");
+        if [policy not: building] {
+            if [policy not: String.equals(operation, "stage")] {
+                Runtime.fail("invalid bootstrap process operation");
+            }
+        }
+        let arguments = Json.array();
+        if building {
+            let name = Config.get("build.name");
+            error = [policy stageBuild: Config.get("stage.index") name: name];
+            if [policy not: String.isEmpty(error)] {
+                Runtime.fail(error);
+            }
+            error = [policy stageOutput: Config.get("stage.index")];
+            if [policy not: String.isEmpty(error)] {
+                Runtime.fail(error);
+            }
+            let committed = File.publishBytes("build.source", Bytes.fromUtf8(File.read("actual")));
+            if [policy not: Number.isPositive(committed)] {
+                Runtime.fail("bootstrap build source publication failed");
+            }
+            let buildPolicy = NativeBootstrapBuildPolicy;
+            arguments = [buildPolicy arguments];
+            [arguments appendString: String.concat(name, ".c")];
+            [arguments appendString: "-o"];
+            [arguments appendString: name];
+        } else {
+            arguments = [policy stageArguments: Config.get("stage.index")];
+        }
+        let child = Process.runText("stage.child", arguments, "stage.work", 170000, 2097152);
+        let receipt = [policy childReceipt: child];
+        if building {
+            if [policy not: String.isEmpty([child string: "stdout"])] {
+                Runtime.fail("bootstrap build unexpected output");
+            }
+        } else {
+            error = [policy stageText: Config.get("stage.index") actual: [child string: "stdout"]];
+            if [policy not: String.isEmpty(error)] {
+                Runtime.fail(error);
+            }
+            let committed = File.publishBytes("stage.stdout", Bytes.fromUtf8([child string: "stdout"]));
+            if [policy not: Number.isPositive(committed)] {
+                Runtime.fail("bootstrap child output publication failed");
+            }
+        }
+        println([receipt encode]);
+    }
+}
+
+class NativeBootstrapSeedBuilder {
+    msg build name: &String reference reference: &String {
+        let policy = NativeBootstrapEvidence;
+        let committed = File.publishBytes(String.concat("seed/", name), Bytes.fromUtf8(File.read(reference)));
+        if [policy not: Number.isPositive(committed)] {
+            Runtime.fail("bootstrap seed source publication failed");
+        }
+        let buildPolicy = NativeBootstrapBuildPolicy;
+        let arguments = [buildPolicy arguments];
+        [arguments appendString: String.concat(name, ".c")];
+        [arguments appendString: "-o"];
+        [arguments appendString: name];
+        let result = Process.runText("build.compiler", arguments, "bootstrap.work", 170000, 2097152);
+        [policy childReceipt: result];
+        if [policy not: String.isEmpty([result string: "stdout"])] {
+            Runtime.fail("bootstrap seed build unexpected output");
+        }
+        if [policy not: Process.admitExecutable(name, "bootstrap.work", name)] {
+            Runtime.fail("bootstrap seed executable admission failed");
+        }
+    }
+
+    msg run {
+        let policy = NativeBootstrapEvidence;
+        if [policy not: File.exists("build/native-compiler.c")] {
+            Runtime.fail("bootstrap compiler seed not granted");
+        }
+        if [policy not: File.exists("build/native-driver.c")] {
+            Runtime.fail("bootstrap backend seed not granted");
+        }
+        [self build: "seed-compiler" reference: "build/native-compiler.c"];
+        [self build: "seed-driver" reference: "build/native-driver.c"];
+    }
+}
+
+class NativeBootstrapLoop {
+    msg run {
+        let policy = NativeBootstrapEvidence;
+        let schema = NativeImageIntegrity;
+        let program = [schema object: [policy program] keys: "\nversion\nstages\n" count: 2];
+        let stages = SourceCursor.new([program string: "stages"]);
+        [stages next];
+        let syntax = JsonSyntaxParser characters: 16384 items: 512 depth: 8;
+        let resources = Json.array();
+        let nested = "";
+        let entry = "";
+        let index = 0;
+        while Number.isPositive(Number.subtract(20, index)) {
+            let ordinal = Number.toString(index);
+            let row = [policy parseStageRecord: [syntax value: stages depth: 0]];
+            if [policy not: String.isEmpty([syntax diagnostic])] {
+                Runtime.fail("invalid native bootstrap program");
+            }
+            if String.equals([stages peek], ",") {
+                [stages next];
+            }
+            let stage = [schema decode: [row string: "stage"]];
+            let generation = [schema decode: [row string: "generation"]];
+            let profile = [schema decode: [row string: "profile"]];
+            let binary = [schema decode: [row string: "binary"]];
+            let child = Process.runText(binary, [policy stageRecordArguments: row], "bootstrap.work", 170000, 2097152);
+            let receipt = [policy childReceipt: child];
+            let actual = [child string: "stdout"];
+            let error = [policy stageCapturedText: ordinal actual: actual nested: nested entry: entry];
+            if [policy not: String.isEmpty(error)] {
+                Runtime.fail(error);
+            }
+            let output = [schema decode: [row string: "output"]];
+            let bytes = Bytes.fromUtf8(String.concat(actual, ""));
+            if [policy not: Number.isPositive(File.publishBytes(String.concat("stage/", output), bytes))] {
+                Runtime.fail("bootstrap stage publication failed");
+            }
+            if String.equals(ordinal, "9") {
+                nested = String.concat(actual, "");
+            }
+            if String.equals(ordinal, "12") {
+                entry = String.concat(actual, "");
+            }
+            [receipt setString: "stage" value: stage];
+            [receipt setString: "generation" value: generation];
+            [receipt setString: "resourceProfile" value: profile];
+            [receipt setNumber: "outputBytes" value: Bytes.length(bytes)];
+            [resources appendJson: receipt];
+            let build = [schema decode: [row string: "build"]];
+            if [policy not: String.isEmpty(build)] {
+                if [policy not: Number.isPositive(File.publishBytes(String.concat("build/", build), bytes))] {
+                    Runtime.fail("bootstrap build source publication failed");
+                }
+                let buildPolicy = NativeBootstrapBuildPolicy;
+                let arguments = [buildPolicy arguments];
+                [arguments appendString: String.concat(build, ".c")];
+                [arguments appendString: "-o"];
+                [arguments appendString: build];
+                let result = Process.runText("build.compiler", arguments, "bootstrap.work", 170000, 2097152);
+                [policy childReceipt: result];
+                if [policy not: String.isEmpty([result string: "stdout"])] {
+                    Runtime.fail("bootstrap build unexpected output");
+                }
+                if [policy not: Process.admitExecutable(build, "bootstrap.work", build)] {
+                    Runtime.fail("bootstrap executable admission failed");
+                }
+            }
+            index = Number.add(index, 1);
+        }
+        let error = [policy programComplete: Number.toString(index)];
+        if [policy not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        println([resources encode]);
+    }
+}
+
+fn main() {
+    if String.equals(Config.get("operation"), "strip-image-entry") {
+        let policy = NativeBootstrapEvidence;
+        let execution = [policy stageArguments: "15"];
+        if [policy not: File.exists("build/bytecode/oox-native.oox.ooxbc")] {
+            Runtime.fail("bootstrap stripped entry reference not granted");
+        }
+        let arguments = Json.array();
+        [arguments appendString: "-x"];
+        [arguments appendString: "entry-second-generation"];
+        let result = Process.runText("build.strip", arguments, "bootstrap.work", 170000, 2097152);
+        [policy childReceipt: result];
+        if [policy not: String.isEmpty([result string: "stdout"])] {
+            Runtime.fail("bootstrap strip unexpected output");
+        }
+        if [policy not: Process.admitExecutable("entry-second-generation", "bootstrap.work", "entry-second-generation")] {
+            Runtime.fail("bootstrap stripped executable admission failed");
+        }
+        let child = Process.runText("entry-second-generation", execution, "bootstrap.work", 170000, 2097152);
+        [policy childReceipt: child];
+        let error = [policy stageText: "15" actual: [child string: "stdout"]];
+        if [policy not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        println("native bootstrap image entry stripped");
+        return;
+    }
+    if String.equals(Config.get("operation"), "build-image-tool") {
+        let policy = NativeBootstrapEvidence;
+        let error = [policy toolRegeneration];
+        if [policy not: String.isEmpty(error)] {
+            Runtime.fail(error);
+        }
+        let platform = Config.get("platform");
+        if [policy not: String.equals(platform, "darwin")] {
+            if [policy not: String.equals(platform, "linux")] {
+                Runtime.fail("unsupported bootstrap tool platform");
+            }
+        }
+        if [policy not: Number.isPositive(File.publishBytes("tool/source", Bytes.fromUtf8(File.read("tool/again.c"))))] {
+            Runtime.fail("bootstrap tool source publication failed");
+        }
+        let buildPolicy = NativeBootstrapBuildPolicy;
+        let arguments = [buildPolicy arguments];
+        [arguments appendString: "image-publisher.c"];
+        [arguments appendString: "-o"];
+        [arguments appendString: "image-publisher"];
+        if String.equals(platform, "linux") {
+            [arguments appendString: "-lcrypto"];
+        }
+        let result = Process.runText("build.compiler", arguments, "bootstrap.work", 170000, 2097152);
+        [policy childReceipt: result];
+        if [policy not: String.isEmpty([result string: "stdout"])] {
+            Runtime.fail("bootstrap tool build unexpected output");
+        }
+        if [policy not: Process.admitExecutable("image-publisher", "bootstrap.work", "image-publisher")] {
+            Runtime.fail("bootstrap tool executable admission failed");
+        }
+        println("native bootstrap image tool built");
+        return;
+    }
+    if String.equals(Config.get("operation"), "bootstrap-seeds") {
+        let builder = NativeBootstrapSeedBuilder;
+        [builder run];
+        let executor = NativeBootstrapLoop;
+        [executor run];
+        return;
+    }
+    if String.equals(Config.get("operation"), "bootstrap") {
+        let executor = NativeBootstrapLoop;
+        [executor run];
+    } else {
+        let executor = NativeBootstrapStageExecutor;
+        [executor run];
+    }
+}

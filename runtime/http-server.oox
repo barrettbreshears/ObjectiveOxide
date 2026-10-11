@@ -7,7 +7,17 @@ class HttpServerResult {
 
     var failed: Number = 0;
 
+    var handlerFailures: Number = 0;
+
     var timeouts: Number = 0;
+
+    var discardedBytes: Number = 0;
+
+    var discardTimeouts: Number = 0;
+
+    var discardLimits: Number = 0;
+
+    var lastDiscardReason: String = "";
 
     var lastError: String = "";
 
@@ -17,6 +27,37 @@ class HttpServerResult {
 
     init  {
 
+    }
+
+    msg record exchange: &HttpTransportResult {
+        if exchange.handlerFailed {
+            self.handlerFailures = Number.add(self.handlerFailures, 1);
+        }
+        self.discardedBytes = Number.add(self.discardedBytes, exchange.discardedBytes);
+        if String.isEmpty(exchange.discardReason) {
+
+        } else {
+            self.lastDiscardReason = String.concat(exchange.discardReason, "");
+        }
+        if String.equals(exchange.discardReason, "read timeout") {
+            self.discardTimeouts = Number.add(self.discardTimeouts, 1);
+        }
+        if String.equals(exchange.discardReason, "discard limit") {
+            self.discardLimits = Number.add(self.discardLimits, 1);
+        }
+        if String.equals(exchange.discardReason, "connection byte limit") {
+            self.discardLimits = Number.add(self.discardLimits, 1);
+        }
+        if String.isEmpty(exchange.error) {
+
+        } else {
+            self.lastError = String.concat(exchange.error, "");
+        }
+        if exchange.written {
+            self.written = Number.add(self.written, 1);
+        } else {
+            self.failed = Number.add(self.failed, 1);
+        }
     }
 }
 
@@ -61,6 +102,12 @@ class HttpServer {
             return "invalid HTTP response profile";
         }
         let response = HttpResponseFraming body: self.application.maxBody headers: self.application.maxHeaders head: self.application.maxHead;
+        if String.isEmpty(response.error) {
+            let fallback = [response encode: 500 body: "" head: false];
+            if String.isEmpty(fallback) {
+                return "HTTP response profile cannot encode error fallback";
+            }
+        }
         return response.error;
     }
 
@@ -89,12 +136,7 @@ class HttpServer {
                 result.accepted = Number.add(result.accepted, 1);
                 let exchange = [self.transport exchange: connection application: self.application];
                 Tcp.close(connection);
-                if exchange.written {
-                    result.written = Number.add(result.written, 1);
-                } else {
-                    result.failed = Number.add(result.failed, 1);
-                    result.lastError = exchange.error;
-                }
+                [result record: exchange];
                 if Number.isPositive(requests) {
                     if Number.isPositive(Number.subtract(requests, result.accepted)) {
 

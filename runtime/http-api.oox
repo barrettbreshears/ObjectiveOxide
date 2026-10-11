@@ -1,0 +1,89 @@
+import "http-server.oox";
+
+class Api {
+    var application: HttpApplication;
+
+    var transport: HttpTransport;
+
+    init  {
+        let router = HttpRouter routes: 64 target: 2048 handler: 32 bytes: 16384;
+        self.application = HttpApplication router: router body: 1048576 headers: 32 head: 8192;
+        self.transport = HttpTransport body: 1048576 headers: 32 head: 8192 line: 2048;
+    }
+
+    msg route method: &String path path: &String use callback: Function {
+        let router = self.application.router;
+        if String.isEmpty(router.error) {
+            if String.equals([callback signature], "{\"parameters\":\"&Request\",\"result\":\"Response\"}") {
+                [router bind: method path: path callback: callback];
+            } else {
+                router.error = "invalid HTTP handler signature";
+            }
+        }
+    }
+
+    msg get path: &String use callback: Function {
+        [self route: "GET" path: path use: callback];
+    }
+
+    msg post path: &String use callback: Function {
+        [self route: "POST" path: path use: callback];
+    }
+
+    msg put path: &String use callback: Function {
+        [self route: "PUT" path: path use: callback];
+    }
+
+    msg patch path: &String use callback: Function {
+        [self route: "PATCH" path: path use: callback];
+    }
+
+    msg delete path: &String use callback: Function {
+        [self route: "DELETE" path: path use: callback];
+    }
+
+    msg admission -> String {
+        let application = self.application;
+        let transport = self.transport;
+        let server = HttpServer application: application transport: transport;
+        return [server admission];
+    }
+
+    msg listen port: Number -> HttpServerResult {
+        let result = HttpServerResult;
+        if String.startsWith(Number.toString(port), "-") {
+            result.error = "invalid HTTP port";
+        }
+        if Number.isPositive(Number.subtract(port, 65535)) {
+            result.error = "invalid HTTP port";
+        }
+        if String.isEmpty(result.error) {
+            result.error = [self admission];
+        }
+        if String.isEmpty(result.error) {
+            if Number.isPositive(port) {
+                if String.equals(Number.toString(port), Number.toString(Tcp.port())) {
+
+                } else {
+                    result.error = "HTTP port does not match listener grant";
+                }
+            }
+        }
+        if String.isEmpty(result.error) {
+            let application = self.application;
+            let transport = self.transport;
+            let server = HttpServer application: application transport: transport;
+            return [server run: 0 idle: 0];
+        }
+        result.reason = "admission";
+        return result;
+    }
+}
+
+fn httpApiNew() -> Api {
+    return Api;
+}
+
+fn main() {
+
+}
