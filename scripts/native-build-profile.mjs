@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 // Diagnostic only: never admit these executables or export a compiler image.
 export function profileNativeBuilds(paths, { run = spawnSync, now = process.hrtime.bigint,
-  toolResolution = 'default', platform = process.platform } = {}) {
+  toolResolution = 'default', platform = process.platform, optimization = 'O2' } = {}) {
+  assert.ok(optimization === 'O2' || optimization === 'O1', 'invalid diagnostic optimization');
   assert.ok(toolResolution === 'default' || toolResolution === 'linux-system-prefix', 'invalid tool resolution');
   assert.ok(toolResolution === 'default' || platform === 'linux', 'system-prefix diagnostic requires Linux');
   assert.ok(Array.isArray(paths) && paths.length > 0 && paths.length <= 16, 'expected one to sixteen C sources');
@@ -22,7 +23,7 @@ export function profileNativeBuilds(paths, { run = spawnSync, now = process.hrti
   const scratch = mkdtempSync(join(tmpdir(), 'oxide-native-build-profile-'));
   const report = { diagnosticOnly: true, nativeBootstrapAccepted: false,
     platform, architecture: process.arch, compiler: '/usr/bin/cc', toolResolution,
-    flags: ['-std=c11', '-O2', ...(toolResolution === 'linux-system-prefix' ? ['-B/usr/bin/'] : [])],
+    flags: ['-std=c11', `-${optimization}`, ...(toolResolution === 'linux-system-prefix' ? ['-B/usr/bin/'] : [])],
     childTimeoutMilliseconds: 170000, builds: [] };
   try {
     for (const [index, input] of inputs.entries()) {
@@ -64,8 +65,10 @@ export function profileNativeBuilds(paths, { run = spawnSync, now = process.hrti
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const prefix = args[0] === '--linux-system-prefix';
-  const report = profileNativeBuilds(prefix ? args.slice(1) : args,
-    { toolResolution: prefix ? 'linux-system-prefix' : 'default' });
+  const inputs = prefix ? args.slice(1) : args;
+  const lowerOptimization = inputs[0] === '--diagnostic-o1';
+  const report = profileNativeBuilds(lowerOptimization ? inputs.slice(1) : inputs,
+    { toolResolution: prefix ? 'linux-system-prefix' : 'default', optimization: lowerOptimization ? 'O1' : 'O2' });
   console.log(JSON.stringify(report, null, 2));
   if (!report.success) process.exitCode = 1;
 }

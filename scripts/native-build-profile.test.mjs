@@ -133,6 +133,36 @@ test('tool resolution refuses unknown policies and non-Linux prefixes before com
   }
 });
 
+test('opt-in O1 is diagnostic only and preserves build containment', t => {
+  const source = fixture(t);
+  let scratch;
+  const report = profileNativeBuilds([source], {
+    platform: 'linux', toolResolution: 'linux-system-prefix', optimization: 'O1',
+    run(command, args, options) {
+      scratch = options.cwd;
+      assert.deepEqual(args.slice(0, 3), ['-std=c11', '-O1', '-B/usr/bin/']);
+      assert.deepEqual(options.env, {});
+      assert.equal(options.timeout, 170000);
+      assert.equal(options.maxBuffer, 2097152);
+      assert.equal(options.shell, false);
+      writeFileSync(args[5], 'binary', { mode: 0o700 });
+      return { status: 0 };
+    },
+  });
+  assert.equal(report.success, true);
+  assert.equal(report.diagnosticOnly, true);
+  assert.equal(report.nativeBootstrapAccepted, false);
+  assert.equal(existsSync(scratch), false);
+});
+
+test('diagnostic optimization refuses arbitrary compiler flags before execution', t => {
+  const source = fixture(t);
+  for (const optimization of ['O0', 'O3', 'O1 -funsafe-math-optimizations', '', null]) {
+    assert.throws(() => profileNativeBuilds([source], { optimization,
+      run() { assert.fail('compiler must not run'); } }), /invalid diagnostic optimization/);
+  }
+});
+
 test('Linux system-prefix failure remains a failed diagnostic and cleans scratch', t => {
   const source = fixture(t);
   let scratch, calls = 0;

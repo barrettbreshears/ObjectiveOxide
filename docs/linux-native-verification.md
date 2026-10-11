@@ -1,5 +1,29 @@
 # Linux Native Verification
 
+### Failed Bootstrap Progress Diagnostics
+
+When the native bootstrap loop exits unsuccessfully, its verifier now includes
+a bounded file-presence snapshot in the error before removing private scratch
+files. It records both seed files and each planned stage's output, optional
+build source and build file. The original error remains the exception cause;
+stdout still contains no success report, and failure prevents image export.
+Only the validated bootstrap program supplies names (at most 64 stages).
+Inspection errors, directories and symbolic links are reported as absent.
+
+These are diagnostics, not accepted stages or executable admission evidence.
+A present file may be empty or partial; presence does not identify whether a
+later timeout occurred during child execution, output validation or building.
+No payload contents are read or retained, no bootstrap work is split across new
+budgets, and execution deadlines and success checks remain unchanged.
+
+A diagnostic retry from the retained seed image fails at the unchanged native
+deadline with outputs 0..14 present, stage 14's build source present but its
+build file absent, and outputs 15..19 absent. This narrows the investigation
+window, not the exact root cause. No image is exported. All 543 macOS script
+tests, 13 focused macOS/Linux ARM64 tests, 369 package checks, retained-release
+audit, formatting and diff checks pass. Logs and the real retry diagnostic use
+`/private/tmp/oxide-bootstrap-progress-*`. This is not full-gate acceptance.
+
 ### Latest Full Resource Attempt Refused
 
 The fresh offline ARM64 runner with `--address-space-mib 64 --fd-limit 32`

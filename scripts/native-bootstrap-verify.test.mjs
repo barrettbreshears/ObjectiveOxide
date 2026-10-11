@@ -17,7 +17,7 @@ for (const options of [['--from-image'], ['--unknown', 'value'], ['--from-image'
 
 // Deliberately invalid native seeds isolate the verifier's rejection paths.
 const fixtureProgram = {"version":1,"stages":[{"stage":"compile:compiler/ooxc.oox","generation":"seed","profile":"compiler","binary":"seed-compiler","configs":{"compiler.input":"compiler/ooxc.oox","compiler.mode":"bytecode"},"sources":[{"name":"compiler/ooxc.oox","origin":"source","key":"compiler/ooxc.oox"}],"output":"compilerArtifact","build":""},{"stage":"compile:runtime/native-driver.oox","generation":"seed","profile":"compiler","binary":"seed-compiler","configs":{"compiler.input":"runtime/native-driver.oox","compiler.mode":"bytecode"},"sources":[{"name":"runtime/native-driver.oox","origin":"source","key":"runtime/native-driver.oox"},{"name":"runtime/native-c.oox","origin":"source","key":"runtime/native-c.oox"},{"name":"runtime/json-string-codec.oox","origin":"source","key":"runtime/json-string-codec.oox"}],"output":"driverArtifact","build":""},{"stage":"lower:compiler.ooxbc","generation":"seed","profile":"compiler","binary":"seed-driver","configs":{"native.input":"compiler.ooxbc"},"sources":[{"name":"compiler.ooxbc","origin":"output","key":"compilerArtifact"}],"output":"regeneratedCompilerC","build":"regenerated-compiler"}]};
-function nativeSeed(program = fixtureProgram, rejectChild = false) {
+function nativeSeed(program = fixtureProgram, rejectChild = false, rejectRunner = false) {
   const processTool = `#include <stdio.h>
 #include <string.h>
 int main(int argc,char **argv){
@@ -29,6 +29,7 @@ int main(int argc,char **argv){
    fputs(!strcmp(key,"driverArtifact")?"driver\\n":"compiler\\n",file);fclose(file);
   }
  }
+ ${rejectRunner ? 'fputs("native-error: execution deadline exceeded", stderr); return 1;' : ''}
  puts(${JSON.stringify(JSON.stringify(program.stages.map(() => ({ elapsedNanoseconds: 1, userMicroseconds: 0, systemMicroseconds: 0, peakResidentBytes: 1, exitCode: 0, signal: 0, timedOut: false }))))});return 0;
 }
 `;
@@ -89,13 +90,14 @@ int main(int argc, char **argv) {
   return seed;
 }
 
-for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, truncated, rejectChild] of [
+for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, truncated, rejectChild, rejectRunner] of [
   ['stale compiler bytecode', 'stale-compiler', 'driver', 'bootstrap stage output differs: 0'],
   ['stale driver bytecode', 'compiler', 'stale-driver', 'bootstrap stage output differs: 1'],
   ['changed regenerated C', 'compiler', 'driver', 'bootstrap stage output differs: 2'],
   ['missing combined entry artifact', 'compiler', 'driver', 'oox-native.oox.ooxbc', true],
   ['truncated emitted program', 'compiler', 'driver', 'incomplete bootstrap program', false, true],
   ['rejected child receipt', 'compiler', 'driver', 'bootstrap child rejected', false, false, true],
+  ['executor deadline with partial files', 'compiler', 'driver', 'native-error: execution deadline exceeded', false, false, false, true],
 ]) {
   test(`native bootstrap rejects ${name}`, () => {
     const root = mkdtempSync(join(tmpdir(), 'oxide-bootstrap-rejection-'));
@@ -115,12 +117,13 @@ for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, trunc
       const verifier = join(root, 'scripts/native-bootstrap-verify.mjs');
       copyFileSync(script, verifier);
       copyFileSync(join(dirname(script), 'native-bootstrap-program.mjs'), join(root, 'scripts/native-bootstrap-program.mjs'));
+      copyFileSync(join(dirname(script), 'native-bootstrap-progress.mjs'), join(root, 'scripts/native-bootstrap-progress.mjs'));
       copyFileSync(join(dirname(script), 'native-bootstrap-tool-build.mjs'), join(root, 'scripts/native-bootstrap-tool-build.mjs'));
       copyFileSync(join(dirname(script), 'native-system-compiler.mjs'), join(root, 'scripts/native-system-compiler.mjs'));
       copyFileSync(join(dirname(script), 'native-compiler-image.mjs'), join(root, 'scripts/native-compiler-image.mjs'));
       copyFileSync(join(dirname(script), 'checked-file-read.mjs'), join(root, 'scripts/checked-file-read.mjs'));
       copyFileSync(join(dirname(script), 'native-resource-probe.c'), join(root, 'scripts/native-resource-probe.c'));
-      const seed = nativeSeed(truncated ? { version: 1, stages: fixtureProgram.stages.slice(0, 1) } : fixtureProgram, rejectChild);
+      const seed = nativeSeed(truncated ? { version: 1, stages: fixtureProgram.stages.slice(0, 1) } : fixtureProgram, rejectChild, rejectRunner);
       writeFileSync(join(root, 'build/native-compiler.c'), seed);
       writeFileSync(join(root, 'build/native-driver.c'), seed);
       writeFileSync(join(root, 'build/bytecode/ooxc.oox.ooxbc'), compilerArtifact);
@@ -136,6 +139,11 @@ for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, trunc
       assert.equal(result.status, 1);
       assert.equal(result.stdout, '', 'failed verification must not emit a success report');
       assert.ok(result.stderr.includes(diagnostic), result.stderr);
+      if (rejectRunner) {
+        assert.ok(result.stderr.includes('bootstrap partial progress (not acceptance):'));
+        assert.ok(result.stderr.includes('"stageAcceptanceEstablished":false'));
+        assert.ok(result.stderr.includes('"outputPublished":true'));
+      }
       assert.equal(existsSync(image), false, 'failed bootstrap must not export an image');
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -1,5 +1,38 @@
 # Production Readiness
 
+### Image Bootstrap Failure Window Narrowed
+
+The verifier now attaches a bounded partial-file diagnostic to native loop
+failures before scratch cleanup, preserving the original exception as cause.
+It does not read payloads, accept partial stages, export failed images or
+increase any deadline/resource ceiling. Inspection failures do not mask the
+executor failure. Empty files count as present; directories and symlinks do not.
+
+A fresh offline Linux ARM64 retry from the retained failed gate's seed image
+again exceeds the native execution deadline. Both seed files are present, as
+are stage outputs 0 through 14. Stage 14 (`lower:entry-again.ooxbc`) has its
+build source present but no build file; outputs 15 through 19 are absent.
+This narrows investigation to the second entry build window, but neither proves
+an exact failing instruction nor identifies the root cause. Concurrent package
+checks were running during this diagnostic retry, so no isolated timing claim
+is made. The earlier isolated failure remains the separate reproduction.
+No image was exported. Diagnostic evidence:
+`/private/tmp/oxide-bootstrap-progress-linux.err`.
+
+All 543 script tests pass on macOS; all 13 focused progress/bootstrap rejection
+tests pass on macOS and offline Linux ARM64. The deadline fixture verifies the
+original error, visible partial-file diagnostics, empty success stdout and no
+image export. All 369 package checks, retained-release audit, formatting and
+diff checks pass; this is diagnostic
+tooling, not a new release or full native gate acceptance. Verification logs
+use `/private/tmp/oxide-bootstrap-progress-*`.
+
+Next is reducing the second entry build cost without widening the cumulative
+executor deadline, then repeating isolated bootstrap and the full Linux gate.
+Hosted x64, independent cold bootstrap, default Rust removal, production resource
+policy, ONNX inference stability, fairness/SLO and deployment remain open.
+Production readiness is not established.
+
 ### Current Full Resource Gate Deadline Failure
 
 The new full offline Linux ARM64 attempt with requested address space 64 MiB

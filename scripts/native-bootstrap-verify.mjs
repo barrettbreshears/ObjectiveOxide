@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseBootstrapProgram } from './native-bootstrap-program.mjs';
+import { bootstrapProgress } from './native-bootstrap-progress.mjs';
 import { buildBootstrapTool } from './native-bootstrap-tool-build.mjs';
 import { systemCompiler, systemStrip } from './native-system-compiler.mjs';
 import { assertNewImagePath, imageSources, verifyCompilerImage, writeCompilerImage } from './native-compiler-image.mjs';
@@ -264,17 +265,23 @@ try {
   const program = parseBootstrapProgram(stagePolicy('emit-bootstrap-program',
     [...stageReferences].flatMap(([logical, path]) => ['--source', logical, path])));
   const outputs = new Map(program.stages.map(row => [row.output, { path: join(scratch, row.output) }]));
-  const receipt = run(processRunner, ['--resource-profile', 'compiler', '--config', 'operation', fromImage ? 'bootstrap-seeds' : 'bootstrap',
-    '--config', 'platform', process.platform,
-    ...(fromImage ? ['--output', 'seed/seed-compiler', join(scratch, 'seed-compiler.c'),
-      '--output', 'seed/seed-driver', join(scratch, 'seed-driver.c')] :
-      ['--execute', 'seed-compiler', compiler, '--execute', 'seed-driver', driver]),
-    '--execute', 'build.compiler', buildCompiler, '--execute-directory', 'bootstrap.work', scratch,
-    ...[...sourceGrants].flatMap(([key, path]) => ['--config', `binding.source/${key}`, path]),
-    ...[...outputs].flatMap(([key, { path }]) => ['--config', `binding.output/${key}`, path, '--output', `stage/${key}`, path]),
-    ...program.stages.filter(row => row.build).flatMap(row => ['--output', `build/${row.build}`, join(scratch, `${row.build}.c`)]),
-    ...[...stageReferences].flatMap(([logical, path]) => ['--source', logical, path]),
-  ]);
+  let receipt;
+  try {
+    receipt = run(processRunner, ['--resource-profile', 'compiler', '--config', 'operation', fromImage ? 'bootstrap-seeds' : 'bootstrap',
+      '--config', 'platform', process.platform,
+      ...(fromImage ? ['--output', 'seed/seed-compiler', join(scratch, 'seed-compiler.c'),
+        '--output', 'seed/seed-driver', join(scratch, 'seed-driver.c')] :
+        ['--execute', 'seed-compiler', compiler, '--execute', 'seed-driver', driver]),
+      '--execute', 'build.compiler', buildCompiler, '--execute-directory', 'bootstrap.work', scratch,
+      ...[...sourceGrants].flatMap(([key, path]) => ['--config', `binding.source/${key}`, path]),
+      ...[...outputs].flatMap(([key, { path }]) => ['--config', `binding.output/${key}`, path, '--output', `stage/${key}`, path]),
+      ...program.stages.filter(row => row.build).flatMap(row => ['--output', `build/${row.build}`, join(scratch, `${row.build}.c`)]),
+      ...[...stageReferences].flatMap(([logical, path]) => ['--source', logical, path]),
+    ]);
+  } catch (error) {
+    throw new Error(`bootstrap partial progress (not acceptance): ${JSON.stringify(bootstrapProgress(scratch, program.stages))}`,
+      { cause: error });
+  }
   const records = JSON.parse(receipt.toString());
   assert.ok(Array.isArray(records), 'invalid native bootstrap loop receipt');
   assert.equal(records.length, program.stages.length, 'native bootstrap receipt count mismatch');
