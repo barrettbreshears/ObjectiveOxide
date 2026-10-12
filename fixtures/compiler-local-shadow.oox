@@ -1,0 +1,39 @@
+fn main() {
+    let value = 1;
+    if true {
+        let value = 2;
+        println(value);
+    }
+    println(value);
+    if false {
+        println(value);
+    } else {
+        let value = 3;
+        println(value);
+    }
+    println(value);
+    if true {
+        let value = value;
+        value = 4;
+        if true {
+            let value = 5;
+            println(value);
+        }
+        println(value);
+    }
+    println(value);
+    let ready = true;
+    while ready {
+        let value = 6;
+        println(value);
+        ready = false;
+    }
+    println(value);
+    let updated = 1;
+    if true {
+        updated = 2;
+        let updated = 3;
+        println(updated);
+    }
+    println(updated);
+}

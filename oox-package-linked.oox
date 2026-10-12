@@ -1,0 +1,140 @@
+import "oox-package-imports.oox";
+
+class NativePackageLinked {
+    var error: String;
+
+    init  {
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg rejected message: &String -> Json {
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-linked-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: false];
+        [result setString: "error" value: message];
+        return result;
+    }
+
+    msg check order: &String -> Json {
+        let compiler = OxCompiler target: "oox-ir";
+        let sources = TokenCursor.new(order);
+        let merged = TokenBuffer.new();
+        let total = 0;
+        let count = 0;
+        while [self not: [sources isEmpty]] {
+            let path = [sources next];
+            let lexical = [compiler lex: File.read(path)];
+            total = Number.add(total, Bytes.length(Bytes.fromUtf8(lexical)));
+            if Number.isPositive(Number.subtract(total, 4194304)) {
+                self.error = "linked token byte budget exceeded";
+                return Json.object();
+            }
+            let tokens = TokenCursor.new(lexical);
+            while [self not: [tokens isEmpty]] {
+                let token = [tokens next];
+                if String.equals(token, "import") {
+                    [tokens next];
+                    [tokens next];
+                } else {
+                    [merged append: token];
+                }
+            }
+            count = Number.add(count, 1);
+        }
+        self.error = [compiler checkLinkedTokens: [merged join]];
+        if [self not: String.isEmpty(self.error)] {
+            return Json.object();
+        }
+        let result = Json.object();
+        [result setNumber: "sourceCount" value: count];
+        [result setNumber: "tokenBytes" value: total];
+        [result setString: "order" value: order];
+        return result;
+    }
+
+    msg admit text: &String -> Json {
+        self.error = "";
+        let imports = NativePackageImports;
+        let admission = [imports admit: text];
+        if [self not: [admission bool: "valid"]] {
+            return [self rejected: [admission string: "error"]];
+        }
+        let imported = [admission object: "inventory"];
+        let orders = [imported object: "scopeOrder"];
+        let source = NativePackageSources;
+        let declaration = [source declarations: text];
+        let graph = [declaration object: "graph"];
+        let sets = SourceCursor.new([graph array: "typecheckSets"]);
+        [sets next];
+        let syntax = JsonSyntaxParser characters: 1048576 items: 16384 depth: 8;
+        let checked = Json.object();
+        let ordinal = 0;
+        while [self not: String.equals([sets peek], "]")] {
+            let members = [syntax value: sets depth: 0];
+            if [self not: String.isEmpty([syntax diagnostic])] {
+                return [self rejected: [syntax diagnostic]];
+            }
+            let scope = String.concat("linked/", Number.toString(ordinal));
+            let result = [self check: [orders string: scope]];
+            if [self not: String.isEmpty(self.error)] {
+                return [self rejected: String.concat(scope, String.concat(": ", self.error))];
+            }
+            [checked setJson: scope value: result];
+            ordinal = Number.add(ordinal, 1);
+            if String.equals([sets peek], ",") {
+                [sets next];
+            }
+        }
+        let inventory = Json.object();
+        [inventory setString: "kind" value: "native-package-linked-inventory"];
+        [inventory setNumber: "formatVersion" value: 1];
+        [inventory setString: "importInventorySha256" value: [admission string: "inventorySha256"]];
+        [inventory setNumber: "linkedSetCount" value: ordinal];
+        [inventory setJson: "sets" value: checked];
+        let report = Json.object();
+        [report setString: "kind" value: "native-package-linked-admission"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setBool: "valid" value: true];
+        [report setString: "error" value: ""];
+        [report setBool: "linkedCompilerChecksExecuted" value: Number.isPositive(ordinal)];
+        [report setBool: "linkedTypecheckExecuted" value: false];
+        [report setBool: "packageTypecheckExecuted" value: false];
+        [report setBool: "defaultRustHostRemoved" value: false];
+        [report setString: "inventorySha256" value: Bytes.sha256(Bytes.fromUtf8([inventory encode]))];
+        [report setJson: "inventory" value: inventory];
+        return report;
+    }
+}
+
+fn main() {
+    let text = File.read(Config.get("package.input"));
+    let operation = Config.get("package.operation");
+    if String.equals(operation, "plan") {
+        let source = NativePackageSources;
+        let declaration = [source declarations: text];
+        println([declaration encode]);
+        return;
+    }
+    if String.equals(operation, "admit") {
+
+    } else {
+        Runtime.fail("unsupported package linked operation");
+    }
+    let linked = NativePackageLinked;
+    let report = [linked admit: text];
+    if File.exists("package.again") {
+        let again = [linked admit: File.read("package.again")];
+        println([report encode]);
+        println([again encode]);
+    } else {
+        println([report encode]);
+    }
+}

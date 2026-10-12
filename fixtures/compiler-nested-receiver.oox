@@ -1,0 +1,49 @@
+class NestedLeaf {
+    msg name -> String {
+        return "nested";
+    }
+
+    msg identity -> NestedLeaf {
+        let leaf = NestedLeaf;
+        return leaf;
+    }
+
+    msg show suffix: String {
+        println(String.concat("statement ", suffix));
+    }
+}
+
+class NestedFactory {
+    msg leaf -> NestedLeaf {
+        println("receiver");
+        let leaf = NestedLeaf;
+        return leaf;
+    }
+
+    msg object -> Json {
+        println("json receiver");
+        let value = Json.object();
+        return value;
+    }
+}
+
+fn nestedSuffix() -> String {
+    println("argument");
+    return "ok";
+}
+
+fn nestedReturn(factory: &NestedFactory) -> String {
+    return [[factory leaf] name];
+}
+
+fn main() {
+    let factory = NestedFactory;
+    println([[factory leaf] name]);
+    println([[[factory leaf] identity] name]);
+    [[factory leaf] show: nestedSuffix()];
+    println([[factory object] encode]);
+    let name = [[factory leaf] name];
+    println(name);
+    println(nestedReturn(factory));
+    [[factory leaf] show: [[factory leaf] name]];
+}

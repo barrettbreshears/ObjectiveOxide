@@ -46,6 +46,21 @@ function withImage(t, action) {
   return action(image, root, payload);
 }
 
+test('image evidence accepts only exact Linux O1 policy while retaining O2 compatibility', t => {
+  const root = mkdtempSync(join(tmpdir(), 'oxide-image-o1-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const payload = fixture();
+  payload.report.nativeBuildFlags = ['-std=c11', '-O1', ...(process.platform === 'linux' ? ['-B/usr/bin/'] : [])];
+  const image = join(root, 'image');
+  if (process.platform === 'linux') {
+    writeCompilerImage(image, payload);
+    verifyCompilerImage(image);
+  } else {
+    assert.throws(() => writeCompilerImage(image, payload), /invalid bootstrap evidence build flags/);
+    assert.equal(existsSync(image), false);
+  }
+});
+
 for (const flags of [['-std=c11'], ['-std=c11', '-O2', '-B/tmp/'], ['-O2', '-std=c11'],
   process.platform === 'linux' ? ['-std=c11', '-O2'] : ['-std=c11', '-O2', '-B/usr/bin/']]) {
   test(`image publisher rejects incorrect platform flags ${JSON.stringify(flags)}`, t => {

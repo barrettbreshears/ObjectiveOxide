@@ -1,0 +1,4 @@
+name "native package source admission"
+check conformance ../runtime/native-package-sources-policy-driver.oox
+check bootstrap-vm ../runtime/native-package-sources-policy-driver.oox
+expect-output "native package source admission policy checks passed"

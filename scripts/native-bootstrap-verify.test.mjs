@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const script = join(dirname(fileURLToPath(import.meta.url)), 'native-bootstrap-verify.mjs');
 
-for (const options of [['--from-image'], ['--unknown', 'value'], ['--from-image', 'a', '--from-image', 'b'], ['--from-image', '/nonexistent/oxide-seed-image']]) {
+for (const options of [['--from-image'], ['--unknown', 'value'], ['--from-image', 'a', '--from-image', 'b'], ['--from-image', '/nonexistent/oxide-seed-image'],
+  ['--build-optimization', 'O0'], ['--build-optimization', 'O3'], ['--build-optimization', 'O1 -Dunsafe'],
+  ['--build-optimization', 'O2', '--build-optimization', 'O2']]) {
   test(`native bootstrap rejects invalid starting-image options ${options.join(' ')}`, () => {
     const result = spawnSync(process.execPath, [script, ...options], { encoding: 'utf8', timeout: 10000 });
     assert.ifError(result.error); assert.equal(result.signal, null); assert.equal(result.status, 1); assert.equal(result.stdout, '');

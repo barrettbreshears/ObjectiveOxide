@@ -11,7 +11,7 @@ class NativeBootstrapBuildPolicy {
         }
         let arguments = Json.array();
         [arguments appendString: "-std=c11"];
-        [arguments appendString: "-O2"];
+        [arguments appendString: [policy buildOptimization: platform]];
         if String.equals(platform, "linux") {
             [arguments appendString: "-B/usr/bin/"];
         }

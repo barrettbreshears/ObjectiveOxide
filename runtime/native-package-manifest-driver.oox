@@ -1,0 +1,53 @@
+import "native-package-manifest.oox";
+
+import "json-syntax-parser.oox";
+
+class NativePackageGraphAccessors {
+    msg verify report: &Json {
+        if [report bool: "valid"] {
+            let graph = [report object: "graph"];
+            let fields = TokenCursor.new("sources\ncoreSources\nentrySources\nlinkedSources\ntypecheckSets\nprofiles\nharnesses\nassets");
+            let remaining = true;
+            while remaining {
+                if [fields isEmpty] {
+                    remaining = false;
+                } else {
+                    let field = [fields next];
+                    let encoded = [graph array: field];
+                    if String.startsWith(encoded, "[") {
+
+                    } else {
+                        Runtime.fail("package array accessor must return serialized text");
+                    }
+                    let syntax = JsonSyntaxParser characters: 1048576 items: 32768 depth: 16;
+                    let canonical = [syntax parse: encoded];
+                    if String.isEmpty([syntax diagnostic]) {
+
+                    } else {
+                        Runtime.fail([syntax diagnostic]);
+                    }
+                    if String.equals(encoded, canonical) {
+
+                    } else {
+                        Runtime.fail("package array accessor round-trip differs");
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() {
+    let parser = NativePackageManifest;
+    let accessors = NativePackageGraphAccessors;
+    let result = [parser parse: File.read(Config.get("package.input"))];
+    [accessors verify: result];
+    if File.exists("package.again") {
+        let again = [parser parse: File.read("package.again")];
+        [accessors verify: again];
+        println([result encode]);
+        println([again encode]);
+    } else {
+        println([result encode]);
+    }
+}

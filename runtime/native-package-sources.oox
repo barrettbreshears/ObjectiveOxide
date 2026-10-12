@@ -1,0 +1,145 @@
+import "native-package-manifest.oox";
+
+import "json-syntax-parser.oox";
+
+class NativePackageSources {
+    var error: String;
+
+    var declaration: Json;
+
+    init  {
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg rejected message: &String -> Json {
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-source-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: false];
+        [result setString: "error" value: message];
+        return result;
+    }
+
+    msg declarations text: &String -> Json {
+        let parser = NativePackageManifest;
+        return [parser parse: text];
+    }
+
+    msg paths encoded: &String buffer output: &TokenBuffer keys seen: &NativePackageKeys {
+        let syntax = JsonSyntaxParser characters: 1048576 items: 16384 depth: 8;
+        let canonical = [syntax parse: encoded];
+        if [self not: String.isEmpty([syntax diagnostic])] {
+            self.error = String.concat([syntax diagnostic], "");
+            return;
+        }
+        let input = SourceCursor.new(canonical);
+        if [self not: String.equals([input next], "[")] {
+            self.error = "source inventory must be an array";
+            return;
+        }
+        let codec = JsonStringCodec characters: 32768;
+        while [self not: String.equals([input peek], "]")] {
+            let path = [codec read: input];
+            if [self not: String.isEmpty([codec diagnostic])] {
+                self.error = String.concat([codec diagnostic], "");
+                return;
+            }
+            if [self not: [seen contains: path]] {
+                if Number.isPositive(Number.subtract([output count], 254)) {
+                    self.error = "package source count budget exceeded";
+                    return;
+                }
+                [seen append: path];
+                [output append: path];
+            }
+            if String.equals([input peek], ",") {
+                [input next];
+            }
+        }
+    }
+
+    msg inventory graph: &Json buffer output: &TokenBuffer {
+        let seen = NativePackageKeys;
+        [self paths: [graph array: "sources"] buffer: output keys: seen];
+        if String.isEmpty(self.error) {
+            [self paths: [graph array: "linkedSources"] buffer: output keys: seen];
+        }
+    }
+
+    msg collect declaration: &Json buffer output: &TokenBuffer {
+        let graph = [declaration object: "graph"];
+        [self inventory: graph buffer: output];
+    }
+
+    msg admit text: &String -> Json {
+        self.error = "";
+        self.declaration = Json.object();
+        let declaration = [self declarations: text];
+        if [self not: [declaration bool: "valid"]] {
+            return [self rejected: [declaration string: "error"]];
+        }
+        let paths = TokenBuffer.new();
+        [self collect: declaration buffer: paths];
+        if [self not: String.isEmpty(self.error)] {
+            return [self rejected: self.error];
+        }
+        let input = TokenCursor.new([paths join]);
+        while [self not: [input isEmpty]] {
+            let path = [input next];
+            if [self not: File.exists(path)] {
+                return [self rejected: String.concat("package text snapshot not granted: ", path)];
+            }
+        }
+        let sizes = Json.object();
+        let total = 0;
+        input = TokenCursor.new([paths join]);
+        while [self not: [input isEmpty]] {
+            let path = [input next];
+            let bytes = File.readBytes(path);
+            let size = Bytes.length(bytes);
+            if Number.isPositive(Number.subtract(size, 1048576)) {
+                return [self rejected: String.concat("package source byte budget exceeded: ", path)];
+            }
+            total = Number.add(total, size);
+            if Number.isPositive(Number.subtract(total, 4194304)) {
+                return [self rejected: "package aggregate source byte budget exceeded"];
+            }
+            [sizes setNumber: path value: size];
+        }
+        let hashes = Json.object();
+        let names = Json.array();
+        input = TokenCursor.new([paths join]);
+        while [self not: [input isEmpty]] {
+            let path = [input next];
+            let bytes = File.readBytes(path);
+            [hashes setString: path value: Bytes.sha256(bytes)];
+            [names appendString: path];
+        }
+        let inventory = Json.object();
+        [inventory setString: "kind" value: "native-package-source-inventory"];
+        [inventory setNumber: "formatVersion" value: 1];
+        [inventory setString: "manifestSha256" value: Bytes.sha256(Bytes.fromUtf8(text))];
+        [inventory setNumber: "sourceCount" value: [paths count]];
+        [inventory setNumber: "totalBytes" value: total];
+        [inventory setJson: "paths" value: names];
+        [inventory setJson: "sourceBytes" value: sizes];
+        [inventory setJson: "sourceSha256" value: hashes];
+        let digest = Bytes.sha256(Bytes.fromUtf8([inventory encode]));
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-source-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: true];
+        [result setString: "error" value: ""];
+        [result setString: "inventorySha256" value: digest];
+        [result setJson: "inventory" value: inventory];
+        self.declaration = declaration;
+        return result;
+    }
+}

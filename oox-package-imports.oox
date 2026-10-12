@@ -1,0 +1,386 @@
+import "compiler/ooxc.oox";
+
+import "runtime/native-package-sources.oox";
+
+class NativePackageImports {
+    var lexer: OxCompiler;
+
+    var error: String;
+
+    var imports: Json;
+
+    var roots: Json;
+
+    var orders: Json;
+
+    var graph: Json;
+
+    var edges: Number;
+
+    var visits: Number;
+
+    init  {
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg rejected message: &String -> Json {
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-import-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: false];
+        [result setString: "error" value: message];
+        return result;
+    }
+
+    msg decoded text: &String -> String {
+        let cursor = SourceCursor.new(text);
+        let output = TokenBuffer.new();
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, "\\") {
+                if [cursor isEmpty] {
+                    self.error = "unterminated import escape";
+                    return "";
+                }
+                character = [cursor next];
+                if String.equals(character, "n") {
+                    character = "\n";
+                } else {
+                    if String.equals(character, "r") {
+                        character = "\r";
+                    } else {
+                        if String.equals(character, "t") {
+                            character = "\t";
+                        }
+                    }
+                }
+            }
+            [output append: character];
+        }
+        return [output text];
+    }
+
+    msg resolve path: &String request request: &String -> String {
+        let decoded = [self decoded: request];
+        if [self not: String.isEmpty(self.error)] {
+            return "";
+        }
+        if String.isEmpty(decoded) {
+            self.error = "empty import path";
+            return "";
+        }
+        if String.startsWith(decoded, "/") {
+            self.error = "absolute import path";
+            return "";
+        }
+        let input = SourceCursor.new(String.concat([self.lexer bytecodeParentPath: path], decoded));
+        let stack = Json.object();
+        let depth = 0;
+        let part = "";
+        let previous = "";
+        let size = 0;
+        let scanning = true;
+        while scanning {
+            let character = "/";
+            if [input isEmpty] {
+                if String.equals(previous, "/") {
+                    self.error = "import path must name a source";
+                    return "";
+                }
+                scanning = false;
+            } else {
+                character = [input next];
+                previous = String.concat(character, "");
+                size = Number.add(size, 1);
+                if Number.isPositive(Number.subtract(size, 8192)) {
+                    self.error = "import path budget exceeded";
+                    return "";
+                }
+                if String.equals(character, "\\") {
+                    self.error = "unsafe import path";
+                    return "";
+                }
+                if String.equals(character, ":") {
+                    self.error = "unsafe import path";
+                    return "";
+                }
+                if Number.isPositive(Number.subtract(32, String.codepoint(character))) {
+                    self.error = "unsafe import path";
+                    return "";
+                }
+                if String.equals(Number.toString(String.codepoint(character)), "127") {
+                    self.error = "unsafe import path";
+                    return "";
+                }
+            }
+            if String.equals(character, "/") {
+                if String.equals(part, "..") {
+                    if [self not: Number.isPositive(depth)] {
+                        self.error = "import escapes package root";
+                        return "";
+                    }
+                    depth = Number.subtract(depth, 1);
+                } else {
+                    if [self not: String.isEmpty(part)] {
+                        if [self not: String.equals(part, ".")] {
+                            [stack setString: Number.toString(depth) value: part];
+                            depth = Number.add(depth, 1);
+                        }
+                    }
+                }
+                part = "";
+            } else {
+                part = String.concat(part, character);
+            }
+        }
+        let result = "";
+        let index = 0;
+        while Number.isPositive(Number.subtract(depth, index)) {
+            if Number.isPositive(index) {
+                result = String.concat(result, "/");
+            }
+            result = String.concat(result, [stack string: Number.toString(index)]);
+            index = Number.add(index, 1);
+        }
+        let policy = SourcePath;
+        let diagnostic = [policy validate: result];
+        if [self not: String.isEmpty(diagnostic)] {
+            self.error = String.concat(diagnostic, "");
+            return "";
+        }
+        return result;
+    }
+
+    msg scan path: &String {
+        let tokens = TokenBuffer.new();
+        [self.lexer lexImports: File.read(path) buffer: tokens];
+        let output = TokenBuffer.new();
+        let seen = NativePackageKeys;
+        let delimiters = Json.object();
+        let depth = 0;
+        while [self not: [tokens isEmpty]] {
+            let token = [tokens next];
+            if String.equals(token, "unterminated_string") {
+                self.error = "unterminated source string";
+                return;
+            }
+            if String.startsWith(token, "unexpected ") {
+                self.error = "invalid source character";
+                return;
+            }
+            if String.equals(token, "import") {
+                if [self not: String.equals(Number.toString(depth), "0")] {
+                    self.error = "import must be top-level";
+                    return;
+                }
+                let value = [tokens next];
+                if [self not: String.startsWith(value, "string ")] {
+                    self.error = "import requires a string path";
+                    return;
+                }
+                if [self not: String.equals([tokens next], "semicolon")] {
+                    self.error = "import requires a semicolon";
+                    return;
+                }
+                let resolved = [self resolve: path request: [self.lexer stringValue: value]];
+                if [self not: String.isEmpty(self.error)] {
+                    return;
+                }
+                if [self not: [seen contains: resolved]] {
+                    self.edges = Number.add(self.edges, 1);
+                    if Number.isPositive(Number.subtract(self.edges, 4096)) {
+                        self.error = "import edge budget exceeded";
+                        return;
+                    }
+                    [seen append: resolved];
+                    [output append: resolved];
+                }
+            } else {
+                if String.contains("\nlbrace\nlparen\nlbracket\n", String.concat("\n", String.concat(token, "\n"))) {
+                    [delimiters setString: Number.toString(depth) value: token];
+                    depth = Number.add(depth, 1);
+                }
+                if String.contains("\nrbrace\nrparen\nrbracket\n", String.concat("\n", String.concat(token, "\n"))) {
+                    if [self not: Number.isPositive(depth)] {
+                        self.error = "unbalanced source delimiters";
+                        return;
+                    }
+                    depth = Number.subtract(depth, 1);
+                    let opening = [delimiters string: Number.toString(depth)];
+                    let expected = "rbracket";
+                    if String.equals(opening, "lbrace") {
+                        expected = "rbrace";
+                    }
+                    if String.equals(opening, "lparen") {
+                        expected = "rparen";
+                    }
+                    if [self not: String.equals(token, expected)] {
+                        self.error = "unbalanced source delimiters";
+                        return;
+                    }
+                }
+                if Number.isPositive(Number.subtract(0, depth)) {
+                    self.error = "unbalanced source delimiters";
+                    return;
+                }
+            }
+        }
+        if [self not: String.equals(Number.toString(depth), "0")] {
+            self.error = "unbalanced source delimiters";
+            return;
+        }
+        [self.imports setString: path value: [output join]];
+    }
+
+    msg visit path: &String allowed allowed: &NativePackageKeys visited visited: &NativePackageKeys ancestors ancestors: &String depth depth: Number order order: &TokenBuffer {
+        if [self not: String.isEmpty(self.error)] {
+            return;
+        }
+        if [self not: [allowed contains: path]] {
+            self.error = String.concat("import outside link scope: ", path);
+            return;
+        }
+        if String.contains(String.concat("\n", ancestors), String.concat("\n", String.concat(path, "\n"))) {
+            self.error = String.concat("package import cycle: ", path);
+            return;
+        }
+        if [visited contains: path] {
+            return;
+        }
+        if Number.isPositive(Number.subtract(depth, 63)) {
+            self.error = "package import depth budget exceeded";
+            return;
+        }
+        self.visits = Number.add(self.visits, 1);
+        if Number.isPositive(Number.subtract(self.visits, 16384)) {
+            self.error = "package import traversal budget exceeded";
+            return;
+        }
+        let input = TokenCursor.new([self.imports string: path]);
+        let active = String.concat(ancestors, String.concat(path, "\n"));
+        while [self not: [input isEmpty]] {
+            [self visit: [input next] allowed: allowed visited: visited ancestors: active depth: Number.add(depth, 1) order: order];
+            if [self not: String.isEmpty(self.error)] {
+                return;
+            }
+        }
+        [visited append: path];
+        [order append: path];
+    }
+
+    msg scope label: &String encoded encoded: &String {
+        let source = NativePackageSources;
+        let paths = TokenBuffer.new();
+        let allowed = NativePackageKeys;
+        [source paths: encoded buffer: paths keys: allowed];
+        if [self not: String.isEmpty(source.error)] {
+            self.error = String.concat(source.error, "");
+            return;
+        }
+        let visited = NativePackageKeys;
+        let order = TokenBuffer.new();
+        let input = TokenCursor.new([paths join]);
+        while [self not: [input isEmpty]] {
+            [self visit: [input next] allowed: allowed visited: visited ancestors: "" depth: 0 order: order];
+            if [self not: String.isEmpty(self.error)] {
+                return;
+            }
+        }
+        [self.roots setString: label value: [paths join]];
+        [self.orders setString: label value: [order join]];
+    }
+
+    msg admit text: &String -> Json {
+        self.lexer = OxCompiler target: "oox-ir";
+        self.error = "";
+        self.edges = 0;
+        self.visits = 0;
+        self.imports = Json.object();
+        self.roots = Json.object();
+        self.orders = Json.object();
+        self.graph = Json.object();
+        let source = NativePackageSources;
+        let snapshots = [source admit: text];
+        if [self not: [snapshots bool: "valid"]] {
+            return [self rejected: [snapshots string: "error"]];
+        }
+        let declaration = source.declaration;
+        let graph = [declaration object: "graph"];
+        let paths = TokenBuffer.new();
+        [source collect: declaration buffer: paths];
+        let input = TokenCursor.new([paths join]);
+        while [self not: [input isEmpty]] {
+            [self scan: [input next]];
+            if [self not: String.isEmpty(self.error)] {
+                return [self rejected: self.error];
+            }
+        }
+        [self scope: "package" encoded: [graph array: "sources"]];
+        let sets = SourceCursor.new([graph array: "typecheckSets"]);
+        [sets next];
+        let syntax = JsonSyntaxParser characters: 1048576 items: 16384 depth: 8;
+        let ordinal = 0;
+        while [self not: String.equals([sets peek], "]")] {
+            let members = [syntax value: sets depth: 0];
+            if [self not: String.isEmpty([syntax diagnostic])] {
+                return [self rejected: [syntax diagnostic]];
+            }
+            [self scope: String.concat("linked/", Number.toString(ordinal)) encoded: members];
+            ordinal = Number.add(ordinal, 1);
+            if String.equals([sets peek], ",") {
+                [sets next];
+            }
+        }
+        if [self not: String.isEmpty(self.error)] {
+            return [self rejected: self.error];
+        }
+        let inventory = Json.object();
+        self.graph = graph;
+        [inventory setString: "kind" value: "native-package-import-inventory"];
+        [inventory setNumber: "formatVersion" value: 1];
+        [inventory setString: "sourceInventorySha256" value: [snapshots string: "inventorySha256"]];
+        [inventory setJson: "imports" value: self.imports];
+        [inventory setJson: "scopeRoots" value: self.roots];
+        [inventory setJson: "scopeOrder" value: self.orders];
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-import-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: true];
+        [result setString: "error" value: ""];
+        [result setString: "inventorySha256" value: Bytes.sha256(Bytes.fromUtf8([inventory encode]))];
+        [result setJson: "inventory" value: inventory];
+        return result;
+    }
+}
+
+fn main() {
+    let source = NativePackageSources;
+    let text = File.read(Config.get("package.input"));
+    let operation = Config.get("package.operation");
+    if String.equals(operation, "plan") {
+        let declaration = [source declarations: text];
+        println([declaration encode]);
+        return;
+    }
+    if String.equals(operation, "admit") {
+
+    } else {
+        Runtime.fail("unsupported package import operation");
+    }
+    let imports = NativePackageImports;
+    let result = [imports admit: text];
+    if File.exists("package.again") {
+        let again = [imports admit: File.read("package.again")];
+        println([result encode]);
+        println([again encode]);
+    } else {
+        println([result encode]);
+    }
+}

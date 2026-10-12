@@ -1,0 +1,25 @@
+import "native-package-sources.oox";
+
+fn main() {
+    let admission = NativePackageSources;
+    let operation = Config.get("package.operation");
+    let text = File.read(Config.get("package.input"));
+    if String.equals(operation, "plan") {
+        let declaration = [admission declarations: text];
+        println([declaration encode]);
+        return;
+    }
+    if String.equals(operation, "admit") {
+
+    } else {
+        Runtime.fail("unsupported package source operation");
+    }
+    let result = [admission admit: text];
+    if File.exists("package.again") {
+        let again = [admission admit: File.read("package.again")];
+        println([result encode]);
+        println([again encode]);
+    } else {
+        println([result encode]);
+    }
+}

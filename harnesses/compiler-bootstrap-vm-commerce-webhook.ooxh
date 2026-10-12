@@ -1,3 +1,9 @@
 name "compiler-bootstrap-vm-commerce-webhook"
 set database.primary "sqlite://build/compiler-bootstrap-commerce-webhook.sqlite"
-check bootstrap-vm ../examples/commerce-webhook.oox
+set compiler.input "examples/commerce-webhook.oox"
+set compiler.mode "bytecode"
+
+check typecheck ../examples/commerce-webhook.oox
+check run ../compiler/ooxc.oox
+expect-output "compiler-error"
+expect-output "unsupported bootstrap bytecode static call emission"

@@ -1,0 +1,4 @@
+name "compiler-return-scan"
+check conformance ../compiler-return-scan-driver.oox
+check bootstrap-vm ../compiler-return-scan-driver.oox
+expect-output "compiler bounded return scan checks passed"

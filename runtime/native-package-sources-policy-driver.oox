@@ -1,0 +1,49 @@
+import "native-package-sources.oox";
+
+fn main() {
+    let admission = NativePackageSources;
+    let invalid = [admission admit: "source \"../a.oox\""];
+    if [invalid bool: "valid"] {
+        Runtime.fail("unsafe package source admitted");
+    }
+    let missing = [admission admit: "source \"missing.oox\""];
+    if [missing bool: "valid"] {
+        Runtime.fail("ungranted package source admitted");
+    }
+    if String.contains([missing string: "error"], "text snapshot not granted") {
+
+    } else {
+        Runtime.fail("source admission diagnostic differs");
+    }
+    let empty = [admission admit: "name \"empty\""];
+    if String.equals([admission.declaration encode], "{}") {
+        Runtime.fail("successful source admission lost its declaration");
+    }
+    if [empty bool: "valid"] {
+
+    } else {
+        Runtime.fail("empty source inventory rejected");
+    }
+    let inventory = [empty object: "inventory"];
+    if String.equals(Number.toString([inventory number: "sourceCount"]), "0") {
+
+    } else {
+        Runtime.fail("empty source count differs");
+    }
+    let saved = [empty encode];
+    let rejected = [admission admit: "main \"missing.oox\""];
+    if [rejected bool: "valid"] {
+        Runtime.fail("invalid main admitted");
+    }
+    if String.equals([admission.declaration encode], "{}") {
+
+    } else {
+        Runtime.fail("failed source admission retained a declaration");
+    }
+    if String.equals([empty encode], saved) {
+
+    } else {
+        Runtime.fail("prior source inventory mutated");
+    }
+    println("native package source admission policy checks passed");
+}

@@ -1,0 +1,48 @@
+import "compiler/ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let body = TokenBuffer.new();
+    [body append: "lbrace"];
+    let index = 0;
+    while Number.isPositive(Number.subtract(500, index)) {
+        [body append: "ident padding"];
+        index = Number.add(index, 1);
+    }
+    [body append: "return"];
+    [body append: "number 1"];
+    [body append: "rbrace"];
+    let tokens = [body join];
+    let tail = TokenBuffer.new();
+    index = 0;
+    while Number.isPositive(Number.subtract(500, index)) {
+        [tail append: "ident padding"];
+        index = Number.add(index, 1);
+    }
+    if String.isEmpty([compiler bytecodeMessageClose: [tail join]]) {
+
+    } else {
+        Runtime.fail("unterminated message tail changed");
+    }
+    if [compiler hasReturnStatement: tokens] {
+
+    } else {
+        Runtime.fail("long return scan failed");
+    }
+    if String.equals([compiler returnLiteralType: tokens], "Number") {
+
+    } else {
+        Runtime.fail("long return type scan failed");
+    }
+    let nested = "lbrace\nlbrace\nreturn\nstring nested\nrbrace\nreturn\nnumber 1\nrbrace";
+    if String.equals([compiler returnLiteralType: nested], "Number") {
+
+    } else {
+        Runtime.fail("nested return scan changed");
+    }
+    let later = "lbrace\nrbrace\nlbrace\nreturn\nnumber 1\nrbrace";
+    if [compiler hasReturnStatement: later] {
+        Runtime.fail("later return counted");
+    }
+    println("compiler bounded return scan checks passed");
+}

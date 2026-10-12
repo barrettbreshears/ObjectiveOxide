@@ -39,7 +39,13 @@ export function checkEvidence(evidence, manifestSha256) {
     for (const key of ['exactNativeRegeneration', 'exactNativeEntryRegeneration', 'exactNativeEntrySourceExecution', 'exactNestedImportExecution']) assert.equal(report[key], true, `${name}:${key}`);
     assert.equal(report.rustLauncherInvoked, false);
     assert.equal(report.physicalResourceAcceptance, false);
+    assert.ok(['O1', 'O2'].some(optimization => Array.isArray(report.nativeBuildFlags)
+      && report.nativeBuildFlags.length === 3
+      && ['-std=c11', `-${optimization}`, '-B/usr/bin/'].every((flag, index) => report.nativeBuildFlags[index] === flag)),
+    `${name}: invalid bootstrap build flags`);
   }
+  assert.deepEqual(evidence['seed-bootstrap'].nativeBuildFlags, evidence['image-bootstrap'].nativeBuildFlags,
+    'mixed bootstrap build policy');
   for (const key of ['compilerCSha256', 'driverCSha256', 'entryCSha256', 'backendSourceSha256']) {
     assert.match(evidence['seed-bootstrap'][key], /^[a-f0-9]{64}$/);
     assert.equal(evidence['seed-bootstrap'][key], evidence['image-bootstrap'][key], key);

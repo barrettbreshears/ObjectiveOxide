@@ -1,6 +1,23 @@
 import "native-image-integrity.oox";
 
 class NativeBootstrapEvidence {
+    msg buildOptimization platform: &String -> String {
+        let requested = "O2";
+        if File.exists("bootstrap/build-optimization") {
+            requested = File.read("bootstrap/build-optimization");
+        }
+        if String.equals(requested, "O2") {
+            return "-O2";
+        }
+        if String.equals(platform, "linux") {
+            if String.equals(requested, "O1") {
+                return "-O1";
+            }
+        }
+        Runtime.fail("invalid bootstrap build optimization");
+        return "";
+    }
+
     msg stages -> String {
         return "compile:compiler/ooxc.oox\ncompile:runtime/native-driver.oox\nlower:compiler.ooxbc\nlower:driver.ooxbc\ncompile:compiler/ooxc.oox\ncompile:runtime/native-driver.oox\nlower:compiler-again.ooxbc\nlower:driver-again.ooxbc\ncompile:examples/nested-import-main.oox\nlower:nested.ooxbc\nexecute:nested-import\ncompile:oox-native.oox\nlower:entry.ooxbc\ncompile:oox-native.oox\nlower:entry-again.ooxbc\ncompile:oox-native.oox\nlower:entry-final.ooxbc\ncompile-and-lower:nested-import\nexecute:entry-nested-import\nreject:unsupported-entry-mode\n";
     }
@@ -314,7 +331,7 @@ class NativeBootstrapEvidence {
         }
         let error = [policy childResult: report status: Number.toString([child number: "exitCode"]) signal: signal];
         if [policy not: String.isEmpty(error)] {
-            Runtime.fail(error);
+            Runtime.fail(String.concat(error, String.concat(": ", [receipt encode])));
         }
         return receipt;
     }
@@ -422,8 +439,18 @@ class NativeBootstrapEvidence {
         if String.equals(platform, "linux") {
             buildFlags = "[\"-std=c11\",\"-O2\",\"-B/usr/bin/\"]";
         }
-        if [self not: String.equals([report string: "nativeBuildFlags"], buildFlags)] {
-            return "invalid bootstrap evidence build flags";
+        let alternate = "";
+        if String.equals(platform, "linux") {
+            alternate = "[\"-std=c11\",\"-O1\",\"-B/usr/bin/\"]";
+        }
+        let actualFlags = [report string: "nativeBuildFlags"];
+        if [self not: String.equals(actualFlags, buildFlags)] {
+            if [self not: String.equals(actualFlags, alternate)] {
+                return "invalid bootstrap evidence build flags";
+            }
+            if String.isEmpty(alternate) {
+                return "invalid bootstrap evidence build flags";
+            }
         }
         let hashes = TokenCursor.new("entryArtifactSha256\nentryCSha256\nentrySourceSha256\ncompilerCSha256\ndriverCSha256\ncompilerSourceSha256\nbackendSourceSha256\ndriverSourceSha256\ncodecSourceSha256\nprocessDriverSourceSha256\nnestedSourceSha256\nnestedLibrarySha256\n");
         let digest = ArtifactDigest;

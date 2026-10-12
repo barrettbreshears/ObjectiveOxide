@@ -142,6 +142,7 @@ function fixture() {
     exactNativeRegeneration: true, exactNativeEntryRegeneration: true, exactNativeEntrySourceExecution: true,
     exactNestedImportExecution: true, rustLauncherInvoked: false, physicalResourceAcceptance: false,
     compilerCSha256: digest, driverCSha256: digest, entryCSha256: digest, backendSourceSha256: digest,
+    nativeBuildFlags: ['-std=c11', '-O2', '-B/usr/bin/'],
   });
   Object.assign(evidence.process, { cases: 64, normalAndSanitized: true, nativeCompiler: true, rustHostExecution: false });
   for (const name of ['process', 'process-admission', 'selection', 'concurrent-soak', 'queued-shutdown']) {
@@ -213,6 +214,26 @@ test('completion receipt records only scoped gates and does not mutate evidence'
   assert.equal(receipt.productionAccepted, false);
   assert.equal(receipt.hostedRunnerAccepted, false);
   assert.deepEqual(receipt.reports, reports);
+});
+
+test('completion accepts matching O1 and O2 bootstrap policy but rejects mixed or unsafe flags', () => {
+  for (const optimization of ['O1', 'O2']) {
+    const evidence = fixture();
+    for (const name of ['seed-bootstrap', 'image-bootstrap'])
+      evidence[name].nativeBuildFlags = ['-std=c11', `-${optimization}`, '-B/usr/bin/'];
+    assert.equal(checkEvidence(evidence, digest).productionAccepted, false);
+  }
+  const mixed = fixture();
+  mixed['image-bootstrap'].nativeBuildFlags[1] = '-O1';
+  assert.throws(() => checkEvidence(mixed, digest), /mixed bootstrap build policy/);
+  for (const name of ['seed-bootstrap', 'image-bootstrap']) {
+    for (const flags of [undefined, [], ['-std=c11', '-O3', '-B/usr/bin/'],
+      ['-O1', '-std=c11', '-B/usr/bin/'], ['-std=c11', '-O1'],
+      ['-std=c11', '-O1', '-B/usr/bin/', '-Dunsafe']]) {
+      const changed = fixture(); changed[name].nativeBuildFlags = flags;
+      assert.throws(() => checkEvidence(changed, digest), /invalid bootstrap build flags/);
+    }
+  }
 });
 
 function snapshots(evidence = fixture()) {

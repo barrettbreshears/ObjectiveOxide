@@ -1,0 +1,111 @@
+import "oox-package-imports.oox";
+
+class NativePackageEntries {
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg rejected message: &String -> Json {
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-entry-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: false];
+        [result setString: "error" value: message];
+        return result;
+    }
+
+    msg admit text: &String -> Json {
+        let imports = NativePackageImports;
+        let admission = [imports admit: text];
+        if [self not: [admission bool: "valid"]] {
+            return [self rejected: [admission string: "error"]];
+        }
+        let source = NativePackageSources;
+        let graph = imports.graph;
+        let roles = [graph object: "sourceRoles"];
+        let members = TokenBuffer.new();
+        let allowed = NativePackageKeys;
+        [source paths: [graph array: "sources"] buffer: members keys: allowed];
+        let roots = TokenBuffer.new();
+        let rootKeys = NativePackageKeys;
+        [source paths: [graph array: "entrySources"] buffer: roots keys: rootKeys];
+        if [self not: String.isEmpty(source.error)] {
+            return [self rejected: source.error];
+        }
+        let input = TokenCursor.new([roots join]);
+        let entries = Json.object();
+        while [self not: [input isEmpty]] {
+            let path = [input next];
+            let visited = NativePackageKeys;
+            let order = TokenBuffer.new();
+            [imports visit: path allowed: allowed visited: visited ancestors: "" depth: 0 order: order];
+            if [self not: String.isEmpty(imports.error)] {
+                return [self rejected: imports.error];
+            }
+            let entry = Json.object();
+            [entry setString: "role" value: [roles string: path]];
+            [entry setNumber: "sourceCount" value: [order count]];
+            [entry setString: "order" value: [order join]];
+            [entries setJson: path value: entry];
+        }
+        let imported = [admission object: "inventory"];
+        let inventory = Json.object();
+        [inventory setString: "kind" value: "native-package-entry-inventory"];
+        [inventory setNumber: "formatVersion" value: 1];
+        [inventory setString: "importInventorySha256" value: [admission string: "inventorySha256"]];
+        [inventory setJson: "imports" value: [imported object: "imports"]];
+        [inventory setNumber: "entryCount" value: [roots count]];
+        [inventory setJson: "entries" value: entries];
+        let report = Json.object();
+        [report setString: "kind" value: "native-package-entry-admission"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setBool: "valid" value: true];
+        [report setString: "error" value: ""];
+        [report setBool: "entryGraphsResolved" value: Number.isPositive([roots count])];
+        [report setBool: "entryCompilerChecksExecuted" value: false];
+        [report setBool: "entryTypecheckExecuted" value: false];
+        [report setBool: "packageTypecheckExecuted" value: false];
+        [report setBool: "defaultRustHostRemoved" value: false];
+        [report setString: "inventorySha256" value: Bytes.sha256(Bytes.fromUtf8([inventory encode]))];
+        [report setJson: "inventory" value: inventory];
+        return report;
+    }
+}
+
+fn main() {
+    let text = File.read(Config.get("package.input"));
+    let operation = Config.get("package.operation");
+    if String.equals(operation, "sources") {
+        let source = NativePackageSources;
+        println([[source admit: text] encode]);
+        return;
+    }
+    if String.equals(operation, "imports") {
+        let imports = NativePackageImports;
+        println([[imports admit: text] encode]);
+        return;
+    }
+    if String.equals(operation, "plan") {
+        let source = NativePackageSources;
+        let declaration = [source declarations: text];
+        println([declaration encode]);
+        return;
+    }
+    if String.equals(operation, "admit") {
+
+    } else {
+        Runtime.fail("unsupported package entry operation");
+    }
+    let entries = NativePackageEntries;
+    let report = [entries admit: text];
+    if File.exists("package.again") {
+        let again = [entries admit: File.read("package.again")];
+        println([report encode]);
+        println([again encode]);
+    } else {
+        println([report encode]);
+    }
+}

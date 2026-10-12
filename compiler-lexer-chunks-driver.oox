@@ -1,0 +1,11 @@
+import "compiler/ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let input = File.read(Config.get("lexer.input"));
+    if String.equals(Config.get("lexer.mode"), "strip") {
+        println([compiler bytecodeWithoutLibraryMain: input]);
+    } else {
+        println([compiler lex: input]);
+    }
+}

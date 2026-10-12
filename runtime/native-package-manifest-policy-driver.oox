@@ -1,0 +1,167 @@
+import "native-package-manifest.oox";
+
+class NativePackageManifestChecks {
+    msg rejected parser: &NativePackageManifest text text: &String diagnostic diagnostic: &String {
+        let result = [parser parse: text];
+        if [result bool: "valid"] {
+            Runtime.fail("invalid package admitted");
+        }
+        if String.contains([result string: "error"], diagnostic) {
+
+        } else {
+            Runtime.fail("package diagnostic differs");
+        }
+        if String.contains([result encode], "\"graph\"") {
+            Runtime.fail("rejected package exposed a graph");
+        }
+    }
+}
+
+fn main() {
+    let keys = NativePackageKeys;
+    [keys append: "ab"];
+    if [keys contains: "ba"] {
+        Runtime.fail("package key hash collision admitted");
+    }
+    [keys append: "ba"];
+    if [keys contains: "ab"] {
+
+    } else {
+        Runtime.fail("package key disappeared after collision");
+    }
+    if [keys contains: "ba"] {
+
+    } else {
+        Runtime.fail("colliding package key was not retained");
+    }
+    let parser = NativePackageManifest;
+    let bounded = NativePackageKeys;
+    let index = 0;
+    while Number.isPositive(Number.subtract(260, index)) {
+        let key = String.concat("cache/", Number.toString(index));
+        if [bounded contains: key] {
+            Runtime.fail("bucket cache admitted an absent key");
+        }
+        [bounded append: key];
+        if [bounded contains: key] {
+
+        } else {
+            Runtime.fail("bucket cache lost an inserted key");
+        }
+        index = Number.add(index, 1);
+    }
+    if String.equals(Number.toString(bounded.bucketCacheCount), "256") {
+
+    } else {
+        Runtime.fail("bucket cache count escaped its bound");
+    }
+    if [bounded contains: "cache/not-present"] {
+        Runtime.fail("full bucket cache admitted an absent key");
+    }
+    if [bounded contains: "cache/259"] {
+
+    } else {
+        Runtime.fail("uncached key was not retained");
+    }
+    if String.equals(Number.toString(bounded.bucketCacheCount), "256") {
+
+    } else {
+        Runtime.fail("full bucket cache grew after membership queries");
+    }
+    let checks = NativePackageManifestChecks;
+    let multiline = NativePackageKeys;
+    [multiline append: "a\nb"];
+    if [multiline contains: "a\nb"] {
+
+    } else {
+        Runtime.fail("uncached multiline key was not retained");
+    }
+    if String.equals(Number.toString(multiline.bucketCacheCount), "0") {
+
+    } else {
+        Runtime.fail("multiline key entered the delimiter-based cache");
+    }
+    let text = "name \"site\"\nmain \"src/main.oox\"\nsource \"stdlib/core.oox\"\napplication \"src/main.oox\"\ntypecheck_set \"linked/one.oox\" \"linked/two.oox\"\nset \"port\" \"3000\"\nsecret \"token\" \"SITE_TOKEN\"\nprofile \"local\"\nset \"port\" \"4000\"\n";
+    let accepted = [parser parse: text];
+    if [accepted bool: "valid"] {
+
+    } else {
+        Runtime.fail([accepted string: "error"]);
+    }
+    let graph = [accepted object: "graph"];
+    let core = [graph array: "coreSources"];
+    if String.equals(core, "[\"stdlib/core.oox\"]") {
+
+    } else {
+        Runtime.fail("core source boundary differs");
+    }
+    let entries = [graph array: "entrySources"];
+    if String.equals(entries, "[\"src/main.oox\"]") {
+
+    } else {
+        Runtime.fail("entry source boundary differs");
+    }
+    let sets = [graph array: "typecheckSets"];
+    if String.equals(sets, "[[\"linked/one.oox\",\"linked/two.oox\"]]") {
+
+    } else {
+        Runtime.fail("linked source boundary differs");
+    }
+    let settings = [graph object: "settings"];
+    let port = [settings string: "port"];
+    if String.equals(port, "3000") {
+
+    } else {
+        Runtime.fail("package setting differs");
+    }
+    let secrets = [graph object: "secrets"];
+    let token = [secrets string: "token"];
+    if String.equals(token, "SITE_TOKEN") {
+
+    } else {
+        Runtime.fail("secret reference was resolved");
+    }
+    if String.equals([graph string: "active_profile"], "local") {
+
+    } else {
+        Runtime.fail("default profile differs");
+    }
+    let saved = [accepted encode];
+    let replacement = Json.array();
+    [replacement appendString: "replacement.oox"];
+    [graph setJson: "coreSources" value: replacement];
+    if String.equals(core, "[\"stdlib/core.oox\"]") {
+
+    } else {
+        Runtime.fail("array accessor string snapshot mutated");
+    }
+    if String.equals([accepted encode], saved) {
+
+    } else {
+        Runtime.fail("graph accessor mutated admission report");
+    }
+    [checks rejected: parser text: "source \"a.oox\"\nexample \"a.oox\"" diagnostic: "duplicate declaration: source"];
+    [checks rejected: parser text: "main \"missing.oox\"" diagnostic: "main is not a declared source"];
+    [checks rejected: parser text: "source \"../a.oox\"" diagnostic: "unsafe source path"];
+    [checks rejected: parser text: "asset \"media/../a\"" diagnostic: "unsafe asset path"];
+    [checks rejected: parser text: "harness \"a.oox\"" diagnostic: "invalid path extension"];
+    [checks rejected: parser text: "profile \"local\"\nprofile \"local\"" diagnostic: "duplicate declaration: profile"];
+    [checks rejected: parser text: "active_profile \"missing\"" diagnostic: "unknown active profile"];
+    [checks rejected: parser text: "set \"a\" \"x\"\nsecret \"a\" \"ENV\"" diagnostic: "duplicate declaration: configuration"];
+    [checks rejected: parser text: "typecheck_set \"a.oox\" \"a.oox\"" diagnostic: "duplicate linked source"];
+    [checks rejected: parser text: "model \"a\" \"x\"\nmodel \"a\" \"y\"" diagnostic: "duplicate declaration: model"];
+    [checks rejected: parser text: "name \"unterminated" diagnostic: "unterminated manifest quote"];
+    [checks rejected: parser text: "unknown \"x\"" diagnostic: "unknown manifest directive"];
+    if String.equals([accepted encode], saved) {
+
+    } else {
+        Runtime.fail("prior package graph mutated");
+    }
+    let recovered = [parser parse: text];
+    if String.equals([recovered encode], saved) {
+
+    } else {
+        Runtime.fail("package parser did not recover");
+    }
+    println("native package admission policy checks passed");
+}

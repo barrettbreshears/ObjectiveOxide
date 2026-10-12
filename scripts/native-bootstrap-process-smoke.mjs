@@ -78,9 +78,14 @@ int main(int argc,char **argv){
       rmSync(marker, { force: true }); rmSync(buildSource, { force: true }); rmSync(buildBinary, { force: true });
       const configs = { 'stage.index': '2', 'stage.name': 'lower:compiler.ooxbc', 'stage.generation': 'seed',
         'stage.profile': 'compiler', operation: 'build', platform: process.platform, 'build.name': 'regenerated-compiler', ...changes };
+      const optimization = configs['build.optimization'];
+      delete configs['build.optimization'];
+      const optimizationPath = join(scratch, 'build-optimization');
+      if (optimization !== undefined) writeFileSync(optimizationPath, optimization);
       return ['--resource-profile', 'compiler', '--execute', 'stage.child', executable,
         '--process-directory', 'stage.work', scratch, '--source', 'actual', buildActual,
         '--source', 'build/native-compiler.c', buildReference,
+        ...(optimization === undefined ? [] : ['--source', 'bootstrap/build-optimization', optimizationPath]),
         ...(publish ? ['--output', 'build.source', buildSource] : []),
         ...Object.entries(configs).flatMap(([key, value]) => ['--config', key, value])];
     }
@@ -117,6 +122,18 @@ int main(int argc,char **argv){
         ['-std=c11', '-O2', ...(platform === 'linux' ? ['-B/usr/bin/'] : []),
           'regenerated-compiler.c', '-o', 'regenerated-compiler']); cases++;
     }
+    const o1 = invoke(binary, buildArgs({ platform: 'linux', 'build.optimization': 'O1' }, fixture));
+    assert.equal(o1.status, 1);
+    assert.deepEqual(readFileSync(join(scratch, 'child-argv'), 'utf8').trim().split('\n'),
+      ['-std=c11', '-O1', '-B/usr/bin/', 'regenerated-compiler.c', '-o', 'regenerated-compiler']); cases++;
+    for (const changes of [{ platform: 'darwin', 'build.optimization': 'O1' },
+      { platform: 'linux', 'build.optimization': 'O3' }, { platform: 'linux', 'build.optimization': 'O1 -Dunsafe' }]) {
+      rmSync(marker, { force: true });
+      const rejected = invoke(binary, buildArgs(changes, fixture));
+      assert.equal(rejected.status, 1);
+      assert.match(rejected.stderr.toString(), /invalid bootstrap build optimization/);
+      assert.equal(existsSync(marker), false); cases++;
+    }
     const unsupportedBuild = invoke(binary, buildArgs({ platform: 'unknown' }, fixture));
     assert.equal(unsupportedBuild.status, 1);
     assert.match(unsupportedBuild.stderr.toString(), /unsupported bootstrap tool platform/);
@@ -140,6 +157,19 @@ int main(int argc,char **argv){
     }
     for (const mode of ['fail', 'diagnostic', 'signal', 'invalid']) {
       const { args, output } = argumentsFor(mode); const result = invoke(binary, args);
+      if (mode === 'fail' || mode === 'signal') {
+        const prefix = mode === 'fail' ? 'native-error: bootstrap probe status failed: '
+          : 'native-error: bootstrap probe signal failed: ';
+        const diagnostic = result.stderr.toString();
+        assert.ok(diagnostic.startsWith(prefix), diagnostic);
+        const receipt = JSON.parse(diagnostic.slice(prefix.length));
+        assert.equal(Object.keys(receipt).length, 7);
+        assert.equal(receipt.exitCode, mode === 'fail' ? 7 : 0);
+        assert.equal(receipt.signal, mode === 'signal' ? 15 : 0);
+        assert.equal(receipt.timedOut, false);
+        assert.ok(receipt.elapsedNanoseconds > 0);
+        assert.ok(receipt.peakResidentBytes > 0);
+      }
       assert.equal(result.status, 1); assert.equal(result.stdout.length, 0); assert.equal(existsSync(output), false); cases++;
     }
     writeFileSync(stageReference, 'accepted');
@@ -268,6 +298,8 @@ int main(int argc,char **argv){
     for (const platform of ['darwin', 'linux']) {
       const result = invoke(binary, toolArgs({ platform, cc: fixture }));
       assert.equal(result.status, 1);
+      assert.equal(existsSync(marker), true, result.stderr.toString());
+      assert.match(result.stderr.toString(), /bootstrap tool build unexpected output/);
       assert.deepEqual(readFileSync(join(scratch, 'child-argv'), 'utf8').trim().split('\n'),
         ['-std=c11', '-O2', ...(platform === 'linux' ? ['-B/usr/bin/'] : []),
           'image-publisher.c', '-o', 'image-publisher', ...(platform === 'linux' ? ['-lcrypto'] : [])]); cases++;

@@ -1,0 +1,566 @@
+import "source-path.oox";
+
+class NativePackageKeys {
+    var buckets: Json;
+
+    var names: String;
+
+    var bucketCache: Json;
+
+    var bucketCacheCount: Number;
+
+    var bucketCacheNames: String;
+
+    init  {
+        self.buckets = Json.object();
+        self.names = "\n";
+        self.bucketCache = Json.object();
+        self.bucketCacheCount = 0;
+        self.bucketCacheNames = "\n";
+    }
+
+    msg bucket key: &String -> String {
+        let canCache = true;
+        if String.contains(key, "\n") {
+            canCache = false;
+        }
+        if canCache {
+            let candidate = String.concat("\n", String.concat(key, "\n"));
+            if String.contains(self.bucketCacheNames, candidate) {
+                return [self.bucketCache string: key];
+            }
+        }
+        let cursor = SourceCursor.new(key);
+        let total = 0;
+        let remaining = true;
+        while remaining {
+            if [cursor isEmpty] {
+                remaining = false;
+            } else {
+                let code = String.codepoint([cursor next]);
+                if Number.isPositive(Number.subtract(code, 127)) {
+                    code = 0;
+                }
+                total = Number.add(total, code);
+                while Number.isPositive(Number.subtract(total, 63)) {
+                    total = Number.subtract(total, 64);
+                }
+            }
+        }
+        let result = Number.toString(total);
+        if canCache {
+            if Number.isPositive(Number.subtract(256, self.bucketCacheCount)) {
+                [self.bucketCache setString: key value: result];
+                self.bucketCacheNames = String.concat(self.bucketCacheNames, String.concat(key, "\n"));
+                self.bucketCacheCount = Number.add(self.bucketCacheCount, 1);
+            }
+        }
+        return result;
+    }
+
+    msg contains key: &String -> Bool {
+        let bucket = [self bucket: key];
+        let candidate = String.concat("\n", String.concat(bucket, "\n"));
+        if String.contains(self.names, candidate) {
+            return String.contains([self.buckets string: bucket], String.concat("\n", String.concat(key, "\n")));
+        }
+        return false;
+    }
+
+    msg append key: &String {
+        let bucket = [self bucket: key];
+        let candidate = String.concat("\n", String.concat(bucket, "\n"));
+        let records = "\n";
+        if String.contains(self.names, candidate) {
+            records = [self.buckets string: bucket];
+        } else {
+            self.names = String.concat(self.names, String.concat(bucket, "\n"));
+        }
+        [self.buckets setString: bucket value: String.concat(records, String.concat(key, "\n"))];
+    }
+}
+
+class NativePackageManifest {
+    var error: String;
+
+    var line: Number;
+
+    var scope: String;
+
+    var active: String;
+
+    var seen: NativePackageKeys;
+
+    var graph: Json;
+
+    var sources: Json;
+
+    var roles: Json;
+
+    var core: Json;
+
+    var entries: Json;
+
+    var harnesses: Json;
+
+    var assets: Json;
+
+    var models: Json;
+
+    var profiles: Json;
+
+    var settings: Json;
+
+    var secrets: Json;
+
+    var sets: Json;
+
+    var linked: Json;
+
+    var profileCount: Number;
+
+    var setCount: Number;
+
+    init  {
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail message: &String {
+        if String.isEmpty(self.error) {
+            self.error = String.concat("line ", String.concat(Number.toString(self.line), String.concat(": ", message)));
+        }
+    }
+
+    msg key: &String -> Bool {
+        if String.isEmpty(value) {
+            [self fail: "empty declaration key"];
+            return false;
+        }
+        let cursor = SourceCursor.new(value);
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if Number.isPositive(Number.subtract(32, String.codepoint(character))) {
+                [self fail: "control character in declaration key"];
+                return false;
+            }
+            if String.equals(character, String.fromCodepoint(127)) {
+                [self fail: "control character in declaration key"];
+                return false;
+            }
+        }
+        return true;
+    }
+
+    msg unique namespace: &String key key: &String -> Bool {
+        let identity = String.concat(namespace, String.concat("\t", key));
+        if [self.seen contains: identity] {
+            [self fail: String.concat("duplicate declaration: ", namespace)];
+            return false;
+        }
+        [self.seen append: identity];
+        return true;
+    }
+
+    msg path value: &String extension extension: &String -> Bool {
+        let policy = SourcePath;
+        let diagnostic = [policy validate: value];
+        if [self not: String.isEmpty(diagnostic)] {
+            [self fail: diagnostic];
+            return false;
+        }
+        let suffix = String.concat(value, "");
+        while [self not: String.isEmpty(suffix)] {
+            if String.equals(suffix, extension) {
+                return true;
+            }
+            suffix = String.afterFirstChar(suffix);
+        }
+        [self fail: String.concat("invalid path extension: ", extension)];
+        return false;
+    }
+
+    msg tokens line: &String buffer words: &TokenBuffer {
+        let cursor = SourceCursor.new(line);
+        while String.isWhitespace([cursor peek]) {
+            [cursor next];
+        }
+        if String.equals([cursor peek], "#") {
+            return;
+        }
+        while [self not: [cursor isEmpty]] {
+            let value = TokenBuffer.new();
+            let quoted = String.equals([cursor peek], "\"");
+            let closed = false;
+            let size = 0;
+            if quoted {
+                [cursor next];
+            }
+            let reading = true;
+            while reading {
+                if [cursor isEmpty] {
+                    reading = false;
+                } else {
+                    let character = [cursor peek];
+                    if quoted {
+                        if String.equals(character, "\"") {
+                            [cursor next];
+                            closed = true;
+                            reading = false;
+                        }
+                    } else {
+                        if String.isWhitespace(character) {
+                            reading = false;
+                        }
+                    }
+                    if reading {
+                        [value append: [cursor next]];
+                        size = Number.add(size, 1);
+                        if Number.isPositive(Number.subtract(size, 4096)) {
+                            [self fail: "manifest token budget exceeded"];
+                            return;
+                        }
+                    }
+                }
+            }
+            if quoted {
+                if [self not: closed] {
+                    [self fail: "unterminated manifest quote"];
+                    return;
+                }
+                if [self not: [cursor isEmpty]] {
+                    if [self not: String.isWhitespace([cursor peek])] {
+                        [self fail: "quoted token requires whitespace"];
+                        return;
+                    }
+                }
+            }
+            [words append: [value text]];
+            while String.isWhitespace([cursor peek]) {
+                [cursor next];
+            }
+        }
+    }
+
+    msg finishScope {
+        if String.isEmpty(self.scope) {
+            [self.graph setJson: "settings" value: self.settings];
+            [self.graph setJson: "secrets" value: self.secrets];
+        } else {
+            let row = Json.object();
+            [row setString: "name" value: self.scope];
+            [row setJson: "settings" value: self.settings];
+            [row setJson: "secrets" value: self.secrets];
+            [self.profiles appendJson: row];
+        }
+    }
+
+    msg directive words: &TokenBuffer {
+        let count = [words count];
+        if String.equals(Number.toString(count), "0") {
+            return;
+        }
+        let cursor = TokenCursor.new([words join]);
+        let directive = [cursor next];
+        let value = [cursor next];
+        if String.equals(directive, "typecheck_set") {
+            self.setCount = Number.add(self.setCount, 1);
+            if Number.isPositive(Number.subtract(self.setCount, 64)) {
+                [self fail: "linked set budget exceeded"];
+                return;
+            }
+            if [self not: Number.isPositive(Number.subtract(count, 1))] {
+                [self fail: "typecheck_set requires source paths"];
+                return;
+            }
+            let members = Json.array();
+            let paths = NativePackageKeys;
+            let index = 1;
+            while Number.isPositive(Number.subtract(count, index)) {
+                if [self not: [self path: value extension: ".oox"]] {
+                    return;
+                }
+                if [paths contains: value] {
+                    [self fail: "duplicate linked source"];
+                    return;
+                }
+                [paths append: value];
+                [members appendString: value];
+                let identity = String.concat("linked\t", value);
+                if [self not: [self.seen contains: identity]] {
+                    [self.seen append: identity];
+                    [self.linked appendString: value];
+                }
+                index = Number.add(index, 1);
+                value = [cursor next];
+            }
+            [self.sets appendJson: members];
+            return;
+        }
+        if String.equals(directive, "set") {
+            [self configuration: words secret: false];
+            return;
+        }
+        if String.equals(directive, "secret") {
+            [self configuration: words secret: true];
+            return;
+        }
+        if String.equals(directive, "model") {
+            if [self not: String.equals(Number.toString(count), "3")] {
+                [self fail: "invalid model directive arity"];
+                return;
+            }
+            if [self not: [self key: value]] {
+                return;
+            }
+            if [self not: [self unique: "model" key: value]] {
+                return;
+            }
+            [self.models setString: value value: [cursor next]];
+            return;
+        }
+        if [self not: String.equals(Number.toString(count), "2")] {
+            [self fail: "invalid directive arity"];
+            return;
+        }
+        let sourceRole = String.concat(directive, "");
+        if String.equals(directive, "source") {
+            sourceRole = "application";
+            if String.startsWith(value, "stdlib/") {
+                sourceRole = "library";
+            }
+            if String.startsWith(value, "compiler/") {
+                sourceRole = "compiler";
+            }
+            if String.startsWith(value, "examples/") {
+                sourceRole = "example";
+            }
+        }
+        if String.contains("\nlibrary\ncompiler\napplication\nexample\n", String.concat("\n", String.concat(sourceRole, "\n"))) {
+            if [self not: [self path: value extension: ".oox"]] {
+                return;
+            }
+            if [self not: [self unique: "source" key: value]] {
+                return;
+            }
+            [self.sources appendString: value];
+            [self.roles setString: value value: sourceRole];
+            if String.equals(sourceRole, "library") {
+                [self.core appendString: value];
+            } else {
+                if String.equals(sourceRole, "compiler") {
+                    [self.core appendString: value];
+                } else {
+                    [self.entries appendString: value];
+                }
+            }
+            return;
+        }
+        if String.equals(directive, "harness") {
+            if [self not: [self path: value extension: ".ooxh"]] {
+                return;
+            }
+            if [self not: [self unique: "harness" key: value]] {
+                return;
+            }
+            [self.harnesses appendString: value];
+            return;
+        }
+        if String.equals(directive, "asset") {
+            let policy = SourcePath;
+            if [self not: String.isEmpty([policy validate: value])] {
+                [self fail: "unsafe asset path"];
+                return;
+            }
+            if [self not: String.startsWith(value, "media/")] {
+                [self fail: "asset must be under media/"];
+                return;
+            }
+            if [self not: [self unique: "asset" key: value]] {
+                return;
+            }
+            [self.assets appendString: value];
+            return;
+        }
+        if String.equals(directive, "profile") {
+            self.profileCount = Number.add(self.profileCount, 1);
+            if Number.isPositive(Number.subtract(self.profileCount, 32)) {
+                [self fail: "profile budget exceeded"];
+                return;
+            }
+            if [self not: [self key: value]] {
+                return;
+            }
+            if [self not: [self unique: "profile" key: value]] {
+                return;
+            }
+            [self finishScope];
+            self.scope = String.concat(value, "");
+            self.settings = Json.object();
+            self.secrets = Json.object();
+            if String.isEmpty(self.active) {
+                self.active = String.concat(value, "");
+            }
+            return;
+        }
+        if String.contains("\nname\nversion\nmain\nserve_harness\nactive_profile\n", String.concat("\n", String.concat(directive, "\n"))) {
+            if [self not: [self key: value]] {
+                return;
+            }
+            if [self not: [self unique: "metadata" key: directive]] {
+                return;
+            }
+            if String.equals(directive, "main") {
+                if [self not: [self path: value extension: ".oox"]] {
+                    return;
+                }
+            }
+            if String.equals(directive, "serve_harness") {
+                if [self not: [self path: value extension: ".ooxh"]] {
+                    return;
+                }
+            }
+            if String.equals(directive, "active_profile") {
+                self.active = String.concat(value, "");
+            }
+            [self.graph setString: directive value: value];
+            return;
+        }
+        [self fail: String.concat("unknown manifest directive: ", directive)];
+    }
+
+    msg configuration words: &TokenBuffer secret secret: Bool {
+        if [self not: String.equals(Number.toString([words count]), "3")] {
+            [self fail: "invalid configuration directive arity"];
+            return;
+        }
+        let cursor = TokenCursor.new([words join]);
+        [cursor next];
+        let key = [cursor next];
+        if [self not: [self key: key]] {
+            return;
+        }
+        let namespace = String.concat("configuration/", self.scope);
+        if [self not: [self unique: namespace key: key]] {
+            return;
+        }
+        if secret {
+            [self.secrets setString: key value: [cursor next]];
+        } else {
+            [self.settings setString: key value: [cursor next]];
+        }
+    }
+
+    msg result -> Json {
+        let result = Json.object();
+        [result setString: "kind" value: "native-package-admission"];
+        [result setNumber: "formatVersion" value: 1];
+        [result setBool: "valid" value: String.isEmpty(self.error)];
+        [result setString: "error" value: self.error];
+        if String.isEmpty(self.error) {
+            [result setJson: "graph" value: self.graph];
+        }
+        return result;
+    }
+
+    msg parse text: &String -> Json {
+        self.error = "";
+        self.line = 0;
+        self.scope = "";
+        self.active = "";
+        self.profileCount = 0;
+        self.setCount = 0;
+        self.seen = NativePackageKeys;
+        self.graph = Json.object();
+        [self.graph setString: "name" value: ""];
+        [self.graph setString: "version" value: ""];
+        [self.graph setString: "main" value: ""];
+        [self.graph setString: "serve_harness" value: ""];
+        self.sources = Json.array();
+        self.roles = Json.object();
+        self.core = Json.array();
+        self.entries = Json.array();
+        self.harnesses = Json.array();
+        self.assets = Json.array();
+        self.models = Json.object();
+        self.profiles = Json.array();
+        self.settings = Json.object();
+        self.secrets = Json.object();
+        self.sets = Json.array();
+        self.linked = Json.array();
+        let characters = SourceCursor.new(text);
+        let size = 0;
+        while [self not: [characters isEmpty]] {
+            [characters next];
+            size = Number.add(size, 1);
+            if Number.isPositive(Number.subtract(size, 262144)) {
+                [self fail: "manifest character budget exceeded"];
+                return [self result];
+            }
+        }
+        let lines = TokenCursor.new(text);
+        let directives = 0;
+        while [self not: [lines isEmpty]] {
+            self.line = Number.add(self.line, 1);
+            let prefix = SourceCursor.new([lines next]);
+            while String.isWhitespace([prefix peek]) {
+                [prefix next];
+            }
+            if [self not: [prefix isEmpty]] {
+                if [self not: String.equals([prefix peek], "#")] {
+                    directives = Number.add(directives, 1);
+                }
+            }
+            if Number.isPositive(Number.subtract(directives, 4096)) {
+                [self fail: "manifest directive budget exceeded"];
+                return [self result];
+            }
+        }
+        lines = TokenCursor.new(text);
+        self.line = 0;
+        while [self not: [lines isEmpty]] {
+            self.line = Number.add(self.line, 1);
+            let words = TokenBuffer.new();
+            [self tokens: [lines next] buffer: words];
+            if String.isEmpty(self.error) {
+                [self directive: words];
+            }
+            if [self not: String.isEmpty(self.error)] {
+                return [self result];
+            }
+        }
+        let main = [self.graph string: "main"];
+        if [self not: String.isEmpty(main)] {
+            if [self not: [self.seen contains: String.concat("source\t", main)]] {
+                [self fail: "main is not a declared source"];
+            }
+        }
+        if [self not: String.isEmpty(self.active)] {
+            if [self not: [self.seen contains: String.concat("profile\t", self.active)]] {
+                [self fail: "unknown active profile"];
+            }
+        }
+        if [self not: String.isEmpty(self.error)] {
+            return [self result];
+        }
+        [self finishScope];
+        [self.graph setString: "active_profile" value: self.active];
+        [self.graph setJson: "sources" value: self.sources];
+        [self.graph setJson: "sourceRoles" value: self.roles];
+        [self.graph setJson: "coreSources" value: self.core];
+        [self.graph setJson: "entrySources" value: self.entries];
+        [self.graph setJson: "harnesses" value: self.harnesses];
+        [self.graph setJson: "assets" value: self.assets];
+        [self.graph setJson: "models" value: self.models];
+        [self.graph setJson: "profiles" value: self.profiles];
+        [self.graph setJson: "typecheckSets" value: self.sets];
+        [self.graph setJson: "linkedSources" value: self.linked];
+        return [self result];
+    }
+}

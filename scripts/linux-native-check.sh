@@ -3,7 +3,7 @@ set -eu
 umask 077
 [ "$(uname -s)" = Linux ] || { printf '%s\n' 'Linux native check requires Linux' >&2; exit 1; }
 usage() {
-  printf '%s\n' 'usage: linux-native-check.sh <new-evidence-directory> [--expect-arch x64|arm64] [--fd-limit 16..1024] [--address-space-mib 64..4096]' >&2
+  printf '%s\n' 'usage: linux-native-check.sh <new-evidence-directory> [--expect-arch x64|arm64] [--fd-limit 16..1024] [--address-space-mib 64..4096] [--build-optimization O1|O2]' >&2
   exit 64
 }
 [ "$#" -ge 1 ] || usage
@@ -12,9 +12,14 @@ shift
 expected_arch=
 fd_limit=
 address_space_mib=
+build_optimization=
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] || usage
   case "$1" in
+    --build-optimization)
+      [ -z "$build_optimization" ] || usage
+      case "$2" in O1|O2) build_optimization=$2 ;; *) usage ;; esac
+      ;;
     --expect-arch)
       [ -z "$expected_arch" ] || usage
       case "$2" in x64|arm64) expected_arch=$2 ;; *) usage ;; esac
@@ -65,8 +70,10 @@ run_gate compiler-build /usr/bin/env -i /usr/bin/cc -std=c11 -O2 -B/usr/bin/ fix
 run_gate compiler-execution /usr/bin/env -i "$output/compiler-probe" > "$output/compiler-probe-output.log"
 run_gate compiler-output test "$(cat "$output/compiler-probe-output.log")" = 'native compiler environment probe'
 run_gate script-tests node --test scripts/*.test.mjs > "$output/script-tests.log" 2>&1
-run_gate seed-bootstrap node scripts/native-bootstrap-verify.mjs --export "$output/seed-image" > "$output/seed-bootstrap.json" 2> "$output/seed-bootstrap.err"
-run_gate image-bootstrap node scripts/native-bootstrap-verify.mjs --from-image "$output/seed-image" --export "$output/compiler-image" > "$output/image-bootstrap.json" 2> "$output/image-bootstrap.err"
+set --
+[ -z "$build_optimization" ] || set -- --build-optimization "$build_optimization"
+run_gate seed-bootstrap node scripts/native-bootstrap-verify.mjs --export "$output/seed-image" "$@" > "$output/seed-bootstrap.json" 2> "$output/seed-bootstrap.err"
+run_gate image-bootstrap node scripts/native-bootstrap-verify.mjs --from-image "$output/seed-image" --export "$output/compiler-image" "$@" > "$output/image-bootstrap.json" 2> "$output/image-bootstrap.err"
 run_gate verifier-build sh scripts/build-native-image-verifier.sh "$output/compiler-image" "$output/verifier" > "$output/verifier-build.log" 2>&1
 run_gate process node scripts/native-process-smoke.mjs "$output/compiler-image" > "$output/process.json" 2> "$output/process.err"
 run_gate process-admission node scripts/native-process-admission-smoke.mjs "$output/compiler-image" > "$output/process-admission.json" 2> "$output/process-admission.err"

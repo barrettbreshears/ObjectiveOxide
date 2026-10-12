@@ -78,6 +78,8 @@ try {
       report.platform = platform;
       report.nativeBuildFlags = ['-std=c11', '-O2', ...(platform === 'linux' ? ['-B/usr/bin/'] : [])];
       check(JSON.stringify(report), '', false, null, platform);
+      report.nativeBuildFlags = ['-std=c11', '-O1', ...(platform === 'linux' ? ['-B/usr/bin/'] : [])];
+      check(JSON.stringify(report), platform === 'linux' ? '' : 'invalid bootstrap evidence build flags', false, null, platform);
       report.nativeBuildFlags = ['-std=c11', '-O2', ...(platform === 'darwin' ? ['-B/usr/bin/'] : [])];
       check(JSON.stringify(report), 'invalid bootstrap evidence build flags', false, null, platform);
     }

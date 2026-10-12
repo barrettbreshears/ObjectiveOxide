@@ -54,7 +54,7 @@ class NativeImageManifest {
         [report setString: "resourceMeasurement" value: "wait4 child peak RSS; monotonic elapsed time includes fork/exec/wait"];
         let flags = Json.array();
         [flags appendString: "-std=c11"];
-        [flags appendString: "-O2"];
+        [flags appendString: [evidence buildOptimization: platform]];
         if String.equals(platform, "linux") {
             [flags appendString: "-B/usr/bin/"];
         }

@@ -1103,13 +1103,31 @@ impl<'a> Runtime<'a> {
         block: &Block,
         scope: &mut Scope,
     ) -> Result<ControlFlow, RuntimeError> {
+        let mut inherited = HashMap::new();
+        let mut result = Ok(ControlFlow::Continue);
         for statement in &block.statements {
-            match self.eval_stmt(statement, scope)? {
-                ControlFlow::Continue => {}
-                control @ ControlFlow::Return(_) => return Ok(control),
+            if let Stmt::Let { name, .. } | Stmt::TryLet { name, .. } = statement {
+                inherited
+                    .entry(name.clone())
+                    .or_insert_with(|| scope.bindings.get(name).cloned());
+            }
+            match self.eval_stmt(statement, scope) {
+                Ok(ControlFlow::Continue) => {}
+                control => {
+                    result = control;
+                    break;
+                }
             }
         }
-        Ok(ControlFlow::Continue)
+        // Restore declarations, not assignments to inherited bindings, on every exit.
+        for (name, value) in inherited {
+            if let Some(value) = value {
+                scope.bindings.insert(name, value);
+            } else {
+                scope.bindings.remove(&name);
+            }
+        }
+        result
     }
 
     fn eval_stmt(
@@ -15764,6 +15782,58 @@ mod tests {
     use crate::Parser;
     use std::env;
     use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    #[test]
+    fn source_blocks_restore_shadowed_bindings() {
+        let source = include_str!("../../../fixtures/compiler-local-shadow.oox");
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        let mut runtime = Runtime::new(&program);
+        assert_eq!(runtime.run_main().unwrap(), Value::Unit);
+        assert_eq!(
+            runtime.take_output(),
+            ["2", "1", "3", "1", "5", "4", "1", "6", "1", "3", "2"]
+        );
+    }
+
+    #[test]
+    fn source_blocks_restore_declarations_on_return_and_error() {
+        for (source, fails) in [
+            ("fn main() { let value = value; value = 2; let temporary = 3; return value; }", false),
+            ("fn main() { let value = 2; let temporary = 3; Runtime.fail(\"stop\"); }", true),
+        ] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let Item::Function(function) = &program.items[0] else {
+                panic!("expected function")
+            };
+            let mut runtime = Runtime::new(&program);
+            let mut scope = Scope {
+                bindings: HashMap::from([("value".into(), Value::Number(1))]),
+            };
+            let result = runtime.eval_block(&function.body, &mut scope);
+            assert_eq!(result.is_err(), fails);
+            if !fails {
+                assert!(matches!(result, Ok(ControlFlow::Return(Value::Number(2)))));
+            }
+            assert_eq!(scope.bindings.get("value"), Some(&Value::Number(1)));
+            assert!(!scope.bindings.contains_key("temporary"));
+        }
+    }
+
+    #[test]
+    fn source_blocks_preserve_assignments_before_shadowing() {
+        let program = Parser::new("fn main() { value = 2; let value = 3; return value; }")
+            .unwrap().parse_program().unwrap();
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function")
+        };
+        let mut runtime = Runtime::new(&program);
+        let mut scope = Scope {
+            bindings: HashMap::from([("value".into(), Value::Number(1))]),
+        };
+        assert!(matches!(runtime.eval_block(&function.body, &mut scope),
+            Ok(ControlFlow::Return(Value::Number(3)))));
+        assert_eq!(scope.bindings.get("value"), Some(&Value::Number(2)));
+    }
 
     fn job_store_test_lock() -> MutexGuard<'static, ()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();

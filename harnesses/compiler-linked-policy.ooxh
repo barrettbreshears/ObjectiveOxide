@@ -1,0 +1,5 @@
+name "compiler-linked-policy"
+set runtime.max_call_depth "128"
+check conformance ../compiler-linked-policy-driver.oox
+check bootstrap-vm ../compiler-linked-policy-driver.oox
+expect-output "compiler linked semantic policy checks passed"

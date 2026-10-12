@@ -1,0 +1,367 @@
+import "compiler/ooxc.oox";
+
+class CompilerLinkedPolicy {
+    msg flow checker: &CompilerLocalFlow body body: &String initial initialized: &String names names: &String expected expected: &String {
+        let diagnostic = [checker check: body initial: initialized names: names];
+        if String.isEmpty(expected) {
+            if String.isEmpty(diagnostic) {
+
+            } else {
+                Runtime.fail(diagnostic);
+            }
+        } else {
+            if String.contains(diagnostic, expected) {
+
+            } else {
+                Runtime.fail(String.concat("local flow diagnostic differs: ", diagnostic));
+            }
+        }
+    }
+
+    msg check compiler: &OxCompiler source source: &String expected expected: &String {
+        let diagnostic = [compiler checkLinkedTokens: [compiler lex: String.concat(source, "")]];
+        if compiler.bytecodeCheckLexicalLocals {
+            Runtime.fail("linked lexical mode leaked after checking");
+        }
+        if compiler.declarationMetadataOnly {
+            Runtime.fail("linked declaration output mode leaked after checking");
+        }
+        if String.isEmpty(expected) {
+            if String.isEmpty(diagnostic) {
+
+            } else {
+                Runtime.fail(diagnostic);
+            }
+        } else {
+            if String.contains(diagnostic, expected) {
+
+            } else {
+                Runtime.fail(String.concat("linked diagnostic differs for ", String.concat(source, String.concat(": ", diagnostic))));
+            }
+        }
+    }
+}
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let policy = CompilerLinkedPolicy;
+    let flow = CompilerLocalFlow;
+    [policy check: compiler source: "class Stamp {} fn wrong() -> String { return Stamp; }" expected: "function wrong returns Stamp but declares String"];
+    [policy check: compiler source: "class Stamp {} fn wrong() -> Number { let value = Stamp; return value; }" expected: "function wrong returns Stamp but declares Number"];
+    [policy check: compiler source: "class Stamp {} fn make() -> Stamp { return Stamp; }" expected: ""];
+    [policy check: compiler source: "class Stamp {} fn make() -> Stamp { let value = Stamp; let copied = value; return copied; }" expected: ""];
+    [policy check: compiler source: "class Stamp {} fn text(Stamp: String) -> String { return Stamp; }" expected: ""];
+    [policy check: compiler source: "class Stamp {} fn text() -> String { let Stamp = \"ok\"; return Stamp; }" expected: ""];
+    [policy check: compiler source: "fn make() -> Stamp { return Stamp; } class Stamp {}" expected: ""];
+    [policy check: compiler source: "class Stamp { init title: String {} } fn make() -> Stamp { return Stamp; }" expected: "initializer expects 1 arguments"];
+    [policy check: compiler source: "class Stamp {} fn make() -> Object { return Stamp; }" expected: ""];
+    [policy check: compiler source: "fn wrong() -> String { return Stamp; }" expected: "unknown linked local Stamp"];
+    [policy check: compiler source: "class Card { init title: String {} } fn choose(flag: Bool) -> String { if flag { let value = Card title: \"x\"; println(value); } else { let value = \"ok\"; return value; } return \"ok\"; }" expected: ""];
+    [policy check: compiler source: "class Card { init title: String {} } fn wrong() -> String { return Card title: \"x\"; }" expected: "function wrong returns Card but declares String"];
+    [policy check: compiler source: "class Card { init title: String {} } fn wrong() -> Number { let value = Card title: \"x\"; return value; }" expected: "function wrong returns Card but declares Number"];
+    [policy check: compiler source: "class Card { init title: String {} } fn make() -> Card { return Card title: \"x\"; }" expected: ""];
+    [policy check: compiler source: "class Card { init title: String {} } fn make() -> Card { let value = Card title: \"x\"; return value; }" expected: ""];
+    [policy check: compiler source: "class Card { init title: String {} } fn make() -> Card { let original = Card title: \"x\"; let copied = original; return copied; }" expected: ""];
+    [policy check: compiler source: "class Card { init title: String {} } fn wrong() -> Bool { let original = Card title: \"x\"; let copied = original; return copied; }" expected: "function wrong returns Card but declares Bool"];
+    [policy check: compiler source: "class Card { init title: String {} } fn wrong(flag: Bool) -> String { if flag { return Card title: \"x\"; } return \"ok\"; }" expected: "function wrong returns Card but declares String"];
+    [policy check: compiler source: "class Card { init title: String {} } fn make() -> Object { return Card title: \"x\"; }" expected: ""];
+    [policy check: compiler source: "fn contract(value: String) -> String { return value; } fn forward(callback: Function) -> String { return Function.invokeAs(callback, contract, \"ok\"); }" expected: ""];
+    [policy check: compiler source: "fn contract(value: String) -> Number { return 1; } fn forward(callback: Function) -> String { return Function.invokeAs(callback, contract, \"ok\"); }" expected: "function forward returns Number but declares String"];
+    [policy check: compiler source: "fn contract(value: String) -> String { return value; } fn forward(callback: Function) -> String { return Function.invokeAs(callback, contract, \"ok\"); }" expected: ""];
+    [policy check: compiler source: "fn first() -> String { let value = \"ok\"; return value; } fn second() -> Number { let value = 1; return value; } fn main() { let value = 1; }" expected: ""];
+    [policy check: compiler source: "fn first() -> Number { let value = 1; return value; } fn second() -> String { let value = \"ok\"; return value; } fn main() { let value = \"ok\"; }" expected: ""];
+    [policy check: compiler source: "fn wrong() -> String { let value = 1; return value; } fn main() { let value = \"ok\"; }" expected: "function wrong returns Number but declares String"];
+    [policy check: compiler source: "fn wrong() -> Number { let value = \"bad\"; return value; } fn main() { let value = 1; }" expected: "function wrong returns String but declares Number"];
+    [policy check: compiler source: "fn first(value: String) -> String { return value; } fn second(value: Number) -> Number { return value; } fn main() { let value = 1; }" expected: ""];
+    [policy check: compiler source: "fn wrong(value: Number) -> String { return value; } fn main() { let value = \"ok\"; }" expected: "function wrong returns Number but declares String"];
+    [policy check: compiler source: "protocol P { msg use -> Result<String, Number>; } class C: P { msg use -> Result<Bool, Number> {} }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol P { msg use -> Job<String>; } class C: P { msg use -> Job<Number> {} }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol P { msg use -> Result<Job<String>, Number>; } class C: P { msg use -> Result<Job<Bool>, Number> {} }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol P { msg use -> &String; } class C: P { msg use -> String { return \"ok\"; } }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol P { msg use -> &mut Json; } class C: P { msg use -> &Json {} }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol P { msg use -> Result<String, Missing>; }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class C { msg use -> &mut Result<Missing, Number> {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol P { msg use -> Result<String>; }" expected: "Result expects 2 type arguments"];
+    [policy check: compiler source: "class C { msg use -> Job {} }" expected: "Job expects 1 type arguments"];
+    [policy check: compiler source: "protocol P { msg use -> String<Number>; }" expected: "String expects 0 type arguments"];
+    [policy check: compiler source: "protocol P { msg use -> &mut Result<String, Number>; } class C: P { msg use -> &mut Result<String, Number> {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg use; } class C: P { msg use -> Job<String> {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg use value: Result<String, Number>; } class C: P { msg use value: Result<Bool, Number> {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg use value: Job<String>; } class C: P { msg use value: Job<Number> {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg use value: Result<Job<String>, Number>; } class C: P { msg use value: Result<Job<Bool>, Number> {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg use value: &String; } class C: P { msg use value: String {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg use value: &mut Json; } class C: P { msg use value: &Json {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg use value: String other next: Result<String, Number>; } class C: P { msg use value: String other next: Result<String, Bool> {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg use value: &mut Result<String, Number>; } class C: P { msg use value: &mut Result<String, Number> {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg next; msg use value: Job<String>; } class C: P { msg use value: Job<String> {} msg next {} }" expected: ""];
+    [policy check: compiler source: "class C { msg use value: Result {} }" expected: "Result expects 2 type arguments"];
+    [policy check: compiler source: "protocol P { msg use value: Result<String>; }" expected: "Result expects 2 type arguments"];
+    [policy check: compiler source: "class C { msg use value: Result<String, Number, Bool> {} }" expected: "Result expects 2 type arguments"];
+    [policy check: compiler source: "protocol P { msg use value: Job; }" expected: "Job expects 1 type arguments"];
+    [policy check: compiler source: "class C { msg use value: &mut Job<String, Number> {} }" expected: "Job expects 1 type arguments"];
+    [policy check: compiler source: "class C { msg use value: Result<Job, Number> {} }" expected: "Job expects 1 type arguments"];
+    [policy check: compiler source: "protocol P { msg use value: &Result<String, Result<Number>>; }" expected: "Result expects 2 type arguments"];
+    [policy check: compiler source: "class C { msg use value: String<Number> {} }" expected: "String expects 0 type arguments"];
+    [policy check: compiler source: "class C { msg use value: Later<Number> {} } class Later {}" expected: "Later expects 0 type arguments"];
+    [policy check: compiler source: "class C { msg use value: String other next: Job<String, Number> {} }" expected: "Job expects 1 type arguments"];
+    [policy check: compiler source: "protocol P { msg use value: Job<Result<String, Number>>; } class C: P { msg use value: Job<Result<String, Number>> {} }" expected: ""];
+    [policy check: compiler source: "class C { msg use value: Result<Missing, Number, Bool> {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class C { msg use value: Result<Missing, Number> {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class C { msg use value: Result<String, Missing> {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol P { msg use value: Result<Missing, Number>; }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol P { msg use value: &Result<String, Missing>; }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class C { msg use value: &mut Result<Result<String, Missing>, Number> {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class C { msg use value: String other next: Result<Missing, Number> {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol P { msg use value: Result<String, Number>; } class C: P { msg use value: Result<String, Number> {} }" expected: ""];
+    [policy check: compiler source: "class C { msg use value: Result<Later, Number> {} } class Later {}" expected: ""];
+    [policy check: compiler source: "protocol P { msg use value: Result<String, Number> bytes count: Number; } class C: P { msg use value: Result<String, Number> limit count: Number {} msg use value: Result<String, Number> bytes count: Number {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg use value: &mut Result<String, Number> bytes count: Number; } class C: P { msg use value: &mut Result<String, Number> bytes count: Number {} msg use value: &mut Result<String, Number> limit count: Number {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg use value: Result<Result<String, Number>, Number> bytes count: Number; } class C: P { msg use value: Result<Result<String, Number>, Number> bytes count: Number {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg use value: Result<String, Number> bytes count: Number; } class C: P { msg use value: Result<String, Number> limit count: Number {} }" expected: "does not implement protocol P message use:bytes:"];
+    [policy check: compiler source: "class C { msg use value: Result<String, Number> bytes count: Number {} msg use other: Result<String, Number> bytes different: Number {} }" expected: "duplicate member C.message use:bytes:"];
+    [policy check: compiler source: "class C { msg use value: &Result<String, Number> bytes count: Number {} msg use other: &mut Result<String, Number> bytes different: Number {} }" expected: "duplicate member C.message use:bytes:"];
+    [policy check: compiler source: "protocol P { msg next; msg next value: Number; } class C: P { msg next value: Number {} msg next {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg next value: Number; msg next; } class C: P { msg next {} msg next value: Number {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg read value: String bytes count: Number; msg read value: String limit count: String; } class C: P { msg read value: String limit count: String {} msg read value: String bytes count: Number {} }" expected: ""];
+    [policy check: compiler source: "protocol P { msg next value: Number -> String; } class C: P { msg next -> Number { return 1; } msg next value: Number -> String { return \"ok\"; } }" expected: ""];
+    [policy check: compiler source: "protocol P { msg read value: String bytes count: Number; } class C: P { msg read value: String limit count: Number {} }" expected: "does not implement protocol P message read:bytes:"];
+    [policy check: compiler source: "protocol P { msg next value: Number; } class C: P { msg next {} }" expected: "does not implement protocol P message next:"];
+    [policy check: compiler source: "protocol P { msg read value: String bytes count: Number; } class C: P { msg read value: String limit count: Number {} msg read value: String bytes count: String {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol P { msg next value: Number -> String; } class C: P { msg next -> String { return \"ok\"; } msg next value: Number -> Number { return 1; } }" expected: "incompatible return type"];
+    [policy check: compiler source: "class Example { msg use value: &Missing {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class Example { msg use value: &mut Missing {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol Example { msg use value: &Missing; }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol Example { msg use value: &mut Missing; }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class Example { msg use value: String other next: &mut Missing {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "protocol Named { msg use value: &String; } class Example: Named { msg use value: &String {} }" expected: ""];
+    [policy check: compiler source: "protocol Named { msg use value: &mut Json; } class Example: Named { msg use value: &mut Json {} }" expected: ""];
+    [policy check: compiler source: "protocol Named { msg use value: &String; } class Example: Named { msg use value: &Number {} }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "fn main() { let customerId = Session.subject(\"session\"); println(customerId); }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "fn main() { Session.subject(\"session\"); }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "fn subject() -> String { return Session.subject(\"session\"); }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "fn main() { Audit.record(\"actor\", \"action\", \"target\"); }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "class Example { init { Audit.record(\"actor\", \"action\", \"target\"); } }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "class Example { msg run { Audit.record(\"actor\", \"action\", \"target\"); } }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "fn main() { if Session.validateCsrf(\"session\", \"token\") { println(\"ok\"); } }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "class Api {} fn main() { let api = Api.new(); Session.subject(\"session\"); }" expected: "Api factory provider missing function `httpApiNew`"];
+    [policy check: compiler source: "fn main() { let value = String.concat(\"a\", \"b\"); println(value); }" expected: ""];
+    [policy check: compiler source: "fn choose(flag: Bool) -> Number { if flag { return 1; } else { return 2; } }" expected: ""];
+    [policy check: compiler source: "fn choose(first: Bool, second: Bool) -> String { if first { if second { return \"a\"; } else { return \"b\"; } } else { return \"c\"; } }" expected: ""];
+    [policy check: compiler source: "fn choose(flag: Bool) -> Number { while flag { return 1; } return 2; }" expected: ""];
+    [policy check: compiler source: "fn missing(flag: Bool) -> Number { if flag { println(1); } else { println(2); } }" expected: "has no return"];
+    [policy check: compiler source: "fn missing(flag: Bool) -> Number { while flag { println(1); } } fn later() -> Number { return 2; }" expected: "function missing declares Number but has no return"];
+    [policy check: compiler source: "fn wrong(flag: Bool) -> String { if flag { return 1; } else { return \"ok\"; } }" expected: "returns Number but declares String"];
+    [policy check: compiler source: "fn wrong(flag: Bool) -> Number { if flag { return 1; } else { return \"bad\"; } }" expected: "returns String but declares Number"];
+    [policy check: compiler source: "protocol Named { msg name; } class Person: Named { msg name -> String { return \"ok\"; } }" expected: ""];
+    [policy check: compiler source: "protocol Named { msg name; } class Person: Named { msg name -> Number { return 1; } }" expected: ""];
+    [policy check: compiler source: "protocol Named { msg name; } class Person: Named { msg name {} }" expected: ""];
+    [policy check: compiler source: "protocol Factory { msg create value: String; } class Maker: Factory { msg create name: String -> Json { return Json.object(); } }" expected: ""];
+    [policy check: compiler source: "protocol Named { msg name -> String; } class Person: Named { msg name -> Number { return 1; } }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol Named { msg name -> String; } class Person: Named { msg name {} }" expected: "incompatible return type"];
+    [policy check: compiler source: "protocol Factory { msg create value: String; } class Maker: Factory { msg create value: Number -> Json { return Json.object(); } }" expected: "incompatible parameter types"];
+    [policy check: compiler source: "protocol Factory { msg create value: String bytes count: Number; } class Maker: Factory { msg create value: String limit count: Number -> Json { return Json.object(); } }" expected: "does not implement protocol Factory message create:bytes:"];
+    [policy check: compiler source: "protocol Named { msg name; } class Person: Named {}" expected: "does not implement protocol Named message name"];
+    [policy check: compiler source: "protocol Named { msg name; } class Person: Named { msg name -> Missing {} }" expected: "unknown type Missing"];
+    [policy check: compiler source: "class Names { msg next {} msg next: Number {} }" expected: ""];
+    [policy check: compiler source: "class Names { msg form value: String {} msg form value: String bytes count: Number {} msg form value: String limit: Number {} }" expected: ""];
+    [policy check: compiler source: "class Names { msg use value: &String {} msg use value: &mut String limit count: Number {} }" expected: ""];
+    [policy check: compiler source: "protocol Names { msg next; msg next: Number; msg next value: Number limit count: Number; }" expected: ""];
+    [policy check: compiler source: "class Names { msg next {} msg next {} }" expected: "duplicate member Names.message next"];
+    [policy check: compiler source: "class Names { msg next left: Number {} msg next right: String {} }" expected: "duplicate member Names.message next:"];
+    [policy check: compiler source: "class Names { msg form value: String bytes count: Number {} msg form other: String bytes different: Number {} }" expected: "duplicate member Names.message form:bytes:"];
+    [policy check: compiler source: "protocol Names { msg use value: &String; msg use other: &mut String; }" expected: "duplicate member Names.message use:"];
+    [policy check: compiler source: "class Names { var value: String; var value: Number; }" expected: "duplicate member Names.field value"];
+    [policy check: compiler source: "class Names { init {} init {} }" expected: "duplicate member Names.initializer init"];
+    if String.equals([compiler argumentFieldType: "Box" field: "value" source: "class\nident Box\nlbrace\nvar\nident value\ncolon\nident String\nsemicolon\nrbrace"], "String") {
+
+    } else {
+        Runtime.fail("field declaration LF lookup changed");
+    }
+    if String.equals([compiler argumentFieldType: "Box" field: "value" source: "class\r\nident Box\r\nlbrace\r\nvar\r\nident value\r\ncolon\r\nident String\r\nsemicolon\r\nrbrace"], "String") {
+
+    } else {
+        Runtime.fail("field declaration CRLF lookup changed");
+    }
+    if String.isEmpty([compiler argumentFieldType: "Box" field: "value" source: "lbrace\nlet\nident className\neq\nstring no declaration\nsemicolon\nrbrace"]) {
+
+    } else {
+        Runtime.fail("field lookup inferred an absent declaration");
+    }
+    let boundedReturns = [compiler lex: "fn early(value: Number) -> Number { if true { return value; } return 2; } fn late() -> String { let value = 1; return value; }"];
+    compiler.unknownType = "";
+    [compiler validateReturnedCallTypesForNames: "early\n" source: boundedReturns];
+    if String.isEmpty(compiler.unknownType) {
+
+    } else {
+        Runtime.fail("bounded return check leaked a later function");
+    }
+    if String.isEmpty(compiler.validationLocalScope) {
+
+    } else {
+        Runtime.fail("bounded return check retained an active scope");
+    }
+    [compiler validateReturnedCallTypesForNames: "late\n" source: boundedReturns];
+    if String.contains(compiler.unknownType, "function late returns Number but declares String") {
+
+    } else {
+        Runtime.fail("bounded return check skipped a selected function");
+    }
+    let astSource = "fn helper(value: String) -> String { return value; } class Example { var value: String; init { self.value = \"ok\"; } msg name -> String { return self.value; } } protocol Named { msg name -> String; }";
+    let astBefore = [compiler parseTopLevelJson: [compiler lex: String.concat(astSource, "")]];
+    let savedAst = [astBefore encode];
+    [policy check: compiler source: astSource expected: ""];
+    let astAfter = [compiler parseTopLevelJson: [compiler lex: String.concat(astSource, "")]];
+    if String.equals(savedAst, [astAfter encode]) {
+
+    } else {
+        Runtime.fail("linked validation changed normal AST output");
+    }
+    [policy check: compiler source: "fn bad(value: Missing) {}" expected: "unknown type Missing"];
+    let astRecovered = [compiler parseTopLevelJson: [compiler lex: String.concat(astSource, "")]];
+    if String.equals(savedAst, [astRecovered encode]) {
+
+    } else {
+        Runtime.fail("rejected linked validation changed normal AST output");
+    }
+    if String.equals(savedAst, [astBefore encode]) {
+
+    } else {
+        Runtime.fail("linked validation mutated prior AST");
+    }
+    [policy flow: flow body: "load_local value\nstore_local value" initial: "" names: "value\n" expected: "uninitialized value"];
+    [policy flow: flow body: "store_local value\nload_local value" initial: "" names: "value\n" expected: ""];
+    [policy flow: flow body: "param value\nload_local value" initial: "value\n" names: "value\n" expected: ""];
+    [policy flow: flow body: "jump_if_false other\nstore_local value\njump join\nlabel other\nnop\nlabel join\nload_local value" initial: "" names: "value\n" expected: "uninitialized value"];
+    [policy flow: flow body: "jump_if_false other\nstore_local value\njump join\nlabel other\nstore_local value\nlabel join\nload_local value" initial: "" names: "value\n" expected: ""];
+    [policy flow: flow body: "label loop\njump_if_false done\nstore_local value\njump loop\nlabel done\nload_local value" initial: "" names: "value\n" expected: "uninitialized value"];
+    [policy flow: flow body: "label loop\njump_if_false done\nstore_local value\njump loop\nlabel done\nload_local value" initial: "value\n" names: "value\n" expected: ""];
+    [policy flow: flow body: "jump_if_false assigned\nnop\nnop\nnop\njump join\nlabel assigned\nstore_local value\nlabel join\nload_local value" initial: "" names: "value\n" expected: "uninitialized value"];
+    [policy flow: flow body: "jump_if_true other\nstore_local a\nstore_local b\njump join\nlabel other\nstore_local b\nstore_local a\nlabel join\nload_local a\nload_local b" initial: "" names: "a\nb\n" expected: ""];
+    [policy flow: flow body: "return_unit\nload_local value" initial: "" names: "value\n" expected: ""];
+    [policy flow: flow body: "send_local value reset 0" initial: "" names: "value\n" expected: "uninitialized value"];
+    [policy flow: flow body: "load_local value2" initial: "value\n" names: "value\nvalue2\n" expected: "uninitialized value2"];
+    [policy flow: flow body: "jump missing" initial: "" names: "" expected: "unknown linked local flow label"];
+    [policy flow: flow body: "label duplicate\nlabel duplicate" initial: "" names: "" expected: "duplicate linked local flow label"];
+    [policy check: compiler source: "fn bad(value: Missing) {}" expected: "unknown type Missing"];
+    [policy check: compiler source: "fn identity(value: SourceCursor) -> SourceCursor { return value; }" expected: ""];
+    [policy check: compiler source: "fn identity(value: TokenBuffer) -> TokenBuffer { return value; }" expected: ""];
+    [policy check: compiler source: "fn identity(value: Function) -> Function { return value; }" expected: ""];
+    [policy check: compiler source: "fn identity(value: Response) -> Response { return value; }" expected: ""];
+    [policy check: compiler source: "class Example { msg use value: &SourceCursor {} }" expected: ""];
+    [policy check: compiler source: "class Example { msg use value: &TokenBuffer {} }" expected: ""];
+    [policy check: compiler source: "class Example { msg use value: &Function {} }" expected: ""];
+    [policy check: compiler source: "class Example { msg use value: &Response {} }" expected: ""];
+    [policy check: compiler source: "fn consume(value: SourceCursor) {} fn main() { consume(1); }" expected: "expects SourceCursor but got Number"];
+    [policy check: compiler source: "fn consume(value: TokenBuffer) {} fn main() { consume(1); }" expected: "expects TokenBuffer but got Number"];
+    [policy check: compiler source: "fn consume(value: Function) {} fn main() { consume(1); }" expected: "expects Function but got Number"];
+    [policy check: compiler source: "fn consume(value: Response) {} fn main() { consume(1); }" expected: "expects Response but got Number"];
+    [policy check: compiler source: "fn bad(value: SourceCursorExtra) {}" expected: "unknown type SourceCursorExtra"];
+    [policy check: compiler source: "fn identity(value: TokenCursor) -> TokenCursor { return value; }" expected: ""];
+    [policy check: compiler source: "fn identity(value: Request) -> Request { return value; }" expected: ""];
+    [policy check: compiler source: "class Example { msg use value: &TokenCursor {} }" expected: ""];
+    [policy check: compiler source: "class Example { msg use value: &Request {} }" expected: ""];
+    [policy check: compiler source: "fn consume(value: TokenCursor) {} fn main() { consume(1); }" expected: "expects TokenCursor but got Number"];
+    [policy check: compiler source: "fn consume(value: Request) {} fn main() { consume(1); }" expected: "expects Request but got Number"];
+    [policy check: compiler source: "fn bad(value: TokenCursorExtra) {}" expected: "unknown type TokenCursorExtra"];
+    [policy check: compiler source: "fn bad(value: RequestExtra) {}" expected: "unknown type RequestExtra"];
+    [policy check: compiler source: "fn consume(value: Object) {} fn main() { consume(1); consume(\"text\"); consume(true); }" expected: ""];
+    [policy check: compiler source: "fn answer() -> Object { return 1; }" expected: ""];
+    [policy check: compiler source: "fn answer() -> Number { return 1; } fn wrap() -> Object { return answer(); }" expected: ""];
+    [policy check: compiler source: "class Example { var value: Object; init { self.value = 1; } }" expected: ""];
+    [policy check: compiler source: "fn broad() -> Object { return 1; } fn wrong() -> String { return broad(); }" expected: "declares String"];
+    [policy check: compiler source: "fn broad() -> Object { return 1; } fn consume(value: String) {} fn main() { consume(broad()); }" expected: "expects String but got Object"];
+    [policy check: compiler source: "fn missing() -> Object {}" expected: "has no return"];
+    [policy check: compiler source: "fn bad(value: ObjectExtra) {}" expected: "unknown type ObjectExtra"];
+    [policy check: compiler source: "fn helper(value: String) -> String { return value; } fn main() { println(helper(1)); }" expected: "expects String but got Number"];
+    [policy check: compiler source: "fn main() { hidden(); }" expected: "unknown linked function hidden"];
+    [policy check: compiler source: "fn helper() {} fn helper() {}" expected: "duplicate declaration helper"];
+    [policy check: compiler source: "fn main() { if \"no\" {} }" expected: "Bool"];
+    [policy check: compiler source: "fn main() { println(helper(1)); } fn helper(value: Number) -> Number { return value; }" expected: ""];
+    [policy check: compiler source: "protocol Named { msg name -> String; } class Person: Named { msg name -> String { return \"ok\"; } }" expected: ""];
+    [policy check: compiler source: "fn a() {} fn b() {}" expected: ""];
+    [policy check: compiler source: "fn main() { println(value); let value = 1; }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn main() { let value = value; println(value); }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn main() { if true { let value = 1; } println(value); }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn main() { while false { let value = 1; } println(value); }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn main() { if true { let value = 1; } else { let value = 2; } println(value); }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn main() { if true { let value = 1; } else { println(value); } }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn main() { value = 1; println(value); }" expected: "assignment to undeclared linked local value"];
+    [policy check: compiler source: "fn main() { if true { let value = 1; } value = 2; }" expected: "assignment to undeclared linked local value"];
+    [policy check: compiler source: "fn main() { if true { let ready = true; } if ready {} }" expected: "unknown linked local ready"];
+    [policy check: compiler source: "fn main() { let value = 1; if true { value = 2; println(value); } println(value); }" expected: ""];
+    [policy check: compiler source: "fn main() { let value = 1; if true { let value = value; println(value); } println(value); }" expected: ""];
+    [policy check: compiler source: "fn main() { let ready = false; while ready { let value = 1; println(value); ready = false; } }" expected: ""];
+    [policy check: compiler source: "fn main() { println(missing); }" expected: "unknown linked local missing"];
+    [policy check: compiler source: "fn main() { [missing reset]; }" expected: "unknown linked local missing"];
+    [policy check: compiler source: "fn main() { println(missing.value); }" expected: "unknown linked local missing"];
+    [policy check: compiler source: "fn bad() -> Number { return missing; }" expected: "unknown linked local missing"];
+    [policy check: compiler source: "fn first() { let value = 1; } fn second() { println(value); }" expected: "unknown linked local value"];
+    [policy check: compiler source: "class Example { msg first { let value = 1; } msg second { println(value); } }" expected: "unknown linked local value"];
+    [policy check: compiler source: "fn show(value: String) { println(value); } fn main() { let original = \"ok\"; let copy = original; show(copy); }" expected: ""];
+    [policy check: compiler source: "class Box { var value: String; init value: String { self.value = value; } msg show { println(self.value); } } fn main() { let box = Box value: \"ok\"; [box show]; }" expected: ""];
+    [policy check: compiler source: "class main { init value: String {} } fn library() { println(main); }" expected: "initializer expects 1 arguments"];
+    let libraryTokens = [compiler lex: "fn library() {}"];
+    [compiler bytecodeCollectNames: libraryTokens];
+    let ordinary = [compiler bytecodeWithNames: String.concat(libraryTokens, "") functions: compiler.bytecodeFunctionNames classes: compiler.bytecodeClassNames messages: compiler.bytecodeClassMessageNames];
+    if String.equals(ordinary, "bytecode error: expected function") {
+
+    } else {
+        Runtime.fail("ordinary compilation lost entry requirement");
+    }
+    let library = [compiler bytecodeWithNames: String.concat(libraryTokens, "") functions: compiler.bytecodeFunctionNames classes: compiler.bytecodeClassNames messages: compiler.bytecodeClassMessageNames library: true];
+    if String.contains(library, "entry ") {
+        Runtime.fail("library validation injected an entry");
+    }
+    if String.contains(library, "fn main") {
+        Runtime.fail("library validation injected main");
+    }
+    if String.contains(library, "fn library") {
+
+    } else {
+        Runtime.fail("library function body was not emitted");
+    }
+    let longBody = TokenBuffer.new();
+    [longBody append: "lbrace"];
+    let index = 0;
+    while Number.isPositive(Number.subtract(500, index)) {
+        [longBody append: "ident padding"];
+        index = Number.add(index, 1);
+    }
+    [longBody append: "return"];
+    [longBody append: "number 1"];
+    [longBody append: "semicolon"];
+    [longBody append: "rbrace"];
+    let tokens = [longBody join];
+    if [compiler hasReturnStatement: tokens] {
+
+    } else {
+        Runtime.fail("long return scan failed");
+    }
+    if String.equals([compiler returnLiteralType: tokens], "Number") {
+
+    } else {
+        Runtime.fail("long return type scan differs");
+    }
+    let nested = "lbrace\nlbrace\nreturn\nstring nested\nrbrace\nreturn\nnumber 1\nrbrace";
+    if String.equals([compiler returnLiteralType: nested], "Number") {
+
+    } else {
+        Runtime.fail("nested return counted as outer return");
+    }
+    let later = "lbrace\nrbrace\nfn\nident later\nlbrace\nreturn\nnumber 1\nrbrace";
+    if [compiler hasReturnStatement: later] {
+        Runtime.fail("later function return counted");
+    }
+    let nestedOnly = "lbrace\nlbrace\nreturn\nnumber 1\nrbrace\nrbrace";
+    if [compiler hasReturnStatement: nestedOnly] {
+
+    } else {
+        Runtime.fail("nested-only return missed");
+    }
+    if String.isEmpty([compiler returnLiteralType: nestedOnly]) {
+
+    } else {
+        Runtime.fail("nested-only return type counted");
+    }
+    println("compiler linked semantic policy checks passed");
+}

@@ -132,6 +132,18 @@ test('Linux runner rejects invalid descriptor options before tool invocation or 
   }
 });
 
+test('Linux runner rejects malformed or duplicate optimization selectors before tools or writes', t => {
+  const { root, marker, invoke } = setup(t);
+  const destination = join(root, 'evidence');
+  for (const args of [['--build-optimization'],
+    ...['', 'O0', 'O3', 'o1', '-O1', 'O1 -Dunsafe'].map(value => ['--build-optimization', value]),
+    ['--build-optimization', 'O1', '--build-optimization', 'O2']]) {
+    assert.equal(invoke([destination, ...args]).status, 64);
+    assert.equal(existsSync(marker), false);
+    assert.equal(existsSync(destination), false);
+  }
+});
+
 test('Linux runner accepts canonical limits and either option order before preflight refusal', t => {
   const { root, marker, invoke } = setup(t);
   for (const limit of ['16', '32', '1024']) {
@@ -173,7 +185,10 @@ for (const [failedGate, status, options] of [['script-tests', 17, []], ['complet
   ['concurrent-soak', 31, ['--fd-limit', '32']],
   [null, 0, ['--address-space-mib', '64']],
   [null, 0, ['--address-space-mib', '64', '--fd-limit', '32', '--expect-arch', 'arm64']],
-  ['queued-shutdown', 32, ['--address-space-mib', '64', '--expect-arch', 'arm64', '--fd-limit', '32']]]) {
+  ['queued-shutdown', 32, ['--address-space-mib', '64', '--expect-arch', 'arm64', '--fd-limit', '32']],
+  [null, 0, ['--build-optimization', 'O1', '--address-space-mib', '64', '--fd-limit', '32', '--expect-arch', 'arm64']],
+  [null, 0, ['--expect-arch', 'arm64', '--build-optimization', 'O2']],
+  ['image-bootstrap', 33, ['--build-optimization', 'O1']]]) {
   test(`Linux runner journals ${failedGate ?? 'successful completion'} ${options.join(' ')} without continuing after failure`, t => {
     const { root, bin } = setup(t);
     successfulPreflight(root, bin);
@@ -185,7 +200,8 @@ for (const [failedGate, status, options] of [['script-tests', 17, []], ['complet
     const failure = failedGate === 'script-tests' ? 'test "$1" != --test || exit 17'
       : failedGate === 'completion' ? 'case "$1" in *linux-native-evidence.mjs) exit 23 ;; esac'
       : failedGate === 'concurrent-soak' ? 'case "$*" in *--concurrent*) exit 31 ;; esac'
-      : failedGate === 'queued-shutdown' ? 'case "$*" in *--queued-shutdown*) exit 32 ;; esac' : '';
+      : failedGate === 'queued-shutdown' ? 'case "$*" in *--queued-shutdown*) exit 32 ;; esac'
+      : failedGate === 'image-bootstrap' ? 'case "$*" in *--from-image*) exit 33 ;; esac' : '';
     const calls = join(root, 'node-calls');
     writeFileSync(join(bin, 'node'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n${failure}\nprintf '{}\\n'\n`, { mode: 0o700 });
     const environment = join(bin, 'isolated-environment');
@@ -222,8 +238,20 @@ exec "$@"
     assert.equal(existsSync(join(destination, 'seed-bootstrap.json')), failedGate !== 'script-tests');
     assert.equal(result.stdout.includes('Linux native check complete'), failedGate === null);
     const invocations = readFileSync(calls, 'utf8').trim().split('\n');
+    const bootstrapCalls = invocations.filter(line => line.startsWith('scripts/native-bootstrap-verify.mjs '));
+    assert.equal(bootstrapCalls.length, failedGate === 'script-tests' ? 0 : 2);
+    const optimizationIndex = options.indexOf('--build-optimization');
+    const buildOptions = optimizationIndex < 0 ? [] : ['--build-optimization', options[optimizationIndex + 1]];
+    for (const [index, line] of bootstrapCalls.entries()) {
+      assert.equal(line, ['scripts/native-bootstrap-verify.mjs',
+        ...(index ? ['--from-image', `${destination}/seed-image`] : []), '--export',
+        `${destination}/${index ? 'compiler-image' : 'seed-image'}`, ...buildOptions].join(' '));
+    }
+    assert.equal(invocations.filter(line => line.includes('--build-optimization')).length,
+      buildOptions.length ? bootstrapCalls.length : 0);
     const soakCalls = invocations.filter(line => line.startsWith('scripts/native-service-soak.mjs '));
-    assert.equal(soakCalls.length, failedGate === 'script-tests' ? 0 : failedGate === 'concurrent-soak' ? 1 : 2);
+    assert.equal(soakCalls.length, gates.indexOf('concurrent-soak') > last ? 0
+      : gates.indexOf('queued-shutdown') > last ? 1 : 2);
     for (const line of soakCalls) {
       assert.equal(line.includes('--fd-limit=32'), options.includes('--fd-limit'));
       assert.equal(line.includes('--address-space-mib=64'), options.includes('--address-space-mib'));

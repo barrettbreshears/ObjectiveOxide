@@ -1,5 +1,862 @@
 # Zero-Rust Migration Plan
 
+### Labeled Constructor Type Inference
+
+Expression inference now recognizes the labeled constructor form
+ClassName label: value and returns its nominal head type before ordinary local
+lookup. Direct returns, initialized locals and aliases can therefore reveal a
+declared top-level function return mismatch rather than silently yielding an
+unknown type. Nine shared policies cover direct/local/alias mismatches, nested
+returns, matching nominal returns, the existing Object acceptance rule and
+valid repeated names in separate branches. Repeated initializer names are kept
+unresolved instead of applying the first binding's type to another lexical branch.
+The pre-fix constructor harness fails both host/bootstrap checks because a Card
+constructor is accepted as a String return. The ambiguity regression separately
+reproduces a false Card-versus-String diagnosis in a valid branch. An initial
+candidate also caused 16 HTTP package check failures from branch-misbound callback
+types; final ambiguity handling is verified separately. Full lexical binding
+resolution is not implemented: ambiguous inferred types remain unknown.
+Zero-argument constructor disambiguation, constructor argument validation,
+method-body inference, ownership, shadowed inferred types and general
+assignability remain separate gates. No type alias or resource cap is changed.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the nine shared constructor/ambiguity policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, one compiler rejection and 32 instruction failures, with all
+33 pending outcomes unchanged. The eight exploratory HTTP false diagnostics are
+gone; no accepted-entry regression or coverage increase is claimed.
+
+All 385 final package checks and 643 tooling tests pass, along with 189-source
+typing (194 core symbols), formatting/diff checks. The final focused policy and
+two affected HTTP harnesses pass all six host/bootstrap checks.
+Final evidence uses
+`/private/tmp/oxide-constructor-type-{entries,linked}-{mac,linux}-final.{json,err}`;
+logs: `oxide-constructor-type-{focused-final,package-final,scripts,typecheck,format,release-audit}.log`.
+Reproductions use `oxide-constructor-type-before.log` and
+`oxide-constructor-type-ambiguity-before.log`. Read-only release audit retains
+eight failures. Native caps, retained releases and default Rust dispatch are
+unchanged; complete lexical/constructor/method/ownership/typechecker inference,
+full sweep sanitizer, authenticated fresh image, native lifecycle and production
+gates remain open.
+
+
+### Bounded Return Scope Reuse
+
+The linked returned-expression pass now snapshots the already captured indexed
+function scope instead of allocating a second TokenBuffer and scanning/copying
+the function body again. The duplicate functionBodyTokens collector is removed.
+The snapshot contains the header and exactly one complete body; return traversal
+still visits nested blocks and stops at that captured function boundary.
+Two selected-function checks and three shared assertions cover a nested parameter
+return, exclusion of a later bad function, active-scope cleanup and detection of
+that bad return when the later function is explicitly selected. Existing return,
+conformance and AST-preservation policies remain in place. No native resource
+cap is raised. This removes duplicate collection work, not full inference,
+ownership, all-path returns or complete entry acceptance.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the selected-function boundary/lifecycle assertions. Standalone compiler
+self-bytecode reproduces exactly and final stderr is empty. Optimized full
+inventories match at 86/119 accepted, one compiler rejection and 32 instruction
+failures, with 33 pending and all outcomes unchanged. Duplicate collection is
+removed, but no measured speedup or entry coverage increase is claimed.
+
+The focused host/bootstrap harness and all 385 package checks, 643 tooling tests,
+189-source typing (194 core symbols), formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-return-reuse-{entries,linked}-{mac,linux}.{json,err}`
+and matching focused/package/scripts/typecheck/format/release-audit logs.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; instruction/arena headroom, full
+expression/ownership/typechecker, full sweep sanitizer, authenticated fresh
+image, native lifecycle and production gates remain open.
+
+
+### Function Return Scope Isolation
+
+Return inference now builds the existing indexed local scope for each function
+in both declaration return validation and the linked returned-expression pass.
+Each pass clears its active scope afterward. This prevents a later function's
+same-named initializer or a previously cached function-local type from controlling
+another function's return diagnostic. Nine shared policies cover declaration-order
+permutations, false rejection, missed local mismatches, parameter inference and
+wrong parameter returns plus checked-callback witness changes and recovery on a
+reused compiler. Declaration witness lookup is bound to the current program
+source before checking returns. The pre-fix local-scope harness fails both host/bootstrap
+checks with a valid String function incorrectly inferred as Number; the corrected
+harness passes both. No type alias or permissive Response assignability rule is
+added. Constructor/complex-expression inference, lexical shadowing of inferred
+types, ownership and all-path return analysis remain separate gaps.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the nine shared scope/source policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, one compiler rejection and 32 instruction failures, with
+33 pending. The sole changed outcome is runtime/http-request-form-driver.oox:
+its false HttpApplicationResponse-versus-Response return diagnostic is gone,
+but checking now reaches the existing instruction budget. It is not accepted;
+no repository coverage increase or accepted-entry regression is claimed.
+Constructor inference remains incomplete, so this is not full Response typing.
+
+The focused host/bootstrap harness and all 385 final package checks, 643 tooling
+tests, 189-source typing (194 core symbols), formatting/diff checks pass.
+Final evidence uses
+`/private/tmp/oxide-return-scope-{entries,linked}-{mac,linux}-complete.{json,err}`;
+logs: `oxide-return-scope-{focused,package-complete,scripts,typecheck,format,release-audit}.log`.
+The initial six-policy reproduction is `oxide-return-scope-before.log`.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; full expression/ownership/typechecker,
+full sweep sanitizer, authenticated fresh image, native lifecycle and production
+gates remain open.
+
+
+### Protocol Return Declarations
+
+The existing recursive signature parser now consumes explicit method/protocol
+return declarations during selector parsing. Declaration checks validate nested
+type names and Result/Job arity, and separate conformance records retain complete
+return identity, including generic arguments and borrow/mutability prefixes.
+Unannotated protocol returns remain unconstrained; the return collector resets
+for every message. Normal AST return metadata and ordinary signature emission
+retain their existing representations. Twelve shared policies cover mismatched
+generic/nested/borrowed returns, unknown nested names, invalid arity, matching
+borrowed generics and unannotated requirements. Three identical conformance
+metadata lookups share one helper to keep native compilation within existing
+budgets. This is declaration validation and exact identity, not full returned
+expression inference, general assignability, ownership or Job transfer safety.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the twelve new shared return policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, two compiler rejections and 31 instruction failures, with all
+33 pending outcomes unchanged. Initial linked compilation exceeded its budget;
+consolidating duplicate metadata lookups resolved that without raising caps.
+
+The focused host/bootstrap harness and all 385 final package checks, 643 tooling
+tests, 189-source typing (194 core symbols), formatting/diff checks pass.
+Final evidence uses
+`/private/tmp/oxide-return-identity-{entries,linked}-{mac,linux}-final.{json,err}`
+and focused/package-final/scripts/typecheck/format/release-audit logs.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; complete expression inference,
+generic assignability/Job transfer safety, ownership/typechecker parity,
+full sweep sanitizer, authenticated fresh image, native lifecycle and production
+gates remain open.
+
+
+### Protocol Parameter Identity
+
+Selector parsing now retains each complete canonical parameter type in separate
+conformance metadata, including recursive generic arguments and borrow/mutability
+prefixes. Protocol matching compares that identity rather than erased base types.
+The collector resets for every message; semicolons separate complete parameter
+types without confusing commas inside generic arguments. Existing normal AST
+parameter metadata and message names remain unchanged. Eight shared policies
+cover different Result/Job arguments, nested and later mismatches, value/borrow/
+mutable-borrow mismatches, matching borrowed generics and a zero-argument sibling.
+This is exact parameter declaration identity, not general assignability, ownership,
+Job transfer safety, full return identity or full source typechecker parity.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the eight new shared identity policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, two compiler rejections and 31 instruction failures, with all
+33 pending outcomes unchanged. No entry regression or coverage increase is claimed.
+
+The focused host/bootstrap harness and all 385 package checks, 643 tooling tests,
+189-source typing (194 core symbols), formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-parameter-identity-{entries,linked}-{mac,linux}.{json,err}`
+and matching focused/package/scripts/typecheck/format/release-audit logs.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; complete ownership/typechecker,
+generic assignability/Job transfer safety, full return identity, full sweep
+sanitizer, authenticated fresh image, native lifecycle and production gates remain
+open.
+
+
+### Parameter Generic Arity
+
+Recursive declaration validation now requires two Result arguments, one Job
+argument and zero arguments for other known method/protocol parameter types.
+Twelve shared policies cover bare, nested, borrowed and later invalid arities,
+valid nested Job/Result parameters and preservation of unknown-name errors.
+Related selector/parameter-label scans reuse exact terminal membership and
+deduplicate label handling to keep compilation within existing native budgets.
+Ordinary signature emission remains non-validating. Generic compatibility,
+Job transfer safety, ownership and other declaration positions remain open.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the twelve new shared policies. Standalone compiler self-bytecode reproduces
+exactly; final stderr is empty. Optimized full inventories match at 86/119
+accepted, two compiler rejections and 31 instruction failures, with all 33 pending
+outcomes unchanged. Early versions exceeded the linked-checker compilation
+budget; deduplicating related label/terminator scans resolved that without raising
+caps. No retained release or default Rust dispatch changed.
+
+The focused host/bootstrap harness and all 385 final package checks, 643 tooling
+tests, 189-source typing (194 core symbols), formatting/diff checks pass.
+Final evidence: `/private/tmp/oxide-type-arity-linked-mac.{json,err}`,
+`/private/tmp/oxide-type-arity-linked-linux-final.{json,err}`,
+`/private/tmp/oxide-type-arity-entries-{mac,linux}-final.{json,err}`;
+logs: `oxide-type-arity-{focused,package-final,scripts,typecheck,format,release-audit}.log`.
+Read-only release audit retains eight failures. Full generic compatibility,
+ownership/typechecker parity, full sweep sanitizer, authenticated fresh image,
+native lifecycle and production gates remain open.
+
+
+### Nested Parameter Type Names
+
+An explicit recursive signature-parser mode now validates nested generic type
+names in method/protocol parameters against the existing known-type registry.
+Ordinary signature emission remains non-validating; no mutable mode flag is added.
+Eight shared policies cover unknown/nested/borrowed/later arguments and known or
+forward-declared controls. Generic arity/identity/compatibility, other declaration
+positions and ownership/typechecker parity remain open. Native caps, providers
+and default Rust dispatch are unchanged.
+
+Both ARM64 platforms pass the 76 linked/24 graph/118 compiler/40 binding/18 merge
+optimized/sanitized samples, including eight new parameter-name policies, with
+exact standalone compiler reproduction and empty stderr. Full optimized outcomes
+remain 86/119 accepted, two compiler rejections and 31 instruction failures: all
+33 pending outcomes unchanged. The focused harness and all 385 package checks,
+643 tooling tests, 189-source typing and formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-generic-type-names-*`. Eight release-audit failures and all
+remaining full generic/ownership, authenticated image, native lifecycle and
+production gates remain open.
+
+### Generic Selector Type Boundaries
+
+Selector construction now delegates complete parameter-type consumption to the
+existing signature parser, keeping generic argument names out of following labels.
+Six shared policies cover ordinary/borrowed/nested generics, distinct labels,
+missing requirements and duplicate selectors. This removes a selector-boundary
+limitation without claiming full generic argument validation/compatibility or
+borrow/ownership parity. AST message names, native caps and default Rust dispatch
+remain unchanged.
+
+Final optimized full inventories agree at 86/119 accepted, two compiler rejections
+and 31 instruction failures, with all 33 pending outcomes unchanged. Both ARM64
+platforms pass 76 linked/24 graph/118 compiler/40 binding/18 merge optimized/
+sanitized samples, including six new generic selector policies, with exact
+standalone compiler reproduction and empty stderr. The focused host/bootstrap
+harness and all 385 package checks, 643 tooling tests, 189-source typing and
+formatting/diff checks pass. Evidence uses `/private/tmp/oxide-generic-selectors-*`.
+Eight release-audit failures, full sweep sanitizer/authenticated image, full
+generic/ownership/typechecker, native lifecycle and production gates remain open.
+
+### Exact Protocol Selector Lookup
+
+Conformance records now use the existing complete selector rather than a base
+name, making overload selection independent of declaration order and excluding
+wrong-label/arity siblings. Eight shared policies cover valid overloads, missing
+selectors and matched methods with wrong parameter/return types. Exact diagnostic
+contracts now include selector colons/labels, while AST names stay unchanged.
+This resolves selector identity for the supported cases, not borrow/mutability,
+generic comparison or complete ownership/typechecker parity. No caps, providers
+or default Rust dispatch changed.
+
+Final optimized sweep inventories agree at 86/119 accepted, two compiler
+rejections and 31 instruction failures, with all 33 pending outcomes unchanged.
+Both ARM64 platforms pass 76 linked/24 graph/118 compiler/40 binding/18 merge
+optimized/sanitized samples, including eight new selector policies, with exact
+standalone compiler reproduction and empty stderr. Generic-header construction
+and full sweep sanitizer/authenticated image acceptance remain open.
+Both focused diagnostic harnesses and all 385 package checks, 643 tooling tests,
+189-source typing and formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-protocol-selectors-*`; eight release-audit failures and the
+remaining full signature/ownership, native lifecycle and production gates persist.
+
+### Borrowed Declaration Base Types
+
+An iterative cursor now retains borrowed method/protocol parameter base types
+instead of skipping them, so unknown `&Missing`/`&mut Missing` declarations reject
+and existing protocol base-type comparisons can detect mismatches. Eight shared
+policies cover classes/protocols, later parameters and known/mismatched base types.
+The comma-separated metadata still erases borrow/mutability and generic argument
+identity; this does not establish ownership or complete protocol signature parity.
+No native caps, capability policy or default Rust dispatch changed.
+
+Final optimized sweep inventories match at 86/119 accepted, two compiler
+rejections and 31 instruction failures, with all 33 pending entries unchanged.
+Both ARM64 platforms pass 76 linked/24 graph/118 compiler/40 binding/18 merge
+optimized/sanitized sample cases, including the eight shared declaration policies,
+with exact standalone compiler reproduction and empty stderr. The initial recursive
+patch exceeded native compilation budgets; the cursor scan passes without raising
+caps. Acceptance has not increased and no throughput/ownership parity is claimed.
+All 385 package checks, 643 tooling tests, 189-source typing and formatting/diff
+checks pass. Evidence uses `/private/tmp/oxide-borrowed-declarations-*-final-*` and
+matching final logs. Eight release-audit failures and all remaining authenticated
+image, full semantic/borrow, native lifecycle and production gates remain open.
+
+### Missing Static Emitters Reject
+
+The static emitter's final fallback now rejects instead of silently dropping
+signature-validated but unimplemented calls. Commerce's missing-local diagnostic
+was caused by omitted `Session.subject` declaration code, not lost block scope.
+The constant unsupported-emission error uses the existing first-error helper;
+linked and ordinary bytecode generation reject partial IR. Nine shared policies
+cover statement/declaration/return/condition/class paths, prior-error preservation
+and a supported String control. This does not implement missing providers or
+establish native capability/security, lifecycle or full semantic parity.
+
+Final optimized sweep inventories match at 86/119 accepted, two compiler
+rejections and 31 instruction failures: 33 pending and no accepted-entry regression.
+Commerce now explicitly rejects missing static emission rather than losing locals.
+Both ARM64 platforms pass 76 linked/24 graph/118 compiler/40 binding/18 merge
+optimized/sanitized samples, with exact standalone compiler reproduction and empty
+stderr. Native evidence uses `/private/tmp/oxide-static-emission-*-verified-*`.
+Full sweep sanitizer and authenticated image acceptance remain open.
+
+The commerce harness no longer expects successful bootstrap execution of partially
+emitted code: it preserves bounded host typechecking and asserts the compiler's
+unsupported-emission output. This does not make commerce runnable in bootstrap.
+All 385 package checks, 643 tooling tests, 189-source typing and formatting/diff
+checks pass; final package evidence is `oxide-static-emission-package-accepted.log`.
+The constant first-error diagnostic fits native compilation budgets where named
+diagnostics did not; no caps changed. Eight release-audit failures and all native
+provider/security/lifecycle/production gates remain unresolved. Rust is still default.
+
+### Nested Function Return Presence
+
+Native declaration return-presence scanning now recognizes nested branch/loop
+returns without scanning into subsequent functions. A single iterative numeric
+depth state replaces block skipping; no recursion, extra body buffers or native
+cap increase is introduced. Seven shared semantic policies cover valid nested
+returns and missing/boundary/wrong-type rejection. The old nested-only presence
+assertion is updated while literal-type inference remains unchanged. All-path
+returns, reachability, full type/ownership parity and native lifecycle remain open.
+
+Final optimized sweep inventories agree on both ARM64 platforms: 86/119 accepted,
+two compiler rejections and 31 instruction failures, with 33 pending and no
+accepted-entry regression. The two false no-return errors now expose instruction
+limits in `oox-native.oox` and a local-scope diagnostic in commerce. Acceptance
+has not increased. Both platforms pass 76 linked/24 graph/118 compiler/40 binding/
+18 merge optimized/sanitized samples with exact standalone compiler reproduction
+and empty stderr; full sweep sanitizer and authenticated image gates remain open.
+The compact scanner passes where the initial two-state scanner exhausted native
+compilation; the obsolete nested-only presence assertion is intentionally updated.
+All 384 package checks, 643 tooling tests, 189-source typing and formatting/diff
+checks pass. Evidence uses `/private/tmp/oxide-nested-return-*-verified-*`.
+Eight release-audit failures and the remaining Rust-removal/production gates persist.
+
+### Omitted Protocol Return Compatibility
+
+Native protocol conformance now accepts typed implementations of requirements
+whose return annotation is omitted. This normalizes only the local comparison
+value; explicit return constraints and parameter/label/missing-method/unknown-type
+checks remain active. Ten shared policies cover positive and negative cases.
+Overloaded protocol lookup, complete host grammar/type/borrow parity, native
+lifecycle and authenticated fresh-image acceptance remain open. No resource caps
+or default Rust dispatch changed.
+
+Final macOS/offline Linux ARM64 sweep inventories match at 86/119 accepted,
+three compiler rejections and 30 instruction-budget failures: 33 entries remain
+pending, with no accepted-entry regression or increase in acceptance. Four compiler
+drivers get past false protocol return mismatch and now stop at the instruction
+budget. Both platforms pass 76 linked/24 graph/118 compiler/40 binding/18 merge
+optimized/sanitized sample cases, with exact standalone compiler reproduction and
+empty stderr. Full sweep sanitizer coverage and authenticated image acceptance
+remain open. The final three-line fix passes where larger helper/inline attempts
+exhausted native compilation budgets; no caps were raised.
+All 384 package/643 tooling tests, 189-source typing and formatting/diff checks pass.
+Evidence uses `/private/tmp/oxide-protocol-return-entries-final-*` and
+`/private/tmp/oxide-protocol-return-linked-verified-*`; eight release-audit failures
+and the remaining native lifecycle/semantic/production gates remain unresolved.
+
+### Complete Selector Duplicate Identity
+
+The declaration pass now distinguishes complete selectors, including first-argument
+colons and subsequent labels. Parameter names/types/borrow modifiers still cannot
+make identical selectors into valid overloads. Ten shared policies cover classes,
+protocols, named/shorthand parameters and true duplicate rejection, while AST names
+and field/initializer identity are unchanged. Protocol conformance's existing
+base-name lookup is a separate unresolved parity gate. No native ceiling or
+default Rust dispatch changed.
+
+Final optimized full entry sweeps agree at 86/119 accepted (up one), seven
+compiler rejections and 26 instruction-budget failures; 33 roots remain pending.
+Previously accepted entries do not regress. Four compiler-driver false duplicates
+now expose protocol return-type mismatch; seven HTTP false duplicates now reach
+instruction limits. Both ARM64 platforms pass the 76 linked/24 graph/118 compiler/
+40 binding/18 merge optimized/sanitized sample cases with empty stderr and exact
+standalone compiler reproduction. Full-repository sanitizer acceptance remains open.
+All 384 package/643 tooling tests, 189-source typing and formatting/diff checks
+pass. Evidence uses `/private/tmp/oxide-selector-{entries,linked}-{mac,linux}.*`.
+Release audit still has eight failures. Rust-removal/production gates remain open.
+
+### Linked Declaration Output Allocation Reduced
+
+The linked declaration pass now avoids unused member/function JSON nodes while
+retaining semantic registration and checks. Normal AST output and mode recovery
+after success/rejection are covered by shared host/bootstrap and native policies.
+No native caps, default dispatch or full typechecker claims changed.
+
+Both ARM64 platforms pass 76 optimized/sanitized linked cases and the existing
+24 graph/118 compiler/40 binding/18 merge cases. Optimized full sweeps agree
+exactly at 85 accepted, 15 compiler rejections and 19 instruction-budget failures
+out of 119 roots. Five JSON-container failures now expose four duplicate compiler
+selector diagnostics and one missing String return diagnostic. Acceptance remains
+85/119, with 34 pending; these diagnostics still require parity fixes.
+All 384 package checks, 643 tooling tests, 189-source typechecking and formatting
+pass. Evidence uses `/private/tmp/oxide-metadata-final-*` and
+`/private/tmp/oxide-metadata-linked-final-*`. Eight release-audit failures, fresh
+authenticated image acceptance and native lifecycle/semantic gates remain open.
+Rust has not been removed and production readiness is not established.
+
+### Aggregate Entry Tokens Chunked
+
+Native entry merging now uses 16,384-row buffers and exact normalized String
+chunks rather than one aggregate buffer. This removes a known merge-stage
+65,536-row representation limit without increasing native caps or skipping
+analysis. Stress policies exercise boundaries through 65,537 distinct rows,
+while compiler/source budgets and imported-main filtering stay unchanged.
+A reserved diagnostic grant returns a non-compiler policy report; the existing
+ordinary checker contract is preserved. Later semantic/resource and production
+gates remain open, and default Rust dispatch is unchanged.
+
+Both ARM64 platforms pass 18 exact optimized/sanitized merge cases through
+65,537 tokens, plus 24 graph/118 compiler/40 binding cases. Full sweep acceptance
+remains 85/119: the five former buffer failures now reach a JSON-container limit,
+alongside 19 instruction failures and ten compiler rejections. No ceiling was
+raised. All 384 package checks, 643 tooling tests, 189-source typechecking and
+formatting/diff checks pass. Evidence uses `/private/tmp/oxide-token-merge-verified-*`;
+release audit remains at eight failures and no native production/Rust-removal
+acceptance is claimed.
+
+### Object Recognition And Compatibility Added
+
+Object is now recognized with the host's directional universal compatibility:
+expected Object accepts any inferred value, while an inferred Object-valued call
+cannot satisfy a narrower String context. Argument, return and field validators
+share that rule without skipping missing-return or unknown-type checks. Focused
+host/bootstrap policies retain negative cases. Parameter-expression inference
+remains incomplete and is not included in this parity claim. Resource limits,
+default Rust dispatch and production acceptance remain unchanged.
+
+Final ARM64 sweeps match at 85/119 accepted/evidence-bound (previously 84), with
+ten compiler rejections and 24 unchanged resource failures leaving 34 pending.
+Optimized/sanitized sample checks pass 24 graph/118 compiler/40 binding cases,
+with exact standalone compiler reproduction. All 384 package checks, 643 tooling
+tests, 189-source typechecking and formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-object-final-*` plus the supported policy log; earlier failed
+parameter-expression tests are retained as evidence of the unresolved inference
+gap. Release audit remains at eight failures; no Rust removal or retained release
+regeneration occurred.
+
+### TokenCursor And Request Added
+
+Two more audited host builtin types, `TokenCursor` and `Request`, are now recognized
+by the supported compiler, with acceptance and rejection policies retained.
+Object was explicitly deferred: host Object accepts arbitrary values, while
+native type comparisons remain exact. Recognition alone would not establish
+Object assignability parity. No validation bypass, runtime cap increase, default
+Rust removal or production acceptance is implied by this catalog change.
+
+Final ARM64 sweeps match at 84/119 accepted (previously 81), leaving 35 pending:
+11 compiler rejections, five buffer failures and 19 instruction-budget failures.
+The TokenCursor roots now get past type recognition but are not accepted; limits
+remain unchanged. Both optimized/sanitized sample suites pass 24 graph/102 compiler/
+32 binding cases, with exact standalone compiler reproduction. All 384 package
+checks, 643 tooling tests, 189-source typechecking and formatting/diff checks pass.
+Evidence uses `/private/tmp/oxide-cursor-request-*`; release audit remains at eight
+failures and Rust remains the default host. Object assignability is explicitly
+deferred, not included in these final results.
+
+### Four Native Builtin Types Recognized
+
+`SourceCursor`, `TokenBuffer`, `Function` and `Response` now belong to the supported
+compiler's known types, as they already do in the host catalog. Focused policies
+accept parameters/returns and borrowed method arguments while still rejecting
+wrong argument types and similar but undeclared names. No runtime ceiling or
+validator was bypassed. This removes a known first-diagnostic gap, not all builtin
+API behavior, ownership/typechecker parity, Rust removal or production readiness.
+
+Both ARM64 optimized sweeps now accept/evidence-bind 81 of 119 roots (previously
+69), with 33 compiler rejections and five unchanged buffer-budget failures leaving
+38 pending. Later type/selector/return diagnostics are retained rather than skipped.
+Optimized/sanitized samples pass 24 graph/86 compiler/24 binding cases on both
+platforms, with exact standalone compiler reproduction. All 384 package checks,
+643 tooling tests, 189-source typechecking and formatting/diff checks pass.
+Evidence is `/private/tmp/oxide-builtin-types-*`; release audit still has eight
+failures, and the default Rust host and retained release artifacts are unchanged.
+
+### Repository Entry Sweep Added
+
+`--repository-sweep` now attempts every admitted application/example closure with
+the optimized native entry checker and binds accepted results to captured source
+evidence. It preserves per-root structured compiler rejection, process/resource
+failure, timeout, invalid output and evidence rejection as different outcomes.
+A 20-second/two-MiB host bound complements unchanged native limits. Attempting a
+root is not accepting it; pending roots and aggregate coverage stay explicit.
+This diagnostic remains Node-orchestrated and optimized-only, with separate
+sanitizer sample checks. It does not remove Rust or establish full typechecker,
+package lifecycle, authenticated bootstrap or production acceptance.
+
+Both ARM64 optimized sweeps now attempt all 119 entries with identical outcomes:
+69 accepted/evidence-bound, 45 compiler rejections and five native buffer-budget
+failures. Fifty roots remain pending native acceptance. The rejection inventory
+pinpoints missing builtin-type parity (`SourceCursor`, `TokenBuffer`, `Function`,
+`Response`) and one selector-member duplicate diagnostic; large aggregate token
+merging is the separate resource gap. No timeout/output/evidence failure occurred.
+Existing optimized/sanitized sample checks remain green, all 643 tooling tests
+pass, and read-only release audit remains at eight failures. Evidence uses
+`/private/tmp/oxide-entry-sweep-*`; these counts are not overall production completion.
+
+### Entry Evidence Binding Added
+
+The native graph component exposes existing source/import reports, and a strict
+Node verifier binds their digests and captured source bytes through entry graph
+and compiler reports. Complete coverage of the supplied native declaration plan
+is required by default; partial diagnostics list pending roots and do not claim
+aggregate compiler coverage. Canonical UTF-8 hashing handles numeric keys without
+JavaScript object-order drift. This is host-side evidence verification, not native
+package lifecycle ownership or authenticated bootstrap. Native checker flags,
+full typechecker parity, default Rust removal and production acceptance remain
+unchanged and open.
+
+Both ARM64 platforms pass eight optimized/sanitized evidence-binding cases plus
+24 graph/54 compiler cases. The 38 verifier regressions, all 621 tooling tests,
+384 package checks, 189-source typechecking and formatting/diff checks pass.
+Repository evidence for three of 119 roots rejects under default complete coverage;
+partial mode explicitly lists 116 pending roots. Release audit remains at eight
+failures. Evidence uses `/private/tmp/oxide-entry-binding-final-*`.
+
+### Isolated Entry Compiler Stage Added
+
+`oox-package-entry-check.oox` now performs supported compiler checks over one
+explicit dependency-first entry closure, filtering only imported top-level mains.
+It preserves the actual root main and class main methods, rejects missing root
+mains, and hashes the source bytes checked. The native graph-to-check smoke binds
+orders and hashes across the two stages with optimized/sanitized executables.
+Combining them in one component exceeded the compiler instruction ceiling; split
+stages retain that ceiling and all existing checks. Evidence starts with
+`/private/tmp/oxide-entry-check-*` and includes intermediate rejected attempts.
+
+The checker does not independently re-admit manifests/imports and reports that
+limitation explicitly. Full source typechecker parity, all repository entry semantic
+acceptance, core libraries and native package dispatcher ownership remain open.
+The ordinary Rust-backed package command is unchanged; this is not zero-Rust or
+production acceptance.
+
+Both macOS and offline Linux ARM64 optimized/sanitized runs pass 54 entry compiler
+cases and 24 graph cases, resolving all 119 repository closures but checking only
+three real repository roots semantically. Full package/tooling checks remain
+384/583 passing, with 189 source files typechecked. Read-only release audit remains
+at eight failures. No retained release image was regenerated or default host removed.
+
+### Per-Entry Package Import Closures Added
+
+The new language-owned `oox-package-entries.oox` component resolves separate
+dependency-first closures for application/example roots after full import/source
+admission. Unrelated entries, unused libraries and linked-only members do not
+leak into a root's graph. Reports bind parent inventory, normalized edges, roles
+and counts, but deliberately keep entry/compiler/package semantic coverage false.
+
+Repository-scale budget failure required removing repeated manifest parsing and
+adding a bounded 256-key bucket memo while preserving collision checks and
+uncached fallback. Source declarations reset on rejection and are committed only
+after successful snapshot admission. No native limit was raised. Both ARM64
+optimized/sanitized entry smokes pass 24 cases and all 119 repository closures;
+self-bytecode reproduction remains exact. The macOS manifest/linked regressions
+pass 96/76 cases. All 384 package checks, 583 tooling tests and 188-source
+typechecking pass. Logs use `/private/tmp/oxide-entry-graphs-*`; release audit
+still has eight failures. Next are per-entry semantics/imported-main filtering,
+core-library checks and native package execution. Default Rust removal and
+production readiness remain incomplete.
+
+### Bootstrap Bytecode And Lowered C Join Integrity Chain
+
+The standalone staged builder now exclusively creates bytecode/C outputs and
+checks their exact bytes after downstream stages, not only current-source and
+seed snapshots. Persistent artifact mutation or existing evidence rejects;
+`loweredCSha256` adds the compiled C input to the reported digest chain. Mocked
+stage tests exercise bytecode/C changes, creation refusal and digest correctness.
+Both ARM64 native optimized/sanitized builds retain exact self-reproduction and
+matching source/seed/bytecode/C digests. All 583 tooling tests, 187-source package
+typechecking and three focused execution checks pass. Logs use
+`/private/tmp/oxide-bootstrap-artifact-chain-*`; release audit remains at eight
+failures. Checkpoint integrity is not immutable storage, hostile-process race
+protection or authenticated full-image/cold-bootstrap acceptance. Production
+readiness and default Rust removal remain open.
+
+### Standalone Bootstrap Binds Captured Source Bytes
+
+Both native compiler emission stages now consume one exclusively created source
+snapshot rather than rereading a mutable repository file. The transformed seed
+also has exclusive creation and stage-by-stage integrity checks. Invalid UTF-8,
+changed snapshots, pre-existing evidence and differing self-bytecode reject.
+Reports bind current source, transformed seed and emitted bytecode with SHA-256.
+Unit tests distinguish stable captured input from repository changes and verify
+source/seed tampering refusal; these are orchestration tests, not hostile-process
+isolation or signed provenance proofs.
+
+Both ARM64 optimized/sanitized native gates pass with exact self-reproduction and
+matching source/seed/bytecode digests across platforms. All 581 tooling tests,
+187-source typechecking and three focused package execution checks pass. Final
+logs use `/private/tmp/oxide-bootstrap-snapshot-*`. Read-only release audit still
+has eight failures. Full image/cold-bootstrap authentication, language-owned
+package lifecycle, semantic parity and default Rust removal remain incomplete.
+
+### Bootstrap Source Replacement Guards Hardened
+
+Known-layout seed transformations now reject unexpected intervening methods and
+duplicate boundary markers instead of silently replacing unrelated implementation.
+Tests include a newer seed's import lexer, unrelated helpers, alternate indentation,
+ambiguous end markers and byte-identical reapplication to an already scoped seed.
+These guards do not establish generic source parsing or authenticated provenance.
+Both ARM64 native bootstrap/execution gates retain exact self-bytecode reproduction
+and optimized/sanitized output. Focused package checks pass 3/3, 187-source
+typechecking passes, and all 577 tooling tests pass. Retained release audit remains
+at eight failures; no image/release refresh or default Rust removal is claimed.
+
+### Executable Shadowing Regression Corrected
+
+The `.oox` emitter now saves visible bindings into compiler-only locals before
+shadowing declarations and restores them in reverse order at block exit. Host
+interpretation snapshots at each executed declaration and restores bindings on
+normal exit, return and error; assignments preceding the declaration and to other
+inherited locals persist. The staged seed receives the
+complete current statement emitter/checker as well as bounded lexing, so exact
+self-bytecode reproduction verifies corrected emission without analyzer stubs.
+This seed transition is not a refreshed full image or signed provenance.
+
+macOS/Linux ARM64 optimized/sanitized shadowing gates pass with exact expected
+output, empty stderr and exact current compiler self-bytecode reproduction.
+The macOS native linked suite passes 76 cases; all 384 package checks, 576 script unit tests and
+187-source package typechecking pass. A registered host/conformance/bootstrap
+regression keeps the shared fixture executable in the package suite. Final evidence uses
+`/private/tmp/oxide-local-shadow-{final,fixed,complete}-*`. Release audit now reports eight failures
+after typechecking refreshed the ordinary symbol index; no retained release
+regeneration or Rust-default removal is claimed. Broader ownership/type parity,
+native package execution, full bootstrap acceptance and production gates remain.
+
+### Runtime Shadowing Gate Is Failing
+
+The registered local-shadow fixture and `native-local-shadow-smoke.mjs` make
+shadow-slot isolation an executable correctness requirement. Then/else, nested
+blocks, outer-binding initialization, inner assignment and loop shadowing must
+preserve outer values. Current macOS/Linux ARM64 optimized/sanitized native execution
+and the host run instead overwrite them. Exact compiler self-bytecode reproduction
+still passes, demonstrating that reproducibility alone is insufficient.
+
+The new native gate deliberately exits nonzero on the wrong output. Next is
+scope-aware local storage/emission plus a bootstrap transition that reproduces
+the corrected compiler, not weakening the regression or rejecting valid shadowing.
+187-source package typechecking and 575 script unit tests pass. Retained release
+audit now has nine failures, including the symbol index made stale by the new
+fixture. Rust removal, runtime shadowing and production readiness remain open.
+
+### Linked Declaration Visibility Advanced
+
+Linked compiler checks now enforce declaration visibility before each supported
+statement: new `let` names are unavailable to their own initializer unless an
+outer declaration exists, assignments require a visible declaration, and child
+branch/loop names do not escape their block. Conditions use the outer scope and
+child bodies are checked recursively. Same-instance tests assert that the
+linked-only mode resets after acceptance and rejection.
+
+Final macOS/Linux ARM64 optimized/sanitized native checks each pass 76 cases
+with empty stderr. Package checks pass 381/381 and
+script tests 575/575; package typechecking covers 186 sources. Exact current
+compiler self-bytecode reproduction and nested-receiver execution remain green.
+Runtime shadow-slot isolation, ownership/typechecker parity, per-entry/core
+semantic graphs, native package execution and full authenticated bootstrap/image
+acceptance remain open. Rust is still the default host. The retained release
+audit has eight failures; no release regeneration is claimed.
+
+### Generated-Frame Definite Assignment Added
+
+The compiler's linked checks now propagate initialized locals over emitted
+branches, joins and loop backedges and reject reachable uninitialized reads and
+message receivers after convergence. Source use-before-store, self-initialization
+and branch/loop-only stores reject. This advances generated-IR definite assignment,
+not lexical scope/declaration, ownership or field initialization; full typecheck
+and Rust-removal flags remain false.
+
+The growing compiler crossed the retained lexer's fixed token-entry ceiling.
+Normal lexing/main stripping now use exact 16K-token chunks, with no increased
+native limits. A temporary compiler derived from the trusted image's source gains
+only the bounded lexer, then builds the complete unchanged current compiler and
+verifies self-bytecode reproduction. No analyzer is stubbed. Per-entry/core
+semantic graphs, lexical/ownership parity, native package execution and full
+source-bound image/bootstrap/release acceptance remain open.
+Final native macOS/Linux ARM64 runs each pass 62 linked/control-flow cases and
+30 lexer boundary cases under optimized/sanitized builds. All 381 package and
+575 script tests pass; typechecking covers 186 sources/one linked set/191 core
+symbols. Current unified compiler self-bytecode reproduction is exact. The
+retained release audit still has eight failures; no artifact regeneration is claimed.
+
+### Linked Local Names And Library Body Validation Advanced
+
+Linked compiler checks now reject local reads/message receivers absent from the
+current emitted frame's parameters/stores, with implicit `self` only for methods
+and initializers. Cross-function/message leakage is covered by regressions.
+Explicit library body generation checks sets without `main` without adding a
+synthetic symbol or altering ordinary compilation's entry requirement. This fixes
+a previously ignored no-entry error sentinel that skipped those body checks.
+Message-tail scanning is iterative; the existing native-entry and depth-16
+500-token tail harnesses pass without increased limits.
+
+These checks do not prove definite assignment, lexical block scope, ownership or
+complete typechecker parity. All stores count as frame names; control-flow and
+source-declaration analysis remain required. Full typecheck/Rust-removal flags
+remain false, and per-entry/core graphs and native package execution remain next.
+Final native macOS/Linux ARM64 optimized/sanitized runs each pass 54 cases,
+including the real repository linked set. All 381 package and 573 script checks
+pass; typechecking covers 185 sources/one linked set/190 core symbols. The current
+macOS standalone compiler again reproduces its own bytecode exactly. Read-only
+release audit still reports eight failures; no retained artifact was regenerated.
+
+### Nested Message Receiver Stack Underflow Fixed
+
+The compiler now emits inner message results before outer sends in expression
+and statement contexts, and rejects unsupported inner receivers before runtime.
+Fresh current-source native compiler builds on macOS/Linux ARM64 pass optimized
+and sanitized execution across seven contexts, with receiver count/order checks
+and two rejection cases. Both current standalone compilers reproduce their own
+bytecode exactly. All 381 package and 573 script checks pass; 185-source package
+typechecking and formatting pass.
+
+This clears the supported nested-message receiver failure exposed by linked
+reporting, not arbitrary receiver-expression/type-inference parity. Full semantic
+parity, per-entry/core validation, native package execution, fresh source-bound
+image/bootstrap verification and default Rust removal remain open. Retained
+release evidence was not regenerated; its read-only audit still has eight failures.
+
+### Language-Owned Linked Compiler Checks Added
+
+The new `oox-package-linked.oox` component merges admitted dependencies per
+explicit linked set and runs the compiler's declaration/call/return/condition and
+bytecode-body checks. It adds unknown function-parameter type rejection and direct
+unqualified-call resolution, preserves entry points and keeps sets isolated.
+Fresh native macOS/Linux ARM64 optimized/sanitized execution passes cross-file declarations,
+protocol contracts, rejection/recovery and the actual repository linked set.
+The standalone current compiler again reproduces its own bytecode exactly.
+Return scanners are iterative; a separate 500-token regression passes the default
+VM depth 16, while the full compiler-check harness uses the native compiler's
+existing depth 128 profile. Native ceilings are unchanged.
+All 379 package checks and 573 script tests pass; current package typechecking
+passes 184 sources, one linked set and 190 core symbols with no duplicates.
+
+This advances explicit linked checks, not full package typechecking or Rust
+semantic parity. Reports explicitly keep `linkedTypecheckExecuted` and
+`packageTypecheckExecuted` false. Next is local-variable/control-flow/ownership
+acceptance, the per-entry/core semantic graphs and native package execution.
+The discovered native nested message-receiver stack underflow is addressed by
+the newer verification above; broader expression-receiver parity remains open.
+Current-source full-bootstrap references and release evidence
+still need refresh/verification; default Rust dispatch remains intact.
+
+### ARM64 Whole-Package Import Gate Passed
+
+The compiler now supplies an import-oriented projection of its existing lexer,
+without materializing unrelated identifiers, numbers or string payloads. It
+preserves lexical errors, delimiters and immediate import continuations; normal
+lexing and reuse are covered by a registered differential policy. Fresh macOS
+and offline Linux ARM64 optimized/sanitized native execution each pass all 68 cases including the
+real 181-source package, within unchanged instruction limits. Import admission
+is no longer limited to focused fixtures on these platforms.
+
+Current-source bootstrap verification still lacks acceptance: the retained
+reference artifact differs at stage 0 after this compiler source change and
+does not contain the new projection. No release regeneration or Rust-default
+replacement is claimed. A fresh native staged standalone compiler build emits
+its own bytecode exactly, within unchanged limits; that is separate from full
+image/bootstrap verification. All 375 package and 573 script checks pass.
+Next is linked semantic validation/native package
+execution, alongside refreshing and verifying source-bound bootstrap evidence.
+
+### Repository Import Cost Located
+
+Import scanning now consumes the compiler's token buffer directly, avoiding a
+serialized-token round trip. The full repository gate still exceeds its unchanged
+budget. Bounded macOS/Linux ARM64 optimized/sanitized prefix probes locate exhaustion at
+source 60 (`runtime/native-c.oox`), after 59 sources scan within budget; the
+boundary source fits alone. Diagnostics do not prove package admission or a
+performance gain. Next is reducing cumulative scanner cost, then clearing full
+repository admission and advancing linked semantic validation/package execution.
+
+### Import Validation Implementation; Repository Budget Gate Still Open
+
+The new root-level `oox-package-imports.oox` library consumes source admission,
+extracts imports through the existing compiler lexer, validates logical paths
+and per-link-scope membership, rejects cycles and binds dependency orders into
+a canonical inventory. Focused native macOS/Linux ARM64 optimized/sanitized tests pass,
+including delimiter matching and parser reuse. Native staged compilation works;
+combined compilation and full-repository import execution exceed their existing
+instruction budgets. Neither limit was increased. Next is reducing scanner cost
+and passing the default repository-scale smoke, then linked semantic validation
+and native package build/test. This is not default Rust removal.
+
+### Native Package Sources Bound To Snapshots
+
+The new language-owned source-admission component requires explicit text grants
+for the declared/linked source union and binds original manifest bytes, ordered
+logical paths, per-source lengths/hashes and total bytes into a versioned
+inventory digest. It returns no inventory on rejection, never admits a raw asset
+as source text and does not consult ambient files. Fresh macOS/Linux native
+optimized/sanitized runs each pass 40 cases, including all 179 repository sources,
+independent hash recomputation, exact source-count/size bounds and parser reuse.
+
+This advances source availability/content binding, not import/link semantics or
+authenticated provenance. Next is checking imports against the admitted scope,
+then language-owned linked typechecking and package execution. Native install/
+upgrade/rollback, default Rust dispatch removal, cold-bootstrap provenance and
+production/deployment gates remain unfinished. Package System documents the
+reporting driver and explicit grant limits.
+
+### Native Package Manifest Admission
+
+The new `.oox` validator admits the full package DSL into a structured,
+versioned source/link/configuration graph. It rejects duplicate declarations,
+unsafe logical paths, malformed tokens, unknown active profiles and scoped
+configuration conflicts without returning a partial graph. Fresh macOS/Linux
+optimized and sanitized execution passes all 94 fixtures, including the real
+repository manifest, exact input/container boundaries, hash collisions and
+same-instance recovery. No Rust engine executes the native admission.
+
+This is declaration/link-boundary admission, not actual linked typechecking,
+source-file verification, native package build/test or installed lifecycle.
+The old compiler package-plan projection remains unchanged. Next is consuming
+the admitted graph in language-owned import and linked-source validation,
+then package typecheck/build and harness execution. Direct `Json.array:` access
+is now verified as String text on all execution paths; the earlier mismatch
+diagnosis was an invalid `encode` call on a String, not a backend mismatch.
+General native `Json.parse` materialization is still unsupported, while the
+existing `.oox` syntax parser can consume serialized array values. Default Rust dispatch,
+signed install/upgrade/rollback, trusted provenance and deployment remain open.
+See Package System for the contract and explicit source-grant driver command.
+
+### Default Package Lifecycle Is Still Rust-Owned
+
+The current launcher inventory is explicit: `bin/oox` selects the Rust engine
+when native trust settings are absent. Native selection supports file-oriented
+`bytecode`, `compile`, `lower`, `build`, `run` and `serve`, but rejects package
+lifecycle commands rather than falling back. Native file `build` is not the
+package-wide `build` command. Successful bootstrap/site/soak verification does
+not change this default boundary.
+
+The Rust command dispatcher still owns package `new`, `typecheck`, `test`,
+`doctor`, `docs`, `symbols`, `lsp-info`, `fmt`, `release`, `install` and
+`security-audit`. The `.oox` compiler's existing `package-plan` projects source
+paths; it is not a complete package manifest validator or linked-core admission
+contract. It cannot substitute for unique roles, main membership, assets,
+profiles/secrets, model declarations or explicit typecheck-set boundaries.
+
+The manifest admission contract above now supplies the declaration graph.
+Default removal still requires language-owned import/linked-source validation,
+native package typecheck/build and harness execution. Native install/verify/upgrade/rollback,
+trusted provenance and release/deployment verification remain required. Keep
+the existing package path runnable until its replacements pass, then remove
+Rust dispatch deliberately; do not treat more optional-path checks as default
+host removal. Current native verification is in Production Readiness.
+
 ### Completion Requires Measured Latency Samples
 
 Version-8 native completion requires all raw request latencies and recomputed

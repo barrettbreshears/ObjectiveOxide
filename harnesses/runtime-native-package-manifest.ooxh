@@ -1,0 +1,4 @@
+name "native package manifest admission"
+check conformance ../runtime/native-package-manifest-policy-driver.oox
+check bootstrap-vm ../runtime/native-package-manifest-policy-driver.oox
+expect-output "native package admission policy checks passed"

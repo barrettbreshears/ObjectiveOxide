@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { profileNativeBuilds } from './native-build-profile.mjs';
 
 function fixture(t) {
@@ -161,6 +163,112 @@ test('diagnostic optimization refuses arbitrary compiler flags before execution'
     assert.throws(() => profileNativeBuilds([source], { optimization,
       run() { assert.fail('compiler must not run'); } }), /invalid diagnostic optimization/);
   }
+});
+
+test('diagnostic O1 CLI reports real builds without bootstrap acceptance', t => {
+  const source = fixture(t);
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('./native-build-profile.mjs', import.meta.url)),
+    ...(process.platform === 'linux' ? ['--linux-system-prefix'] : []), '--diagnostic-o1', source],
+  { encoding: 'utf8', timeout: 30000 });
+  assert.ifError(result.error);
+  assert.equal(result.signal, null);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.success, true);
+  assert.equal(report.diagnosticOnly, true);
+  assert.equal(report.nativeBootstrapAccepted, false);
+  assert.equal(report.flags[1], '-O1');
+});
+
+for (const failure of [null, 'output', 'stderr', 'status', 'signal', 'timeout']) {
+  test(`diagnostic execution checks compare exact bytes and stop on ${failure ?? 'success'}`, t => {
+    const source = fixture(t);
+    let scratch, calls = 0;
+    const report = profileNativeBuilds([source, source], {
+      checks: [{ name: 'exact', args: ['literal;not-a-shell'], expectedStdout: Buffer.from('expected\n') }],
+      run(command, args, options) {
+        calls++;
+        scratch = options.cwd;
+        assert.deepEqual(options.env, {});
+        assert.equal(options.timeout, 170000);
+        assert.equal(options.maxBuffer, 2097152);
+        assert.equal(options.shell, false);
+        if (command === '/usr/bin/cc') {
+          writeFileSync(args[4], 'binary', { mode: 0o700 });
+          return { status: 0 };
+        }
+        assert.ok(command.startsWith(scratch));
+        assert.deepEqual(args, ['literal;not-a-shell']);
+        return { status: failure === 'status' ? 1 : 0,
+          stdout: Buffer.from(failure === 'output' ? 'different\n' : 'expected\n'),
+          stderr: Buffer.from(failure === 'stderr' ? 'warning\n' : ''),
+          signal: failure === 'signal' ? 'SIGTERM' : null,
+          error: failure === 'timeout' ? { code: 'ETIMEDOUT' } : undefined };
+      },
+    });
+    assert.equal(report.success, failure === null);
+    assert.equal(report.nativeBootstrapAccepted, false);
+    assert.equal(calls, failure === null ? 4 : 2);
+    assert.equal(report.builds[0].executionChecks[0].success, failure === null);
+    assert.equal(existsSync(scratch), false);
+  });
+}
+
+test('execution check validation refuses malformed or unbounded workloads before building', t => {
+  const source = fixture(t);
+  const good = { name: 'exact', args: [], expectedStdout: Buffer.alloc(0) };
+  for (const checks of [null, Array(17).fill(good), [{ ...good, name: '../escape' }],
+    [{ ...good, args: ['bad\0arg'] }], [{ ...good, args: Array(257).fill('arg') }],
+    [{ ...good, args: ['x'.repeat(4097)] }], [{ ...good, expectedStdout: 'text' }],
+    [{ ...good, expectedStdout: Buffer.alloc(2097153) }]]) {
+    assert.throws(() => profileNativeBuilds([source], { checks,
+      run() { assert.fail('compiler must not run'); } }), /invalid/);
+  }
+});
+
+test('sanitized profiling fixes O1 flags and preserves empty environment and bounds', t => {
+  const source = fixture(t);
+  const report = profileNativeBuilds([source], { optimization: 'O1', sanitized: true,
+    platform: 'linux', toolResolution: 'linux-system-prefix',
+    checks: [{ name: 'exact', args: [], expectedStdout: Buffer.from('ok') }],
+    run(command, args, options) {
+      assert.deepEqual(options.env, {});
+      assert.equal(options.timeout, 170000);
+      assert.equal(options.maxBuffer, 2097152);
+      assert.equal(options.shell, false);
+      if (command === '/usr/bin/cc') {
+        assert.deepEqual(args.slice(0, 5), ['-std=c11', '-O1', '-fsanitize=address,undefined',
+          '-fno-sanitize-recover=all', '-B/usr/bin/']);
+        writeFileSync(args[args.indexOf('-o') + 1], 'binary', { mode: 0o700 });
+        return { status: 0 };
+      }
+      return { status: 0, stdout: Buffer.from('ok') };
+    } });
+  assert.equal(report.success, true);
+  assert.equal(report.nativeBootstrapAccepted, false);
+});
+
+test('sanitizer options cannot silently weaken the fixed diagnostic profile', t => {
+  const source = fixture(t);
+  for (const options of [{ sanitized: 'address' }, { sanitized: null }, { sanitized: true },
+    { sanitized: true, optimization: 'O2' }]) {
+    assert.throws(() => profileNativeBuilds([source], { ...options,
+      run() { assert.fail('must not build'); } }), /sanitiz/);
+  }
+});
+
+test('real sanitized diagnostic refuses an out-of-bounds workload', t => {
+  const source = fixture(t);
+  writeFileSync(source, '#include <stdlib.h>\nint main(int argc,char **argv){volatile int values[1]={0};values[atoi(argv[1])]=argc;return values[0];}\n');
+  const report = profileNativeBuilds([source], { optimization: 'O1', sanitized: true,
+    toolResolution: process.platform === 'linux' ? 'linux-system-prefix' : 'default',
+    checks: [{ name: 'bounds', args: ['2'], expectedStdout: Buffer.alloc(0) }] });
+  assert.equal(report.success, false);
+  assert.equal(report.nativeBootstrapAccepted, false);
+  const check = report.builds[0].executionChecks[0];
+  assert.equal(check.success, false);
+  assert.match(check.stderr, /AddressSanitizer|runtime error/);
 });
 
 test('Linux system-prefix failure remains a failed diagnostic and cleans scratch', t => {

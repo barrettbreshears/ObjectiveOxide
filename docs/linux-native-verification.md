@@ -1,5 +1,816 @@
 # Linux Native Verification
 
+### Labeled Constructor Type Inference
+
+Expression inference now recognizes the labeled constructor form
+ClassName label: value and returns its nominal head type before ordinary local
+lookup. Direct returns, initialized locals and aliases can therefore reveal a
+declared top-level function return mismatch rather than silently yielding an
+unknown type. Nine shared policies cover direct/local/alias mismatches, nested
+returns, matching nominal returns, the existing Object acceptance rule and
+valid repeated names in separate branches. Repeated initializer names are kept
+unresolved instead of applying the first binding's type to another lexical branch.
+The pre-fix constructor harness fails both host/bootstrap checks because a Card
+constructor is accepted as a String return. The ambiguity regression separately
+reproduces a false Card-versus-String diagnosis in a valid branch. An initial
+candidate also caused 16 HTTP package check failures from branch-misbound callback
+types; final ambiguity handling is verified separately. Full lexical binding
+resolution is not implemented: ambiguous inferred types remain unknown.
+Zero-argument constructor disambiguation, constructor argument validation,
+method-body inference, ownership, shadowed inferred types and general
+assignability remain separate gates. No type alias or resource cap is changed.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the nine shared constructor/ambiguity policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, one compiler rejection and 32 instruction failures, with all
+33 pending outcomes unchanged. The eight exploratory HTTP false diagnostics are
+gone; no accepted-entry regression or coverage increase is claimed.
+
+All 385 final package checks and 643 tooling tests pass, along with 189-source
+typing (194 core symbols), formatting/diff checks. The final focused policy and
+two affected HTTP harnesses pass all six host/bootstrap checks.
+Final evidence uses
+`/private/tmp/oxide-constructor-type-{entries,linked}-{mac,linux}-final.{json,err}`;
+logs: `oxide-constructor-type-{focused-final,package-final,scripts,typecheck,format,release-audit}.log`.
+Reproductions use `oxide-constructor-type-before.log` and
+`oxide-constructor-type-ambiguity-before.log`. Read-only release audit retains
+eight failures. Native caps, retained releases and default Rust dispatch are
+unchanged; complete lexical/constructor/method/ownership/typechecker inference,
+full sweep sanitizer, authenticated fresh image, native lifecycle and production
+gates remain open.
+
+
+### Bounded Return Scope Reuse
+
+The linked returned-expression pass now snapshots the already captured indexed
+function scope instead of allocating a second TokenBuffer and scanning/copying
+the function body again. The duplicate functionBodyTokens collector is removed.
+The snapshot contains the header and exactly one complete body; return traversal
+still visits nested blocks and stops at that captured function boundary.
+Two selected-function checks and three shared assertions cover a nested parameter
+return, exclusion of a later bad function, active-scope cleanup and detection of
+that bad return when the later function is explicitly selected. Existing return,
+conformance and AST-preservation policies remain in place. No native resource
+cap is raised. This removes duplicate collection work, not full inference,
+ownership, all-path returns or complete entry acceptance.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the selected-function boundary/lifecycle assertions. Standalone compiler
+self-bytecode reproduces exactly and final stderr is empty. Optimized full
+inventories match at 86/119 accepted, one compiler rejection and 32 instruction
+failures, with 33 pending and all outcomes unchanged. Duplicate collection is
+removed, but no measured speedup or entry coverage increase is claimed.
+
+The focused host/bootstrap harness and all 385 package checks, 643 tooling tests,
+189-source typing (194 core symbols), formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-return-reuse-{entries,linked}-{mac,linux}.{json,err}`
+and matching focused/package/scripts/typecheck/format/release-audit logs.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; instruction/arena headroom, full
+expression/ownership/typechecker, full sweep sanitizer, authenticated fresh
+image, native lifecycle and production gates remain open.
+
+
+### Function Return Scope Isolation
+
+Return inference now builds the existing indexed local scope for each function
+in both declaration return validation and the linked returned-expression pass.
+Each pass clears its active scope afterward. This prevents a later function's
+same-named initializer or a previously cached function-local type from controlling
+another function's return diagnostic. Nine shared policies cover declaration-order
+permutations, false rejection, missed local mismatches, parameter inference and
+wrong parameter returns plus checked-callback witness changes and recovery on a
+reused compiler. Declaration witness lookup is bound to the current program
+source before checking returns. The pre-fix local-scope harness fails both host/bootstrap
+checks with a valid String function incorrectly inferred as Number; the corrected
+harness passes both. No type alias or permissive Response assignability rule is
+added. Constructor/complex-expression inference, lexical shadowing of inferred
+types, ownership and all-path return analysis remain separate gaps.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the nine shared scope/source policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, one compiler rejection and 32 instruction failures, with
+33 pending. The sole changed outcome is runtime/http-request-form-driver.oox:
+its false HttpApplicationResponse-versus-Response return diagnostic is gone,
+but checking now reaches the existing instruction budget. It is not accepted;
+no repository coverage increase or accepted-entry regression is claimed.
+Constructor inference remains incomplete, so this is not full Response typing.
+
+The focused host/bootstrap harness and all 385 final package checks, 643 tooling
+tests, 189-source typing (194 core symbols), formatting/diff checks pass.
+Final evidence uses
+`/private/tmp/oxide-return-scope-{entries,linked}-{mac,linux}-complete.{json,err}`;
+logs: `oxide-return-scope-{focused,package-complete,scripts,typecheck,format,release-audit}.log`.
+The initial six-policy reproduction is `oxide-return-scope-before.log`.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; full expression/ownership/typechecker,
+full sweep sanitizer, authenticated fresh image, native lifecycle and production
+gates remain open.
+
+
+### Protocol Return Declarations
+
+The existing recursive signature parser now consumes explicit method/protocol
+return declarations during selector parsing. Declaration checks validate nested
+type names and Result/Job arity, and separate conformance records retain complete
+return identity, including generic arguments and borrow/mutability prefixes.
+Unannotated protocol returns remain unconstrained; the return collector resets
+for every message. Normal AST return metadata and ordinary signature emission
+retain their existing representations. Twelve shared policies cover mismatched
+generic/nested/borrowed returns, unknown nested names, invalid arity, matching
+borrowed generics and unannotated requirements. Three identical conformance
+metadata lookups share one helper to keep native compilation within existing
+budgets. This is declaration validation and exact identity, not full returned
+expression inference, general assignability, ownership or Job transfer safety.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the twelve new shared return policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, two compiler rejections and 31 instruction failures, with all
+33 pending outcomes unchanged. Initial linked compilation exceeded its budget;
+consolidating duplicate metadata lookups resolved that without raising caps.
+
+The focused host/bootstrap harness and all 385 final package checks, 643 tooling
+tests, 189-source typing (194 core symbols), formatting/diff checks pass.
+Final evidence uses
+`/private/tmp/oxide-return-identity-{entries,linked}-{mac,linux}-final.{json,err}`
+and focused/package-final/scripts/typecheck/format/release-audit logs.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; complete expression inference,
+generic assignability/Job transfer safety, ownership/typechecker parity,
+full sweep sanitizer, authenticated fresh image, native lifecycle and production
+gates remain open.
+
+
+### Protocol Parameter Identity
+
+Selector parsing now retains each complete canonical parameter type in separate
+conformance metadata, including recursive generic arguments and borrow/mutability
+prefixes. Protocol matching compares that identity rather than erased base types.
+The collector resets for every message; semicolons separate complete parameter
+types without confusing commas inside generic arguments. Existing normal AST
+parameter metadata and message names remain unchanged. Eight shared policies
+cover different Result/Job arguments, nested and later mismatches, value/borrow/
+mutable-borrow mismatches, matching borrowed generics and a zero-argument sibling.
+This is exact parameter declaration identity, not general assignability, ownership,
+Job transfer safety, full return identity or full source typechecker parity.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the eight new shared identity policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr is empty. Optimized full inventories match
+at 86/119 accepted, two compiler rejections and 31 instruction failures, with all
+33 pending outcomes unchanged. No entry regression or coverage increase is claimed.
+
+The focused host/bootstrap harness and all 385 package checks, 643 tooling tests,
+189-source typing (194 core symbols), formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-parameter-identity-{entries,linked}-{mac,linux}.{json,err}`
+and matching focused/package/scripts/typecheck/format/release-audit logs.
+Read-only release audit retains eight failures. Native caps, retained releases
+and default Rust dispatch are unchanged; complete ownership/typechecker,
+generic assignability/Job transfer safety, full return identity, full sweep
+sanitizer, authenticated fresh image, native lifecycle and production gates remain
+open.
+
+
+### Parameter Generic Arity
+
+Recursive declaration validation now requires two Result arguments, one Job
+argument and zero arguments for other known method/protocol parameter types.
+Twelve shared policies cover bare, nested, borrowed and later invalid arities,
+valid nested Job/Result parameters and preservation of unknown-name errors.
+Related selector/parameter-label scans reuse exact terminal membership and
+deduplicate label handling to keep compilation within existing native budgets.
+Ordinary signature emission remains non-validating. Generic compatibility,
+Job transfer safety, ownership and other declaration positions remain open.
+
+Final macOS and offline Linux ARM64 optimized/sanitized samples each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+the twelve new shared policies. Standalone compiler self-bytecode reproduces
+exactly; final stderr is empty. Optimized full inventories match at 86/119
+accepted, two compiler rejections and 31 instruction failures, with all 33 pending
+outcomes unchanged. Early versions exceeded the linked-checker compilation
+budget; deduplicating related label/terminator scans resolved that without raising
+caps. No retained release or default Rust dispatch changed.
+
+The focused host/bootstrap harness and all 385 final package checks, 643 tooling
+tests, 189-source typing (194 core symbols), formatting/diff checks pass.
+Final evidence: `/private/tmp/oxide-type-arity-linked-mac.{json,err}`,
+`/private/tmp/oxide-type-arity-linked-linux-final.{json,err}`,
+`/private/tmp/oxide-type-arity-entries-{mac,linux}-final.{json,err}`;
+logs: `oxide-type-arity-{focused,package-final,scripts,typecheck,format,release-audit}.log`.
+Read-only release audit retains eight failures. Full generic compatibility,
+ownership/typechecker parity, full sweep sanitizer, authenticated fresh image,
+native lifecycle and production gates remain open.
+
+
+### Nested Parameter Type Names
+
+An explicit recursive parser mode checks every nested generic identifier in
+method/protocol parameter declarations against the known-type registry. Ordinary
+signature emission retains the non-validating entry point. This is name checking,
+not generic arity/compatibility, ownership or all other declaration positions.
+Final macOS and offline Linux ARM64 optimized/sanitized smokes each pass 76 linked,
+24 graph, 118 entry compiler, 40 binding and 18 merge cases, including eight new
+shared parameter-name policies. The focused host/bootstrap harness passes both
+checks. Standalone compiler self-bytecode reproduces exactly and stderr is empty.
+Optimized full inventories match at 86/119 accepted, two compiler rejections and
+31 instruction failures, with 33 pending and no changed repository outcomes.
+All 385 package checks, 643 tooling tests, 189-source typing (194 core symbols),
+formatting/diff checks pass. Evidence uses
+`/private/tmp/oxide-generic-type-names-{entries,linked}-{mac,linux}.{json,err}` and
+matching focused/package/tooling/typecheck/format/release logs. Read-only release
+audit still reports eight failures. No native caps, retained releases or default
+Rust dispatch changed; full generic/ownership/typechecker, full sweep sanitizer,
+authenticated image, native lifecycle and production gates remain open.
+
+### Generic Selector Type Boundaries
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized smokes each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including six
+shared generic selector policies. The existing signature-type parser now consumes
+complete borrowed/mutable/nested generic types before following selector labels,
+preventing generic argument identifiers from corrupting selector identity. Normal
+AST message names stay unchanged. Base-type comparison metadata still erases
+generic/borrow identity, so full validation/compatibility/ownership is not proved.
+Standalone compiler self-bytecode reproduces exactly and final stderr is empty.
+
+Optimized full inventories match at 86/119 accepted, two compiler rejections and
+31 instruction failures, with 33 pending outcomes unchanged and no accepted-entry
+regression or coverage increase. This does not establish full sweep sanitizer,
+Linux x64 or fresh authenticated image acceptance. Evidence uses
+`/private/tmp/oxide-generic-selectors-{entries,linked}-{mac,linux}.{json,err}` and
+matching focused/package/tooling/typecheck/format/release logs. The focused host/
+bootstrap harness and all 385 package checks, 643 tooling tests, 189-source typing
+(194 unique core symbols), formatting/diff checks pass. Read-only release audit
+retains eight failures; native caps, retained releases/default Rust dispatch are
+unchanged and native lifecycle/production gates remain open.
+
+### Exact Protocol Selector Lookup
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized smokes each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+eight shared overload/selector policies. Full keys now exclude wrong-label/arity
+siblings and select matching methods independently of declaration order; matching
+methods with wrong base parameter types or explicit returns still reject. AST
+names are unchanged. Exact diagnostic harnesses now require full selectors and
+report a missing requirement for different labels. Standalone compiler self-
+bytecode reproduces exactly and final stderr is empty.
+
+Optimized full inventories match at 86/119 accepted, two compiler rejections and
+31 instruction failures, with 33 pending and no changed outcomes or acceptance
+increase. Generic-header construction, borrow/mutability/generic identity and
+complete signature/type/ownership parity remain unproved. This does not establish
+full sweep sanitizer, Linux x64 or fresh authenticated image acceptance.
+Evidence uses `/private/tmp/oxide-protocol-selectors-{entries,linked}-{mac,linux}.{json,err}`
+and matching focused/package/tooling/typecheck/format/release logs. Both focused
+diagnostic harnesses and all 385 package checks, 643 tooling tests, 189-source
+typing (194 unique core symbols), formatting/diff checks pass. Read-only release
+audit still reports eight failures; native caps, retained releases and default
+Rust dispatch are unchanged, and production gates remain open.
+
+### Borrowed Declaration Base Types
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized runs each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+eight shared class/protocol borrowed declaration policies. Unknown borrowed base
+types and mismatched protocol base types now reject; matching known types pass.
+The cursor scanner retains base types in declaration/AST metadata but still erases
+borrow/mutability and generic argument identity. It does not prove ownership or
+full protocol/typechecker parity. Standalone compiler self-bytecode reproduces
+exactly and final stderr is empty.
+
+Optimized full inventories match at 86/119 accepted, two compiler rejections and
+31 instruction failures, with 33 pending and no changed repository outcomes.
+The initial recursive borrow-skip patch exceeded native linked-smoke compilation;
+the final cursor scan passes within unchanged budgets. No throughput improvement,
+full sweep sanitizer, Linux x64 or authenticated image acceptance is established.
+Evidence uses `/private/tmp/oxide-borrowed-declarations-{entries,linked}-final-{mac,linux}.{json,err}`.
+All 385 package checks, 643 tooling tests, 189-source typing (194 unique core
+symbols), formatting/diff checks pass; matching logs use
+`oxide-borrowed-declarations-*-final.log`. Read-only release audit retains eight
+failures, retained releases/default Rust dispatch are unchanged and production
+gates remain open.
+
+### Missing Static Emitters Reject
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized smokes each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including nine
+shared missing-emission policies. Standalone compiler self-bytecode reproduces
+exactly and final stderr is empty. Optimized full inventories match at 86/119
+accepted, two compiler rejections and 31 instruction failures, with 33 pending and
+no accepted-entry regression. Commerce now correctly reports unsupported static
+emission, not an unknown local caused by dropped declaration code. The response
+return mismatch remains. No missing static provider or native security execution
+is implemented, and acceptance has not increased.
+
+Named-error attempts exceeded native linked-smoke compilation; the final constant
+diagnostic uses the existing first-error helper without increasing caps. Evidence
+uses `/private/tmp/oxide-static-emission-{entries,linked}-verified-{mac,linux}.{json,err}`.
+The commerce harness now preserves bounded host typing and expects ordinary
+bootstrap compilation's rejection, not execution of partially emitted handlers.
+Its two focused checks pass, and all 385 package checks, 643 tooling tests,
+189-source typing (194 unique core symbols), formatting/diff checks pass. Final
+package proof is `oxide-static-emission-package-accepted.log`; tooling/format/release
+logs use `oxide-static-emission-*-complete.log`. Read-only release audit still has
+eight failures; retained releases/default Rust dispatch remain unchanged. Full
+sweep sanitizer, Linux x64, authenticated image, provider/security, full semantic
+parity and native lifecycle/production gates remain open.
+
+### Nested Function Return Presence
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized runs each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 token-merge cases, including
+seven shared nested-return semantic policies and the corrected nested-only
+presence assertion. Literal-type and later-function boundary tests remain intact.
+Standalone compiler self-bytecode reproduces exactly and final stderr is empty.
+Optimized full sweep inventories match at 86/119 accepted, two compiler rejections
+and 31 instruction failures, with 33 pending and no accepted-entry regression.
+The two false no-return diagnostics are gone; `oox-native.oox` now reaches the
+instruction limit and commerce exposes `unknown linked local customerId`.
+The HttpApplicationResponse/Response mismatch remains. Acceptance has not increased.
+
+The first depth/entered implementation exceeded native compilation budgets; the
+final compact single-depth scanner passes without raising caps or allocating an
+extra body buffer. An intermediate policy failure reflected the old nested-only
+presence expectation, which is intentionally corrected. Final evidence uses
+`/private/tmp/oxide-nested-return-{entries,linked}-verified-{mac,linux}.{json,err}`.
+All 384 package/643 tooling checks, 189-source typechecking (194 unique core
+symbols), formatting/diff checks pass. Read-only release audit retains eight
+failures; retained releases/default Rust dispatch are unchanged. Full sweep
+sanitizer, Linux x64, authenticated image, all-path return/type/ownership parity
+and native lifecycle/production gates remain open.
+
+### Omitted Protocol Return Compatibility
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized runs each pass 76
+linked, 24 graph, 118 entry compiler, 40 evidence-binding and 18 token-merge cases,
+including ten shared omitted-return policies. Standalone compiler self-bytecode
+reproduces exactly and final stderr files are empty. Complete optimized sweep
+inventories match at 86/119 accepted, three compiler rejections and 30 instruction
+failures. Four compiler drivers no longer falsely reject an omitted protocol
+return constraint; they now hit the instruction budget. Acceptance remains 86,
+with 33 pending and no formerly accepted entry regressing. Full sweep sanitizer,
+Linux x64, overloaded conformance/type/ownership parity and authenticated image
+acceptance remain open.
+
+Initial helper/expanded-inline versions hit the native linked-smoke compilation
+budget; the final three-line local comparison normalization passes on both
+platforms without raising native caps or modifying declaration metadata.
+Final evidence: `/private/tmp/oxide-protocol-return-entries-final-{mac,linux}.{json,err}`
+and `/private/tmp/oxide-protocol-return-linked-verified-{mac,linux}.{json,err}`.
+All 384 package checks, 643 tooling tests, 189-source typechecking (194 unique core
+symbols), formatting/diff checks pass; read-only release audit retains eight
+failures. Retained releases/default Rust dispatch are unchanged; production
+readiness has not been established.
+
+### Complete Selector Duplicate Identity
+
+Final offline Linux ARM64 and macOS ARM64 sweep inventories match exactly:
+86/119 entries accepted, seven compiler rejections and 26 instruction-budget
+failures. Acceptance increases by the selector-boundary fixture and no previously
+accepted entry regresses. Four compiler-driver roots now reject protocol return
+type compatibility, and seven HTTP roots now reach instruction limits, after full
+selector identity removes their false duplicate diagnostics. All 33 pending roots
+remain unresolved; native caps are unchanged and protocol lookup parity is open.
+
+Each platform passes 76 linked, 24 graph, 118 entry compiler, 40 evidence binding
+and 18 token-merge optimized/sanitized sample cases, including ten shared policies
+for selector identity. Exact standalone compiler self-bytecode reproduces and all
+final stderr files are empty. Full sweeps are optimized only; this does not prove
+full-repository sanitizer, Linux x64 or fresh authenticated image acceptance.
+Evidence uses `/private/tmp/oxide-selector-{entries,linked}-{mac,linux}.{json,err}`.
+All 384 package checks, 643 tooling tests, 189-source typechecking (194 unique
+core symbols), formatting/diff checks pass. Read-only release audit still reports
+eight failures; retained releases and default Rust dispatch remain unchanged.
+
+### Linked Declaration Allocation Policy
+
+Final offline Linux ARM64 and macOS ARM64 optimized/sanitized runs pass 76
+linked policy cases, including unchanged encoded AST output after successful
+and rejected checks and declaration-mode restoration. Each also passes 24 graph,
+118 entry compiler, 40 binding and 18 exact token-merge cases. Standalone compiler
+self-bytecode reproduces exactly and all final stderr files are empty.
+
+Optimized full sweeps have identical attempts and inventory digests: 85/119
+accepted, 15 compiler rejections and 19 instruction-budget failures. Suppressing
+unused declaration JSON nodes removes five JSON-container failures without
+raising caps or skipping semantic metadata. Four affected roots now reject a
+duplicate `OxCompiler.message bytecodeLexWithImports`; one rejects a missing
+String return from main. All 34 pending entries remain unresolved. Full-repository
+sanitizer acceptance, Linux x64 and authenticated fresh-image acceptance are not
+established by these ARM64 samples/current standalone compiler reproductions.
+
+Evidence: `/private/tmp/oxide-metadata-final-linux.{json,err}` and
+`/private/tmp/oxide-metadata-linked-final-linux.{json,err}`, with matching macOS
+logs. All 384 package/643 tooling tests and 189-source typechecking pass;
+formatting/diff checks pass. Read-only release audit still has eight failures,
+retained releases/default Rust dispatch are unchanged, and production gates remain.
+
+### Bounded Aggregate Token Merging
+
+Offline Linux ARM64 and macOS ARM64 each pass 18 exact optimized/sanitized
+merge cases: 0, 1, 16,383, 16,384, 16,385, 32,768, 65,535, 65,536 and 65,537
+distinct tokens. The 16,384-row buffers preserve every token/separator, and no
+native limit is raised. Existing 24 graph, 118 compiler and 40 binding sample
+cases still pass, with exact standalone compiler reproduction and empty stderr.
+
+Optimized full sweep outcomes match at 85/119 accepted and 34 pending. Five
+closures no longer exhaust the aggregate token buffer; they reach the existing
+JSON-container limit instead. Nineteen instruction failures and ten compiler
+rejections remain. All 384 package checks, 643 tooling tests, 189-source typechecking
+(194 unique core symbols), formatting and diff checks pass. Final evidence is
+`/private/tmp/oxide-token-merge-verified-linux.{json,err}` and matching macOS logs.
+Read-only release audit still has eight failures; retained releases/default Rust
+dispatch are unchanged. Resolving the merge-stage limit is not full large-closure
+semantic acceptance, authenticated bootstrap, native lifecycle or production readiness.
+
+### Directional Object Compatibility
+
+Object recognition and supported universal-expected-type compatibility raise
+native compiler/evidence acceptance from 84 to 85 of 119 roots on offline Linux
+ARM64 and macOS ARM64, with identical per-root outcomes. Thirty-four remain pending:
+ten compiler rejections, five buffer failures and 19 instruction-budget failures.
+No resource limit was raised or validator disabled, and no timeout/output/evidence
+failure occurred. Parameter-expression inference remains incomplete; reverse
+Object-to-String rejection is tested using declared call-return types instead.
+
+Both platforms pass 24 graph, 118 compiler and 40 binding optimized/sanitized
+sample cases, including Object arguments, literal/call returns, fields, reverse
+call rejection and missing returns. Compiler self-bytecode reproduces exactly
+and stderr is empty. Shared host/bootstrap policies, all 384 package checks,
+643 tooling tests, 189-source typechecking and formatting/diff checks pass.
+Final evidence is `/private/tmp/oxide-object-final-linux.{json,err}` and matching
+macOS logs, plus `oxide-object-supported-policy.log`. Earlier Object trials are
+not final acceptance evidence. Release audit still has eight failures; retained
+releases/default Rust dispatch are unchanged and production remains incomplete.
+
+### TokenCursor And Request
+
+Recognizing these two existing host builtin types raises native compiler/evidence
+acceptance from 81 to 84 of 119 roots on offline Linux ARM64 and macOS ARM64,
+with identical per-root outcomes. Thirty-five roots remain pending: 11 compiler
+rejections, five buffer-entry-budget failures and 19 instruction-budget failures.
+The latter previously stopped at unknown TokenCursor; reaching deeper validation
+does not count as acceptance. Object remains deferred because its universal host
+assignability differs from native exact comparisons. No resource ceiling or
+validator was bypassed, and no timeout/output/evidence failure occurred.
+
+Both platforms pass 24 graph, 102 compiler and 32 binding optimized/sanitized sample
+cases, including borrowed parameters, identity returns, mismatches and lookalikes.
+Compiler self-bytecode reproduces exactly and stderr is empty. Shared host/bootstrap
+policies, all 384 package checks, 643 tooling tests, 189-source typechecking and
+formatting/diff checks pass. Evidence is `/private/tmp/oxide-cursor-request-linux.{json,err}`
+and matching macOS logs. Earlier `oxide-builtin-types-second-*` evidence is superseded.
+Read-only release audit still has eight failures; retained releases/default Rust
+dispatch are unchanged. Full typechecker, native lifecycle, authenticated bootstrap
+and production readiness remain open.
+
+### Builtin Type Recognition
+
+Recognizing the existing host types `SourceCursor`, `TokenBuffer`, `Function` and
+`Response` raises optimized native compiler/evidence acceptance from 69 to 81 of
+119 roots on offline Linux ARM64 and macOS ARM64, with identical per-root results.
+Thirty-eight roots remain pending: 33 structured compiler rejections and five
+unchanged buffer-entry-budget failures. Later diagnostics include `TokenCursor`,
+`Request`, `Object`, duplicate selectors and response-return validation; they remain
+gates rather than being bypassed. No timeout/output/evidence failure occurred.
+
+Both platforms pass 24 graph, 86 compiler and 24 binding optimized/sanitized sample
+cases, including typed parameters/returns, borrowed method arguments, wrong
+arguments and unknown lookalikes. Compiler self-bytecode reproduces exactly and
+stderr is empty. Shared host/bootstrap policies, all 384 package checks, 643 tooling
+tests, 189-source typechecking, formatting and diff checks pass. Evidence is
+`/private/tmp/oxide-builtin-types-linux.{json,err}` and matching macOS logs.
+Full typechecker/ownership/API parity, all-entry sanitizer coverage, authenticated
+bootstrap, native package lifecycle, Rust removal and production readiness remain
+open. Release audit still has eight failures; retained releases were not regenerated.
+
+### Full Optimized Entry Sweep
+
+Offline Linux ARM64 and macOS ARM64 each attempt all 119 admitted entry closures
+with identical per-root outcomes: 69 accepted/evidence-bound, 45 structured compiler
+rejections and five native buffer-entry-budget failures. The latter affect four
+compiler policy/lexer drivers and `oox-native.oox`. Compiler rejections group into
+unknown `SourceCursor` (19), `TokenBuffer` (17), `Function` (4), `Response` (4),
+and duplicate `SelectorNames.message next` (1). No timeout, malformed output or
+evidence rejection occurred. Fifty roots remain pending; aggregate compiler
+coverage, full typechecking, Rust removal and production acceptance remain false.
+Host typechecking still passes, so these are native checker gaps, not proof that
+the corresponding programs are invalid.
+
+Reproduce with `node scripts/native-package-entries-smoke.mjs <trusted-native-image>
+--repository-sweep`. Evidence is `/private/tmp/oxide-entry-sweep-linux.{json,err}`
+and matching macOS logs. The sweep is optimized-only; the existing 24 graph,
+54 compiler and eight binding optimized/sanitized sample cases still pass on both
+platforms. Compiler self-bytecode reproduces exactly and both stderr files are empty.
+All 22 classifier tests/643 tooling tests, 189-source typechecking and formatting/diff
+checks and all 384 package checks pass. Release audit remains at eight failures;
+retained releases were not regenerated.
+
+### Entry Report Chain Binding
+
+Offline Linux ARM64 and macOS ARM64 optimized/sanitized runs each pass eight
+evidence-binding cases plus 24 graph and 54 entry-compiler cases, with exact
+current compiler self-bytecode reproduction and empty stderr. The Node verifier
+binds native source/import/graph/check reports to captured manifest/source bytes
+and checks canonical hashes, membership, closure order and complete entry coverage.
+The actual repository has 119 resolved graphs and only three checked roots in
+this smoke: default complete verification rejects, while explicit partial mode
+lists all 116 pending roots and keeps aggregate compiler coverage false.
+Evidence is `/private/tmp/oxide-entry-binding-final-linux.{json,err}` and matching
+macOS logs. Run the same `native-package-entries-smoke.mjs` command below to reproduce.
+
+All 38 focused evidence tests, 621 tooling tests, 384 package checks, 189-source
+typechecking, formatting and diff checks pass. This is report consistency under
+a trusted supplied declaration plan, not producer authentication, independent
+manifest/import parsing, native verifier ownership, typechecker parity or Rust
+removal. Release audit still has eight failures; no retained release regenerated.
+
+### Isolated Entry Compiler Checks
+
+The native graph-to-entry-check pipeline passes 24 graph cases and 54 compiler
+cases in optimized/sanitized builds on offline Linux ARM64 and macOS ARM64.
+All 119 repository entry graphs resolve; the checker additionally accepts
+`examples/hello.oox`, `fixtures/compiler-local-shadow.oox`, and
+`examples/compile-shape.oox`. Tests verify source hashes, imported-main filtering,
+root/class-main preservation, duplicate and missing orders, reachable declarations,
+call/type/lexical-local rejection, the four-MiB source ceiling, and checker reuse.
+Current compiler self-bytecode reproduction is exact and both stderr files are
+empty. Evidence is `/private/tmp/oxide-entry-check-complete-linux.{json,err}`
+and the matching `-mac` files. Reproduce with
+`node scripts/native-package-entries-smoke.mjs <trusted-native-image>`.
+
+The combined graph/compiler component exceeded the existing instruction budget;
+separate executables pass without raising any native ceiling. Supplied order is
+not itself graph admission: `entryGraphAdmissionVerified` remains false and a
+caller must verify native graph admission plus source-hash binding separately.
+Only supported compiler checks are covered, not full source typechecker parity,
+every repository entry, authenticated bootstrap, package execution or Rust removal.
+All 384 package checks, 583 tooling tests, six focused host/bootstrap policies,
+189-source typechecking, formatting and diff checks pass. Release audit still
+has eight failures; retained release artifacts were not regenerated.
+
+### Package Source Snapshot Inventory
+
+All 40 native optimized/sanitized source-admission cases pass on offline Linux
+ARM64 and macOS ARM64. The tests bind every source in the actual 179-source
+repository, independently recompute manifest/source/inventory hashes, and check
+255-source, one-MiB-source and four-MiB-total boundaries plus rejection/recovery.
+Logical aliases must be text grants; raw assets or ambient files do not suffice.
+Linux evidence is `/private/tmp/oxide-package-sources-linux.json` with empty `.err`.
+
+This is source availability/content binding, not import/cycle or linked-type
+validation, trust-root authentication or native package lifecycle replacement.
+Existing ceilings and the default Rust path are unchanged. Typechecking passes
+179 package sources and the linked core. Release audit still fails eight checks
+and artifact regeneration remains approval-blocked. Full verification counts
+and the remaining gates are recorded in Production Readiness.
+All 373 package checks, 573 script tests and formatting/diff checks pass.
+
+### Package Array Consumer Contract
+
+The earlier host/native `Json.array:` mismatch diagnosis was incorrect. Both
+already return serialized String text. The shared policy now checks direct
+Strings and retained snapshots after copied-graph mutation; the driver validates
+all eight array fields with String operations and bounded `.oox` syntax-parser
+round-trips. All 96 optimized/sanitized admission and shared-policy cases pass
+on offline Linux ARM64 and macOS ARM64, without a native backend change or Rust
+fallback. Evidence is
+`/private/tmp/oxide-package-accessors-linux-policy.json` with empty `.err`.
+
+Native lowering rejects general `Json.parse` with `unknown name: Json.parse`;
+that actual materialization gap is separate from array access. All 371 package
+checks, 573 script tests and 176-source/linked-core typechecking pass, as do
+formatting/diff checks. Release audit still fails eight checks and regeneration
+is approval-blocked. Native package import/link semantics and execution remain
+required before default Rust removal or production readiness.
+
+### Native Package Admission
+
+The language-owned package validator passes all 94 optimized/sanitized cases
+on offline Linux ARM64 and macOS ARM64. These include the actual repository
+manifest, exact directive/profile/set boundaries, unsafe/duplicate declarations,
+configuration scopes, unresolved secret references, missing grants, key-hash
+collisions, Unicode paths and parser reuse. Linux evidence is
+`/private/tmp/oxide-package-admission-linux-owned.json` with empty `.err`.
+The smoke uses the canonical compiler, fixed Linux system prefix and empty
+compiler environment; sanitizer executions receive only standard diagnostic
+settings. No ceilings or acceptance checks are widened.
+
+This validates a serialized declaration/link-boundary graph, not file integrity,
+imports/linked semantics, package build/test/install or removal of Rust dispatch.
+All 371 package checks pass, including the two new shared policy harness checks.
+Package-wide typechecking passes 176 sources, one linked set and 187 core
+symbols without duplicates. Native execution was repeated after ownership fixes.
+Direct `Json.array:` String access is verified; the earlier return-kind mismatch
+diagnosis was incorrect. The driver uses bounded `.oox` syntax-parser round-trips
+for all graph arrays, not unsupported general native `Json.parse`. Retained release audit fails eight checks
+against stale/missing evidence and regeneration remains approval-blocked. See
+Package System and Production Readiness for limits and remaining work.
+
+### Failed-Child Receipt Attribution
+
+Bootstrap status/signal failures now report the existing seven-field receipt,
+without echoing stdout, argv or source payloads. Exact exit-7 and SIGTERM receipt
+assertions pass in all 198 normal/sanitized process cases on offline Linux ARM64
+and macOS ARM64. Tool-build argv checks require a fresh execution marker and
+the expected fixture diagnostic, preventing stale argv from passing. Validation
+and deadlines are unchanged. Linux evidence is
+`/private/tmp/oxide-child-attribution-linux-process.json` with empty `.err`.
+
+This is process coverage for the later error-reporting change, not a rerun of
+the full Linux gate below. MacOS default-O2 bootstrap/export and 98 native
+evidence cases also pass; earlier macOS timeout/diagnostic failures remain
+unexplained and retained. Details and remaining gates are in Production Readiness.
+Final verification passes 573 script tests, 369 package checks and formatting/
+diff checks. Read-only release audit still has seven failures, with artifact
+regeneration pending approval.
+
+### O1 Full-Gate Build Policy
+
+The full Linux runner accepts `--build-optimization O1|O2` and forwards the
+same literal selector only to its seed and image bootstrap commands. Omitting
+the option preserves default O2. Malformed, unsafe and duplicate selectors
+fail before preflight or evidence writes. Resource limits still apply only
+to the service soaks; architecture and build options do not leak into those
+commands. Compiler-probe and verifier builds retain their existing policies.
+
+```sh
+sh scripts/linux-native-check.sh /absolute/path/to/new-evidence --expect-arch arm64 --build-optimization O1 --fd-limit 32 --address-space-mib 64
+```
+
+Completion requires both bootstrap reports to carry identical exact Linux
+C11/O1/system-prefix or C11/O2/system-prefix flags. Mixed generations, reordered
+or extra flags and missing build flags are refused without upgrading production
+or hosted-runner acceptance. The runner tests exercise forwarding, option order,
+default compatibility and stop-on-image-bootstrap-failure behavior.
+
+The fresh offline Linux ARM64 run passes all fourteen gates. Both bootstrap
+generations pass twenty stages. Process/admission, optimized/sanitized TCP,
+native launcher selection and personal-site responses pass. Both constrained
+soaks complete 8,320 requests with 65 samples each, descriptor limit 32 and
+address-space limit 64 MiB. Kernel peak RSS is 21,127,168 and 20,819,968 bytes
+respectively, with status zero and no signals/timeouts. The image manifest
+SHA-256 is `f9b453e98f88edfc76b45be741f3a2b80d95d7f674734c62d4a018201501cf17`.
+
+Evidence is `/private/tmp/oxide-full-resource-linux/run-o1-resource/gates.tsv`
+and `completion.json`. The receipt binds nine report snapshots to the image
+and leaves production/hosted-runner acceptance false. All 573 script tests pass
+on host and Linux, alongside 83 focused runner/evidence tests and 369 package
+checks. Formatting/diff checks pass; retained release audit fails seven checks
+and regeneration is still approval-blocked. This run is not independent cold
+bootstrap, hosted x64, default Rust removal, contention/SLO reliability or
+production readiness. Full scope and remaining gates are in Production Readiness.
+
+### Opt-In O1 Bootstrap
+
+Linux can explicitly select O1 for the native bootstrap loop; O2 remains the
+default. The private source grant `bootstrap/build-optimization` contains exactly
+`O1` or `O2`, without a newline. Native callers may omit it for legacy O2.
+Darwin O1, empty/unsafe selectors and other optimization levels are refused.
+Evidence admission accepts exact C11/O1/system-prefix flags on Linux only;
+additional or reordered flags remain invalid. No timeout, capture or executable
+ceiling is raised.
+
+```sh
+node scripts/native-bootstrap-verify.mjs --from-image /absolute/path/to/trusted-image --build-optimization O1 --export /absolute/path/to/new-image
+```
+
+An isolated offline Linux ARM64 run passes all twenty bootstrap stages with
+exact regeneration and execution checks. Its exported image is
+`/private/tmp/oxide-full-resource-linux/o1-bootstrap-isolated-image`, manifest
+SHA-256 `48d8305fe4c22db92170fc78149df7ca3dc6e7e29939d4b231c840f1a53d2bd8`.
+The report `/private/tmp/oxide-o1-bootstrap-isolated.json` records O1 flags,
+`rustLauncherInvoked: false` and `physicalResourceAcceptance: false`; stderr
+is empty. The earlier concurrent run failed the unchanged executor deadline
+at stage 14, so reliability under contention is not established.
+
+The exported image passes 198 native process and 98 native evidence checks
+across normal/sanitized builds, including default callers without the optional
+selector. All 568 script tests, 93 focused Linux tests and 369 package checks
+pass, as do formatting and diff checks. Retained release audit currently fails
+seven checks for stale source-bound evidence or missing required editor metadata;
+overwriting release artifacts is
+blocked pending explicit approval. This milestone does not remove the default
+Rust launcher or establish independent cold bootstrap, hosted x64, full
+resource/service acceptance or production readiness.
+
+### Sanitized Entry Workloads
+
+The entry checker accepts `--sanitized <trusted-image>` to run its same three
+exact workloads under a single fixed O1 AddressSanitizer/UBSan build. The API
+requires a boolean sanitizer option; the profiler refuses sanitized O2 and
+arbitrary sanitizer strings. Flags are C11/O1, `-fsanitize=address,undefined`,
+`-fno-sanitize-recover=all` and the existing Linux system prefix. Execution still
+uses an empty environment, 170-second child timeout and two-MiB capture bound;
+no sanitizer suppression/recovery setting or acceptance flag is introduced.
+Default unsanitized comparison and accepted bootstrap C11/O2 remain unchanged.
+
+```sh
+node scripts/native-entry-build-check.mjs --sanitized /absolute/path/to/trusted-image
+```
+
+Offline Linux ARM64 passes exact self-bytecode (838,609 bytes), self-lowering
+(1,692,435) and unsupported-mode rejection (48), all with empty stderr and no
+signals. The binary is 6,836,664 bytes, within the unchanged eight-MiB ceiling.
+Its source digest is the retained entry C identity documented below. Build time
+is 93.11 seconds; other verification overlapped, so this is not a controlled
+performance result. Evidence: `/private/tmp/oxide-entry-sanitized-comparison-final.json`
+and empty `.err`. The initial debug-symbol build was 11,070,576 bytes and was
+refused before any workload; removing debug symbols, not raising the ceiling,
+enabled this diagnostic run. That refusal remains in the nonfinal report.
+
+These are selected sanitizer workloads, not full bootstrap, process/TCP/service
+resource coverage, hosted x64 or production acceptance. No image is exported,
+and diagnostic binaries/snapshots are cleaned. A real out-of-bounds fixture
+also verifies that sanitizer diagnostics fail the profiler rather than being
+ignored. General O1 build-policy acceptance remains open.
+All 563 script tests pass on an unchanged retry, and all 36 focused Linux ARM64
+tests pass. The earlier full-suite run had unrelated timeout/status failures
+with approximately 900-second durations; its cause is not established. Both
+logs are retained. All 369 package checks, retained-release audit, formatting
+and diff checks pass.
+
+### Exact Entry Execution Comparison
+
+The entry comparison tool verifies a format-3 trusted image, then takes bounded,
+digest-matching private copies of its entry C, bytecode and four source files.
+Both O2 and O1 diagnostic builds run exact self-bytecode, self-lowering and
+unsupported-mode workloads. The rejection workload includes the same source
+grant required by bootstrap; omitting it tests capability refusal instead.
+
+```sh
+node scripts/native-entry-build-check.mjs /absolute/path/to/trusted-image
+```
+
+The build profiler's optional `checks` API accepts at most 16 named workloads,
+256 literal arguments per workload (4,096 characters each, no NUL) and two MiB
+of expected stdout per workload. Arguments and expected bytes are copied before
+building. Each execution has the existing 170-second child timeout, empty
+environment, private working directory, two-MiB capture bound and no shell.
+Nonzero status, signal, spawn error/timeout, any stderr or nonexact stdout fails
+the check and stops remaining workloads/builds. Exceptions clean private files.
+Unconfigured profiling remains build-only with unchanged report shape.
+
+Reports retain output/expected SHA-256, byte counts, exactness, status, elapsed
+time and bounded stderr, not generated stdout payloads. In default comparison
+mode, both optimization levels
+must finish all workloads for diagnostic success. `nativeBootstrapAccepted`
+and `productionAccepted` remain false: these checks do not perform the complete
+twenty-stage bootstrap, export an image, prove sanitizer/resource behavior or
+establish executable leases or authenticated provenance. Accepted flags remain
+C11/O2. All 557 script tests and 30 focused Linux ARM64 tests pass.
+
+Fresh offline Linux ARM64 execution succeeds for all three workloads at both
+optimization levels on the retained entry C digest documented below. Exact
+stdout sizes are 838,609 bytes for self-bytecode, 1,692,435 for self-lowering
+and 48 for rejection. All six checks have empty stderr. Diagnostic build times
+are 129.95 seconds (O2) and 36.75 seconds (O1), not controlled benchmark results
+because other verification overlapped. The corrected run is retained at
+`/private/tmp/oxide-entry-runtime-comparison-final.json`, with empty `.err`.
+The earlier nonfinal report preserves a fixture failure: unsupported mode
+without any source grant was refused by filesystem capability admission.
+All 369 package checks, retained-release audit, formatting and diff checks pass.
+No complete bootstrap, sanitizer/resource acceptance or image export is claimed.
+
+### Entry Build Optimization Diagnostic
+
+The build profiler accepts opt-in `--diagnostic-o1` after the optional Linux
+system-prefix flag. Its API accepts only `optimization: 'O1'` or the unchanged
+default `'O2'`; arbitrary flags and other optimization levels refuse before
+compiler execution. Diagnostic builds retain the empty environment, private
+snapshots, literal argv, 170-second child timeout, two-MiB capture bound and
+scratch cleanup. They are never admitted, executed or exported as compiler
+images, and `nativeBootstrapAccepted` remains false.
+
+```sh
+node scripts/native-build-profile.mjs --linux-system-prefix --diagnostic-o1 /absolute/path/to/native-entry.c
+```
+
+Fresh offline ARM64 diagnostics on the same retained 1,692,435-byte entry C
+source (`15baa8155d0e3db715a17b9181871815e2d5627f093544353d90035cdcdf5957`)
+produce two successful C11/O2 builds in 43.73 and 55.19 seconds, and two C11/O1
+builds in 19.23 and 18.84 seconds. All have empty stdout/stderr. The respective
+executables are 2,700,944 and 2,701,280 bytes. These are elapsed observations,
+not controlled benchmark or semantic/runtime equivalence evidence: package and
+script verification overlapped parts of these measurements. Reports are
+`/private/tmp/oxide-entry-build-cost.json` and
+`/private/tmp/oxide-entry-build-cost-o1.json`, with matching `.err` files.
+
+Bootstrap still uses C11/O2. A policy change needs coordinated builder/report
+validation plus exact regeneration and native execution/resource regression
+checks. The current deadline failure remains open; no new image or full gate
+acceptance is claimed. All 546 script tests and 19 focused Linux ARM64 profiler
+tests pass, including a real O1 CLI build and rejection of arbitrary flags.
+All 369 package checks, retained-release audit, formatting and diff checks pass.
+
 ### Failed Bootstrap Progress Diagnostics
 
 When the native bootstrap loop exits unsuccessfully, its verifier now includes

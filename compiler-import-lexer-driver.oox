@@ -1,0 +1,109 @@
+import "compiler/ooxc.oox";
+
+class CompilerImportLexerPolicy {
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg check source: &String {
+        let compiler = OxCompiler target: "oox-ir";
+        let original = [compiler lex: String.concat(source, "")];
+        let input = TokenCursor.new(original);
+        let expected = TokenBuffer.new();
+        let importPath = false;
+        let terminator = false;
+        while [self not: [input isEmpty]] {
+            let token = [input next];
+            if String.startsWith(token, "string ") {
+                if importPath {
+                    [expected append: token];
+                } else {
+                    if terminator {
+                        [expected append: "string "];
+                    }
+                }
+                terminator = importPath;
+                importPath = false;
+            } else {
+                let required = importPath;
+                if terminator {
+                    required = true;
+                }
+                terminator = false;
+                importPath = false;
+                if String.startsWith(token, "ident ") {
+                    if required {
+                        [expected append: "ident"];
+                    }
+                } else {
+                    if String.startsWith(token, "number ") {
+                        if required {
+                            [expected append: "number"];
+                        }
+                    } else {
+                        if String.contains("\nfn\nclass\nprotocol\nvar\ninit\nmsg\nlet\ntry\nif\nelse\nwhile\nreturn\ntrue\nfalse\nmut\n", String.concat("\n", String.concat(token, "\n"))) {
+                            if required {
+                                [expected append: "ident"];
+                            }
+                        } else {
+                            importPath = String.equals(token, "import");
+                            let emit = required;
+                            if importPath {
+                                emit = true;
+                            }
+                            if String.contains("\nlbrace\nrbrace\nlparen\nrparen\nlbracket\nrbracket\n", String.concat("\n", String.concat(token, "\n"))) {
+                                emit = true;
+                            }
+                            if String.startsWith(token, "unexpected ") {
+                                emit = true;
+                            }
+                            if String.equals(token, "unterminated_string") {
+                                emit = true;
+                            }
+                            if emit {
+                                [expected append: token];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let projected = TokenBuffer.new();
+        [compiler lexImports: source buffer: projected];
+        if String.equals([projected join], [expected join]) {
+
+        } else {
+            Runtime.fail("import lexer projection differs");
+        }
+        if String.equals([compiler lex: String.concat(source, "")], original) {
+
+        } else {
+            Runtime.fail("normal lexer changed after import projection");
+        }
+        let again = TokenBuffer.new();
+        [compiler lexImports: source buffer: again];
+        if String.equals([again join], [expected join]) {
+
+        } else {
+            Runtime.fail("import lexer reuse differs");
+        }
+    }
+}
+
+fn main() {
+    let policy = CompilerImportLexerPolicy;
+    [policy check: ""];
+    [policy check: "import \"a.oox\"; // import ignored\nfn main() { println(\"import \\\"data\\\"\"); }"];
+    [policy check: "import // comment\n\"a\\\\b.oox\"; importer importX import_ import123 1234567890"];
+    [policy check: "import 123; import (\"not-a-path\"); import \"one\" \"two\";"];
+    [policy check: "class X { var value: String; init {} msg x { if true { return false; } } }"];
+    [policy check: "([)] -> :;,.&=<> @"];
+    [policy check: "\"unterminated"];
+    [policy check: "\"line\nnext\""];
+    [policy check: "import \"trailing\\"];
+    [policy check: "// eof"];
+    println("compiler import lexer projection checks passed");
+}

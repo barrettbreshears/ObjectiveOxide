@@ -47,8 +47,12 @@ function validateReport(report) {
   assert.equal(report.architecture, process.arch, 'image architecture differs');
   assert.equal(report.environment, 'empty');
   assert.equal(report.workingDirectory, 'isolated');
-  assert.deepEqual(report.nativeBuildFlags, process.platform === 'linux'
-    ? ['-std=c11', '-O2', '-B/usr/bin/'] : ['-std=c11', '-O2']);
+  const allowedFlags = process.platform === 'linux'
+    ? [['-std=c11', '-O2', '-B/usr/bin/'], ['-std=c11', '-O1', '-B/usr/bin/']]
+    : [['-std=c11', '-O2']];
+  assert.ok(allowedFlags.some(flags => Array.isArray(report.nativeBuildFlags)
+    && flags.length === report.nativeBuildFlags.length
+    && flags.every((flag, index) => flag === report.nativeBuildFlags[index])), 'invalid bootstrap evidence build flags');
   assert.ok(Array.isArray(report.resources) && report.resources.length >= 20);
   for (const row of report.resources) {
     assert.equal(row.exitCode, 0);

@@ -14,11 +14,14 @@ import { assertNewImagePath, imageSources, verifyCompilerImage, writeCompilerIma
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const options = new Map();
-assert.equal(args.length % 2, 0, 'usage: node native-bootstrap-verify.mjs [--from-image <trusted-image>] [--export <new-image-directory>]');
+assert.equal(args.length % 2, 0, 'usage: node native-bootstrap-verify.mjs [--from-image <trusted-image>] [--export <new-image-directory>] [--build-optimization O1|O2]');
 for (let index = 0; index < args.length; index += 2) {
-  assert.ok(['--from-image', '--export'].includes(args[index]) && !options.has(args[index]), 'invalid or duplicate bootstrap option');
-  options.set(args[index], resolve(args[index + 1]));
+  assert.ok(['--from-image', '--export', '--build-optimization'].includes(args[index]) && !options.has(args[index]), 'invalid or duplicate bootstrap option');
+  options.set(args[index], args[index] === '--build-optimization' ? args[index + 1] : resolve(args[index + 1]));
 }
+const buildOptimization = options.get('--build-optimization') ?? 'O2';
+assert.ok(buildOptimization === 'O2' || (buildOptimization === 'O1' && process.platform === 'linux'),
+  'invalid bootstrap build optimization');
 const exportPath = options.get('--export') ?? null;
 if (exportPath) assertNewImagePath(exportPath);
 const fromImage = options.get('--from-image') ?? null;
@@ -27,6 +30,8 @@ const buildCompiler = systemCompiler();
 const stripExecutable = exportPath ? systemStrip() : null;
 if (seedManifest) assert.equal(seedManifest.formatVersion, 3, 'image-backed bootstrap requires image format 3');
 const scratch = mkdtempSync(join(tmpdir(), 'oxide-native-bootstrap-'));
+const optimizationPath = join(scratch, 'build-optimization');
+writeFileSync(optimizationPath, buildOptimization, { mode: 0o600 });
 const resources = [];
 let processRunner;
 let processReference;
@@ -268,6 +273,7 @@ try {
   let receipt;
   try {
     receipt = run(processRunner, ['--resource-profile', 'compiler', '--config', 'operation', fromImage ? 'bootstrap-seeds' : 'bootstrap',
+      '--source', 'bootstrap/build-optimization', optimizationPath,
       '--config', 'platform', process.platform,
       ...(fromImage ? ['--output', 'seed/seed-compiler', join(scratch, 'seed-compiler.c'),
         '--output', 'seed/seed-driver', join(scratch, 'seed-driver.c')] :
@@ -330,6 +336,7 @@ try {
       '--asset', `bootstrap/${path}`, snapshot];
   });
   const report = JSON.parse(publisher.stageVerifier('emit-bootstrap-report', [
+    '--source', 'bootstrap/build-optimization', optimizationPath,
     '--config', 'platform', process.platform, '--config', 'architecture', process.arch,
     '--source', 'report.resources', resourcePath, ...reportInputs,
     '--asset', 'share/native-entry.c', outputs.get('entryC').path,

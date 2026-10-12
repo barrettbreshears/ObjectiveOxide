@@ -1,0 +1,4 @@
+name "compiler-import-lexer"
+check conformance ../compiler-import-lexer-driver.oox
+check bootstrap-vm ../compiler-import-lexer-driver.oox
+expect-output "compiler import lexer projection checks passed"
