@@ -67,6 +67,13 @@ export function bootstrapScopedSource(base, source) {
 }
 
 export function buildCurrentCompiler({ image, manifest, root, scratch, run }) {
+  const runStage = (stage, command, args) => {
+    try {
+      return run(command, args);
+    } catch (cause) {
+      throw new Error(`current compiler ${stage} failed: ${cause.message}`, { cause });
+    }
+  };
   const sourceBytes = readFileSync(join(root, 'compiler/ooxc.oox'));
   const source = sourceBytes.toString('utf8');
   assert.ok(Buffer.from(source, 'utf8').equals(sourceBytes), 'current compiler source must be valid UTF-8');
@@ -86,26 +93,26 @@ export function buildCurrentCompiler({ image, manifest, root, scratch, run }) {
     }
   };
   const seedDirectory = join(scratch, 'seed-compiler');
-  run(join(image, manifest.commandEntrypoint), ['build', seed, seedDirectory,
+  runStage('seed build', join(image, manifest.commandEntrypoint), ['build', seed, seedDirectory,
     '--resource-profile', 'compiler']);
   checkSnapshot();
   const seedCompiler = join(seedDirectory, 'program');
   const artifact = join(scratch, 'current-compiler.ooxbc');
-  const bytes = run(seedCompiler, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
+  const bytes = runStage('source emission', seedCompiler, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
     '--config', 'compiler.input', 'ooxc.oox', '--source', 'ooxc.oox', snapshot]);
   checkSnapshot();
   assert.ok(bytes.toString().startsWith('oox-bytecode 1\n'), 'current compiler emission failed');
   writeFileSync(artifact, bytes, { flag: 'wx' });
   snapshots.push([artifact, Buffer.from(bytes), 'compiler bytecode']);
-  const c = run(join(image, manifest.commandEntrypoint), ['lower', artifact, '--resource-profile', 'compiler']);
+  const c = runStage('bytecode lowering', join(image, manifest.commandEntrypoint), ['lower', artifact, '--resource-profile', 'compiler']);
   checkSnapshot();
   const cPath = join(scratch, 'current-compiler.c'), binary = join(scratch, 'current-compiler');
   writeFileSync(cPath, c, { flag: 'wx' });
   snapshots.push([cPath, Buffer.from(c), 'lowered compiler C']);
-  run(systemCompiler(), ['-std=c11', '-O2', ...(process.platform === 'linux' ? ['-B/usr/bin/'] : []),
+  runStage('C compilation', systemCompiler(), ['-std=c11', '-O2', ...(process.platform === 'linux' ? ['-B/usr/bin/'] : []),
     cPath, '-o', binary, ...(process.platform === 'linux' ? ['-lcrypto'] : [])]);
   checkSnapshot();
-  const again = run(binary, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
+  const again = runStage('self-reproduction', binary, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'bytecode',
     '--config', 'compiler.input', 'ooxc.oox', '--source', 'ooxc.oox', snapshot]);
   checkSnapshot();
   assert.ok(Buffer.from(again).equals(Buffer.from(bytes)), 'current unified compiler self-bytecode differs');

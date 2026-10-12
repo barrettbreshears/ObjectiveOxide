@@ -23301,6 +23301,652 @@ int main(void){
     }
 
     #[test]
+    fn compiler_return_header_iteration_preserves_boundaries_and_default_depth() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg returnTypeFrom ").unwrap();
+        let end = source[start..].find("    msg parameterTypesFrom ").unwrap() + start;
+        let recursive = r#"    msg returnTypeFrom tokens: &String -> String {
+        if String.isEmpty(tokens) { return ""; }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "arrow") {
+            let typeToken = String.firstLine(rest);
+            if String.startsWith(typeToken, "ident ") { return [self identifierName: typeToken]; }
+            return "";
+        }
+        if [self hasDeclaredName: token records: "lbrace\nsemicolon\n"] { return ""; }
+        return [self returnTypeFrom: rest];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let mut outputs = Vec::new();
+            for text in ["", "\n", "arrow", "arrow\nident Number", "ident header\narrow\nident String\nlbrace",
+                "lbrace\narrow\nident Number", "semicolon\narrow\nident Number", "arrow\n\nident Number",
+                "arrow\namp\nident String", "ident arrow\nident Number", " arrow\nident Number",
+                "ident header\r\narrow\r\nident Bool\r\n", "ident header\n"] {
+                outputs.push(vm.send_bytecode_message(receiver.clone(), "returnTypeFrom:", vec![BytecodeValue::String(text.into())]).unwrap());
+            }
+            let long = BytecodeValue::String(format!("{}arrow\nident Number\nlbrace", "ident header\n".repeat(128)));
+            let outcome = vm.send_bytecode_message(receiver, "returnTypeFrom:", vec![long]);
+            results.push((outputs, outcome));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert_eq!(results[1].1.as_ref().unwrap(), &BytecodeValue::String("Number".into()));
+    }
+
+    #[test]
+    fn compiler_declaration_body_skip_preserves_cursor_and_reduces_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg skipBlock {").unwrap();
+        let end = source[start..].find("    msg lower tokens:").unwrap() + start;
+        let previous = r#"    msg skipBlock {
+        self.skipDepth = 1;
+        while Number.isPositive(self.skipDepth) {
+            if [self hasCursorToken] {
+                let token = [self nextToken];
+                if String.equals(token, "lbrace") { self.skipDepth = Number.add(self.skipDepth, 1); }
+                if String.equals(token, "rbrace") { self.skipDepth = Number.subtract(self.skipDepth, 1); }
+            } else { self.skipDepth = 0; }
+        }
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], previous, &source[end..]);
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let long = format!("{}rbrace\nident tail", "ident value\n".repeat(4096));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        for input in ["".to_string(), "ident value".into(), "rbrace\nident tail".into(), "rbrace\nrbrace".into(),
+            "lbrace\nident nested\nrbrace\nrbrace\nident tail".into(), "lbrace\nident truncated".into(),
+            "ident lbrace\nrbrace_extra\nlbrace_tail\nrbrace\nident tail".into(),
+            "\n\nident value\n\nrbrace\nident tail".into(), "ident value\r\nrbrace\r\nident tail".into(), long.clone()] {
+            let mut states = Vec::new();
+            let mut costs = Vec::new();
+            for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+                vm.set_bytecode_object_field(receiver.clone(), "cursor", BytecodeValue::String(input.clone())).unwrap();
+                vm.set_bytecode_object_field(receiver.clone(), "unknownType", BytecodeValue::String("retained".into())).unwrap();
+                let before = vm.instruction_steps;
+                vm.send_bytecode_message(receiver.clone(), "skipBlock", vec![]).unwrap();
+                costs.push(vm.instruction_steps - before);
+                states.push(["cursor", "skipDepth", "unknownType"].map(|field| vm.bytecode_object_field(receiver.clone(), field).unwrap()));
+            }
+            assert_eq!(states[0], states[1], "{input:?}");
+            if input == long {
+                assert_eq!(states[1][0], BytecodeValue::String("ident tail".into()));
+                assert!(costs[1] * 100 < costs[0] * 85, "declaration skip costs: {costs:?}");
+                eprintln!("declaration skip: old={} current={}", costs[0], costs[1]);
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_declaration_delimiter_scans_preserve_state_and_reduce_work() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let mut baseline = source.to_string();
+        for (method, next, flag) in [
+            ("consumeBlockStart", "parseClassMembersInto", "seekingBlockStart"),
+            ("skipDeclarationEnd", "skipBlock", "skippingDeclaration"),
+        ] {
+            let start = baseline.find(&format!("    msg {method} {{")).unwrap();
+            let end = start + baseline[start..].find(&format!("    msg {next} ")).unwrap();
+            let current = &baseline[start..end];
+            let prefix = format!("            if String.isEmpty(self.cursor) {{\n                self.{flag} = false;\n            }} else {{\n                let token = String.firstLine(self.cursor);\n                self.cursor = String.afterFirstLine(self.cursor);\n");
+            let suffix = "            }\n        }\n    }\n";
+            assert_eq!(current.matches(&prefix).count(), 1);
+            assert_eq!(current.matches(suffix).count(), 1);
+            let old = current.replace(&prefix, "            if [self hasCursorToken] {\n                let token = [self nextToken];\n")
+                .replace(suffix, &format!("            }} else {{\n                self.{flag} = false;\n            }}\n        }}\n    }}\n"));
+            baseline = format!("{}{}{}", &baseline[..start], old, &baseline[end..]);
+        }
+        let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
+        let mut vms = artifacts.iter().map(|artifact| BytecodeVm::parse(artifact, HashMap::new()).unwrap()).collect::<Vec<_>>();
+        let receivers = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let long = format!("{}lbrace\nlbrace\nrbrace\nrbrace\nident tail", "ident header\n".repeat(4096));
+        for selector in ["consumeBlockStart", "skipDeclarationEnd"] {
+            for input in ["".to_string(), "ident header".into(), "semicolon\nident tail".into(),
+                "lbrace\nrbrace\nident tail".into(), "lbrace\nlbrace\nrbrace\nrbrace\nident tail".into(),
+                "lbrace\nident truncated".into(), "rbrace\nlbrace_tail\nsemicolon_extra\nlbrace\nrbrace\nident tail".into(),
+                "\nident header\n\nlbrace\nrbrace\nident tail".into(),
+                "ident header\r\nlbrace\r\nrbrace\r\nident tail".into(), long.clone()] {
+                let mut states = Vec::new();
+                let mut costs = Vec::new();
+                for (vm, receiver) in vms.iter_mut().zip(&receivers) {
+                    vm.set_bytecode_object_field(receiver.clone(), "cursor", BytecodeValue::String(input.clone())).unwrap();
+                    vm.set_bytecode_object_field(receiver.clone(), "skipDepth", BytecodeValue::Number(77)).unwrap();
+                    vm.set_bytecode_object_field(receiver.clone(), "unknownType", BytecodeValue::String("retained".into())).unwrap();
+                    let before = vm.instruction_steps;
+                    vm.send_bytecode_message(receiver.clone(), selector, vec![]).unwrap();
+                    costs.push(vm.instruction_steps - before);
+                    states.push(["cursor", "skipDepth", "seekingBlockStart", "skippingDeclaration", "unknownType"]
+                        .map(|field| vm.bytecode_object_field(receiver.clone(), field).unwrap()));
+                }
+                assert_eq!(states[0], states[1], "{selector}: {input:?}");
+                if input == long {
+                    assert!(costs[1] * 100 < costs[0] * 85, "{selector} costs: {costs:?}");
+                    eprintln!("{selector}: old={} current={}", costs[0], costs[1]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_protocol_metadata_iteration_preserves_rows_and_default_depth() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg classMessageMetadata ").unwrap();
+        let end = source[start..].find("    msg validateProtocolRequirements ").unwrap() + start;
+        let recursive = r#"    msg classMessageMetadata record: &String records messageRecords: &String values messageValues: &String -> String {
+        if String.isEmpty(messageRecords) { return ""; }
+        let candidate = String.firstLine(messageRecords);
+        if String.equals(record, candidate) { return String.firstLine(messageValues); }
+        return [self classMessageMetadata: record records: String.afterFirstLine(messageRecords) values: String.afterFirstLine(messageValues)];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let mut outputs = Vec::new();
+            for (record, records, values, expected) in [
+                ("C use:", "", "String", ""),
+                ("C use:", "C use:\n", "String\n", "String"),
+                ("C use:", "C use:extra:\nC use:\n", "Number\nString\n", "String"),
+                ("C use:", "C other:\nC use:\n", "\nString\n", "String"),
+                ("C use:", "C use:\nC later:\n", "\nNumber\n", ""),
+                ("C use:", "C other:\nC use:\n", "", ""),
+                ("C use:", "C other:\nC use:\n", "Bool", ""),
+                ("C missing:", "C other:\nC use:\n", "Bool\nString\n", ""),
+                ("C use:", "C use:\nC use:\n", "String\nNumber\n", "String"),
+                ("C use:", "C other:\r\nC use:\r\n", "\r\nResult<String, Number>\r\n", "Result<String, Number>"),
+                ("C use:", "C other:\nC use:", "\n&mut Json;String;", "&mut Json;String;"),
+                ("C use:", "\nC use:\n", "ignored\nlabel:value:\n", "label:value:"),
+            ] {
+                let args = vec![record, records, values].into_iter().map(|text| BytecodeValue::String(text.into())).collect();
+                let output = vm.send_bytecode_message(receiver.clone(), "classMessageMetadata:records:values:", args).unwrap();
+                assert_eq!(output, BytecodeValue::String(expected.into()));
+                outputs.push(output);
+            }
+            let records = format!("{}C target:\n", "C other:\n".repeat(128));
+            let values = format!("{}String\n", "\n".repeat(128));
+            let args = vec![BytecodeValue::String("C target:".into()), BytecodeValue::String(records), BytecodeValue::String(values)];
+            let outcome = vm.send_bytecode_message(receiver, "classMessageMetadata:records:values:", args);
+            results.push((outputs, outcome));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert_eq!(results[1].1.as_ref().unwrap(), &BytecodeValue::String("String".into()));
+    }
+
+    #[test]
+    fn compiler_parameter_arity_iteration_preserves_counts_and_default_depth() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg parameterArity ").unwrap();
+        let end = source[start..].find("    msg validateFunctionParameterLimits ").unwrap() + start;
+        let recursive = r#"    msg parameterArity names: &String count arityCount: &String -> String {
+        if String.isEmpty(names) { return String.concat(arityCount, ""); }
+        return [self parameterArity: String.afterFirstLine(names) count: [self nextBytecodeArity: arityCount]];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let mut outputs = Vec::new();
+            for (names, count, expected) in [
+                ("", "0", "0"), ("", "odd", "odd"), ("a", "0", "1"),
+                ("a\n", "1", "2"), ("\na\n", "0", "2"),
+                ("a\n\nb\n", "0", "3"), ("a\r\nb\r\n", "0", "2"),
+                ("a\nb", "7", "9"), ("a", "8", "9"), ("a", "9", "9"),
+                ("a", "odd", "9"), ("a\nb\nc\nd\ne\nf\ng\nh", "0", "8"),
+            ] {
+                let args = vec![names, count].into_iter().map(|text| BytecodeValue::String(text.into())).collect();
+                let output = vm.send_bytecode_message(receiver.clone(), "parameterArity:count:", args).unwrap();
+                assert_eq!(output, BytecodeValue::String(expected.into()));
+                outputs.push(output);
+            }
+            let args = vec![BytecodeValue::String("arg\n".repeat(128)), BytecodeValue::String("0".into())];
+            results.push((outputs, vm.send_bytecode_message(receiver, "parameterArity:count:", args)));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert_eq!(results[1].1.as_ref().unwrap(), &BytecodeValue::String("9".into()));
+    }
+
+    #[test]
+    fn compiler_parameter_limit_iteration_preserves_diagnostics_and_default_depth() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg validateFunctionParameterLimitsForNames ").unwrap();
+        let end = source[start..].find("    msg validateReturnedCallTypes ").unwrap() + start;
+        let recursive = r#"    msg validateFunctionParameterLimitsForNames names: &String source sourceTokens: &String {
+        if String.isEmpty(names) { return; }
+        let name = String.firstLine(names);
+        let parameters = [self functionParametersFor: sourceTokens name: name];
+        let arity = [self parameterArity: parameters count: "0"];
+        if String.equals(arity, "9") {
+            if String.isEmpty(self.unknownType) {
+                self.unknownType = String.concat("function ", String.concat(name, " has more than 8 parameters"));
+            }
+        }
+        [self validateFunctionParameterLimitsForNames: String.afterFirstLine(names) source: sourceTokens];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let declaration = |name: &str, count: usize| {
+            let params = (0..count).map(|i| format!("ident p{i}\ncolon\nident Number\n")).collect::<String>();
+            format!("fn\nident {name}\nlparen\n{params}rparen\nlbrace\nrbrace\n")
+        };
+        let tokens = format!("{}{}{}{}", declaration("small", 0), declaration("eight", 8), declaration("big", 9), declaration("later", 10));
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::from([("runtime.max_call_depth".into(), "64".into())])).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let mut outputs = Vec::new();
+            for (names, prior, expected) in [
+                ("", "", ""), ("small\neight\n", "", ""),
+                ("big\nlater\n", "", "function big has more than 8 parameters"),
+                ("later\nbig", "", "function later has more than 8 parameters"),
+                ("\nsmall\nbig\n", "", "function big has more than 8 parameters"),
+                ("small\r\nbig\r\n", "", "function big has more than 8 parameters"),
+                ("missing\nsmall\n", "", ""), ("big\nbig\n", "", "function big has more than 8 parameters"),
+                ("big\nlater\n", "prior diagnostic", "prior diagnostic"),
+            ] {
+                vm.set_bytecode_object_field(receiver.clone(), "unknownType", BytecodeValue::String(prior.into())).unwrap();
+                vm.send_bytecode_message(receiver.clone(), "validateFunctionParameterLimitsForNames:source:", vec![BytecodeValue::String(names.into()), BytecodeValue::String(tokens.clone())]).unwrap();
+                let diagnostic = vm.bytecode_object_field(receiver.clone(), "unknownType").unwrap();
+                assert_eq!(diagnostic, BytecodeValue::String(expected.into()));
+                outputs.push(diagnostic);
+            }
+            let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let names = (0..128).map(|i| format!("f{i}\n")).collect::<String>();
+            let tokens = (0..128).map(|i| declaration(&format!("f{i}"), 0)).collect::<String>();
+            let outcome = vm.send_bytecode_message(receiver.clone(), "validateFunctionParameterLimitsForNames:source:", vec![BytecodeValue::String(names), BytecodeValue::String(tokens)]);
+            results.push((outputs, outcome, vm.bytecode_object_field(receiver, "unknownType").unwrap()));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert!(results[1].1.is_ok());
+        assert_eq!(results[1].2, BytecodeValue::String("".into()));
+    }
+
+    #[test]
+    fn compiler_parameter_extraction_iteration_preserves_tokens_and_default_depth() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg parameterNames ").unwrap();
+        let end = source[start..].find("    msg bytecodeParameters ").unwrap() + start;
+        let recursive = r#"    msg parameterNames tokens: &String -> String {
+        if String.isEmpty(tokens) { return ""; }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "lparen") { return [self parameterNamesInList: rest]; }
+        return [self parameterNames: rest];
+    }
+
+    msg parameterNamesInList tokens: &String -> String {
+        if String.isEmpty(tokens) { return ""; }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "rparen") { return ""; }
+        if String.startsWith(token, "ident ") {
+            let next = String.firstLine(rest);
+            if String.equals(next, "colon") {
+                let afterType = String.afterFirstLine(String.afterFirstLine(rest));
+                return String.concat([self identifierName: token], String.concat("\n", [self parameterNamesInList: afterType]));
+            }
+        }
+        return [self parameterNamesInList: rest];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let summary = compiler_bytecode_summary(&program);
+            let mut vm = BytecodeVm::parse(&summary, HashMap::from([("runtime.max_call_depth".into(), "64".into())])).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let mut outputs = Vec::new();
+            for (tokens, expected) in [
+                ("", ""), ("rparen\nident later\ncolon\nident String", ""),
+                ("ident a\ncolon\nident Number\nrparen", "a\n"),
+                ("ident a\ncolon", "a\n"), ("ident a", ""),
+                ("ident a\ncolon\nrparen\nident b\ncolon\nident Bool", "a\nb\n"),
+                ("ident a\ncolon\namp\nmut\nident Json\ncomma\nident b\ncolon\nident String\nrparen", "a\nb\n"),
+                ("ident a\ncolon\nident Result\nless\nident String\ncomma\nident Number\ngreater\nrparen", "a\n"),
+                ("\nident a\ncolon\nident Number\n\nrparen\n", "a\n"),
+                ("ident a\r\ncolon\r\nident Number\r\nrparen\r\n", "a\n"),
+                ("ident \ncolon\nident Number\nrparen", "\n"),
+                ("ident a\ncolon\nident Number\ncomma\nident a\ncolon\nident Bool", "a\na\n"),
+            ] {
+                for (selector, input) in [
+                    ("parameterNamesInList:", tokens.to_string()),
+                    ("parameterNames:", format!("ignored\nlparen\n{tokens}")),
+                ] {
+                    let output = vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::String(input)]).unwrap();
+                    assert_eq!(output, BytecodeValue::String(expected.into()), "{selector}: {tokens:?}");
+                    outputs.push(output);
+                }
+            }
+            let mut vm = BytecodeVm::parse(&summary, HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let long = format!("{}rparen", "ident value\ncolon\nident Number\ncomma\n".repeat(128));
+            let list = vm.send_bytecode_message(receiver.clone(), "parameterNamesInList:", vec![BytecodeValue::String(long)]);
+            let header = vm.send_bytecode_message(receiver.clone(), "parameterNames:", vec![BytecodeValue::String(format!("{}lparen\nrparen", "ignored\n".repeat(128)))]);
+            let nine = format!("fn\nident big\nlparen\n{}rparen\nlbrace\nrbrace", "ident value\ncolon\nident Number\ncomma\n".repeat(9));
+            let validation = vm.send_bytecode_message(receiver.clone(), "validateFunctionParameterLimitsForNames:source:", vec![BytecodeValue::String("big".into()), BytecodeValue::String(nine)]);
+            results.push((outputs, list, header, validation, vm.bytecode_object_field(receiver, "unknownType").unwrap()));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert!(results[0].2.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert!(results[0].3.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert_eq!(results[1].1.as_ref().unwrap(), &BytecodeValue::String("value\n".repeat(128)));
+        assert_eq!(results[1].2.as_ref().unwrap(), &BytecodeValue::String("".into()));
+        assert!(results[1].3.is_ok());
+        assert_eq!(results[1].4, BytecodeValue::String("function big has more than 8 parameters".into()));
+    }
+
+    #[test]
+    fn compiler_protocol_requirement_iteration_preserves_columns_and_diagnostics() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg validateProtocolRequirements ").unwrap();
+        let end = source[start..].find("    msg parseProgramInto ").unwrap() + start;
+        let recursive = r#"    msg validateProtocolRequirements protocolName: &String className classNameValue: &String protocols protocolRecords: &String messages messageRecords: &String returnTypes returnTypeRecords: &String parameterTypes parameterTypeRecords: &String parameterLabels parameterLabelRecords: &String {
+        if String.isEmpty(protocolRecords) {
+            return;
+        }
+        let requirementProtocol = String.firstLine(protocolRecords);
+        let requirementMessage = String.firstLine(messageRecords);
+        let requiredReturnType = String.firstLine(returnTypeRecords);
+        let requiredParameterTypes = String.firstLine(parameterTypeRecords);
+        let requiredParameterLabels = String.firstLine(parameterLabelRecords);
+        if String.equals(protocolName, requirementProtocol) {
+            let record = String.concat(classNameValue, String.concat(" ", requirementMessage));
+            if [self hasDeclaredName: record records: self.classMessages] {
+                let actualReturnType = [self classMessageMetadata: record records: self.classMessages values: self.classMessageReturnTypes];
+                if String.isEmpty(requiredReturnType) {
+                    actualReturnType = "";
+                }
+                if String.equals(requiredReturnType, actualReturnType) {
+                    let actualParameterTypes = [self classMessageMetadata: record records: self.classMessages values: self.classMessageParameterTypes];
+                    if String.equals(requiredParameterTypes, actualParameterTypes) {
+                        let actualParameterLabels = [self classMessageMetadata: record records: self.classMessages values: self.classMessageParameterLabels];
+                        if String.equals(requiredParameterLabels, actualParameterLabels) {
+
+                        } else {
+                            if String.isEmpty(self.protocolParameterLabelMismatch) {
+                                let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                                let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter labels")));
+                                self.protocolParameterLabelMismatch = String.concat(prefix, detail);
+                            }
+                        }
+                    } else {
+                        if String.isEmpty(self.protocolParameterMismatch) {
+                            let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                            let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter types")));
+                            self.protocolParameterMismatch = String.concat(prefix, detail);
+                        }
+                    }
+                } else {
+                    if String.isEmpty(self.protocolReturnTypeMismatch) {
+                        let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                        let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible return type")));
+                        self.protocolReturnTypeMismatch = String.concat(prefix, detail);
+                    }
+                }
+            } else {
+                if String.isEmpty(self.missingProtocolRequirement) {
+                    let prefix = String.concat("class ", String.concat(classNameValue, " does not implement protocol "));
+                    let detail = String.concat(protocolName, String.concat(" message ", requirementMessage));
+                    self.missingProtocolRequirement = String.concat(prefix, detail);
+                }
+            }
+        }
+        [self validateProtocolRequirements: protocolName className: classNameValue protocols: String.afterFirstLine(protocolRecords) messages: String.afterFirstLine(messageRecords) returnTypes: String.afterFirstLine(returnTypeRecords) parameterTypes: String.afterFirstLine(parameterTypeRecords) parameterLabels: String.afterFirstLine(parameterLabelRecords)];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let fields = ["missingProtocolRequirement", "protocolReturnTypeMismatch", "protocolParameterMismatch", "protocolParameterLabelMismatch"];
+        let missing = "class C does not implement protocol P message missing:";
+        let wrong_return = "class C implements protocol P message use: with incompatible return type";
+        let wrong_parameters = "class C implements protocol P message use: with incompatible parameter types";
+        let wrong_labels = "class C implements protocol P message use: with incompatible parameter labels";
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let summary = compiler_bytecode_summary(&program);
+            let mut vm = BytecodeVm::parse(&summary, HashMap::from([("runtime.max_call_depth".into(), "64".into())])).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            for (field, value) in [
+                ("classMessages", "C use:\n"),
+                ("classMessageReturnTypes", "String\n"),
+                ("classMessageParameterTypes", "String;\n"),
+                ("classMessageParameterLabels", "arg:\n"),
+            ] {
+                vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(value.into())).unwrap();
+            }
+            let mut outputs = Vec::new();
+            for (columns, expected) in [
+                (["", "", "", "", ""], ["", "", "", ""]),
+                (["P", "use:", "String", "String;", "arg:"], ["", "", "", ""]),
+                (["P", "use:", "", "String;", "arg:"], ["", "", "", ""]),
+                (["P", "use:", "Number", "String;", "arg:"], ["", wrong_return, "", ""]),
+                (["P", "use:", "String", "Number;", "arg:"], ["", "", wrong_parameters, ""]),
+                (["P", "use:", "String", "String;", "other:"], ["", "", "", wrong_labels]),
+                (["P", "missing:", "", "", ""], [missing, "", "", ""]),
+                (["Q", "missing:", "Number", "Number;", "other:"], ["", "", "", ""]),
+                (["Q\nP\n", "\nuse:\n", "\nString\n", "\nString;\n", "\narg:\n"], ["", "", "", ""]),
+                (["P\r\n", "use:\r\n", "String\r\n", "String;\r\n", "arg:\r\n"], ["", "", "", ""]),
+                (["P\nP\n", "missing:\nlater:\n", "", "", ""], [missing, "", "", ""]),
+                (["Q\nP", "ignored\nuse:", "", "", ""], ["", "", wrong_parameters, ""]),
+                (["P\nP\nP\nP", "use:\nuse:\nuse:\nmissing:", "Number\nString\nString\n", "String;\nNumber;\nString;\n", "arg:\narg:\nother:\n"], [missing, wrong_return, wrong_parameters, wrong_labels]),
+            ] {
+                for prior in ["", "prior diagnostic"] {
+                    for field in fields {
+                        vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(prior.into())).unwrap();
+                    }
+                    let mut args = vec![BytecodeValue::String("P".into()), BytecodeValue::String("C".into())];
+                    args.extend(columns.into_iter().map(|text| BytecodeValue::String(text.into())));
+                    vm.send_bytecode_message(receiver.clone(), "validateProtocolRequirements:className:protocols:messages:returnTypes:parameterTypes:parameterLabels:", args).unwrap();
+                    let diagnostics = fields.into_iter().map(|field| vm.bytecode_object_field(receiver.clone(), field).unwrap()).collect::<Vec<_>>();
+                    let golden = expected.into_iter().map(|text| BytecodeValue::String(if prior.is_empty() { text } else { prior }.into())).collect::<Vec<_>>();
+                    assert_eq!(diagnostics, golden, "columns={columns:?}, prior={prior:?}");
+                    outputs.push(diagnostics);
+                }
+            }
+            let mut vm = BytecodeVm::parse(&summary, HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let protocols = format!("{}P\n", "Q\n".repeat(128));
+            let messages = format!("{}missing:\n", "\n".repeat(128));
+            let args = vec!["P".to_string(), "C".to_string(), protocols, messages, "".into(), "".into(), "".into()].into_iter().map(BytecodeValue::String).collect();
+            let outcome = vm.send_bytecode_message(receiver.clone(), "validateProtocolRequirements:className:protocols:messages:returnTypes:parameterTypes:parameterLabels:", args);
+            results.push((outputs, outcome, vm.bytecode_object_field(receiver, "missingProtocolRequirement").unwrap()));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert!(results[1].1.is_ok());
+        assert_eq!(results[1].2, BytecodeValue::String(missing.into()));
+    }
+
+    #[test]
+    fn compiler_protocol_claim_iteration_preserves_containers_and_diagnostics() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg validateProtocolClaims ").unwrap();
+        let end = source[start..].find("    msg classMessageMetadata ").unwrap() + start;
+        let recursive = r#"    msg validateProtocolClaims claims: &String containers containerClaims: &String {
+        if String.isEmpty(claims) {
+            return;
+        }
+        let protocolName = String.firstLine(claims);
+        let containerName = String.firstLine(containerClaims);
+        if [self hasDeclaredName: protocolName records: self.knownProtocols] {
+            [self validateProtocolRequirements: protocolName className: containerName protocols: self.requiredProtocols messages: self.requiredMessages returnTypes: self.requiredReturnTypes parameterTypes: self.requiredParameterTypes parameterLabels: self.requiredParameterLabels];
+        } else {
+            if String.isEmpty(self.unknownProtocol) {
+                let prefix = String.concat("unknown protocol ", String.concat(protocolName, " for class "));
+                self.unknownProtocol = String.concat(prefix, containerName);
+            }
+        }
+        [self validateProtocolClaims: String.afterFirstLine(claims) containers: String.afterFirstLine(containerClaims)];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let fields = ["unknownProtocol", "missingProtocolRequirement", "protocolReturnTypeMismatch", "protocolParameterMismatch", "protocolParameterLabelMismatch"];
+        let missing_d = "class D does not implement protocol P message show:";
+        let missing_empty = "class  does not implement protocol P message show:";
+        let mut results = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let summary = compiler_bytecode_summary(&program);
+            let mut vm = BytecodeVm::parse(&summary, HashMap::from([("runtime.max_call_depth".into(), "64".into())])).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            for (field, value) in [
+                ("knownProtocols", "P\n"), ("requiredProtocols", "P\n"),
+                ("requiredMessages", "show:\n"), ("classMessages", "C show:\n"),
+            ] {
+                vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(value.into())).unwrap();
+            }
+            let mut outputs = Vec::new();
+            for (claims, containers, unknown, missing) in [
+                ("", "C", "", ""),
+                ("P", "C", "", ""),
+                ("Q", "C", "unknown protocol Q for class C", ""),
+                ("Q\nR", "C\nD", "unknown protocol Q for class C", ""),
+                ("P\nQ\n", "C\nD\n", "unknown protocol Q for class D", ""),
+                ("Q\nP", "C\nD", "unknown protocol Q for class C", missing_d),
+                ("P\nP", "C\nD", "", missing_d),
+                ("P\nP", "D\nC", "", missing_d),
+                ("Q\nP", "", "unknown protocol Q for class ", missing_empty),
+                ("P\nQ", "C", "unknown protocol Q for class ", ""),
+                ("P\r\nQ\r\n", "C\r\nD\r\n", "unknown protocol Q for class D", ""),
+                ("\nP", "ignored\nC", "unknown protocol  for class ignored", ""),
+                ("P\nQ", "\nD", "unknown protocol Q for class D", missing_empty),
+            ] {
+                for prior in ["", "prior diagnostic"] {
+                    for field in fields {
+                        vm.set_bytecode_object_field(receiver.clone(), field, BytecodeValue::String(prior.into())).unwrap();
+                    }
+                    vm.send_bytecode_message(receiver.clone(), "validateProtocolClaims:containers:", vec![BytecodeValue::String(claims.into()), BytecodeValue::String(containers.into())]).unwrap();
+                    let diagnostics = fields.into_iter().map(|field| vm.bytecode_object_field(receiver.clone(), field).unwrap()).collect::<Vec<_>>();
+                    let expected = [unknown, missing, "", "", ""].into_iter().map(|text| BytecodeValue::String(if prior.is_empty() { text } else { prior }.into())).collect::<Vec<_>>();
+                    assert_eq!(diagnostics, expected, "claims={claims:?}, containers={containers:?}, prior={prior:?}");
+                    outputs.push(diagnostics);
+                }
+            }
+            let mut vm = BytecodeVm::parse(&summary, HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            vm.set_bytecode_object_field(receiver.clone(), "knownProtocols", BytecodeValue::String("P\n".into())).unwrap();
+            let claims = format!("{}Missing\n", "P\n".repeat(128));
+            let containers = format!("{}C\n", "\n".repeat(128));
+            let outcome = vm.send_bytecode_message(receiver.clone(), "validateProtocolClaims:containers:", vec![BytecodeValue::String(claims), BytecodeValue::String(containers)]);
+            results.push((outputs, outcome, vm.bytecode_object_field(receiver, "unknownProtocol").unwrap()));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert!(results[1].1.is_ok());
+        assert_eq!(results[1].2, BytecodeValue::String("unknown protocol Missing for class C".into()));
+    }
+
+    #[test]
+    fn compiler_bytecode_parameter_extraction_reuses_bounded_helpers() {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let start = source.find("    msg bytecodeFunctionParameterList ").unwrap();
+        let end = source[start..].find("    msg functionReturnTypeFor ").unwrap() + start;
+        let recursive = r#"    msg bytecodeFunctionParameterList tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "lparen") {
+            return [self bytecodeFunctionParameterNames: rest];
+        }
+        return [self bytecodeFunctionParameterList: rest];
+    }
+
+    msg bytecodeFunctionParameterNames tokens: &String -> String {
+        if String.isEmpty(tokens) {
+            return "";
+        }
+        let token = String.firstLine(tokens);
+        let rest = String.afterFirstLine(tokens);
+        if String.equals(token, "rparen") {
+            return "";
+        }
+        if String.startsWith(token, "ident ") {
+            if String.equals(String.firstLine(rest), "colon") {
+                let afterType = String.afterFirstLine(String.afterFirstLine(rest));
+                return String.concat([self identifierName: token], String.concat("\n", [self bytecodeFunctionParameterNames: afterType]));
+            }
+        }
+        return [self bytecodeFunctionParameterNames: rest];
+    }
+
+"#;
+        let baseline = format!("{}{}{}", &source[..start], recursive, &source[end..]);
+        let mut results = Vec::new();
+        let mut sizes = Vec::new();
+        for compiler_source in [&baseline, source] {
+            let program = Parser::new(compiler_source).unwrap().parse_program().unwrap();
+            let summary = compiler_bytecode_summary(&program);
+            sizes.push(summary.len());
+            let mut vm = BytecodeVm::parse(&summary, HashMap::from([("runtime.max_call_depth".into(), "64".into())])).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let mut outputs = Vec::new();
+            for (tokens, expected) in [
+                ("", ""), ("rparen\nident ignored\ncolon\nident String", ""),
+                ("ident a\ncolon\nident Number\nrparen", "a\n"),
+                ("ident a\ncolon", "a\n"), ("ident a", ""),
+                ("ident a\ncolon\nrparen\nident b\ncolon\nident Bool", "a\nb\n"),
+                ("ident a\ncolon\namp\nmut\nident Json\ncomma\nident b\ncolon\nident String\nrparen", "a\nb\n"),
+                ("ident a\ncolon\nident Result\nless\nident String\ncomma\nident Number\ngreater\nrparen", "a\n"),
+                ("\nident a\ncolon\nident Number\n\nrparen\n", "a\n"),
+                ("ident a\r\ncolon\r\nident Number\r\nrparen\r\n", "a\n"),
+                ("ident \ncolon\nident Number\nrparen", "\n"),
+                ("ident a\ncolon\nident Number\ncomma\nident a\ncolon\nident Bool", "a\na\n"),
+            ] {
+                for (selector, input) in [
+                    ("bytecodeFunctionParameterNames:", tokens.to_string()),
+                    ("bytecodeFunctionParameterList:", format!("ignored\nlparen\n{tokens}")),
+                ] {
+                    let output = vm.send_bytecode_message(receiver.clone(), selector, vec![BytecodeValue::String(input)]).unwrap();
+                    assert_eq!(output, BytecodeValue::String(expected.into()), "{selector}: {tokens:?}");
+                    outputs.push(output);
+                }
+            }
+            let mut vm = BytecodeVm::parse(&summary, HashMap::new()).unwrap();
+            let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let long = format!("{}rparen", "ident value\ncolon\nident Number\ncomma\n".repeat(128));
+            let names = vm.send_bytecode_message(receiver.clone(), "bytecodeFunctionParameterNames:", vec![BytecodeValue::String(long)]);
+            let header = vm.send_bytecode_message(receiver, "bytecodeFunctionParameterList:", vec![BytecodeValue::String(format!("{}lparen\nrparen", "ignored\n".repeat(128)))]);
+            results.push((outputs, names, header));
+        }
+        assert_eq!(results[0].0, results[1].0);
+        assert!(results[0].1.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert!(results[0].2.as_ref().unwrap_err().contains("call depth exceeded"));
+        assert_eq!(results[1].1.as_ref().unwrap(), &BytecodeValue::String("value\n".repeat(128)));
+        assert_eq!(results[1].2.as_ref().unwrap(), &BytecodeValue::String("".into()));
+        assert!(sizes[1] < sizes[0], "summary sizes: {sizes:?}");
+        eprintln!("parameter helper bytecode sizes: recursive={} shared={}", sizes[0], sizes[1]);
+    }
+
+    #[test]
     fn compiler_json_field_encode_is_not_a_response_selector_prefix() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
         let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
@@ -29776,7 +30422,6 @@ end
         let source = include_str!("../../../compiler/ooxc.oox");
         let mut baseline = source.to_string();
         for (method, next, exit) in [
-            ("functionBodyTokens", "validateReturnedCallsInBlock", "return [body join];"),
             ("validateReturnedCallsInBlock", "returnedExpressionType", "return;"),
         ] {
             let start = baseline.find(&format!("    msg {method} ")).unwrap();
@@ -29803,7 +30448,8 @@ end
                 let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
                 let tokens = vm.send_bytecode_message(compiler.clone(), "lex:", vec![BytecodeValue::String(input.into())]).unwrap();
                 let before = vm.instruction_steps;
-                let body = vm.send_bytecode_message(compiler.clone(), "functionBodyTokens:", vec![tokens.clone()]).unwrap();
+                vm.send_bytecode_message(compiler.clone(), "validationScopeAt:tokens:", vec![BytecodeValue::String("fn".into()), tokens.clone()]).unwrap();
+                let body = vm.bytecode_object_field(compiler.clone(), "validationLocalScope").unwrap();
                 vm.send_bytecode_message(compiler.clone(), "validateReturnedCallsInBlock:functionName:expected:source:scope:",
                     vec![body.clone(), BytecodeValue::String("checked".into()), BytecodeValue::String(expected.into()), tokens, body.clone()]).unwrap();
                 let cost = vm.instruction_steps - before;

@@ -1,5 +1,288 @@
 # Zero-Rust Migration Plan
 
+### Bounded Protocol Claim Traversal
+
+Claims now iterate over aligned claim/container cursors, preserving first unknown
+protocol errors and validation of every known claim. Thirteen differential
+fixtures with and without existing diagnostics retain duplicates, empty/short
+container columns, blank rows, CRLF, missing methods and error order.
+A late unknown claim after 128 known rows succeeds at default depth where
+recursion fails. Shared host/bootstrap/native policies assert container alignment.
+Claim, requirement and metadata inventory passes no longer grow depth per row;
+other compiler passes and complete type/ownership parity remain separate gates.
+
+Six selected Rust regressions, 385 package checks, 650 tooling tests, typing and
+formatting pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked
+checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact
+current self-bytecode reproduction. Full optimized inventories match at
+86/119 accepted and 33 pending, all outcomes unchanged; all four final stderr
+files are empty. Initial Linux attempts could not connect to Docker's daemon;
+after starting Docker Desktop, the offline reruns pass.
+Evidence: `/private/tmp/oxide-claim-rows-{linked,entries}-mac.{json,err}` and
+`oxide-claim-rows-{linked,entries}-linux-restored.{json,err}`.
+Release audit retains eight failures. Full-sweep sanitizer, authenticated images,
+native lifecycle, complete type/ownership parity and production acceptance
+remain open; Rust is not removed.
+
+### Bounded Protocol Requirement Traversal
+
+Requirement validation now iterates through five aligned TokenCursors, preserving
+blank/short columns and first diagnostics in each conformance category.
+Thirteen differential fixtures with and without prior diagnostics cover wildcard
+returns, unrelated protocols, missing methods, all mismatch categories, CRLF
+and row alignment. A late requirement after 128 unrelated rows succeeds at
+default call depth where recursion fails. Shared host/bootstrap/native policies
+assert the resulting diagnostic after blank message rows.
+
+Four selected Rust regressions, 385 package checks, 650 tooling tests, typing and
+formatting pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked
+checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact
+current self-bytecode reproduction. All four stderr files are empty.
+Full optimized inventories match at 86/119 accepted and 33 pending, all outcomes
+unchanged. Evidence:
+`/private/tmp/oxide-requirement-rows-{linked,entries}-{mac,linux}.{json,err}`.
+Release audit retains eight failures. Recursive protocol claims, complete
+type/ownership parity, full-sweep sanitizer coverage, authenticated images,
+native lifecycle and production acceptance remain open; Rust is not removed.
+
+### Bounded Parameter-Name Extraction
+
+The extractor now walks prefix and list TokenCursors instead of recursing per
+token. Twelve differential fixtures through both entry points preserve exact
+names, trailing newlines, empty/duplicate rows, CRLF, delimiters, borrowed/generic
+tails and malformed/truncated behavior. Default-depth tests prove 128-row
+extraction, 128-token prefix search and the existing nine-parameter rejection;
+the recursive baseline exhausts depth. A shared policy asserts exact 128-row
+output in host/bootstrap and optimized/sanitized native execution.
+
+An initial early-return ownership error was repaired using the existing
+String.concat copy convention. Only final-suffixed evidence applies to the
+retained source. Six selected compiler-parameter Rust regressions, 385 package
+checks, 650 tooling tests, typing and formatting pass. macOS/offline Linux ARM64
+each pass 76 optimized/sanitized linked checks plus 24 graph, 118 compiler,
+40 binding and 18 merge cases with exact current self-bytecode reproduction.
+All four final stderr files are empty. Full optimized inventories match at
+86/119 accepted and 33 pending, all outcomes unchanged. Evidence:
+`/private/tmp/oxide-parameter-extraction-{linked,entries}-{mac,linux}-final.{json,err}`.
+Release audit still fails eight gates. Full-sweep sanitizer, authenticated images,
+other traversal limits, complete type/ownership parity, native lifecycle and
+production acceptance remain open; Rust is not removed.
+
+### Bounded Declaration Parameter-Limit Traversal
+
+Function parameter-limit validation now loops over names without growing call
+depth per declaration. Nine differential diagnostic cases preserve order, prior
+errors, empty/blank rows, CRLF, duplicate/missing names and the eight-parameter
+limit. Those cases use depth 64 to isolate unchanged recursive parameter
+extraction. A separate 128-distinct-zero-parameter-function test succeeds at
+default depth where the former traversal fails. The shared policy driver
+checks 128 repeated names against a real zero-parameter declaration.
+
+Five selected compiler-parameter Rust regressions, 385 package checks, 650
+tooling tests, typing and formatting pass. macOS/offline Linux ARM64 each pass
+76 optimized/sanitized linked checks and 24 graph, 118 compiler, 40 binding
+and 18 merge cases with exact current self-bytecode reproduction. All four
+stderr files are empty. Full optimized inventories match at 86/119 accepted,
+one rejection and 32 instruction-budget failures, with no outcomes changed.
+Evidence: `/private/tmp/oxide-declaration-limits-{linked,entries}-{mac,linux}.{json,err}`.
+Release audit retains eight failures. Other recursive traversal limits,
+full-sweep sanitizer coverage, authenticated images, native lifecycle,
+type/ownership parity and production acceptance remain open.
+
+### Bounded Parameter Arity Counting
+
+Parameter/argument counts now walk a TokenCursor, preserving prefix counts,
+blank rows, CRLF and saturation at nine. Twelve differential cases match the
+former helper; a 128-row list succeeds at default call depth where recursion
+fails. Shared host/bootstrap and optimized/sanitized native policies assert
+long-table saturation. This bounds this helper only, not all signature or
+declaration traversals; the eight-argument limit remains unchanged.
+
+Verification passes 16 arity Rust regressions, 385 package checks, 650 tooling
+tests, typechecking and formatting. macOS/offline Linux ARM64 each pass 76
+optimized/sanitized linked cases, 24 graph, 118 compiler, 40 binding and 18 merge
+checks, with exact current self-bytecode reproduction. Full optimized inventories
+match at 86/119 accepted and 33 pending, all outcomes unchanged; release audit
+retains eight failures. Evidence:
+`/private/tmp/oxide-arity-{linked,entries}-{mac,linux}.{json,err}`.
+Full-sweep sanitizer, authenticated images, native lifecycle, type/ownership
+parity and Rust removal remain open.
+
+### Bounded Protocol Metadata Lookup
+
+Class-message metadata lookup now walks paired record/value TokenCursors rather
+than recursing per record. Empty value rows remain aligned, including unspecified
+return types and empty parameter/label columns. Twelve differential cases cover
+exact selectors, prefixes, first duplicate matches, short/missing columns, blank
+rows, CRLF, full generic/borrow identities and label text. A hit after 128 preceding
+records succeeds under the unchanged default call-depth cap, while the recursive
+baseline exhausts it. Shared host/bootstrap policies add long-table hit/miss
+checks. This bounds lookup depth only; other protocol traversals and full source
+typechecker/ownership parity remain separate gates. Exploratory string-loop
+implementations exceeded native linked instruction budgets and are not retained.
+Final macOS/offline Linux ARM64 paired-cursor smokes pass 76 optimized/sanitized
+linked checks and 24 graph, 118 compiler, 40 binding and 18 merge cases per
+platform with exact current self-bytecode reproduction. Full optimized inventories
+match at 86/119 accepted and 33 pending, with no changed outcomes. All 385 package
+checks, 650 tooling tests and three selected Rust regressions pass; release audit
+retains eight failures. Evidence:
+`/private/tmp/oxide-protocol-rows-{linked,entries}-{mac,linux}-cursors.{json,err}`.
+
+### Declaration Delimiter Scan Cost
+
+Opening-block search and declaration-end search now advance their existing
+string cursor directly rather than invoking token helper methods and copying
+temporary tokens. Twenty differential cases preserve cursor remainder, parser
+flags, body depth and retained diagnostic state across empty, nested, truncated,
+LF/CRLF, semicolon and delimiter-prefix inputs. On the long-header fixture,
+consumeBlockStart uses 102,436 instead of 155,697 VM instructions; skipDeclarationEnd
+uses 127,141 instead of 180,402. These are local scan costs, not overall compiler
+speed or readiness estimates. Ordinary token helpers, resource caps, retained
+releases and default Rust dispatch are unchanged.
+Final macOS/offline Linux ARM64 smokes pass 76 optimized/sanitized linked
+checks and 24 graph, 118 compiler, 40 binding and 18 merge cases per platform,
+including exact current self-bytecode reproduction. Full optimized inventories
+remain identical at 86/119 accepted and 33 pending, with no changed outcomes.
+All 385 package checks, 650 tooling tests and six selected Rust regressions pass;
+release audit retains eight failures. Evidence:
+`/private/tmp/oxide-parser-delimiters-{linked,entries}-{mac,linux}.{json,err}`.
+
+### Declaration Body Skip Cost
+
+The no-argument declaration-body skipper now advances its existing string cursor
+in place, removing per-token helper calls and a temporary token copy. Differential
+fixtures preserve cursor remainder, nesting depth and retained diagnostic state
+for empty, nested, truncated, LF/CRLF and brace-prefix inputs. In the 4,096-token
+fixture, VM instruction work falls from 180,283 to 127,022 (about 29.5%). This is
+a local scan measurement, not an overall compiler throughput or readiness claim.
+The cursor-taking skipper and ordinary token helper are unchanged; native caps,
+retained releases and default Rust dispatch remain unchanged.
+Final macOS/offline Linux ARM64 smokes each pass 76 optimized/sanitized linked
+checks and 24 graph, 118 compiler, 40 binding and 18 merge cases with exact
+current self-bytecode reproduction. Full optimized inventories match at
+86/119 accepted and 33 pending, with no changed outcomes. All 385 package checks,
+650 tooling tests and five selected Rust regressions pass. Release audit still
+has eight failures. Evidence:
+`/private/tmp/oxide-parser-skip-{linked,entries}-{mac,linux}.{json,err}`.
+
+### Iterative Return Header Scanning
+
+Return-header type discovery now uses an iterative bounded scan instead of
+recursive token-by-token calls. Differential fixtures preserve empty, malformed,
+LF/CRLF, first-arrow and body/semicolon-stop behavior. A header with 128 prefix tokens succeeds
+under the unchanged default call-depth allowance while the former recursive
+scanner exhausts it. The existing borrowed-parameter signature regression now
+passes. A stale return-scan test uses the current bounded-scope API rather than
+the previously removed functionBodyTokens collector; its diagnostic and savings
+assertions remain active. The explored return-index fast path was discarded
+because native linked verification exceeded the unchanged instruction cap.
+No warmed-index performance gain is claimed for the retained code.
+Final macOS/offline Linux ARM64 smokes each pass 76 optimized/sanitized linked
+checks and 24 graph, 118 compiler, 40 binding and 18 merge cases, including exact
+current compiler self-bytecode reproduction. Full optimized inventories match
+at 86/119 accepted and 33 pending, with no changed outcomes. All 385 package
+checks and 650 tooling tests pass; read-only release audit retains eight failures.
+Evidence: `/private/tmp/oxide-return-header-{linked,entries}-{mac,linux}.{json,err}`;
+the detailed proof records the discarded index candidate separately.
+
+### Function-Call Local Return Inference
+
+Return-only expression inference resolves function-call initializers against
+the existing current full-source declaration context. Ordinary initialized
+locals and aliases can now expose return mismatches, including nested returns
+and forward-declared callees. This replaces the prior same-name special case;
+the per-scope cache still bounds self-reference and alias cycles. Five shared
+policies cover two mismatches, matching aliases, Object acceptance and a nested
+forward-declared call. The pre-fix host/bootstrap harness reproduces false
+acceptance and the final focused harness passes. Ordinary argument inference,
+resource limits and default Rust dispatch are unchanged. Complete lexical,
+generic, method-body and ownership typing remain separate gates.
+Final macOS/offline Linux ARM64 runs each pass 76 optimized/sanitized linked
+checks and 24 graph, 118 compiler, 40 binding and 18 merge checks, including
+exact current self-bytecode reproduction. Full optimized inventories match
+at 86/119 accepted with all 33 pending outcomes unchanged. All 385 package
+checks and 650 tooling tests pass; release audit still has eight failures.
+Evidence uses `/private/tmp/oxide-call-alias-{linked,entries}-{mac,linux}.{json,err}`;
+detailed logs and remaining gates are recorded in `docs/production-readiness.md`.
+
+### Exact Entry Evidence Schemas
+
+The Node entry-result verifier now rejects checker reports and inventories
+whose fields differ from the exact version-1 native producer schema. Correct
+digests cannot admit extra readiness claims or unknown fields, including false
+extra claims and prototype-named JSON fields. Six resealed regressions reproduce
+the old permissive behavior; the focused 66-test entry suites and all 650 tooling
+tests pass with the stricter gate. This is evidence-contract hardening, not
+authenticated provenance or migration of Node/Rust dispatch. Full entry coverage,
+native lifecycle, fresh images and production acceptance remain open.
+Final macOS/offline Linux ARM64 entry verification passes 24 graph, 118 compiler,
+40 binding and 18 merge cases per platform, with optimized/sanitized samples
+and exact current compiler self-bytecode reproduction. Full optimized inventories
+remain identical at 86/119 accepted and 33 pending. All 385 package checks pass;
+read-only release audit retains eight failures. Detailed evidence is recorded in
+`docs/production-readiness.md` under Exact Entry Evidence Schemas.
+
+### Same-Named Initializer Inference
+
+Indexed local inference no longer discards labeled constructors solely because
+their class name matches the new local. Explicit same-named function calls use
+the current full-source declaration context for their result type. The existing
+per-scope cache continues to bound bare self-reference and alias cycles.
+Four shared policies cover matching and mismatched call/constructor returns;
+three direct assertions keep self-reference and both sides of an alias cycle
+unresolved. This does not implement complete lexical shadow resolution, bare
+same-name nullary construction, assignment inference or method-body typing.
+Default Rust dispatch and production acceptance remain unchanged.
+Final macOS/offline Linux ARM64 linked smokes each pass 76 optimized/sanitized
+checks and exact current self-bytecode reproduction. Entry verification passes
+24 graph, 118 compiler, 40 binding and 18 merge cases per platform; full optimized
+inventories match at 86/119 accepted and 33 pending with no changed outcomes.
+All 385 package checks and 644 tooling tests pass; release audit retains eight
+failures. Evidence uses `/private/tmp/oxide-same-name-*-scoped.*`; detailed proof
+and candidate failures are recorded in `docs/production-readiness.md`.
+
+### Nullary Constructor Return Inference
+
+Return validation now recognizes a declared class used as a zero-argument value,
+including initialized locals and aliases. Current class names are collected in
+the existing type-registration pass and reset for each source. Initializer and
+parameter bindings take precedence; unresolved repeated initializer names remain
+unknown. A return-only mode is restored after declaration and linked return
+checks, rather than expanding ordinary argument inference.
+Ten shared policies cover direct/local mismatches, matching/alias returns,
+parameter/local shadowing, forward classes, arity rejection, Object acceptance
+and registry reset. Three field lookup assertions preserve LF/CRLF declarations
+and absent-declaration results; an early absence guard avoids unnecessary scans.
+Exact declaration-token guards are consolidated without consuming caller cursors.
+The existing scope-cursor Rust unit test passes, and the focused host/bootstrap
+harness passes. The original policy reproduces false acceptance in both modes.
+This is not complete lexical, constructor, ownership or source typechecker
+parity, and does not establish production readiness.
+
+Final macOS and offline Linux ARM64 optimized/sanitized smokes each pass 76
+linked, 24 graph, 118 entry compiler, 40 binding and 18 merge cases, including
+ten nullary return policies, restoration checks and three field lookup assertions.
+Standalone compiler self-bytecode reproduces exactly and final stderr is empty.
+Optimized full inventories match at 86/119 accepted, one compiler rejection and
+32 instruction failures, with all 33 pending outcomes unchanged. No coverage
+increase or accepted-entry regression is claimed. Exploratory broad inference
+exceeded the linked instruction cap; return-only inference and bounded field
+lookup preserve existing caps. Two macOS construction runs timed out under
+existing seed/C compiler deadlines; final scoped runs pass without relaxing them.
+
+All 385 package checks, 643 tooling tests, 189-source typing (194 core symbols),
+formatting/diff checks pass. The focused host/bootstrap harness passes both checks,
+and the final caller-cursor Rust regression passes its selected test.
+Final evidence: `/private/tmp/oxide-nullary-type-linked-mac-verified.{json,err}`,
+`/private/tmp/oxide-nullary-type-linked-linux-scoped.{json,err}`,
+`/private/tmp/oxide-nullary-type-entries-{mac,linux}-scoped.{json,err}`;
+logs: `oxide-nullary-type-{before,focused-final,package-final,scripts,typecheck,format,scope-unit-final,release-audit}.log`.
+Read-only release audit retains eight failures. Retained releases and default
+Rust dispatch are unchanged; full lexical/constructor/method/ownership/typechecker
+inference, full sweep sanitizer, authenticated fresh image, native lifecycle
+and production gates remain open.
+
+
 ### Labeled Constructor Type Inference
 
 Expression inference now recognizes the labeled constructor form

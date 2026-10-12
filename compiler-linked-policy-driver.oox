@@ -26,6 +26,9 @@ class CompilerLinkedPolicy {
         if compiler.declarationMetadataOnly {
             Runtime.fail("linked declaration output mode leaked after checking");
         }
+        if compiler.validationNullaryReturns {
+            Runtime.fail("nullary return inference mode leaked after checking");
+        }
         if String.isEmpty(expected) {
             if String.isEmpty(diagnostic) {
 
@@ -46,6 +49,83 @@ fn main() {
     let compiler = OxCompiler target: "oox-ir";
     let policy = CompilerLinkedPolicy;
     let flow = CompilerLocalFlow;
+    let metadataRecords = "";
+    let metadataValues = "";
+    let metadataCount = 0;
+    let declarationNames = "";
+    let parameterTokens = "";
+    let requirementProtocols = "";
+    while Number.isPositive(Number.subtract(128, metadataCount)) {
+        requirementProtocols = String.concat(requirementProtocols, "Other\n");
+        parameterTokens = String.concat(parameterTokens, "ident value\ncolon\nident Number\ncomma\n");
+        declarationNames = String.concat(declarationNames, "value\n");
+        metadataRecords = String.concat(metadataRecords, "C other:\n");
+        metadataValues = String.concat(metadataValues, "\n");
+        metadataCount = Number.add(metadataCount, 1);
+    }
+    metadataRecords = String.concat(metadataRecords, "C target:\n");
+    metadataValues = String.concat(metadataValues, "String\n");
+    if String.equals([compiler bytecodeFunctionParameterNames: String.concat(parameterTokens, "rparen")], declarationNames) {
+
+    } else {
+        Runtime.fail("bytecode parameter extraction differs from bounded validation");
+    }
+    if String.isEmpty([compiler bytecodeFunctionParameterList: String.concat(metadataRecords, "lparen\nrparen")]) {
+
+    } else {
+        Runtime.fail("bytecode parameter header search fabricated names");
+    }
+    [compiler validateProtocolRequirements: "P" className: "C" protocols: String.concat(requirementProtocols, "P\n") messages: metadataValues returnTypes: "" parameterTypes: "" parameterLabels: ""];
+    if String.equals(compiler.missingProtocolRequirement, "class C does not implement protocol P message String") {
+
+    } else {
+        Runtime.fail("long protocol requirement traversal lost column alignment");
+    }
+    compiler.missingProtocolRequirement = "";
+    compiler.knownProtocols = "value\n";
+    [compiler validateProtocolClaims: String.concat(declarationNames, "Missing\n") containers: metadataValues];
+    if String.equals(compiler.unknownProtocol, "unknown protocol Missing for class String") {
+
+    } else {
+        Runtime.fail("long protocol claim traversal lost container alignment");
+    }
+    compiler.unknownProtocol = "";
+    compiler.knownProtocols = "";
+    if String.equals([compiler parameterNamesInList: String.concat(parameterTokens, "rparen")], declarationNames) {
+
+    } else {
+        Runtime.fail("long parameter extraction changed names or terminators");
+    }
+    [compiler validateFunctionParameterLimitsForNames: declarationNames source: "fn\nident value\nlparen\nrparen\nlbrace\nrbrace"];
+    if String.isEmpty(compiler.unknownType) {
+
+    } else {
+        Runtime.fail("long declaration parameter validation fabricated a diagnostic");
+    }
+    if String.equals([compiler parameterArity: metadataRecords count: "0"], "9") {
+
+    } else {
+        Runtime.fail("long parameter list did not saturate at nine");
+    }
+    if String.equals([compiler classMessageMetadata: "C target:" records: metadataRecords values: metadataValues], "String") {
+
+    } else {
+        Runtime.fail("long protocol metadata lookup lost row alignment");
+    }
+    if String.isEmpty([compiler classMessageMetadata: "C missing:" records: metadataRecords values: metadataValues]) {
+
+    } else {
+        Runtime.fail("long protocol metadata lookup fabricated a missing row");
+    }
+    [policy check: compiler source: "fn number() -> Number { return 1; } fn wrong() -> String { let result = number(); return result; }" expected: "function wrong returns Number but declares String"];
+    [policy check: compiler source: "fn text() -> String { return \"ok\"; } fn wrong() -> Number { let original = text(); let copied = original; return copied; }" expected: "function wrong returns String but declares Number"];
+    [policy check: compiler source: "fn number() -> Number { return 1; } fn make() -> Number { let result = number(); let copied = result; return copied; }" expected: ""];
+    [policy check: compiler source: "fn text() -> String { return \"ok\"; } fn make() -> Object { let result = text(); return result; }" expected: ""];
+    [policy check: compiler source: "fn wrong(flag: Bool) -> String { if flag { let result = number(); return result; } return \"ok\"; } fn number() -> Number { return 1; }" expected: "function wrong returns Number but declares String"];
+    [policy check: compiler source: "class Card { init title: String {} } fn wrong() -> String { let Card = Card title: \"x\"; return Card; }" expected: "function wrong returns Card but declares String"];
+    [policy check: compiler source: "class Card { init title: String {} } fn make() -> Card { let Card = Card title: \"x\"; return Card; }" expected: ""];
+    [policy check: compiler source: "fn value() -> Number { return 1; } fn wrong() -> String { let value = value(); return value; }" expected: "function wrong returns Number but declares String"];
+    [policy check: compiler source: "fn value() -> Number { return 1; } fn make() -> Number { let value = value(); return value; }" expected: ""];
     [policy check: compiler source: "class Stamp {} fn wrong() -> String { return Stamp; }" expected: "function wrong returns Stamp but declares String"];
     [policy check: compiler source: "class Stamp {} fn wrong() -> Number { let value = Stamp; return value; }" expected: "function wrong returns Stamp but declares Number"];
     [policy check: compiler source: "class Stamp {} fn make() -> Stamp { return Stamp; }" expected: ""];
@@ -186,6 +266,25 @@ fn main() {
 
     } else {
         Runtime.fail("field lookup inferred an absent declaration");
+    }
+    let selfReference = [compiler lex: "fn probe() { let value = value; }"];
+    [compiler validationScopeAt: "fn" tokens: String.afterFirstLine(selfReference)];
+    if String.isEmpty([compiler localLiteralType: "value" tokens: selfReference]) {
+
+    } else {
+        Runtime.fail("bare self-reference gained an inferred type");
+    }
+    let aliasCycle = [compiler lex: "fn probe() { let first = second; let second = first; }"];
+    [compiler validationScopeAt: "fn" tokens: String.afterFirstLine(aliasCycle)];
+    if String.isEmpty([compiler localLiteralType: "first" tokens: aliasCycle]) {
+
+    } else {
+        Runtime.fail("alias cycle gained an inferred type");
+    }
+    if String.isEmpty([compiler localLiteralType: "second" tokens: aliasCycle]) {
+
+    } else {
+        Runtime.fail("alias cycle cache gained an inferred type");
     }
     let boundedReturns = [compiler lex: "fn early(value: Number) -> Number { if true { return value; } return 2; } fn late() -> String { let value = 1; return value; }"];
     compiler.unknownType = "";

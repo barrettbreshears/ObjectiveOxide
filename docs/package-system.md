@@ -136,7 +136,14 @@ It verifies canonical inventories, manifest/source bytes and membership, source
 sizes/counts, source-to-import and import-to-graph digest links, identical import
 edges, per-entry role/closure/postorder, and exact checker root/order/count/hash
 binding. Unknown or duplicate checks, changed snapshots, mismatched inventories,
-cycles, linked-only entry imports and overclaimed flags reject. Traversal keeps
+cycles, linked-only entry imports and overclaimed flags reject.
+Entry checker reports and their inventories also require the exact version-1
+field sets emitted by `oox-package-entry-check.oox`. Unknown fields reject even
+if the inventory is correctly resealed or an extra readiness flag is false.
+Unsupported production/authentication claims cannot be silently ignored in
+admitted checker evidence; schema extensions require explicit verifier support.
+This strictness does not authenticate the producer or replace byte/snapshot
+binding. Traversal keeps
 the 64-depth/16,384-visit bounds, and source/count budgets remain unchanged.
 Canonical serialization preserves UTF-8 ordering even for integer-like JSON keys;
 ordinary JavaScript object insertion order is not sufficient for that case.
@@ -211,6 +218,12 @@ use that reserved logical path as a package source or treat this output as entry
 acceptance. The ordinary checker still uses only its existing `package.entry`,
 `package.order`, optional `package.again` and source snapshots. The smoke tests
 compare complete distinct token sequences in optimized/sanitized builds.
+The shared current-compiler builder labels child failures by stage: seed build,
+source emission, bytecode lowering, C compilation or self-reproduction. The
+wrapper retains the original error as `cause` (including process error codes
+and signals), stops immediately and does not retry. Snapshot integrity and
+exact self-bytecode checks remain mandatory; stage attribution does not relax
+timeouts, capture limits or native admission requirements.
 The diagnostic invocation also supplies a configuration grant such as
 `--config package.entry merge-policy`; native capability admission still requires
 that grant even when the diagnostic branch does not read it. Final stress runs
@@ -230,6 +243,18 @@ instruction failures. This is reduced allocation, not full semantic acceptance.
 
 ### Experimental Native Linked Compiler Checks
 
+Declared nullary class values are inferred only during function-return checking.
+The class registry is built/reset during existing type registration; initialized
+locals and parameter types take precedence over class fallback. Ambiguous repeated
+initializer names remain unknown. The return-only mode restores after accepted
+and rejected checks. Ten shared policies cover mismatch/matching/alias returns,
+binding precedence, forward declarations, arity errors, Object and registry reset.
+Three field assertions verify LF/CRLF and absent declarations; no-class inputs avoid
+field scans. Final ARM64 linked samples and entry sweeps pass verification on both
+platforms; entry acceptance remains 86/119 with 33 pending. Host/bootstrap policies
+and retained-image smokes do not establish complete semantic parity or production
+readiness. Existing caps and deadlines are unchanged.
+
 Labeled constructor expressions (ClassName label: value) now infer their nominal
 head type before local lookup. Direct/local/alias top-level function returns and
 nested returned expressions can reveal mismatches instead of remaining unknown.
@@ -240,6 +265,31 @@ lexical binding/type resolution. The pre-fix host/bootstrap harness fails on a m
 diagnostic and the corrected harness passes. This is expression type inference,
 not zero-argument constructor disambiguation, complete constructor argument
 validation, method-body inference, ownership or general assignability.
+
+A same-named initializer is not automatically a self-reference:
+explicit function-call and labeled-constructor syntax can supply a type. The
+function-call initializer path uses the existing current-source declaration
+context during return validation, including differently named locals and aliases.
+Ordinary argument inference still uses its caller-supplied source. Bare
+same-named values, member expressions and alias cycles remain
+unresolved; this is not complete lexical shadowing or assignment inference.
+
+Return-header type discovery scans iteratively rather than consuming one call
+frame per token. It retains the same first-arrow rule, base-identifier result,
+empty/malformed-type result and opening-body/semicolon boundaries. Long headers
+therefore do not require a higher call-depth allowance. This does not add full
+generic assignability or borrowed-return inference.
+
+The declaration parser's no-argument `skipBlock` reads each token directly from
+its existing string cursor instead of calling `hasCursorToken` and `nextToken`
+and copying a temporary token. The opening brace is already consumed on entry;
+depth, exact brace-token matching, closing-boundary remainder and exhausted-input
+behavior are unchanged. Tokens do not escape the loop. Ordinary `nextToken` and
+the separate cursor-taking block skipper retain their existing behavior.
+The nonescaping `consumeBlockStart` and `skipDeclarationEnd` scans use the same
+direct string-cursor approach. Opening-brace, semicolon, nested-body and
+exhaustion boundaries retain their previous cursor/flag/depth behavior. Other
+parser token consumers still use the normal copying helper when tokens escape.
 
 Linked return traversal reuses a snapshot of the already captured indexed
 function scope (header plus bounded body). It no longer allocates a second
@@ -271,6 +321,46 @@ are unchanged. Twelve shared policies cover mismatches, unknown nested names,
 invalid arities and matching/unannotated controls. This does not prove complete
 returned-expression inference, general assignability, ownership or Job transfer
 safety. Three identical conformance-metadata lookups now share one helper.
+That helper uses paired TokenCursors for record/value columns instead of
+recursing once per record. Both cursors preserve empty rows, so omitted return
+types and empty parameter/label columns remain aligned. Exact first-match
+selectors, short value tables, CRLF and missing-row behavior are unchanged.
+Lookup depth no longer grows with the message inventory. Requirement validation
+also iterates over aligned protocol, message, return-type, parameter-type and
+label cursors; blank rows and short columns retain their original meanings.
+It checks every requirement in order, skips unrelated protocols, treats omitted
+return annotations as unconstrained and preserves the first diagnostic in each
+existing mismatch category. Requirement count no longer grows this traversal's
+call depth. Protocol claim traversal now iterates over paired claim/container
+cursors as well, preserving blank and short container columns, first unknown
+protocol errors and dispatch of every known claim to requirement validation.
+Depth no longer grows with claim count in this pass. These changes do not
+establish general type assignability, ownership or full conformance parity;
+other compiler passes retain their own resource limits.
+
+Parameter/argument arity counting also uses a TokenCursor instead of one recursive
+call per row. Existing count prefixes, empty rows, CRLF, unterminated final rows
+and saturation at nine are preserved. Eight remains the supported argument limit;
+long lists now reach the existing over-limit diagnostic without exhausting this
+helper's call depth. Other declaration and argument traversals retain their own
+resource limits; this is not unrestricted signature-size acceptance.
+Function parameter-limit validation also walks the declaration-name inventory
+iteratively. It still validates every supplied row in order and preserves the
+first over-limit diagnostic or an existing diagnostic. Empty rows, duplicate
+names, missing declarations and cached signature lookup retain their behavior.
+Call depth no longer grows with the number of names in this traversal.
+Parameter-name extraction now iterates over both the prefix before the first
+opening parenthesis and its parameter rows. It retains trailing newlines,
+duplicates, empty names, first-closing-parenthesis termination and the existing
+single type-token skip after a colon, including malformed/truncated inputs.
+This does not introduce a new type parser or relax the eight-argument limit.
+Long lists can reach that diagnostic at default call depth; other declaration,
+generic parsing and emission passes retain their own resource limits.
+The bytecode signature helpers reuse these same bounded parameter-name extractors
+instead of maintaining duplicate recursive scans. Their public selectors and
+exact newline-delimited outputs remain unchanged, including malformed token
+behavior. This reduces duplicate compiler bytecode without changing signature
+typing, parameter limits or the separate parameter-instruction emitter.
 
 Protocol comparison retains complete canonical parameter types from the existing
 selector parser in separate conformance metadata. Generic arguments (including

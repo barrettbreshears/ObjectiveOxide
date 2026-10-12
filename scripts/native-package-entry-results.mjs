@@ -99,9 +99,14 @@ export function verifyEntryResults({manifestBytes, snapshots, plan, sourceAdmiss
   }
   const checked = new Map();
   for (const report of entryChecks) {
+    keys(report, ['kind','formatVersion','valid','error','inventory','inventorySha256',
+      'entryCompilerChecksExecuted','entryGraphAdmissionVerified','entryTypecheckExecuted',
+      'packageTypecheckExecuted','defaultRustHostRemoved'], 'entry report');
     object(report); assert.equal(report.kind,'native-package-entry-check'); assert.equal(report.formatVersion,1);
     assert.equal(report.valid,true,'entry compiler rejected'); assert.equal(report.error,'');
     const inventory = object(report.inventory);
+    keys(inventory, ['kind','formatVersion','entry','order','sourceCount','sourceBytes',
+      'tokenBytes','sourceSha256'], 'entry inventory');
     assert.equal(inventory.kind,'native-package-entry-check-inventory'); assert.equal(inventory.formatVersion,1);
     assert.equal(report.inventorySha256,entryInventoryDigest(inventory),'entry check digest differs');
     const root = inventory.entry;

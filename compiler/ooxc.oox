@@ -260,6 +260,8 @@ class OxCompiler: CompilerBootstrap {
 
     var validationLocalScope: String;
 
+    var validationNullaryReturns: Bool;
+
     var validationFunctionSource: String;
 
     var validationLocalTypes: Json;
@@ -502,6 +504,7 @@ class OxCompiler: CompilerBootstrap {
         self.knownTypes = "";
         self.unknownType = "";
         self.validationLocalScope = "";
+        self.validationNullaryReturns = false;
         self.validationFunctionSource = "";
         self.validationLocalTypes = Json.object();
         self.validationLocalTypeNames = "";
@@ -4256,85 +4259,93 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg validateProtocolClaims claims: &String containers containerClaims: &String {
-        if String.isEmpty(claims) {
-            return;
-        }
-        let protocolName = String.firstLine(claims);
-        let containerName = String.firstLine(containerClaims);
-        if [self hasDeclaredName: protocolName records: self.knownProtocols] {
-            [self validateProtocolRequirements: protocolName className: containerName protocols: self.requiredProtocols messages: self.requiredMessages returnTypes: self.requiredReturnTypes parameterTypes: self.requiredParameterTypes parameterLabels: self.requiredParameterLabels];
-        } else {
-            if String.isEmpty(self.unknownProtocol) {
-                let prefix = String.concat("unknown protocol ", String.concat(protocolName, " for class "));
-                self.unknownProtocol = String.concat(prefix, containerName);
+        let protocols = TokenCursor.new(claims);
+        let containers = TokenCursor.new(containerClaims);
+        while [self hasNextCursorToken: protocols] {
+            let protocolName = [protocols next];
+            let containerName = [containers next];
+            if [self hasDeclaredName: protocolName records: self.knownProtocols] {
+                [self validateProtocolRequirements: protocolName className: containerName protocols: self.requiredProtocols messages: self.requiredMessages returnTypes: self.requiredReturnTypes parameterTypes: self.requiredParameterTypes parameterLabels: self.requiredParameterLabels];
+            } else {
+                if String.isEmpty(self.unknownProtocol) {
+                    let prefix = String.concat("unknown protocol ", String.concat(protocolName, " for class "));
+                    self.unknownProtocol = String.concat(prefix, containerName);
+                }
             }
         }
-        [self validateProtocolClaims: String.afterFirstLine(claims) containers: String.afterFirstLine(containerClaims)];
     }
 
     msg classMessageMetadata record: &String records messageRecords: &String values messageValues: &String -> String {
-        if String.isEmpty(messageRecords) {
-            return "";
+        let records = TokenCursor.new(messageRecords);
+        let values = TokenCursor.new(messageValues);
+        while true {
+            if [records isEmpty] {
+                return "";
+            }
+            let candidate = [records next];
+            let value = [values next];
+            if String.equals(record, candidate) {
+                return value;
+            }
         }
-        let candidate = String.firstLine(messageRecords);
-        if String.equals(record, candidate) {
-            return String.firstLine(messageValues);
-        }
-        return [self classMessageMetadata: record records: String.afterFirstLine(messageRecords) values: String.afterFirstLine(messageValues)];
+        return "";
     }
 
     msg validateProtocolRequirements protocolName: &String className classNameValue: &String protocols protocolRecords: &String messages messageRecords: &String returnTypes returnTypeRecords: &String parameterTypes parameterTypeRecords: &String parameterLabels parameterLabelRecords: &String {
-        if String.isEmpty(protocolRecords) {
-            return;
-        }
-        let requirementProtocol = String.firstLine(protocolRecords);
-        let requirementMessage = String.firstLine(messageRecords);
-        let requiredReturnType = String.firstLine(returnTypeRecords);
-        let requiredParameterTypes = String.firstLine(parameterTypeRecords);
-        let requiredParameterLabels = String.firstLine(parameterLabelRecords);
-        if String.equals(protocolName, requirementProtocol) {
-            let record = String.concat(classNameValue, String.concat(" ", requirementMessage));
-            if [self hasDeclaredName: record records: self.classMessages] {
-                let actualReturnType = [self classMessageMetadata: record records: self.classMessages values: self.classMessageReturnTypes];
-                if String.isEmpty(requiredReturnType) {
-                    actualReturnType = "";
-                }
-                if String.equals(requiredReturnType, actualReturnType) {
-                    let actualParameterTypes = [self classMessageMetadata: record records: self.classMessages values: self.classMessageParameterTypes];
-                    if String.equals(requiredParameterTypes, actualParameterTypes) {
-                        let actualParameterLabels = [self classMessageMetadata: record records: self.classMessages values: self.classMessageParameterLabels];
-                        if String.equals(requiredParameterLabels, actualParameterLabels) {
+        let protocols = TokenCursor.new(protocolRecords);
+        let messages = TokenCursor.new(messageRecords);
+        let returns = TokenCursor.new(returnTypeRecords);
+        let parameters = TokenCursor.new(parameterTypeRecords);
+        let labels = TokenCursor.new(parameterLabelRecords);
+        while [self hasNextCursorToken: protocols] {
+            let requirementProtocol = [protocols next];
+            let requirementMessage = [messages next];
+            let requiredReturnType = [returns next];
+            let requiredParameterTypes = [parameters next];
+            let requiredParameterLabels = [labels next];
+            if String.equals(protocolName, requirementProtocol) {
+                let record = String.concat(classNameValue, String.concat(" ", requirementMessage));
+                if [self hasDeclaredName: record records: self.classMessages] {
+                    let actualReturnType = [self classMessageMetadata: record records: self.classMessages values: self.classMessageReturnTypes];
+                    if String.isEmpty(requiredReturnType) {
+                        actualReturnType = "";
+                    }
+                    if String.equals(requiredReturnType, actualReturnType) {
+                        let actualParameterTypes = [self classMessageMetadata: record records: self.classMessages values: self.classMessageParameterTypes];
+                        if String.equals(requiredParameterTypes, actualParameterTypes) {
+                            let actualParameterLabels = [self classMessageMetadata: record records: self.classMessages values: self.classMessageParameterLabels];
+                            if String.equals(requiredParameterLabels, actualParameterLabels) {
 
+                            } else {
+                                if String.isEmpty(self.protocolParameterLabelMismatch) {
+                                    let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                                    let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter labels")));
+                                    self.protocolParameterLabelMismatch = String.concat(prefix, detail);
+                                }
+                            }
                         } else {
-                            if String.isEmpty(self.protocolParameterLabelMismatch) {
+                            if String.isEmpty(self.protocolParameterMismatch) {
                                 let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
-                                let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter labels")));
-                                self.protocolParameterLabelMismatch = String.concat(prefix, detail);
+                                let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter types")));
+                                self.protocolParameterMismatch = String.concat(prefix, detail);
                             }
                         }
                     } else {
-                        if String.isEmpty(self.protocolParameterMismatch) {
+                        if String.isEmpty(self.protocolReturnTypeMismatch) {
                             let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
-                            let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter types")));
-                            self.protocolParameterMismatch = String.concat(prefix, detail);
+                            let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible return type")));
+                            self.protocolReturnTypeMismatch = String.concat(prefix, detail);
                         }
                     }
                 } else {
-                    if String.isEmpty(self.protocolReturnTypeMismatch) {
-                        let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
-                        let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible return type")));
-                        self.protocolReturnTypeMismatch = String.concat(prefix, detail);
+                    if String.isEmpty(self.missingProtocolRequirement) {
+                        let prefix = String.concat("class ", String.concat(classNameValue, " does not implement protocol "));
+                        let detail = String.concat(protocolName, String.concat(" message ", requirementMessage));
+                        self.missingProtocolRequirement = String.concat(prefix, detail);
                     }
-                }
-            } else {
-                if String.isEmpty(self.missingProtocolRequirement) {
-                    let prefix = String.concat("class ", String.concat(classNameValue, " does not implement protocol "));
-                    let detail = String.concat(protocolName, String.concat(" message ", requirementMessage));
-                    self.missingProtocolRequirement = String.concat(prefix, detail);
                 }
             }
         }
-        [self validateProtocolRequirements: protocolName className: classNameValue protocols: String.afterFirstLine(protocolRecords) messages: String.afterFirstLine(messageRecords) returnTypes: String.afterFirstLine(returnTypeRecords) parameterTypes: String.afterFirstLine(parameterTypeRecords) parameterLabels: String.afterFirstLine(parameterLabelRecords)];
     }
 
     msg parseProgramInto nodes: &mut Json {
@@ -4380,7 +4391,9 @@ class OxCompiler: CompilerBootstrap {
             let result = [self returnTypeFrom: self.cursor];
             [self validateType: result];
             [self validationScopeAt: "fn" tokens: self.cursor];
+            self.validationNullaryReturns = true;
             [self validateFunctionReturn: normalized expected: result tokens: self.cursor];
+            self.validationNullaryReturns = false;
             self.validationLocalScope = "";
             [self registerDeclaration: normalized];
             [self appendNode: nodes kind: "function" name: normalized returnType: result valueType: ""];
@@ -4457,13 +4470,14 @@ class OxCompiler: CompilerBootstrap {
     msg consumeBlockStart {
         self.seekingBlockStart = true;
         while self.seekingBlockStart {
-            if [self hasCursorToken] {
-                let token = [self nextToken];
+            if String.isEmpty(self.cursor) {
+                self.seekingBlockStart = false;
+            } else {
+                let token = String.firstLine(self.cursor);
+                self.cursor = String.afterFirstLine(self.cursor);
                 if String.equals(token, "lbrace") {
                     self.seekingBlockStart = false;
                 }
-            } else {
-                self.seekingBlockStart = false;
             }
         }
     }
@@ -4600,8 +4614,11 @@ class OxCompiler: CompilerBootstrap {
     msg skipDeclarationEnd {
         self.skippingDeclaration = true;
         while self.skippingDeclaration {
-            if [self hasCursorToken] {
-                let token = [self nextToken];
+            if String.isEmpty(self.cursor) {
+                self.skippingDeclaration = false;
+            } else {
+                let token = String.firstLine(self.cursor);
+                self.cursor = String.afterFirstLine(self.cursor);
                 if String.equals(token, "semicolon") {
                     self.skippingDeclaration = false;
                 } else {
@@ -4610,8 +4627,6 @@ class OxCompiler: CompilerBootstrap {
                         self.skippingDeclaration = false;
                     }
                 }
-            } else {
-                self.skippingDeclaration = false;
             }
         }
     }
@@ -4619,16 +4634,17 @@ class OxCompiler: CompilerBootstrap {
     msg skipBlock {
         self.skipDepth = 1;
         while Number.isPositive(self.skipDepth) {
-            if [self hasCursorToken] {
-                let token = [self nextToken];
+            if String.isEmpty(self.cursor) {
+                self.skipDepth = 0;
+            } else {
+                let token = String.firstLine(self.cursor);
+                self.cursor = String.afterFirstLine(self.cursor);
                 if String.equals(token, "lbrace") {
                     self.skipDepth = Number.add(self.skipDepth, 1);
                 }
                 if String.equals(token, "rbrace") {
                     self.skipDepth = Number.subtract(self.skipDepth, 1);
                 }
-            } else {
-                self.skipDepth = 0;
             }
         }
     }
@@ -4835,22 +4851,26 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg returnTypeFrom tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "arrow") {
-            let typeToken = String.firstLine(rest);
-            if String.startsWith(typeToken, "ident ") {
-                return [self identifierName: typeToken];
+        let remaining = String.concat(tokens, "");
+        let scanning = true;
+        while scanning {
+            if String.isEmpty(remaining) {
+                return "";
             }
-            return "";
+            let token = String.firstLine(remaining);
+            remaining = String.afterFirstLine(remaining);
+            if String.equals(token, "arrow") {
+                let typeToken = String.firstLine(remaining);
+                if String.startsWith(typeToken, "ident ") {
+                    return [self identifierName: typeToken];
+                }
+                return "";
+            }
+            if [self hasDeclaredName: token records: "lbrace\nsemicolon\n"] {
+                return "";
+            }
         }
-        if [self hasDeclaredName: token records: "lbrace\nsemicolon\n"] {
-            return "";
-        }
-        return [self returnTypeFrom: rest];
+        return "";
     }
 
     msg parameterTypesFrom tokens: &String -> String {
@@ -6464,33 +6484,11 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg bytecodeFunctionParameterList tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "lparen") {
-            return [self bytecodeFunctionParameterNames: rest];
-        }
-        return [self bytecodeFunctionParameterList: rest];
+        return [self parameterNames: tokens];
     }
 
     msg bytecodeFunctionParameterNames tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "rparen") {
-            return "";
-        }
-        if String.startsWith(token, "ident ") {
-            if String.equals(String.firstLine(rest), "colon") {
-                let afterType = String.afterFirstLine(String.afterFirstLine(rest));
-                return String.concat([self identifierName: token], String.concat("\n", [self bytecodeFunctionParameterNames: afterType]));
-            }
-        }
-        return [self bytecodeFunctionParameterNames: rest];
+        return [self parameterNamesInList: tokens];
     }
 
     msg functionReturnTypeFor tokens: &String name targetName: &String -> String {
@@ -6568,34 +6566,32 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg parameterNames tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
+        let cursor = TokenCursor.new(tokens);
+        while [self hasNextCursorToken: cursor] {
+            if String.equals([cursor next], "lparen") {
+                return [self parameterNamesInList: [cursor remaining]];
+            }
         }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "lparen") {
-            return [self parameterNamesInList: rest];
-        }
-        return [self parameterNames: rest];
+        return "";
     }
 
     msg parameterNamesInList tokens: &String -> String {
-        if String.isEmpty(tokens) {
-            return "";
-        }
-        let token = String.firstLine(tokens);
-        let rest = String.afterFirstLine(tokens);
-        if String.equals(token, "rparen") {
-            return "";
-        }
-        if String.startsWith(token, "ident ") {
-            let next = String.firstLine(rest);
-            if String.equals(next, "colon") {
-                let afterType = String.afterFirstLine(String.afterFirstLine(rest));
-                return String.concat([self identifierName: token], String.concat("\n", [self parameterNamesInList: afterType]));
+        let cursor = TokenCursor.new(tokens);
+        let names = "";
+        while [self hasNextCursorToken: cursor] {
+            let token = [cursor next];
+            if String.equals(token, "rparen") {
+                return String.concat(names, "");
+            }
+            if String.startsWith(token, "ident ") {
+                if String.equals([cursor peek], "colon") {
+                    [cursor next];
+                    [cursor next];
+                    names = String.concat(names, String.concat([self identifierName: token], "\n"));
+                }
             }
         }
-        return [self parameterNamesInList: rest];
+        return names;
     }
 
     msg bytecodeParameters names: &String -> String {
@@ -9112,6 +9108,9 @@ class OxCompiler: CompilerBootstrap {
             if String.startsWith(token, "ident ") {
                 let tail = String.afterFirstLine(tokens);
                 if String.equals(String.firstLine(tail), "lparen") {
+                    if self.validationNullaryReturns {
+                        return [self functionReturnTypeFor: self.validationFunctionSource name: [self identifierName: token]];
+                    }
                     return [self functionReturnTypeFor: sourceTokens name: [self identifierName: token]];
                 }
                 if String.startsWith(String.firstLine(tail), "ident ") {
@@ -9718,18 +9717,14 @@ class OxCompiler: CompilerBootstrap {
     msg localLiteralTypeIndexed name: &String tokens sourceTokens: &String -> String {
         if [self validationHasName: name records: self.validationLocalInitializerNames] {
             let initializer = [self.validationLocalInitializers string: name];
-            let token = String.firstLine(initializer);
-            if String.startsWith(token, "ident ") {
-                if String.equals([self identifierName: token], name) {
-                    return "";
-                }
-            }
             return [self argumentExpressionType: initializer source: sourceTokens];
         }
         let type = [self parameterLiteralType: name tokens: self.validationLocalScope];
         if String.isEmpty(type) {
-            if [self hasDeclaredName: name records: self.bytecodeClassNames] {
-                return String.concat(name, "");
+            if self.validationNullaryReturns {
+                if [self hasDeclaredName: name records: self.bytecodeClassNames] {
+                    return String.concat(name, "");
+                }
             }
         }
         return type;
@@ -9844,10 +9839,13 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg parameterArity names: &String count arityCount: &String -> String {
-        if String.isEmpty(names) {
-            return String.concat(arityCount, "");
+        let parameters = TokenCursor.new(names);
+        let count = String.concat(arityCount, "");
+        while [self hasNextCursorToken: parameters] {
+            [parameters next];
+            count = [self nextBytecodeArity: count];
         }
-        return [self parameterArity: String.afterFirstLine(names) count: [self nextBytecodeArity: arityCount]];
+        return count;
     }
 
     msg validateFunctionParameterLimits tokens: &String {
@@ -9856,18 +9854,17 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg validateFunctionParameterLimitsForNames names: &String source sourceTokens: &String {
-        if String.isEmpty(names) {
-            return;
-        }
-        let name = String.firstLine(names);
-        let parameters = [self functionParametersFor: sourceTokens name: name];
-        let arity = [self parameterArity: parameters count: "0"];
-        if String.equals(arity, "9") {
-            if String.isEmpty(self.unknownType) {
-                self.unknownType = String.concat("function ", String.concat(name, " has more than 8 parameters"));
+        let declarations = TokenCursor.new(names);
+        while [self hasNextCursorToken: declarations] {
+            let name = [declarations next];
+            let parameters = [self functionParametersFor: sourceTokens name: name];
+            let arity = [self parameterArity: parameters count: "0"];
+            if String.equals(arity, "9") {
+                if String.isEmpty(self.unknownType) {
+                    self.unknownType = String.concat("function ", String.concat(name, " has more than 8 parameters"));
+                }
             }
         }
-        [self validateFunctionParameterLimitsForNames: String.afterFirstLine(names) source: sourceTokens];
     }
 
     msg validateReturnedCallTypes tokens: &String source sourceTokens: &String {
@@ -9876,6 +9873,7 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg validateReturnedCallTypesForNames names: &String source sourceTokens: &String {
+        self.validationNullaryReturns = true;
         self.validationFunctionSource = String.concat(sourceTokens, "");
         let declarations = TokenCursor.new(names);
         while [self hasNextCursorToken: declarations] {
@@ -9890,6 +9888,7 @@ class OxCompiler: CompilerBootstrap {
             [self validateReturnedCallsInBlock: body functionName: name expected: expected source: sourceTokens scope: body];
         }
         self.validationLocalScope = "";
+        self.validationNullaryReturns = false;
     }
 
     msg validateReturnedCallsInBlock tokens: &String functionName name: &String expected expectedType: &String source sourceTokens: &String scope scopeTokens: &String {

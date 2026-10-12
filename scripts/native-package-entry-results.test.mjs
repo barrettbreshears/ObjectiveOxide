@@ -45,6 +45,21 @@ test('partial evidence rejects by default and explicitly lists pending entries',
   assert.deepEqual(result.inventory.pendingEntries,['b.oox']); assert.equal(result.checkedEntryCount,1);
   assert.equal(result.completeEntryCoverage,false); assert.equal(result.entryCompilerChecksExecuted,false);
 });
+
+for (const [label, target, field, value] of [
+  ['production claim', 'report', 'productionAccepted', true],
+  ['authentication claim', 'report', 'authenticatedProvenance', true],
+  ['unknown report field', 'report', 'futureMetadata', 'not version 1'],
+  ['false extra claim', 'report', 'productionAccepted', false],
+  ['inventory claim', 'inventory', 'entryTypecheckExecuted', true],
+  ['prototype-named inventory field', 'inventory', '__proto__', 'extra'],
+]) test(`rejects resealed entry ${label}`, () => {
+  const f = fixture();
+  const object = target === 'report' ? f.entryChecks[0] : f.entryChecks[0].inventory;
+  Object.defineProperty(object, field, { value, enumerable: true });
+  seal(f);
+  assert.throws(() => verifyEntryResults(f), /entry (report|inventory) keys differ/);
+});
 test('empty entries are not compiler execution', () => {
   const f = fixture(); f.plan.graph.entrySources=[]; f.graphAdmission.inventory.entries={}; f.graphAdmission.inventory.entryCount=0;
   f.graphAdmission.entryGraphsResolved=false; f.entryChecks=[]; seal(f);

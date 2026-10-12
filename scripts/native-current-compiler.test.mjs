@@ -122,6 +122,31 @@ function mockBuildRun(fixture, hook = () => {}) {
   };
 }
 
+test('failed compiler stages retain the original error and stop subsequent execution', () => {
+  const stages = ['seed build', 'source emission', 'bytecode lowering', 'C compilation', 'self-reproduction'];
+  for (const [failedIndex, stage] of stages.entries()) {
+    for (const code of ['ETIMEDOUT', 'ENOBUFS', 'ENOENT']) {
+      snapshotFixture(fixture => {
+        const cause = Object.assign(new Error(`child failure ${code}`), { code, signal: 'SIGTERM' });
+        const mock = mockBuildRun(fixture);
+        let calls = 0;
+        const run = (command, args) => {
+          if (calls++ === failedIndex) throw cause;
+          return mock(command, args);
+        };
+        assert.throws(() => buildCurrentCompiler({ ...fixture, run }), error => {
+          assert.equal(error.message, `current compiler ${stage} failed: child failure ${code}`);
+          assert.equal(error.cause, cause);
+          assert.equal(error.cause.code, code);
+          assert.equal(error.cause.signal, 'SIGTERM');
+          return true;
+        });
+        assert.equal(calls, failedIndex + 1, 'failed stage must not continue');
+      });
+    }
+  }
+});
+
 test('both compiler stages consume one captured source even if the repository changes', () => {
   snapshotFixture(fixture => {
     const run = mockBuildRun(fixture, stage => {
