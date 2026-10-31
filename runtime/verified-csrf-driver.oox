@@ -1,0 +1,39 @@
+import "verified-csrf.oox";
+
+fn csrfCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("verified CSRF assertion failed");
+    }
+}
+
+fn csrfReject(valid: Bool) {
+    if valid {
+        Runtime.fail("verified CSRF rejection failed");
+    }
+}
+
+fn main() {
+    let verifier = VerifiedCsrf;
+    let key = Bytes.fromUtf8("0123456789abcdef0123456789abcdef");
+    let session = "eyJzdWJqZWN0IjoiYnV5ZXIiLCJleHBpcmVzQXQiOjE4NDQ2NzQ0MDczNzA5NTUxNjE1fQ.HNq5-xW9pOJ-LI9MyXzf6WaLIYoECkc3UeUB2Rkswlc";
+    let token = "eyJzZXNzaW9uIjoiZXlKemRXSnFaV04wSWpvaVluVjVaWElpTENKbGVIQnBjbVZ6UVhRaU9qRTRORFEyTnpRME1EY3pOekE1TlRVeE5qRTFmUS5ITnE1LXhXOXBPSi1MSTlNeVh6ZjZXYUxJWW9FQ2tjM1VlVUIyUmtzd2xjIiwiZXhwaXJlc0F0IjoxODQ0Njc0NDA3MzcwOTU1MTYxNX0.PF2Mq_ckPVXA09Yb7VehhcX9IrSF55LGFwO0yk63c0c";
+    csrfCheck([verifier verify: token session: session key: key now: 1000]);
+    csrfCheck(String.isEmpty([verifier diagnostic]));
+    csrfReject([verifier verify: token session: String.concat(session, "x") key: key now: 1000]);
+    csrfCheck(String.equals([verifier diagnostic], "invalid verified CSRF token"));
+    csrfReject([verifier verify: String.concat(token, "x") session: session key: key now: 1000]);
+    csrfReject([verifier verify: token session: session key: key now: Number.subtract(0, 1)]);
+    csrfCheck([verifier verify: token session: session key: key now: 1000]);
+    csrfCheck(String.isEmpty([verifier diagnostic]));
+    let parser = AuthJsonSyntax;
+    csrfCheck(String.equals([parser parse: "{}" limit: 8192], "{}"));
+    [parser parse: "{}" limit: 0];
+    csrfCheck(String.equals([parser diagnostic], "invalid authentication JSON"));
+    [parser parse: "{}" limit: 8193];
+    csrfCheck(String.equals([parser diagnostic], "invalid authentication JSON"));
+    csrfCheck(String.equals([parser parse: "{}"], "{}"));
+    csrfCheck(String.isEmpty([parser diagnostic]));
+    println("verified CSRF checks passed");
+}

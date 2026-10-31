@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { verifyCompilerImage } from './native-compiler-image.mjs';
 import { systemCompiler } from './native-system-compiler.mjs';
 import { buildCurrentCompiler } from './native-current-compiler.mjs';
+import { checkedNativeSmokeResult } from './native-smoke-result.mjs';
 
 assert.equal(process.argv.length, 3, 'usage: native-package-linked-smoke.mjs <trusted-native-image>');
 const image = resolve(process.argv[2]), manifest = verifyCompilerImage(image);
@@ -19,13 +20,11 @@ const hash = value => createHash('sha256').update(JSON.stringify(canonical(value
 let cases = 0;
 function run(command, args, env = {}) {
   const result = spawnSync(command, args, {cwd:scratch, env, timeout:170000, maxBuffer:2 * 1024 * 1024});
-  assert.ifError(result.error); assert.equal(result.signal, null);
-  assert.equal(result.status, 0, result.stderr.toString()); assert.equal(result.stderr.length, 0, result.stderr.toString());
-  return result.stdout;
+  return checkedNativeSmokeResult(command, args, result);
 }
 try {
   const current = buildCurrentCompiler({image, manifest, root, scratch, run});
-  const paths = ['oox-package-imports.oox', 'compiler/ooxc.oox', ...['native-package-sources', 'native-package-manifest', 'source-path', 'json-syntax-parser', 'json-string-codec'].map(name => `runtime/${name}.oox`)];
+  const paths = ['oox-package-imports.oox', 'compiler/ooxc.oox', 'compiler-message-returns.oox', ...['native-package-sources', 'native-package-manifest', 'source-path', 'json-syntax-parser', 'json-string-codec'].map(name => `runtime/${name}.oox`)];
   const artifact = join(scratch, 'program.ooxbc'), source = join(scratch, 'program.c');
   writeFileSync(artifact, run(current.binary, ['--config','compiler.mode','bytecode','--config','compiler.input','oox-package-linked.oox',
     '--source','oox-package-linked.oox',join(root,'oox-package-linked.oox'),
@@ -34,7 +33,7 @@ try {
   const policyArtifact = join(scratch, 'policy.ooxbc'), policySource = join(scratch, 'policy.c');
   writeFileSync(policyArtifact, run(current.binary, ['--config','compiler.mode','bytecode','--config','compiler.input','compiler-linked-policy-driver.oox',
     '--source','compiler-linked-policy-driver.oox',join(root,'compiler-linked-policy-driver.oox'),
-    '--resource-profile', 'compiler', '--source', 'compiler/ooxc.oox', join(root, 'compiler/ooxc.oox')]));
+    '--resource-profile', 'compiler', '--source', 'compiler/ooxc.oox', join(root, 'compiler/ooxc.oox'), '--source','compiler-message-returns.oox',join(root,'compiler-message-returns.oox')]));
   writeFileSync(policySource, run(join(image, manifest.commandEntrypoint), ['lower', policyArtifact, '--resource-profile', 'compiler']));
   const input = join(scratch, 'manifest'), again = join(scratch, 'again');
   for (const sanitized of [false, true]) {

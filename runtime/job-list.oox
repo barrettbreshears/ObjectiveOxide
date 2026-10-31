@@ -1,0 +1,272 @@
+class JobListSelection {
+    msg less left: Number right right: Number -> Bool {
+        return Number.isPositive(Number.subtract(right, left));
+    }
+
+    msg minimum left: Number right right: Number -> Number {
+        if [self less: right right: left] {
+            return right;
+        }
+        return left;
+    }
+
+    msg unsigned text: &String maximum maximum: &String -> Bool {
+        let size = Bytes.length(Bytes.fromUtf8(text));
+        let bound = Bytes.length(Bytes.fromUtf8(maximum));
+        if Number.isPositive(size) {
+
+        } else {
+            return false;
+        }
+        if [self less: bound right: size] {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(size, 1)) {
+            if String.startsWith(text, "0") {
+                return false;
+            }
+        }
+        let cursor = SourceCursor.new(text);
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                scanning = false;
+            } else {
+                if String.contains("0123456789", [cursor next]) {
+
+                } else {
+                    return false;
+                }
+            }
+        }
+        if String.equals(Number.toString(size), Number.toString(bound)) {
+            if Number.isPositive(String.compare(text, maximum)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    msg status: &String -> Bool {
+        if String.equals(value, "pending") {
+            return true;
+        }
+        if String.equals(value, "running") {
+            return true;
+        }
+        if String.equals(value, "complete") {
+            return true;
+        }
+        if String.equals(value, "failed") {
+            return true;
+        }
+        return String.equals(value, "canceled");
+    }
+
+    msg padded value: &String width width: Number -> String {
+        let result = String.concat(value, "");
+        let size = Bytes.length(Bytes.fromUtf8(value));
+        while [self less: size right: width] {
+            result = String.concat("0", result);
+            size = Number.add(size, 1);
+        }
+        return result;
+    }
+
+    msg key identifier: &String updated updated: &String -> String {
+        if [self unsigned: identifier maximum: "18446744073709551615"] {
+
+        } else {
+            Runtime.fail("invalid job list metadata");
+        }
+        let magnitude = String.concat(updated, "");
+        let negative = String.startsWith(updated, "-");
+        let maximum = "9223372036854775807";
+        if negative {
+            magnitude = String.afterFirstChar(updated);
+            maximum = "9223372036854775808";
+            if String.equals(magnitude, "0") {
+                Runtime.fail("invalid job list metadata");
+            }
+        }
+        if [self unsigned: magnitude maximum: maximum] {
+
+        } else {
+            Runtime.fail("invalid job list metadata");
+        }
+        let time = [self padded: magnitude width: 19];
+        let prefix = "1";
+        if negative {
+            prefix = "0";
+            let inverted = TokenBuffer.new();
+            let cursor = SourceCursor.new(time);
+            let scanning = true;
+            while scanning {
+                if [cursor isEmpty] {
+                    scanning = false;
+                } else {
+                    [inverted append: Number.toString(Number.subtract(9, Number.parse([cursor next])))];
+                }
+            }
+            time = [inverted text];
+        }
+        return String.concat(prefix, String.concat(time, [self padded: identifier width: 20]));
+    }
+
+    msg limit text: &String -> Number {
+        if [self unsigned: text maximum: "18446744073709551615"] {
+
+        } else {
+            Runtime.fail("invalid job list limit");
+        }
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), 4)) {
+            return 4096;
+        }
+        return [self minimum: Number.parse(text) right: 4096];
+    }
+
+    msg read cursor: &TokenCursor -> String {
+        if [cursor isEmpty] {
+            Runtime.fail("invalid job list metadata");
+        }
+        return [cursor next];
+    }
+
+    msg run cursor: &TokenCursor width width: Number -> TokenCursor {
+        let output = TokenBuffer.new();
+        let count = 0;
+        let scanning = true;
+        while scanning {
+            if [self less: count right: width] {
+                if [cursor isEmpty] {
+                    scanning = false;
+                } else {
+                    [output append: [cursor next]];
+                    [output append: [cursor next]];
+                    count = Number.add(count, 1);
+                }
+            } else {
+                scanning = false;
+            }
+        }
+        return TokenCursor.new([output join]);
+    }
+
+    msg sort rows: String count count: Number -> String {
+        let width = 1;
+        while [self less: width right: count] {
+            let cursor = TokenCursor.new(rows);
+            let output = TokenBuffer.new();
+            let scanning = true;
+            while scanning {
+                if [cursor isEmpty] {
+                    scanning = false;
+                } else {
+                    let left = [self run: cursor width: width];
+                    let right = [self run: cursor width: width];
+                    let merging = true;
+                    while merging {
+                        let takeLeft = true;
+                        if [left isEmpty] {
+                            takeLeft = false;
+                        }
+                        let hasRight = true;
+                        if [right isEmpty] {
+                            hasRight = false;
+                        }
+                        if takeLeft {
+                            if hasRight {
+                                let leftKey = [left peek];
+                                let rightKey = [right peek];
+                                takeLeft = Number.isPositive(Number.subtract(1, String.compare(rightKey, leftKey)));
+                            }
+                        }
+                        if takeLeft {
+                            [output append: [left next]];
+                            [output append: [left next]];
+                        } else {
+                            if hasRight {
+                                [output append: [right next]];
+                                [output append: [right next]];
+                            } else {
+                                merging = false;
+                            }
+                        }
+                    }
+                }
+            }
+            rows = [output join];
+            width = Number.add(width, width);
+        }
+        return rows;
+    }
+
+    msg select metadata: &String status filter: &String requested requested: &String maximum maximum: &String -> String {
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(metadata)), 208895)) {
+            Runtime.fail("job list metadata limit exceeded");
+        }
+        if String.isEmpty(filter) {
+
+        } else {
+            if [self status: filter] {
+
+            } else {
+                Runtime.fail("invalid job list status filter");
+            }
+        }
+        let limit = [self minimum: [self limit: requested] right: [self limit: maximum]];
+        if Number.isPositive(limit) {
+
+        } else {
+            limit = 1;
+        }
+        let cursor = TokenCursor.new(metadata);
+        let rows = TokenBuffer.new();
+        let index = 0;
+        let count = 0;
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                scanning = false;
+            } else {
+                if Number.isPositive(Number.subtract(index, 4095)) {
+                    Runtime.fail("job list entry limit exceeded");
+                }
+                let identifier = [self read: cursor];
+                let updated = [self read: cursor];
+                let status = [self read: cursor];
+                let key = [self key: identifier updated: updated];
+                if [self status: status] {
+
+                } else {
+                    Runtime.fail("invalid job list metadata");
+                }
+                let include = String.isEmpty(filter);
+                if String.equals(filter, status) {
+                    include = true;
+                }
+                if include {
+                    [rows append: key];
+                    [rows append: Number.toString(index)];
+                    count = Number.add(count, 1);
+                }
+                index = Number.add(index, 1);
+            }
+        }
+        let ordered = TokenCursor.new([self sort: [rows join] count: count]);
+        let selected = TokenBuffer.new();
+        let offset = 0;
+        let length = [self minimum: count right: limit];
+        while [self less: offset right: length] {
+            [ordered next];
+            [selected append: [ordered next]];
+            offset = Number.add(offset, 1);
+        }
+        return [selected join];
+    }
+}
+
+fn jobListSelection(metadata: &String, status: &String, requested: &String, maximum: &String) -> String {
+    let policy = JobListSelection;
+    return [policy select: metadata status: status requested: requested maximum: maximum];
+}

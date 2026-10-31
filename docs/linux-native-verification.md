@@ -1,5 +1,1145 @@
 # Linux Native Verification
 
+### CPU-Constrained Full Runner
+
+The full runner accepts optional `--cpu-seconds 1..190`, composing in any order
+with architecture, descriptor, Linux address-space and build-optimization options:
+
+```sh
+sh scripts/linux-native-check.sh /absolute/new-evidence --expect-arch arm64 --cpu-seconds 3 --fd-limit 32 --address-space-mib 64
+```
+
+It forwards the same `--cpu-seconds=3` only to the concurrent and queued-shutdown
+resource-probed service soaks. CPU settings do not alter bootstrap/build profiles,
+preflight, process tests, target architecture or completion invocation. Missing,
+duplicate, leading-zero, noninteger and out-of-range CPU values exit 64 before
+tool invocation or evidence writes. Existing exclusive-directory creation,
+gate journaling and stop-on-failure semantics remain unchanged. The Linux-only
+guard cannot be bypassed by CPU options. No CPU setting is enabled by default.
+
+Host-side shell tests use explicit simulated Linux tools to check all 120 option
+orders, boundaries, exact argument forwarding, default behavior and failure
+containment. These are not real Linux native-execution receipts. Neither Docker
+startup nor a current-source verification-image export has been authorized;
+no Linux target run, export, installation or deployment is performed here.
+Physical-resource and production acceptance remain false.
+The 44 focused runner tests and all 852 tooling tests pass; package conformance
+passes 411/411 and read-only release admission remains 21/29 with all 215
+bytecode artifacts reproduced exactly. Source hashes and the explicit
+unverified-target boundary are recorded in
+`build/verification/linux-runner-cpu-policy.json`.
+
+### Optional CPU Policy In Completion Evidence
+
+The standalone service-soak CLI accepts `--cpu-seconds=1..190` with
+`--peak-resources`; the full Linux runner now forwards the corresponding split
+option as described above.
+Version-8 completion permits the three optional fields `cpuSecondsRequested`,
+`cpuLimitPolicy` and `cpuEnforcement` only as a complete triple. Both required
+soaks must agree, the limit must be an integer in range, the policy must be
+`child-only-never-raise-inherited-soft-or-hard`, and Linux enforcement must be
+`kernel-rlimit-cpu`. Darwin sampling metadata cannot establish Linux completion.
+Exact report-byte hashes bind configured metadata; older reports without CPU
+fields remain compatible. The focused tests cover partial/mixed/invalid fields
+and changed receipt hashes without promoting production or hosted acceptance.
+This is tested evidence validation, not a new Linux execution result. Sustained
+current-source CPU soaks still require a matching local image and target run.
+
+### Current Local Target Availability
+
+The local Docker CLI is present, but its configured daemon at the desktop Unix
+socket is unreachable. `docker info` reports server errors and image inventory
+cannot be read. An empty/default info payload is not evidence of a Linux target
+or of an empty image store. Permission to start Docker Desktop was requested;
+no startup, image pull or software installation has been performed. Current
+Darwin bootstrap and host-bytecode operational-route receipts do not establish
+Linux acceptance. Run the actual target suite once a Linux environment is
+available, retaining the existing no-production-acceptance distinctions.
+
+The shared `native-resource` report reader accepts nonempty Buffer or string
+captures up to 4 KiB. Byte captures require strict UTF-8, strings must round-trip
+losslessly, and JSON object keys must be unique after escape decoding. Existing
+framing, field/type/range, lifetime, termination and RSS checks remain unchanged.
+Duplicate fields cannot shadow failure or out-of-policy measurements. This is
+captured evidence consistency, not authentication or genuine kernel/resource
+acceptance.
+
+Repository native selection retains a pending cancellation until the verifier
+PID is assigned, then forwards that signal and waits before exit. Cancellation
+recorded at the pre-spawn check exits without launching verification. Trust requirements,
+native no-fallback policy and default unselected Rust dispatch are unchanged.
+Fault-injected startup and delayed graceful-shutdown fixtures test this lifecycle;
+they do not establish Linux/platform or production acceptance.
+
+Native image archive creation uses the fixed tar executable with no inherited
+environment and an owned snapshot working directory. Only a complete zero-exit,
+unsignaled result with empty Buffer stdout/stderr may publish the staged archive;
+warnings or missing output captures refuse and clean the owned stage. Existing
+snapshot validation and non-overwrite publication remain in force. This is
+archive admission, not deterministic-byte, authenticity or native acceptance.
+Before publication, a checked read also requires nonempty output at most 16 MiB,
+refusing linked, set-ID, non-regular or changing files and deriving the receipt
+size from captured bytes. This does not authenticate tar contents or eliminate
+races after capture and before pathname publication.
+
+Live entry-attempt reports also require unique decoded object keys before
+classification. Shadowed validity, inventory or rejection diagnostics are invalid
+output rather than accepted/compiler-rejected evidence. Existing capture bounds,
+single-report rules and digest checks still apply. This checks captured report
+consistency, not authenticated provenance or genuine native acceptance.
+Bootstrap loop receipts and final reports additionally require strict UTF-8 and
+unique decoded object keys within the existing 16 MiB capture limit. BOMs remain
+refused, while bootstrap programs retain their separate canonical-JSON policy.
+Malformed captures refuse before stage acceptance or image export; this adds no
+native capability or genuine execution/provenance acceptance.
+
+Native receipt JSON snapshots reject duplicate object keys at every nesting
+level, including escaped-equivalent names. Sweep baseline reads use the same
+unique-key admission. Compiler-image manifests, adapter-produced manifest bytes
+and embedded bootstrap reports also require unique decoded keys and valid UTF-8,
+even when report hashes are self-consistent. Standard JSON grammar, existing UTF-8/file-size bounds,
+raw-byte hashes and conservative acceptance flags are unchanged. Duplicate-key
+refusal does not echo keys or values. This is report consistency, not fresh
+native execution, authenticated provenance or hosted-runner acceptance.
+
+### Compiler Audit Emission Target Check
+
+Run `--lib compiler_audit_` and `--test audit_storage` on the actual Linux target.
+The CLI storage, field/JSON/Unit and lock-contention matrices now include
+`vm-bootstrap` using a private copy of the current language compiler, as well as
+source and direct VM. Emitted audit modules must declare filesystem/time effects
+once, reject wrong argument counts/types, and recover after compiler failures.
+Native lowering must still refuse these modules until its provider is complete.
+
+After authorized local regeneration and exact compiler self-reproduction, run
+`--test audit_storage -- --include-ignored --test-threads=1` explicitly. Its opt-in
+persisted-compiler check requires a fresh `build/bytecode/ooxc.oox.ooxbc`; default
+tests do not depend on generated artifacts. A focused artifact pass does not
+replace complete package-artifact verification or compiled-commerce acceptance.
+Keep the production instruction/time ceilings unchanged; current combined
+admission has thin headroom. macOS results do not establish Linux acceptance.
+
+### Audit Append Serialization Target Check
+
+Run the `audit_` engine shard and `--test audit_storage` CLI suite on the actual
+Linux filesystem. The current contract holds a nonblocking exclusive advisory
+lock across record `write_all` and file `sync_all`. Check that a separate process
+holding the lock causes source/VM refusal without writes or success output,
+then append recovers when that descriptor closes. The eight-writer test must
+produce 128 unique complete JSON lines, with retry of lock contention only in
+the test driver. Leaf opens allow at most three `ENOENT` attempts on the same
+pinned root, never fallback to a replacement path; other failures still refuse.
+
+Local macOS concurrent `openat` lookup failures were reproduced independently
+and the bounded path passes locally. That is not Linux acceptance. Validate
+filesystem advisory-lock support, record-sync latency, write/sync failures and
+crash behavior before deployment. Directory/ancestor persistence, physical
+drive caches, tail repair, metadata/rotation races and native audit providers
+remain separate gates. Non-Unix does not gain the Unix serialization guarantee.
+
+### Audit Storage Isolation Target Check
+
+Run the engine `--lib audit_ -- --nocapture --test-threads=1` shard on the actual
+Linux host before target acceptance. It checks descriptor-relative root/leaf
+admission, effective-user ownership and mode policy, hard-link refusal with
+unchanged outside canaries, unsafe-root refusal before leaf creation, and append
+recovery after operator repair. Existing JSON-lines, symlink and FIFO checks must
+still pass. Filesystem tests report special bits that the OS does not retain;
+the pure policy matrix independently rejects all setuid/setgid/sticky and shared
+write bits, including foreign-owner cases. macOS observations are not Linux
+acceptance. Native audit providers, inherited ACL attestation, live metadata
+races, crash durability and installed/staging acceptance remain open.
+
+Also run `cargo test --release --offline --locked --manifest-path
+bootstrap/engine/Cargo.toml --test audit_storage -- --test-threads=1` to verify
+source-host and direct-VM executable refusal/recovery. The current CLI matrix
+must pass both `run` and `vm`, including
+unchanged outside canaries, unsafe-root/leaf refusal and repaired-storage append.
+Also retain the VM wrong-arity/type/field recovery test in the `audit_` shard.
+Byte-boundary, escaped/control field encoding and Unit-result checks must pass in
+both modes. Public compiler lowering, scalar and native audit providers remain
+unsupported and retain explicit refusal tests.
+
+### Configured Issuance Target Check
+
+Before claiming Linux acceptance, run the `configured_issuance_` engine test
+filter on the actual Linux target. It includes the generated-C arithmetic oracle
+and configured session/CSRF issuance with private policy overrides and unavailable
+binding refusal. Check host verification, full-u64 expiry/saturation, the policy
+text bound and exact-session CSRF binding under the unchanged limits. macOS
+ASan/UBSan success is not a Linux or installed-image receipt. See the newest
+readiness checkpoint for current evidence; public Session emission remains open.
+
+### Envelope Signing Requires Target Verification
+
+Run `authentication_envelope_` with normally ignored checks explicitly enabled on
+Linux before target acceptance. Recheck all single-byte values and two/three-byte
+tail patterns against the host encoder, exact signed-token compatibility,
+empty/short-key/policy refusal, UTF-8 key byte length, state clearing/recovery and
+4,096/8,192-byte envelope bounds in source, VM and generated C. macOS sanitizer
+results do not validate Linux crypto linkage, installed images, deployment keys
+or public session issuance. Execution and token-size limits remain unchanged.
+
+### Raw HMAC Signing Requires Target Verification
+
+Run `crypto_hmac_` with normally ignored native checks explicitly included on
+Linux/OpenSSL before target acceptance. Cover fixed known tags, empty/binary and
+SHA-256 block-boundary keys, retained result ownership, exact 8-MiB key/payload
+inputs, wrong types/arities and existing verifier regressions. Revalidate the
+full native compiler sanitizer harness, exact self-reproduction and unchanged
+combined admission. macOS/CommonCrypto checks do not validate the Linux provider,
+installed crypto linkage, deployment credentials or public token issuance.
+
+### Argument Cursor Retention Requires Target Verification
+
+The local cursor cache preserves the shared object advanced by nested argument
+helpers; scanner-state differential and complete compiler/HTTP output equivalence
+pass locally. Revalidate the compiler regression shard, generated-C compiler
+sanitizer harness, exact self-reproduction and combined production-budget admission
+on Linux before target acceptance. The new 39,096-instruction local headroom is
+still thin. No Linux, installed-image or staging readiness follows from macOS
+checks, and no compiler/resource limit was raised.
+
+### Native Private Credentials Require Target Verification
+
+The explicit `--secret KEY FILE` provider and native `SessionAuthority`/CSRF path
+have local macOS sanitizer coverage. Before Linux acceptance, run the focused
+`private_secret_native` and `session_authority_` tests, the full native backend
+regression, current compiler self-reproduction and unchanged combined admission.
+Recheck owner/mode/symlink/hard-link/FIFO refusal, exact UTF-8, aggregate byte and
+binding bounds, unavailable bindings, public-key isolation and file-rotation
+snapshot behavior on the deployment filesystem. The platform-specific nanosecond
+metadata branch is not validated by macOS results. No Linux, installed-image,
+provisioning or staging acceptance is implied by this local provider.
+
+### Compiler Terminal-Tail Verification Requires Current Target Evidence
+
+The terminal-tail deferral preserves ownership copies and lowers combined
+instruction work without changing limits. Current source/VM equivalence and
+generated-C sanitizer evidence is macOS only. Revalidate compiler regressions,
+exact self-reproduction, combined admission and native bootstrap/image limits on
+Linux before target acceptance. The corrected selector boundary still requires
+exact 512-entry acceptance plus one-entry overflow refusal; the symbol classifier
+still requires its original performance threshold against a feature-equivalent
+baseline. No Linux, installed-image, credential-provider or production readiness
+is implied by the local compiler optimization.
+
+### Private Session Authority Is Not Native Credential Acceptance
+
+`session_authority_` source/VM integration and language-compiler tests verify
+private binding/clock use and explicit native credential-provider refusal.
+Run this filter and `private_secret_` with `--include-ignored --test-threads=1`
+on Linux as regressions, but do not count refusal as a working native provider.
+The authority package driver verifies linkage only and accesses no credentials.
+Native secret grants, public Session emission, issuance and target end-to-end
+authentication remain unaccepted; current source/VM evidence does not close them.
+
+### Internal CSRF Binding Requires Target Evidence
+
+Run `verified_csrf_`, `verified_session_claims_` and `authentication_number_` library
+filters with `--include-ignored --test-threads=1` on Linux before target acceptance.
+CSRF cases cover full-token rebinding, invalid/expired source sessions, strict
+claims, exact signed 8192-byte CSRF and 4096-byte session limits, parser byte
+limits/default restoration and recovery. Matrices use bounded independent
+executions; no production budget was increased to accommodate the aggregate.
+Private macOS generated-C sanitizer evidence does not certify Linux crypto,
+credential delivery, public Session APIs, issuance or HTTP origin policy.
+
+### Authentication JSON Numeric Ranges Require Target Evidence
+
+Run both `authentication_number_` and `verified_session_claims_` library filters
+with `--include-ignored --test-threads=1` on Linux before target acceptance. The
+number matrix derives the finite-range ceiling table from the locked host parser
+on the actual target, including the effects of integer conversion and floating
+multiplication. Private macOS source/VM/generated-C sanitizer evidence does not
+certify Linux crypto, native credential delivery or public Session/provider APIs.
+No instruction, call-depth or time limits were increased by the numeric policy.
+
+### Iterative Authentication JSON Requires Target Evidence
+
+Current `verified_session_claims_` tests include iterative authentication JSON
+validation and unknown-field skipping at the host's 127/128-container boundary.
+Run them with `--include-ignored --test-threads=1` on Linux before claiming target
+acceptance. Private macOS generated-C sanitizer results do not certify Linux
+crypto or credential delivery. The legacy recursive JSON parser is unchanged;
+authentication numeric-range parity and public Session/provider integration
+remain gates. Deep bytecode fixtures pass with the generic VM's default call
+depth of 16; no execution budgets were increased.
+
+### Bounded Authenticated Claims Require Target Evidence
+
+Run library tests matching `verified_session_claims_` with `--include-ignored
+--test-threads=1` on Linux before accepting this adapter there. Current evidence
+is private generated-C execution with address/undefined-behavior sanitizers on
+macOS only. The tests exercise signature-before-extraction composition, typed
+claims, stale-state clearing, recovery, exact unsigned expiry and explicitly
+recorded JSON depth/number compatibility gaps. They do not certify Linux crypto,
+native credential delivery, public Session calls, issuance or CSRF binding.
+The deep bytecode cases use the existing compiled CLI call-depth limit of 256.
+
+### Typed Session Policy Requires Target Evidence
+
+Run current library tests matching `session_claim_policy_` with
+`--include-ignored --test-threads=1` on Linux before accepting this language-owned
+typed policy on that platform. Current private macOS native sanitizer evidence
+covers full unsigned expiry and typed subject/role decisions, not Linux, trusted
+credential delivery, authenticated claims extraction or the full Session API.
+
+### Authentication Text And Unique-Key Syntax Need Current Linux Evidence
+
+The language-owned strict UTF-8 decoder and per-call recursive unique-key JSON
+mode have private macOS generated-C address/undefined-behavior-sanitizer evidence.
+Run current library tests matching `authentication_text_` with
+`--include-ignored --test-threads=1` on Linux, plus the existing
+`oox_json_syntax_parser_` compatibility tests, before accepting this shared-parser
+change on that platform. This includes the signed-envelope-to-text/JSON pipeline,
+wide-object duplicate checks and exact text byte limit. It does not establish
+full claims policy or current native credential delivery.
+
+### Authentication Envelope Policy Needs Target-Platform Evidence
+
+`runtime/auth-envelope.oox` has differential source/VM and private macOS native
+sanitizer evidence, including exact 4096/8192-byte boundaries. This does not
+certify Linux execution or session policy. Run the current library tests matching
+`authentication_envelope_` with `--include-ignored --test-threads=1` on Linux and
+retain source-bound results before accepting this policy on that platform.
+Strict session claims and native credential delivery remain separate gates.
+
+### Private Configuration Guards Need Current Platform Evidence
+
+The private-secret host snapshot and native Config/Secret refusal changes require
+fresh platform evidence. The focused macOS generated-C test covers reserved
+Config keys with address/undefined-behavior sanitizers and native Secret lowering
+refusal; it does not certify Linux execution, a native credential provider, or
+current installed-image integrity. Run the current `private_secret_` library
+tests with `--include-ignored --test-threads=1` on the target platform and retain
+the source-bound results alongside the remaining native/package acceptance.
+
+### HMAC Signature Dependency Requires Current Linux Evidence
+
+The new `Bytes.verifyHmacSha256` and `.oox` canonical signature decoder have
+source/bootstrap and private macOS generated-C sanitizer evidence. Their Linux
+OpenSSL HMAC/`CRYPTO_memcmp` branch is implemented but not accepted by that evidence.
+Historical images and earlier digest checks do not certify this new operation.
+The native fixture helper honors `OOX_LINK_CRYPTO` and adds `-lcrypto` on Linux,
+matching the native builder; OpenSSL development headers/libraries are required.
+
+Run against current Linux sources and retain the platform/compiler/provider
+versions and complete results:
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib crypto_hmac -- --include-ignored --test-threads=1 --nocapture
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib webhook_policy_ -- --include-ignored --test-threads=1 --nocapture
+```
+
+This checks RFC vectors, the 319-case language decoder corpus, mutations,
+rejection/recovery, raw native type/arity checks and exact 8 MiB key/message cases.
+The webhook suite additionally checks 115 language-owned timestamp/body policy
+decisions and exact signed-frame native bounds. These tests have passed on macOS;
+current Linux execution remains required, not inferred from shared source.
+This does not replace full native bootstrap/image, installed-only or compiled
+Session/Audit/Payment provider acceptance. No source-tree image was promoted by
+the local macOS dependency work. See `bytes.md` and `production-readiness.md`.
+
+### Single-Meet Flow Revisits
+
+Dataflow revisits now perform one intersection instead of two. First offers
+still canonicalize the incoming state against the fixed frame name order.
+Persisted states therefore contain only admitted names, in that order; intersecting
+a persisted state directly with the next incoming state is equivalent to first
+canonicalizing the incoming state and then intersecting both canonical states.
+Duplicates, blank names and CRLF behavior remain governed by the existing helper.
+The invariant applies inside one fixed-order check, not to externally corrupted
+or order-mutated helper state.
+
+The differential offer regression compares 2,909 state/queue/seen/error/count/
+order/update snapshots across 968 initial/incoming combinations and three offers
+each, plus legacy index-boundary and update-budget cases. It preserves unknown
+name filtering, monotonic narrowing, unchanged-state suppression, duplicate/blank
+ordering, CRLF distinctions and the 16,384-update limit. Twenty repeated offers
+over a 4,096-row order use 3,851,760 rather than 7,702,500 host instructions,
+about 50% fewer; the test requires more than 40% savings. Existing flow and
+protocol-metadata regressions pass. An unreachable metadata fallback return was
+removed to offset source-emission overhead; the metadata loop still returns on
+exhaustion or a match.
+
+Complete HTTP-form host admission falls from 48,334,636 to 48,163,484 profiled
+instructions (171,152 fewer, 0.35%), at both 50-million and diagnostic 200-million
+limits, excluding three constructor instructions. Actual native admission still
+fails at 80,000,001 under its unchanged 80-million ceiling. Matched diagnostics
+reconcile all charged ticks and preserve ordinary status/stdout/fatal diagnostics.
+Different exhausted prefixes are not complete native cost comparisons.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases, including exact current
+compiler self-bytecode reproduction, with empty native suite stderr.
+Every optimized repository attempt is unchanged across platforms and from the
+preceding retained sweep: 86/119 accepted, one rejection and 32 instruction-budget
+failures. Package checks (385), tooling tests (665), typing (189 sources,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures. No additional native acceptance gate is closed.
+
+Evidence: `/private/tmp/oxide-flow-revisit-meet-{unit,flow-units,metadata-unit,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+All 33 pending roots and authenticated-image, full type/ownership, native
+lifecycle, resource, full-sweep sanitizer and deployment gates remain open.
+No cache, provider, resource ceiling, image, acceptance flag or Rust dispatch
+changed; production readiness is not established.
+
+### Membership Differential Coverage
+
+Local-flow membership now has 4,848 differential regression cases: all 4,836
+combinations of names up to two characters and entry strings up to three
+characters over `a`, LF, CR, NUL and Unicode, plus 12 explicit row-boundary cases.
+Coverage preserves first/interior rows, missing/unterminated rows, false prefixes,
+blank names, CRLF distinctions, multiline names and prior receiver diagnostics.
+The retained implementation and an experimental prefix/interior decomposition
+both agree with the independent newline-pattern model. Existing flow and
+protocol-metadata regressions pass.
+
+The performance candidate avoided copying the complete entries string before
+membership lookup. Its first-row host cost stayed at 10 instructions, but
+interior/missing checks increased from 10 to 15. Complete HTTP-form host admission
+rose from 48,334,636 to 49,162,201 profiled instructions (827,565 more, 1.71%),
+although it still passed the 50-million ceiling. The native exhausted-prefix
+membership count fell from 8,435,796 to 8,114,722 ticks (3.8%), but native admission
+still exhausted 80,000,000 ticks and every repository entry outcome was unchanged.
+Partial-run attribution does not establish an overall native speedup. The host
+regression and lack of a newly passed gate do not justify retaining this change.
+
+The membership candidate and its paired unreachable metadata-return trim were
+reverted. Only the differential regression coverage and this documentation remain.
+Fresh macOS verification reproduces the preceding retained checker artifact
+`5079e3cc53dde91b88846e733396b569a0dad27863a6a8877dd43f749aa445a9`
+exactly and passes optimized/sanitized graph/compiler/binding/merge checks.
+Package checks (385), tooling tests (665), typing (189 sources, 194 core symbols),
+formatting and diff checks pass after restoration. Read-only release audit still
+has eight failures. Prior retained-source macOS/Linux linked and sweep proof
+remains current: 86/119 accepted, one rejection and 32 instruction-budget failures.
+
+Candidate evidence:
+`/private/tmp/oxide-flow-membership-prefix-{unit,metadata-unit,flow-units,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Restored-source evidence:
+`/private/tmp/oxide-flow-membership-prefix-retained-{unit,diagnostic-mac,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Candidate native suites passed, but they are not additional production coverage.
+No resource ceiling, release image, acceptance flag or Rust dispatch changed.
+All 33 pending roots and remaining production gates remain open.
+
+### Field-Scan Predicate Ordering
+
+Field lookup now tests the existing selected-class and field-token predicates
+before formatting depth where depth cannot affect the result. Brace arithmetic
+and exact zero/one depth checks are unchanged. Class-name comparison reuses the
+declaration string already constructed by the presence guard instead of creating
+another identical temporary string. No cache, grammar rule or resource contract
+changes; malformed, nested and duplicate declarations retain their prior behavior.
+
+Eight field regressions pass. The new differential test preserves 24 lookup
+results and prior diagnostic state across canonical/mixed/CRLF rows, changed and
+repeated sources, nested fields, malformed depth, Unicode, empty names,
+duplicate classes and class/field key collisions. A 2,048-frame unrelated prefix
+uses 260,281 rather than 272,573 host instructions (4.5% fewer); a 4,096-row
+selected-method body uses 139,602 rather than 143,718 (2.9% fewer). Both have a
+conservative greater-than-2% work bound. The historical broad-presence oracle
+retains its original inline class-name comparison.
+
+Full HTTP-form host admission uses 48,334,636 profiled instructions rather than
+48,377,431, saving 42,795 (0.089%), at both 50-million and diagnostic 200-million
+limits, excluding three constructor instructions. The matched macOS exhausted
+native prefix measures field lookup at 11,450,422 rather than 11,520,030 ticks
+(69,608 fewer, 0.60%). This is a modest per-helper improvement, not a whole-entry
+cost or acceptance claim. Native admission still exhausts its unchanged
+80-million ceiling at 80,000,001 ticks; accounting reconciles all ticks and
+ordinary/profiled status, stdout and fatal diagnostics match.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases with exact self-bytecode
+reproduction and empty native suite stderr. Every optimized repository entry
+attempt matches the preceding sweep and the other platform: 86/119 accepted,
+one compiler rejection and 32 instruction-budget failures. The interrupted
+package run was rerun to completion: 385 package checks, 665 tooling tests,
+189-source typing (194 core symbols), formatting and diff checks pass.
+Read-only release audit retains eight failures.
+
+Evidence: `/private/tmp/oxide-field-control-order-{unit,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+The incomplete earlier package log is preserved as
+`/private/tmp/oxide-field-control-order-package-interrupted.log`; its printed
+filesystem-capability errors are expected harness fixtures, not verified failures.
+All 33 pending roots and authenticated-image, full type/ownership, native
+lifecycle, resource, full-sweep sanitizer and deployment gates remain open.
+Retained images, acceptance flags and default Rust dispatch are unchanged;
+production readiness is not established.
+
+### Canonical Field-Guard Short Circuit
+
+Field-type lookup now skips the three mixed/CRLF class-presence probes when the
+canonical LF class/name rows already match. All four original row combinations
+remain supported; the original depth-aware scanner still controls class and
+field selection. No caching, token normalization or semantic shortcut is added.
+The unreachable final return after the scanner's unconditional exhaustion-return
+loop is removed. Without that trim, the otherwise equivalent refactor exceeded
+the native linked source-emission ceiling; only the trimmed passing variant is
+retained. No resource ceiling or bootstrap adaptation was changed.
+
+Seven field regressions pass. The new differential test has 30 cases covering
+all newline combinations, missing/prefix/empty names, changed and repeated
+sources, Unicode, duplicate classes and fields, nested declarations, malformed
+depth and class/field key collisions, while preserving prior diagnostics.
+Canonical lookup uses 189 rather than 212 host instructions (10.8% fewer), both
+on a short class and with a 4,096-row irrelevant suffix. The test requires more
+than 5% savings. Existing absent-class and scanner bounds still pass.
+
+Full HTTP-form host admission falls only 1,035 instructions, from 48,378,466 to
+48,377,431, completing at both 50-million and diagnostic 200-million limits
+(excluding three constructor instructions). Native providers charge additional
+string-search work: matched macOS failure profiles measure field lookup at
+11,520,030 rather than 15,507,024 ticks, a 3,986,994-tick reduction (25.7%).
+Those are per-helper counts within exhausted runs, not complete entry costs or
+an overall 25.7% improvement. Native HTTP-form admission still fails at
+80,000,001 under its unchanged 80-million ceiling, now with its fatal frame in
+the local-read word parser. Accounting reconciles every tick and ordinary/
+profiled status, stdout and fatal diagnostics still match.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases, with exact compiler
+self-bytecode reproduction and empty native suite stderr. Every optimized
+repository entry attempt is unchanged across platforms and from the preceding
+sweep: 86/119 accepted, one rejection and 32 instruction-budget failures.
+Package checks (385), tooling tests (665), typing (189 sources, 194 core symbols),
+formatting and diff checks pass. Read-only release audit still has eight failures.
+
+Evidence: `/private/tmp/oxide-field-canonical-{unit,profile,diagnostic-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`;
+passing macOS linked run: `/private/tmp/oxide-field-canonical-trim-linked-mac.{log,err}`;
+untrimmed rejected variant: `/private/tmp/oxide-field-canonical-linked-mac.{log,err}`.
+All 33 pending roots and authenticated-image, full type/ownership, native
+lifecycle, resource, full-sweep sanitizer and deployment gates remain open.
+Default Rust dispatch, retained images and acceptance flags are unchanged;
+production readiness is not established.
+
+### Native Charged-Tick Attribution
+
+The opt-in native frame diagnostic now accounts for every existing charged tick,
+assigning it to the nearest generated function. Work in anonymous provider
+frames, including string/JSON operations and collection, is charged to that
+named caller; ticks without a named owner have a separate bucket. This is
+exclusive charged work, not inclusive call cost, wall time or host VM steps.
+Both attribution and fatal stack traversal are bounded to 256 physical frames.
+Counter instrumentation does not add or remove calls to the runtime tick check,
+change ceilings or enter default execution paths. Successful runs stay silent.
+
+The decoder binds function IDs to the exact artifact and rejects missing,
+duplicate, invalid or unreconciled counters. Seven focused tests include compiled
+optimized and ASan/UBSan controls for nested named calls, anonymous provider
+work, unowned ticks, silent success and identical fatal status/stdout/diagnostic.
+Both macOS and offline Linux ARM64 pass those controls.
+
+Actual HTTP-form admission on both platforms accounts for exactly 80,000,001
+ticks at the unchanged 80-million ceiling, with identical ordinary/profiled
+status and stdout and preserved fatal diagnostics. Within that exhausted prefix,
+field-type lookup consumes 15,507,024 ticks on both platforms (19.4%),
+package-plan word parsing 7,236,660 and local-name membership about 7.18 million.
+Unowned ticks are 1,433,897 on macOS and 1,425,449 on Linux. These are partial-run
+measurements, not complete successful-entry costs or native acceptance. They
+identify field lookup and membership as higher-value targets than the fatal
+location alone suggested. The checker artifact remains
+`83213de14c86cf6d70d6dfaaaabc123fdae46eb34307c2e7a87730d33bbb69db`.
+
+An empty-left intersection guard was retried against the current compiler and
+discarded: even those three extra lines made native linked source emission
+exceed its unchanged instruction ceiling. No experimental compiler edit remains.
+An accepted hello control still has identical output and no fatal profile.
+
+Both platform diagnostic runs also pass 24 graph, 118 compiler, 40 binding and
+18 merge cases with optimized/sanitized execution and exact self-bytecode
+reproduction. Package checks (385), tooling tests (665), typing (189 sources,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures. Native linked/sweep suites from the preceding operand
+milestone remain the latest full coverage evidence; they were not rerun for
+this diagnostic-only change. Coverage remains 86/119 accepted with 33 pending.
+
+Evidence: `/private/tmp/oxide-native-ticks-{unit,unit-linux,diagnostic-mac,diagnostic-linux,control-mac,package,tooling,typecheck,format,release-audit}.{log,err}`;
+discarded guard: `/private/tmp/oxide-flow-empty-retry-linked-mac.{log,err}`.
+No release image, acceptance flag, resource contract or default Rust dispatch
+changed. Authenticated images, type/ownership parity, native lifecycle, resource,
+full-sweep sanitizer and deployment gates remain open; production readiness is
+not established.
+
+### Local-Flow Operand Filtering
+
+Local-flow setup now reads a second word only when an operation starts with
+`l`, `j` or `s`. These are necessary candidates for labels, jumps and local
+loads/stores/sends; exact operation checks still decide semantics. Empty
+operations retain the original scan. Unused operands for other operations are
+stored as empty strings in this internal helper table, not as bytecode rewrites.
+No repository caller reads that table outside the flow helper. Jump and
+conditional-jump label validation now share one diagnostic path.
+
+Twenty-four differential fixtures plus the 4,096/4,097 instruction boundary
+preserve diagnostics, operations, labels, states, reachability, counts and updates,
+including branch joins, loops, unreachable reads/invalid jumps, false prefixes,
+empty operands, whitespace and repeated checker reuse. The test explicitly
+checks the intended unused-operand table change. A 2,049-instruction push/pop
+frame falls from 1,170,033 to 972,390 host instructions (16.9%); the regression
+requires more than 5% savings. The preceding local-read regression also passes.
+
+Full HTTP-form host admission falls from 48,653,915 to 48,378,466 profiled
+instructions (275,449 fewer, 0.57%), at both 50-million and diagnostic 200-million
+limits, excluding three constructor instructions. Actual native admission still
+fails at 80,000,001 charged ticks under the unchanged 80-million compiler ceiling.
+The matched macOS fatal frame is now in `CompilerLocalFlow::check:initial:names:`;
+this is an exhaustion location, not accumulated cost or proof of acceptance.
+
+Both macOS and offline Linux ARM64 pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases, with exact compiler
+self-bytecode reproduction and empty suite stderr. Every optimized repository
+entry attempt is identical to the preceding sweep and across platforms:
+86/119 accepted, one compiler rejection and 32 instruction-budget failures.
+No additional accepted root or full-sweep sanitizer proof is claimed.
+Package checks (385), tooling tests (663), typing (189 sources, 194 core symbols),
+formatting and diff checks pass. Read-only release audit still has eight failures.
+
+Evidence: `/private/tmp/oxide-flow-operands-{unit,read-regression,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+No provider, resource cap, release image, acceptance flag or default dispatch
+changed. All 33 pending native roots and the remaining authenticated-image,
+type/ownership, lifecycle, resource, sanitizer and deployment gates remain open.
+Rust removal and production readiness are not established.
+
+### Exact Local-Read Candidate Filtering
+
+Final local-name validation now skips word parsing for instructions that cannot
+be local reads. Prefix checks are necessary filters only: candidates still pass
+the original exact `load_local`/`send_local` operation checks before name lookup.
+False prefixes therefore cannot create read diagnostics. Parameter and store
+declaration bookkeeping share one name-registration path; only exact parameters
+enter the initially initialized set. Full flow validation still follows the read
+pass. No opcode, semantic rule, cache, provider or resource ceiling changed.
+
+A differential Rust regression retains the previous complete method as an
+oracle. Twenty-three cases cover valid/unknown loads and sends, store-before/
+after-read, false prefixes, tabs/repeated spaces/leading whitespace/CRLF,
+message/initializer self, duplicate parameters, frame isolation, unterminated
+frames, unknown labels, unreachable reads and incomplete/complete branch
+initialization. Prior compiler diagnostics remain unchanged.
+
+On a 2,049-instruction frame with irrelevant push/pop operations, complete local
+validation falls from 1,733,850 to 1,445,896 host instructions (287,954 fewer,
+16.6%); the test requires more than 5% savings. Full HTTP-form host entry
+admission falls from 49,712,534 to 48,653,915 profiled instructions, saving
+1,058,619 (2.13%). Both exclude three constructor instructions and complete at
+both the existing 50-million and diagnostic 200-million host limits.
+
+The actual macOS native HTTP-form checker still fails at 80,000,001 ticks under
+its unchanged 80-million compiler-contract ceiling. Its matched fatal frame
+now lies in `CompilerLocalFlow::word:` through `check:initial:names:`, after
+the earlier local-read scan. This locates the next remaining stage; it does not
+establish accumulated costs or native acceptance. All output/status/fatal
+diagnostic parity checks remain intact.
+
+The focused regression, full host diagnostic, 385 package checks, 663 tooling
+tests, 189-source typing (194 core symbols), formatting and diff checks pass.
+macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked checks plus
+24 graph, 118 compiler, 40 binding and 18 merge cases, including exact current
+compiler self-bytecode reproduction. All four native suite stderr files are
+empty. Full optimized sweep inventories agree across platforms, with every
+per-entry attempt unchanged: 86/119 accepted, one rejection and 32 instruction
+budget failures. No additional entry or full-sweep sanitizer coverage is claimed.
+
+Evidence: `/private/tmp/oxide-local-read-filter-{unit,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Read-only release audit retains eight failures. All 33 pending roots,
+authenticated images, full type/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Matched Native Entry Failure Frames
+
+An opt-in `--diagnose-entry <entry>` mode now compares an ordinary native
+entry-check binary with a diagnostic C variant compiled from exactly the same
+checker artifact. The variant records generated function IDs and the last
+bytecode-instruction C line on fatal exit. Normal execution emits no extra output.
+The comparison requires identical exit status and stdout, preservation of the
+ordinary fatal diagnostic, and successful evidence binding for accepted controls.
+Recorded source/order, checker artifact, original C and instrumented C digests
+bind the snapshot. The selected path must be an explicitly declared entry root.
+
+Five focused tooling tests cover preserved budget/deadline/output/arena anchors,
+unsupported/ambiguous layouts, class-member function ordering, fatal frame
+decoding and malformed/out-of-range/inventory-mismatch rejection. Generated
+function IDs are checked against the normalized bytecode declaration inventory;
+reported lines must identify generated instructions. The diagnostic variant does
+not change tick, deadline, source-grant, arena, output or child capture limits.
+It is not published into a compiler image or used by ordinary native admission.
+
+Current macOS and offline Linux ARM64 both reproduce the HTTP-form failure at
+80,000,001 native charged ticks with an 80,000,000 compiler-contract ceiling.
+The top frame is `OxCompiler::msg::packagePlanWord:`, called through
+`checkLinkedLocalNames:`, `checkLinkedTokens:`, entry `checkSources:order:`,
+entry `check:order:` and `main`. Both platforms use identical checker bytecode
+SHA-256 `d286da2be16d51c936266965c9387c226ec5f21087b64b2d20a8699cec3c3142`
+and identical logical source grants/order. Exit status, empty stdout and the
+original instruction-budget diagnostic are preserved.
+
+This measures the actual native checker and its effective compiler resource
+profile, not the 50-million host-VM diagnostic. Native ticks include provider
+work and are not interchangeable with host instruction counts. A fatal frame
+identifies the exhaustion location, not accumulated/inclusive costs or the
+underlying cause. The preceding host budget closure does not establish native
+acceptance. Generated line numbers refer to the digested instrumented C.
+
+A hello-entry control remains accepted with byte-identical stdout and no stderr
+or fatal profile. The diagnostic report always retains `diagnosticOnly: true`,
+`productionAccepted: false` and `nativeEntryAccepted: false`; it is not an
+acceptance artifact. Normal/sweep reports omit the optional diagnostic field.
+Each diagnostic run still executes ordinary optimized/sanitized 24 graph,
+118 compiler, 40 binding and 18 merge cases with exact current self-bytecode
+reproduction; all three final stderr files are empty.
+
+The five focused tests, 385 package checks, 663 tooling tests, 189-source typing
+(194 core symbols), formatting and diff checks pass. The default macOS full
+optimized sweep retains every previous per-entry outcome: 86/119 accepted,
+one rejection and 32 instruction-budget failures. Linux full sweeps and linked
+suites were not rerun for this tooling-only milestone; their preceding current
+Objective Oxide source proofs remain the latest coverage/linked evidence.
+No production runtime or Objective Oxide source changed.
+
+Evidence: `/private/tmp/oxide-native-entry-frames-final-{unit,mac,hello,linux,sweep,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Read-only release audit still reports eight failures. All 33 pending roots,
+authenticated images, complete type/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Bounded Intersection Dispatch
+
+Final definite-initialization intersection now checks name-cursor exhaustion
+directly instead of invoking a negating helper for each declared name. The
+intersection algorithm, declaration order, duplicate/blank-name behavior,
+canonical output newline and diagnostic state are unchanged. No empty-state
+shortcut, cache or altered flow budget is introduced.
+
+Twelve differential fixtures cover empty inputs, disjoint/partial sets, ordering,
+duplicates, blank names, CRLF and a missing final newline; a prior diagnostic is
+preserved. For 4,096 declared rows, empty-result work drops from 126,998 to 110,609
+host instructions (12.9%), and populated-result work from 208,922 to 192,533
+(7.8%). Both tests require more than 5% savings.
+
+The full HTTP-form host entry diagnostic now completes at the unchanged
+50-million limit: 49,712,534 profiled instructions plus three constructor
+instructions. The 200-million diagnostic run produces the same valid outcome
+and count. This saves 441,262 instructions (0.88%) from the preceding
+50,153,796-step workload. The checker artifact SHA-256 is
+`f7fe49a32f7c790969d11c512426156b206069345c86fba85dab42c8f7e1750a`.
+Closing this host diagnostic budget does not close native entry admission:
+the native HTTP-form root still exceeds its instruction budget.
+
+The first loop variant exceeded the macOS linked compilation budget during
+package-linked bytecode emission. Removing two unreachable fallback returns
+after the already-unconditional word-scanner loops restored native linked
+verification. Exhaustion/delimiter returns remain inside those loops. The existing
+two-scanner word/cursor regression and its historical baselines pass.
+The retained implementation passes macOS and offline Linux ARM64 linked gates
+without raising any budget, timeout or capture limit.
+
+The intersection and word regressions, full host diagnostic, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff
+checks pass. Both native platforms pass 76 optimized/sanitized linked checks
+plus 24 graph, 118 compiler, 40 binding and 18 merge cases, including exact
+current compiler self-bytecode reproduction. All four native stderr files are
+empty. Full optimized sweep inventories agree across platforms; every per-entry
+attempt remains unchanged: 86/119 accepted, one rejection and 32 instruction
+budget failures. No native coverage gain or full-sweep sanitizer claim is made.
+
+Evidence: `/private/tmp/oxide-flow-meet-final-{unit,words,profile,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`;
+retained macOS linked proof: `oxide-flow-meet-trim-linked-mac.{log,err}`.
+The rejected untrimmed variant uses `oxide-flow-meet-loop-linked-mac.{log,err}`;
+its focused/profile results are not the retained native gate evidence.
+Read-only release audit retains eight failures. All 33 pending native roots,
+authenticated images, full typing/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Admission Word-Scan Overhead
+
+The two measured admission word scanners now check cursor exhaustion directly,
+avoiding a negating helper call for each character. `CompilerLocalFlow::word:`
+still skips leading whitespace; `OxCompiler::packagePlanWord:` still does not.
+Neither consumes the stopping delimiter. End-of-input, repeated calls and
+subsequent cursor advancement retain the original behavior. No new cache,
+provider, field, token rule, validation bypass or resource limit is introduced.
+
+A differential Rust regression covers nine fixtures for both scanners, including
+empty input, spaces/tabs/CRLF, quoted text, NUL and exhaustion, with repeated
+reads and explicit delimiter advancement. On 4,096-character words, plan scanning
+drops from 90,128 to 73,739 host VM instructions and flow scanning from 90,134
+to 73,745: 16,389 fewer each, about 18.2%. The test requires more than 5% savings.
+
+The full HTTP-form admission diagnostic falls from 52,121,019 to 50,153,796
+profiled host instructions, saving 1,967,223 (3.77%). Both counts exclude the
+three constructor instructions before profiling. The unchanged 50-million
+host limit still fails during final local-name validation; the expanded
+diagnostic completes with a valid compiler-check report. This is not native
+entry acceptance or an overall wall-time improvement. Retained checker artifact:
+`f29ac727160d8992f45e54af103e3f6099eda9e20290527b578e860e036cca69`.
+
+Empty-intersection shortcuts were also tested but not retained. Both the
+two-sided guard and a narrowed empty-left guard exceeded the unchanged macOS
+native linked budget during package-linked bytecode emission. The two-sided
+variant's full host workload was also worse than word scans alone (50,237,084).
+Both guards and their focused tests were removed. Small synthetic savings do
+not justify a native linked regression; there is no guard/cache in `meet:right:`.
+
+The retained scanner regression and full diagnostic, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff
+checks pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked
+checks and 24 graph, 118 compiler, 40 binding and 18 merge cases, including
+exact current compiler self-bytecode reproduction. All four native stderr
+files are empty. Full optimized sweeps agree across platforms, with every
+per-entry attempt unchanged: 86/119 accepted, one rejection and 32 instruction
+budget failures. Full-sweep sanitizer coverage is not claimed.
+
+Evidence: `/private/tmp/oxide-admission-words-final-{unit,profile,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Rejected variants: `oxide-admission-flow-*` and `oxide-admission-flow-left-*`.
+Read-only release audit retains eight failures. The 33 pending roots,
+authenticated images, full type/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Full Entry Admission Cost Attribution
+
+A new ignored host-VM diagnostic executes the generated
+`NativePackageEntryCheck::check:order:` workload, rather than ordinary compiler
+bytecode emission. It collects the actual dependency-first source closure,
+rejects paths outside the repository, emits fresh entry-checker bytecode under
+the unchanged 50-million compiler limit, and records checker/source SHA-256s.
+It runs the checker with both the existing 50-million limit and an explicitly
+diagnostic 200-million limit, reports deterministic exclusive function costs,
+checks that their sum equals charged work on success/failure, and verifies source
+snapshots remain unchanged. A normal regression proves profiling preserves nested
+call results, output and exact host budget exhaustion, including partial unwind.
+
+For `runtime/http-request-form-driver.oox`, the 50-million host run fails in
+`check:initial:names:` through `checkLinkedLocalNames:`: final local-flow
+validation, not source merging or ordinary bytecode emission. The expanded
+diagnostic finishes with a valid compiler-check report after 52,121,019 profiled
+instructions. Three constructor instructions precede profiling; these counts
+exclude them, while the VM's unchanged limit includes them. The host failure
+occurs at exactly 50,000,000 total charged steps. This differs from native
+exhaustion tick accounting and is not native entry acceptance.
+
+The complete host checker profile attributes 8,744,582 exclusive instructions to
+field lookup, 4,679,962 to `packagePlanWord:`, 4,127,676 to parameter-type lookup,
+2,895,458 to local-flow word parsing and 2,380,841 to flow-state intersection.
+These are exclusive costs, not inclusive phase totals. The prior 25,633,449-step
+ordinary HTTP-form compilation profile measured a different workload and did not
+locate this final admission gate. Final local-name/flow parsing is now a concrete
+optimization target; no optimization or production budget increase is claimed.
+
+Controls retain identical outcomes at both limits: hello is valid after 16,105
+profiled instructions, and commerce rejects its unsupported static-call emission
+after 1,317,460. All three use checker artifact SHA-256
+`52f4d17c4a9002fcd5122fb746ff18e8ac9452aa25400033247edf341499e5b7`.
+The host diagnostic reads canonical filesystem paths; it does not reproduce native
+source grants, arena limits, sanitizer behavior or authenticated provenance.
+
+The accounting regression, all three ignored diagnostic runs, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff checks
+pass. Read-only release audit still reports eight failures. This milestone changes
+only Rust test code and documentation, not production runtime or Objective Oxide
+sources. The preceding current-source macOS/offline Linux native proofs remain
+the latest native evidence; native sweeps were not rerun for this test-only change.
+Coverage remains 86/119, with one rejection and 32 instruction-budget failures.
+All 33 pending roots, remaining native/type/ownership/resource/deployment gates
+and default Rust dispatch remain unchanged. Production readiness is not established.
+
+Run with `OOX_ENTRY_PROFILE_INPUT=runtime/http-request-form-driver.oox cargo test
+--manifest-path bootstrap/engine/Cargo.toml --offline
+native_entry_check_execution_cost_profile -- --ignored --nocapture` (one shell
+command). Omit the environment variable for the same default workload.
+Evidence: `/private/tmp/oxide-entry-profile-{http,hello,commerce,unit,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Native evidence: `/private/tmp/oxide-entry-merge-entries-{mac,linux}.{json,err}`
+and `oxide-entry-merge-linked-{mac,linux}.{log,err}`.
+
+### Native Entry Token Merge Loop
+
+Native entry admission now isolates import-token filtering in `appendTokens:to:`
+and checks cursor exhaustion directly. This removes a negating message call per
+token while preserving the previous two-row consumption after `import`, including
+truncated/malformed records and blank rows. Chunk sizes, separators, source
+hashing, library-main removal, validation order and all resource ceilings remain
+unchanged. The compiler itself is unchanged by this milestone.
+
+A differential Rust regression compares the old loop with the retained loop over
+nine empty, ordinary, interleaved-import, truncated, blank and CRLF fixtures;
+it also checks repeated appends and exact 4,096-row output. That synthetic merge
+drops from 180,238 to 163,850 host VM instructions (16,388 fewer, about 9.1%),
+with a regression bound requiring more than 5% savings. This is loop-only
+diagnostic evidence, not an overall compiler throughput or native budget claim.
+
+The focused regression, 385 package checks, 658 tooling tests, 189-source typing
+(194 core symbols), formatting and diff checks pass. macOS and offline Linux
+ARM64 each pass 76 optimized/sanitized linked checks and 24 graph, 118 compiler,
+40 binding and 18 merge cases, including exact current compiler self-bytecode
+reproduction. All four native stderr files are empty. Full optimized sweeps
+agree across platforms: 86/119 accepted, one compiler rejection and 32 instruction
+budget failures. Every per-entry attempt matches the preceding verified sweep;
+source-bound graph/binding evidence is regenerated, not reused. No previously
+pending root is newly accepted, and the full sweep is not sanitized.
+
+Evidence: `/private/tmp/oxide-entry-merge-entries-{mac,linux}.{json,err}`,
+`oxide-entry-merge-linked-{mac,linux}.{log,err}`, and
+`oxide-entry-merge-{unit,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Read-only release audit still reports eight failures. The 33 pending roots,
+authenticated images, full typing/ownership parity, native lifecycle, sanitizer
+sweep and deployment gates remain open. Default Rust dispatch and retained
+releases are unchanged; production readiness is not established.
+
+### Native Smoke Failure Context
+
+Linked/entry smoke child failures now identify the exact command and argv,
+including the compiler input, lowering artifact or C compilation options.
+A shared result checker preserves successful stdout bytes, strict zero-status/
+zero-stderr acceptance and the original spawn-error cause. Failure metadata
+snapshots argv, exit status, signal and error code; JSON-escaped operation
+context avoids ambiguous embedded line breaks. Eight focused tests cover these
+contracts. Child execution, deadlines, buffers, raw entry-attempt classification
+and native report schemas are unchanged.
+
+Field-dispatch filters were explored first. The all-control variant reduced
+a long-prefix fixture from 118,996 to 78,035 instructions and the diagnostic
+HTTP-form workload from 25,633,449 to 23,055,039. However, it exceeded the native
+linked instruction budget during package-linked bytecode emission on macOS
+and Linux. A narrower brace filter also failed the macOS linked budget.
+Both variants and their added scanner/driver tests are discarded; the prior
+verified compiler/driver are restored. Those diagnostic savings are not
+production progress or retained acceptance. This failure motivated explicit
+child-operation context instead of another unlabeled assertion.
+
+The retained tooling change passes all eight focused result tests, six existing
+field Rust regressions, both host/bootstrap policies, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff
+checks. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked
+checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact
+current compiler self-bytecode reproduction. All four stderr files are empty.
+The full optimized inventory is identical across platforms and to the previous
+verified compiler: 86/119 accepted, one rejection and 32 instruction-budget
+failures. No additional entries or full-sweep sanitizer coverage are claimed.
+
+Evidence: `/private/tmp/oxide-native-child-context-{linked,entries}-{mac,linux}.{json,err}`;
+logs: `oxide-native-child-context-{unit,rust,focused,package,tooling,typecheck,format,release-audit}.log`.
+Discarded filters use `oxide-field-controls-*` and `oxide-field-braces-*`.
+Release audit retains eight failures. The 33 pending entries, authenticated
+images, full typing/ownership parity, native lifecycle, sanitizer sweep and
+deployment gates remain open. Default Rust dispatch and retained releases
+are unchanged; production readiness is not established.
+
+### Absent-Class Field Scan Guard
+
+Field inference now rejects a source scan when no complete declaration row
+for the requested class can occur. The guard covers all four LF/CRLF combinations
+between the class keyword, identifier and following row; the existing exact
+scanner still decides depth, field identity and the first class match.
+Sixteen differential cases preserve prefix names, mixed newlines, duplicate/
+nested classes, malformed depth, truncated declarations and empty inputs.
+A missing-class query after 4,096 prefix tokens drops from 119,078 VM
+instructions to 48. No cache or new inference rules are introduced.
+
+This is a targeted negative-query improvement, not an overall speed claim.
+The diagnostic HTTP-form workload does not improve: it changes from 25,632,099
+to 25,633,449 instructions (+1,350, approximately 0.0053%), with the same
+219,126-byte output size. The initial prefix-only guard likewise provided no
+workload benefit and is superseded by the full-row guard. Production instruction
+limits and native deadlines are unchanged.
+
+Six selected field Rust regressions, both policy harness checks, 385 package
+checks, 650 tooling tests, 189-source typing (194 core symbols), formatting
+and diff checks pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized
+linked checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with
+exact current self-bytecode reproduction. All four stderr files are empty.
+Full optimized inventories match at 86/119 accepted, one rejection and 32
+instruction-budget failures; no entry outcomes change or full-sweep sanitizer
+coverage is claimed.
+
+Retained evidence: `/private/tmp/oxide-field-class-exact-{linked,entries}-{mac,linux}.{json,err}`;
+logs: `oxide-field-class-exact-{focused,profile,package,tooling,typecheck,format,release-audit}.log`
+and `oxide-field-class-exact-units-final.log`. Prefix-only experiments use
+`oxide-field-class-guard-*` and are not the retained implementation.
+Release audit retains eight failures. The 33 pending entries, authenticated
+images, complete type/ownership parity, native lifecycle, sanitizer sweep and
+deployment gates remain open. Default Rust dispatch is unchanged; production
+readiness is not established.
+
+### Function Inventory Memoization
+
+The measured function-name scan hot spot now retains one exact source/result
+pair. Repeated lookups of the same token string return the existing inventory;
+a different source replaces it, including empty inventories. No multi-entry
+index, declaration-rule change or negative-name insertion is introduced.
+Thirteen differential fixtures, each repeated, retain order, duplicates,
+malformed/truncated token behavior, empty identifiers, CRLF, source changes
+and pre-existing diagnostics. For a 4,096-token prefix, a populated inventory
+costs 65,607 instructions cold and 10 warm; an empty inventory costs 65,569
+cold and 10 warm. Shared host/bootstrap/native policies verify repeated results
+and invalidation by an empty source.
+
+On the same diagnostic HTTP-form workload, host VM instructions fall from
+29,105,365 (previous retained scan optimization) to 25,632,099: 3,473,266 fewer,
+11.93%. Both emit 219,126 bytes; byte count equality alone does not establish
+identical artifacts. This existing ignored diagnostic uses an expanded ceiling,
+not native acceptance or an overall wall-time estimate. Production limits and
+native child deadlines remain unchanged.
+
+The three selected Rust regressions (new inventory differential/cost test and
+two existing call-arity tests), both policy checks, 385 package checks, 650
+tooling tests, 189-source typing (194 core symbols), formatting and diff checks
+pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked checks
+plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact current
+self-bytecode reproduction. All four stderr files are empty.
+Full optimized inventories match at 86/119 accepted, one rejection and 32
+instruction-budget failures; all entry outcomes are unchanged. No accepted-entry
+gain or full-sweep sanitizer coverage is claimed.
+
+Evidence: `/private/tmp/oxide-function-inventory-{linked,entries}-{mac,linux}.{json,err}`;
+logs: `oxide-function-inventory-{unit,units,focused,profile,package,tooling,typecheck,format,release-audit}.log`.
+The comparison profile is `oxide-field-scan-profile-retained.log`.
+Release audit retains eight failures. The 33 pending entries, authenticated
+images, full typing/ownership parity, native lifecycle, sanitizer sweep and
+deployment acceptance remain open. Default Rust dispatch and retained releases
+are unchanged; production readiness is not established.
+
+### Field Scan Instruction Cost
+
+The diagnostic profiler identified field-type source scanning as a major cost
+in `runtime/http-request-form-driver.oox`. The retained change inlines cursor
+exhaustion in `argumentFieldType`, removing one compiler-helper call per token
+without changing scanning, field typing or introducing cache state.
+Sixteen differential queries preserve exact results for repeated/missing fields,
+nested-body exclusion, changed/empty sources, CRLF and distinct class/field
+identities. A 4,096-token prefix fixture drops from 135,362 to 118,966 VM
+instructions (12.1%). Shared host/bootstrap/native policies retain repeated
+lookup and source-change checks.
+
+On the same diagnostic HTTP-form workload, total host VM instructions fall
+from 30,287,233 to 29,105,365 (1,181,868 fewer, 3.90%). Both runs emit 219,126
+bytes; size equality alone is not a byte-for-byte comparison. This existing
+ignored profiler uses an expanded diagnostic ceiling and is not native entry
+acceptance or an end-to-end time estimate. Production limits were not raised.
+Inlining changes exclusive caller/descendant attribution, so the field method's
+exclusive count must not be compared as though its call graph were unchanged.
+
+A 256-entry JSON cache and a single-entry memo were explored first. Although
+the JSON variant lowered this host workload to 25,534,954 instructions, both
+cache variants exceeded the native linked instruction budget and are discarded.
+No cache fields, initialization or lookup state remain. Their exploratory
+evidence is under `/private/tmp/oxide-field-cache-*`; it is not acceptance.
+
+The retained implementation passes both selected Rust regressions, both policy
+harness checks, 385 package checks, 650 tooling tests, 189-source typing
+(194 core symbols), formatting and diff checks. macOS/offline Linux ARM64 each
+pass 76 optimized/sanitized linked checks plus 24 graph, 118 compiler, 40 binding
+and 18 merge cases with exact current compiler self-bytecode reproduction.
+All four final stderr files are empty. Full optimized inventories match at
+86/119 accepted, one rejection and 32 instruction-budget failures; all entry
+outcomes remain unchanged. Full-sweep sanitizer coverage is not claimed.
+
+Baseline profile: `/private/tmp/oxide-form-cost-current.log`.
+Retained evidence: `oxide-field-scan-{linked,entries}-{mac,linux}-retained.{json,err}`;
+logs: `oxide-field-scan-{profile,units,focused,package,tooling,typecheck,format,release-audit}-retained.log`
+and `oxide-field-scan-unit.log`. Release audit retains eight failures.
+The 33 pending entries, authenticated images, full typing/ownership parity,
+native lifecycle, sanitizer sweep and deployment acceptance remain open.
+Default Rust dispatch is unchanged; production readiness is not established.
+
+### Parameter Emission Verification Recovery
+
+The previously pending macOS native gate for bounded parameter-instruction
+emission now passes on the unchanged compiler/driver source. Linked and entry
+verification ran sequentially with the existing 170-second child deadlines and
+unchanged resource profiles. No source workaround, timeout increase or release
+rebuild was used. The earlier timeout observations are retained below as history;
+their cause is not established by this successful recovery.
+
+macOS passes 76 optimized/sanitized linked cases plus 24 graph, 118 compiler,
+40 binding and 18 merge checks, including exact current self-bytecode
+reproduction. Both recovery stderr files are empty. Its full optimized entry
+inventory is identical to the current-source isolated Linux evidence at
+86/119 accepted, one compiler rejection and 32 instruction-budget failures.
+Thus the missing macOS proof is closed, but no additional entries are accepted.
+
+Fresh sequential verification passes all seven selected parameter Rust
+regressions, both host/bootstrap policies, 385 package checks, 650 tooling tests,
+189-source typing (194 core symbols), formatting and diff checks.
+Read-only release audit still fails eight gates. Full-sweep sanitizer,
+33 pending entries, authenticated images, complete typing/ownership parity,
+native lifecycle and deployment acceptance remain open; default Rust dispatch
+and retained releases are unchanged. This is not production readiness.
+
+macOS evidence:
+`/private/tmp/oxide-parameter-emission-{linked,entries}-mac-recovery.{json,err}`.
+Matching Linux evidence:
+`oxide-parameter-emission-{linked,entries}-linux-isolated.{json,err}`.
+Fresh logs:
+`oxide-parameter-emission-{units,focused,package,tooling,typecheck,format,release-audit}-recovery.log`.
+
+### Bounded Parameter Instruction Emission
+
+The parameter-instruction emitter now iterates over name rows instead of
+recursing. Nine differential fixtures preserve exact output, duplicate names,
+blank-row skipping, whitespace, CRLF and final newline behavior. Default-depth
+tests cover 128 emitted parameters and 128 blank rows before a final name;
+the recursive baseline exhausts call depth. Shared host/bootstrap policies
+assert exact long-list output. The supported eight-argument limit is unchanged;
+this is a helper-depth fix, not acceptance of oversized signatures.
+
+Seven selected Rust regressions, both policy checks, 385 package checks,
+650 tooling tests (isolated rerun), 189-source typing (194 core symbols),
+formatting and diff checks pass. Offline Linux ARM64 passes 76 optimized/
+sanitized linked checks and 24 graph, 118 compiler, 40 binding and 18 merge
+cases, with exact current compiler self-bytecode reproduction. Linux optimized
+entry acceptance remains 86/119, with one rejection and 32 instruction-budget
+failures; all entry outcomes are unchanged. Both final Linux stderr files
+are empty.
+
+Current macOS native verification is incomplete: initial linked/entry attempts
+timed out during seed build; isolated reruns timed out at C compilation and
+seed build respectively. Initial Linux C builds and tooling subprocesses also
+timed out, then passed in sequential isolated reruns. No deadline or resource
+limits were increased. These observations do not establish the cause of the
+macOS failures, and older macOS evidence does not verify this source revision.
+
+Final Linux evidence:
+`/private/tmp/oxide-parameter-emission-{linked,entries}-linux-isolated.{json,err}`.
+macOS failures: `oxide-parameter-emission-{linked,entries}-mac-isolated.err`.
+Logs: `oxide-parameter-emission-{units,typecheck,package,format,release-audit}.log`,
+`oxide-parameter-emission-focused-final.log` and
+`oxide-parameter-emission-tooling-isolated.log`.
+Release audit retains eight failures. Current macOS native reruns, 33 pending
+entries, full-sweep sanitizer, authenticated images, complete typing/ownership
+parity, native lifecycle and deployment gates remain open. Default Rust dispatch
+is unchanged; production readiness is not established.
+
+### Shared Bytecode Parameter Extraction
+
+Bytecode signature helpers now reuse bounded name extraction instead of two
+duplicate recursive scans. Twelve fixtures through both entry points preserve
+exact names and malformed/delimiter behavior. Default-depth tests and shared
+host/bootstrap/native policies verify 128-row extraction and long-prefix search.
+The host summary fixture drops 1,343 bytes (584,957 to 583,614); this is not a
+native image size or overall speed measurement. Parameter limits, signature
+typing and parameter-instruction emission remain unchanged.
+
+Seven selected Rust regressions, 385 package checks, 650 tooling tests, typing
+and formatting pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized
+linked checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with
+exact current self-bytecode reproduction. All four final stderr files are empty.
+Full optimized inventories match at 86/119 accepted and 33 pending, all outcomes
+unchanged. The first Linux sweep lost its Docker daemon connection; the isolated
+rerun after daemon restoration passes without configuration or limit changes.
+Evidence: `/private/tmp/oxide-parameter-shared-linked-{mac,linux}.{json,err}`,
+`oxide-parameter-shared-entries-mac.{json,err}` and
+`oxide-parameter-shared-entries-linux-isolated.{json,err}`.
+Release audit retains eight failures. Full-sweep sanitizer, authenticated images,
+native lifecycle, complete type/ownership parity and production acceptance
+remain open; Rust is not removed.
+
 ### Bounded Protocol Claim Traversal
 
 Claims now iterate over aligned claim/container cursors, preserving first unknown
@@ -2201,3 +3341,19 @@ different toolchain proves GCC acceptance. These are local container findings,
 not an observed hosted Ubuntu/x64 CI result. VM-generated seed C does not prove
 independent cold bootstrap. Package release, staging/security/physical-resource
 gates and default Rust removal remain separate and incomplete.
+
+## Webhook Authority Verification
+
+The macOS internal webhook adapter milestone requires an independent Linux run:
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml --lib webhook_authority_ -- --test-threads=1
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml --lib webhook_policy_ -- --include-ignored --test-threads=1
+```
+
+These exercise private credential/tolerance precedence, unavailable-binding
+refusal, real clock use, invalid-body/signature recovery, signed tolerance range,
+exact text bounds and generated C under ASan/UBSan. Linux must use its real crypto
+linker and private-file checks. A macOS pass is not Linux acceptance, public
+Payment linkage, installed-image acceptance or production readiness. See
+`docs/ecommerce.md` for the bounded adapter contract.

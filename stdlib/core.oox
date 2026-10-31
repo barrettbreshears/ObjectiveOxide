@@ -36,6 +36,9 @@ protocol SourceCursor {
     msg peek;
     msg next;
     msg isEmpty;
+    msg position;
+    msg takeAsciiWhile alphabet: &String;
+    msg resetTo source: &String;
 }
 
 protocol SourceCursorFactory {
@@ -46,10 +49,14 @@ protocol TokenCursor {
     msg peek;
     msg next;
     msg isEmpty;
+    msg position;
     msg remaining;
+    msg advance count: Number;
+    msg advanceUntil stops: &String;
     msg callTokens;
     msg tokenAt offset: Number;
     msg callTokensAfter offset: Number;
+    msg prefix count: Number;
 }
 
 protocol TokenCursorFactory {
@@ -74,6 +81,7 @@ protocol Runnable {
 }
 
 protocol ConfigStore {
+    msg has key: String;
     msg get key: String;
     msg set key: String;
 }

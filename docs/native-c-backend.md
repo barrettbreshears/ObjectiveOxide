@@ -1,5 +1,532 @@
 # Generated Native Execution
 
+### Native JSON Document Parsing (2026-10-30)
+
+Public `Json.parse` now supports all JSON roots with strict document/Unicode
+validation, exact integer storage, provider-compatible numeric normalization and
+GC-rooted construction. Process Json argument schemas are validated before
+allocation, source-handle duplication and launch. See
+[the parser and numeric contract](native-json-number-normalization.md) for tests,
+unchanged resource bounds and remaining ScalarVm/platform qualification gaps.
+
+Explicit immutable artifact input grants and the production compiler body entry
+are documented in [Native Artifact Inputs](native-artifact-inputs.md). Ordinary
+source grants retain their shared bound, and output grants remain write-only.
+
+### Staged Compiler Execution Contract (2026-10-29)
+
+`oox-staged-compiler.oox` is a native staged frontend for `bytecode`, `compile`
+(default) and `lower`. Source modes use the `project` directory grant and logical
+`compiler.input`; `lower` reads the explicitly granted `native.input` bytecode.
+The frontend imports the captured compiler and `NativeCompilerBackend`, not the
+C backend implementation. Other command modes are explicitly refused.
+
+For C output, the caller must bind:
+
+- `--output compiler.lowering.bytecode WORK/compiler-input.ooxbc`;
+- `--execute compiler.lowering.backend TRUSTED_STAGED_BACKEND`;
+- `--execute-directory compiler.lowering.work WORK`.
+
+`WORK` is caller-owned scratch space; the native output primitive atomically
+publishes mode-0600 bytes. Only acknowledged file/directory synchronization
+(publication result 1) permits execution. The child receives a fixed compiler
+resource profile, `native.input=compiler-input.ooxbc` and one matching source
+grant, relative to its descriptor-bound working directory. Its fixed argument
+layout includes `native.expected_sha256`, computed from the frontend's immutable
+bytecode. The trusted executable must be compiled from
+`runtime/native-staged-backend.oox`; the legacy driver is not interchangeable.
+That backend verifies the exact input digest before lowering, so a substituted
+execution directory cannot silently change the bytecode. Executable identity
+must still be bound by the caller/image verifier. The child gets no inherited
+environment or dynamically constructed command. Existing 8 MiB byte/input and
+publication limits apply; child output is bounded to 2 MiB. Deadlines must be
+canonical positive integers at most 170000 ms (`compiler.backend.timeout`,
+default 170000); collector limits retain their existing meanings.
+
+Cancellation, timeout, signal, nonzero exit, stderr, invalid C prefix or invalid
+LF framing refuse the result. Private child diagnostics are not echoed. Exactly
+one transport newline is removed before the frontend's own `println`, preserving
+complete C-output parity. There is no compiler install, executable publication,
+application execution or native-image export in this contract.
+
+The smoke verifies normal and ASan/UBSan component behavior, including a bytecode
+metadata fixture above 4 MiB. It also requires exact captured self-reproduction
+of the staged frontend. That required gate currently refuses the unchanged
+instruction budget in both variants, so the command exits nonzero despite its
+50 passing component checks. Do not use those checks as default-command/image,
+Linux, physical-resource or production acceptance. Current scoped evidence is
+`build/verification/staged-compiler.json`.
+
+### Bounded Cursor Advancement (2026-10-29)
+
+Generated token cursors implement `advance:` with one Number argument, EOF
+clamping and an actual-consumption result. Each consumed record and scanned byte
+is charged to the existing native resource profile. Source cursors reject the
+selector; ordinary object methods remain independent. Normal and ASan/UBSan
+fixtures cover retained views, borrowed state, collection, invalid calls and
+instruction exhaustion. The scalar and bootstrap VMs implement the same contract.
+
+The compiler uses this primitive for validation alignment only. Updated local
+compiler/backend C references reproduce exactly, and the fresh 20-stage bootstrap
+passes. The combined captured-input command remains a failed private admission
+probe, not a promoted entry or image. See `build/verification/cursor-advance.json`
+and the current production-readiness checkpoint; resource limits are unchanged.
+
+### Captured Compiler Entry (2026-10-29)
+
+The additive `oox-captured-compiler.oox` entry now passes complete legacy-output
+comparisons normally and under ASan/UBSan, including the actual compiler source
+with only a directory grant. Its token/debug inputs come from immutable admitted
+captures. The syntax checker produces a separate compiler-compatible projection;
+there is no second lexer pass or file-backed fallback. The program and compiler
+artifacts match the local package build, and the compiler reproduces itself
+exactly before native lowering. Resource profiles remain unchanged.
+
+See [Native Source Collection](native-source-imports.md) for publication/order
+contracts and remaining migration work. Existing native command/image selection
+and the default Rust host are not yet routed through this entry. This local
+component acceptance does not establish Linux, deployment or production readiness.
+Both current-source 20-stage bootstraps pass after local C-reference regeneration;
+see `build/verification/captured-compiler.json` for source-bound evidence and the
+remaining release failures.
+
+### Native Source Collector
+
+`oox-source-collector.oox` now uses the existing descriptor-bound capture provider
+and `.oox` graph policy to collect real filesystem sources without Rust I/O or
+parser fallback. A raw-source `.oox` lexer/parser admits each whole parent before
+following its imports; exact logical paths deduplicate and immutable records
+publish in dependency postorder. Normal and ASan/UBSan C-seeded checks include
+the actual compiler source. See [Native Source Collection](native-source-imports.md)
+and `build/verification/native-source-collector.json` for limits and evidence.
+
+The compiler's token/debug paths have not yet been changed to consume those
+snapshots. This component does not remove the default Rust host, establish
+current Linux/physical-resource acceptance, or complete production readiness.
+Older checkpoint counts below are historical, not current collector acceptance.
+
+### Static ASCII Constants
+
+After full Json string decoding, eligible ASCII constants of every length now
+use immutable static C bytes instead of allocating an arena copy. Existing raw
+Unicode/slash-escape, trigraph and DEL exclusions still use the numeric-scalar
+fallback, as do non-ASCII values. Lengths include embedded data, not a C-string
+terminator. Exact `no_cr` metadata comes from the decoded text; conservatively
+clearing it on all short constants disabled existing token-cursor fast paths.
+No string, arena, instruction, deadline or output ceiling changes, and all
+existing GC root scans/mark calls remain in place.
+
+Paired old/new tests execute 19 valid literal cases in normal and ASan/UBSan
+builds after 5,000 ordinary Json allocations, checking bytes, ownership and CR
+metadata through real collection. Malformed strings still refuse. Callback GC
+fault injection now explicitly allocates owned names: immutable static names
+correctly survive without tracing and cannot prove an owned-name tracing bug.
+
+### Current Process Execution Gate
+
+Children now wait on a private socket before any setup or exec. The parent must
+verify the child process group before releasing the token; unknown groups refuse
+even after `EACCES`/`ESRCH`. Unsupported SIGCHLD reapers refuse before fork, and
+cleanup targets the group plus its owned unreaped leader. See
+`docs/native-process.md` for exact cancellation, deadline and release-point
+semantics. Focused normal/sanitizer fixtures and the current selected library
+suite pass; the earlier 395-marker failure's exact errno remains unknown.
+Historical process-postcondition descriptions below do not describe the current
+admission rule. Current evidence is `build/verification/process-exec-gate.json`;
+combined-entry diagnostic headroom is 269,734 instructions, not scalability or
+production acceptance. Native filesystem imports, default Rust-host removal
+and current Linux/physical-resource acceptance remain open.
+
+### Descriptor-Bound Source Capture
+
+`Directory.captureSource(root: String, relative: String) -> Json` is native-only.
+`Directory.captureSourceBounded(root: String, relative: String, maxBytes: Number)`
+returns the same Json snapshot under an explicit per-call UTF-8 byte allowance.
+Grant content authority explicitly with `--source-directory KEY DIRECTORY` after
+the launcher's `--` application separator. The result contains UTF-8 `text`,
+its exact `bytes` count and `identity` (`device:inode`), all from the same open
+file descriptor. Rust source execution and the bootstrap VM refuse this call;
+they do not provide a fallback. Existing `--directory-read` metadata grants and
+ordinary `--source` snapshots do not authorize directory content reads.
+
+Each root is opened once with directory/no-follow/close-on-exec flags and retained
+until exit. Root replacement after admission does not redirect reads. The final
+root locator cannot be a symlink or carry a trailing slash (except `/` itself);
+ancestor components of the explicitly supplied root locator may resolve normally.
+Relative paths follow strict SourcePath rules: no absolute paths, dot/empty
+components, backslashes, colons or controls. Component traversal is descriptor-
+relative with no-follow on every component; symlinks, directories, FIFOs and
+other nonregular final entries refuse. Hard links retain their shared identity.
+
+Limits are 32 root grants, 4,096 successful captures (including repeats), and
+16,384 relative-path bytes. Captures share the existing cumulative 8 MiB source
+snapshot budget with ordinary source/asset snapshots. The bounded variant admits
+only allowances from zero through 8,388,608 inclusive, before per-call path
+validation or descriptor traversal. Its effective allowance is the smaller of
+that value and the remaining shared budget. A regular file whose initial size
+exceeds this allowance refuses before payload allocation or reading. An empty
+file is admissible with zero allowance. UTF-8 bytes, not characters, consume the
+allowance. The original two-argument call delegates with the existing 8 MiB
+ceiling; its authority, admission errors and cumulative accounting are unchanged.
+The helper checks regular-file size before allocation, probes EOF, rechecks
+device/inode/size/mode/mtime/ctime and validates UTF-8. Captured bytes remain
+immutable and alive through all other exit callbacks. Refusals are fatal native
+diagnostics. These checks are not an atomic project snapshot, filesystem sandbox,
+content authentication or a guarantee against every concurrent writer.
+The probe allocates and reads at most the initial size plus one byte, hence at
+most the effective allowance plus one. A growth/shrink or metadata change still
+refuses without publishing a capture or consuming successful-capture bytes.
+This primitive is a loader prerequisite, not an automatic native import loader;
+the compiler must still validate each complete parent before reading children.
+
+Five focused tests cover source/VM refusal, compiler typing/effects, normal and
+ASan/UBSan execution, authority separation, actual byte/count limits, unsafe
+entries, pinned roots, immutable repeated captures, exit ordering and a forced
+read-time mutation. The collection-lifetime test retains the snapshot and its
+extracted text/identity through 5,000 ordinary Json allocations; normal and
+ASan/UBSan builds each observe four existing collector invocations and exact
+post-collection values. Test-only counting does not force GC, reduce a pool or
+raise a limit. `node scripts/native-source-directory-smoke.mjs` additionally
+uses C-seeded native compiler/backend executables to reproduce exact compiler
+outputs and compile/execute a real private directory read with an empty
+environment. This is not independent cold-bootstrap provenance.
+
+Initial full bootstrap verification failed at stage 13 (`compile:oox-native.oox`)
+with `instruction budget exceeded`. Balanced compiler module assembly now restores
+two complete, exact twenty-stage runs under the unchanged limits. The compiler-only
+exact reproduction and source-capture smoke also pass; only 99,858 instructions
+of combined-entry headroom remain. A separate normal process-group stress failure
+remains unresolved despite 10,000 nonreproducing diagnostic launches. No instruction,
+memory, output or deadline ceiling was raised. Automatic
+native filesystem import collection, default Rust-host removal, Linux/physical
+resource acceptance and production readiness are not established.
+
+### Historical Parent Process Group Postcondition
+
+This checkpoint predates the waiting-child barrier above. Its errno admission
+rule is superseded; current code always requires positive group proof.
+
+The parent process-group setup now accepts a failed `setpgid(child, child)`
+only under its existing `EACCES`/`ESRCH` handling or when an immediate
+`getpgid(child) == child` observation verifies isolation. A different group or
+an unavailable observation after another setup error still fails closed. The
+child PID is still owned and unreaped at this check; no cached group identity
+or blanket errno exemption is introduced. Child-side checks, cancellation,
+individual-child kill on refusal and cleanup/reaping are unchanged.
+
+The earlier full compiler shard exposed a parent-side setup failure without
+capturing its errno. A diagnostic-only baseline run completes 9,205 launches
+before the unchanged execution deadline, without reproducing that sporadic
+failure. It is not recorded as a passing stress run. A deterministic baseline
+fixture forces `EPERM` after establishing the real child group; the old parent
+rejects it even though the observed group equals the child PID. This proves the
+valid-postcondition rejection addressed here, not the errno of the earlier run.
+
+The language-compiled ASan/UBSan regression passes 1,000 normal launches, 64
+child-side verified-isolation recoveries, 64 child-side refusals, 64 parent-side
+verified-isolation recoveries, and parent-side refusals for both a different
+group and an unavailable observation. Refused payloads cannot write a marker;
+successful payloads verify their own group, empty environment, granted working
+directory and descriptor closure. Current full compiler and native-bootstrap
+verification supersede the open stress failure in the checkpoint below, without
+claiming every process failure or cross-platform behavior is resolved.
+
+### Early Long-ASCII Literal Admission
+
+`NativeC.literal:` now checks the existing long-ASCII C-string representation
+before building a numeric codepoint list that would be discarded. The guard
+still excludes raw Unicode/slash escapes, trigraph candidates and DEL. UTF-8
+byte length must equal the Unicode cursor position. Count-only cursor advances
+are batched four at a time; `SourceCursor.next` saturates at EOF, so trailing
+advances cannot increase the position. Numeric fallback, the 1,024-character
+threshold, emitted C representation and all runtime resource ceilings remain
+unchanged. No host primitive is added.
+
+Twenty-two paired literal cases preserve complete C output, including threshold
+boundaries, non-ASCII, embedded NUL, escapes and malformed JSON. The emitted
+valid cases execute with exact output under ASan/UBSan. A 32,768-byte ASCII
+literal falls from 3,369,107 to 2,492,301 VM steps (26%). Three frozen complete
+compiler/driver/entry inputs also emit byte-identical C. That paired diagnostic
+test uses expanded work limits only for measurement, not acceptance. The
+compiler-only input rises by 7,488 steps; this is not a universal speedup.
+
+The current real twenty-stage native bootstrap passes twice on Darwin arm64
+under unchanged production profiles. Both runs agree on source/artifact hashes
+and stage output sizes; current receipts remain in
+`build/verification/native-bootstrap{,-repeat}.json`. The compiler C digest is
+unchanged. Seed preparation still uses the Rust host VM and physical-resource
+acceptance remains false. The broader compiler shard records 210 passes, one
+failure and 21 ignored tests: the native child stress test reports parent-side
+`process group setup failed`. Both bootstrap passes do not close that separate
+failure or establish production readiness.
+
+### Concurrent Child Process Group Setup
+
+Both sides of native process creation establish the child process group so
+cancellation can target the child and its descendants. On Darwin, the child can
+receive `EPERM` from a concurrent `setpgid(0,0)` even when its group is already its
+own PID. The child now checks that postcondition after a failed call and proceeds
+only if isolation is established. Otherwise setup still exits 126. This does
+not ignore permission errors without verification or relax the remaining signal,
+directory, descriptor and executable checks.
+
+A standalone baseline reproduces three failures in 3,000 launches; the repaired
+sequence completes the same workload without failure. Actual language-emitted
+native sanitizer coverage includes 1,000 normal launches, 64 forced failures of
+the syscall with verified isolation, and 64 refusals when isolation is absent.
+Executed fixtures verify group identity, empty environment, granted cwd and
+descriptor closure; refused fixtures cannot write an execution marker. The full
+twenty-stage bootstrap passes twice with the repaired runtime. This is evidence for
+the identified race, not cross-platform proof or overall production readiness.
+
+### Executable Bootstrap Verification
+
+The complete twenty-stage language-owned native bootstrap passes twice on
+Darwin arm64 with matching source/artifact hashes and stage output sizes. These
+accepted runs supersede the older stage-12/13 failure observations below. Local
+reports are `build/verification/native-bootstrap.json` and
+`build/verification/native-bootstrap-repeat.json`. The loop performs exact
+compiler/driver and combined entry regeneration, nested-import execution and
+unsupported-mode rejection without invoking a Rust launcher. Seed preparation
+still uses the existing host VM; this is not the overall zero-Rust end state.
+
+Compile-and-lower now uses the existing compiler resource profile; it emits C
+and cannot use the smaller application-output allowance. The `.oox` program
+and evidence verifier share one profile classifier. Execution and rejection
+remain on the default profile; no profile definitions were enlarged. Language
+fixtures independently check all twenty classifications and reject wrong
+profiles. Physical-resource admission, Linux/image-backed execution, release
+gates and process-start reliability are still open; see production readiness.
+
+### Source Grant Adjacency Locality
+
+Concatenation can reuse adjacent ownerless slices only when their combined span
+fits within one current source grant. That bounds check now starts at the last
+successful grant index and wraps through the whole table on a miss, rather than
+always starting at zero. The hint stores only an index: every candidate's current
+pointer and length are rechecked, and a hint outside the current count starts at
+zero. It neither grants access nor retains a backing pointer. Nonadjacent or
+overflowing slices still fail before probing; every probed grant charges a tick,
+including warm hits. Empty tables and missing spans retain their prior results.
+
+ASan/UBSan coverage checks all 65,536 hint/target rotations across 256 grants,
+slice boundaries, cross-grant refusal, table shrink/replacement, stale hints,
+pointer overflow, full-miss bounds and budget exhaustion on cached hits. A paired
+complete combined-compiler diagnostic preserves exact bytecode output while
+reducing work from 80,110,035 to 79,654,410 ticks on frozen inputs. Those counting
+runs are diagnostics, not full bootstrap acceptance or production readiness.
+
+### Medium And Bulk String Placement
+
+The shared 16-MiB arena front-places allocations below 16 KiB and tail-places
+larger allocations when splitting a fitting free block. Both classes can use
+the entire arena; this is not a partition or a per-class quota. The existing
+mark/sweep collector coalesces adjacent free blocks, resets substring caches,
+and repairs free/large allocation hints. Exact fits do not require another
+descriptor. Interior views retain the same owning block and stable address.
+
+Previously, the 4-KiB boundary interleaved retained medium output fragments with
+discarded bulk strings. Actual native entry lowering could not reserve 1.81 MiB
+despite about 15 MiB free. The 16-KiB boundary resolves that measured workload
+without increasing memory or work limits. Regression coverage includes
+16,383/16,384/16,385 boundaries, simultaneous 8-MiB exact fits, descriptor
+exhaustion and repeated retained 4/8/approximately-16-KiB fragments interleaved
+with discarded 1-MiB allocations before a 2-MiB output allocation. This placement
+heuristic does not eliminate every possible fragmentation pattern.
+
+Production-limited lowering now exactly matches the independent diagnostic host
+reference. At that checkpoint the next self-compilation stage still exceeded
+its instruction ceiling. The current executable bootstrap status is recorded in
+`docs/finish-plan.md`.
+
+### Bounded Substring Result Cache
+
+Native `String.contains` uses a 64-bucket, four-way result cache for haystacks at
+most the existing 8-MiB string bound and needles of 2 through 24 bytes. The key includes haystack
+pointer, length and allocation owner plus copied needle bytes/length, so equal
+needles at different addresses share results without retaining their allocation
+owners. Bucket selection mixes the needle midpoint as well as its edge bytes,
+reducing collisions between same-length names with shared delimiters.
+Each examined way charges `tick()`; hits move to the front and misses evict the
+last way after the existing charged search. Empty, single-byte and oversized
+inputs use their existing paths. Fixed cache storage is outside the string arena
+and stays at or below 16 KiB on the tested host, with the same 256-entry bound.
+Collection clears both substring
+caches before reclaiming blocks, preventing stale results after address and
+descriptor reuse. Strings remain immutable; raw mutable test fixtures explicitly
+clear caches between cases.
+
+The optimized and sanitizer/reference regression checks more than 68,000 byte cases, warm
+positive/negative hits, equal needle values, hash collisions, four-way rotation,
+full-cache eviction, lengths, collection/reuse and budget exhaustion. Complete
+frozen compiler work drops from 87,047,068 to 79,910,111 ticks with identical
+stdout; an uninstrumented production-limit execution also passes. This is not
+full bootstrap acceptance: the real loop reaches `lower:entry.ooxbc` and fails
+on string-arena fragmentation. Limits remain unchanged. See the current
+production-readiness checkpoint for the allocation probe and exact hashes.
+
+### Session Issuance Bytecode Is Not Native Authority
+
+The language compiler emits checked `Session.issue`, `Session.issueRole` and
+`Session.csrf` with configuration/time metadata. Actual emitted execution uses
+the existing Rust host signer with trusted private bindings and protected TTL
+policy. Native lowering of the emitted module still refuses a Session call;
+no native credential grant, `SessionAuthority` redirect or host fallback was
+added. Signing is not caller authentication or role authorization. Native
+issuance and complete compiled-commerce acceptance remain open.
+
+### Hosted Redirect Bytecode Is Not Native Admission
+
+The language compiler emits checked `Payment.checkoutRedirect` with configuration
+effects only. Actual emitted execution uses the Rust host VM's protected HTTPS
+origin/target validation and redirect response provider. Native lowering of that
+module still fails with a `Payment.checkoutRedirect` diagnostic. No native grant,
+network operation, checkout creation or general external redirect support was
+added; this does not establish native checkout or compiled commerce acceptance.
+
+### Webhook Bytecode Is Not A Native Provider
+
+The language compiler emits `Payment.verifyWebhook` and `Payment.verifyWebhookAt`
+with checked arguments and configuration/time metadata. These execute only
+through the existing Rust host verifier with trusted private bindings. Lowering
+an actual emitted module still fails with a `Payment.verifyWebhook` diagnostic;
+no linked `WebhookAuthority` redirect, native credential grant, checkout provider
+or implicit host fallback was added. Native Payment acceptance remains open.
+
+### Session Verification Bytecode Is Not Native Admission
+
+The language compiler emits checked `Session.subject`, `Session.role`,
+`Session.hasRole` and `Session.validateCsrf` calls with configuration/time metadata.
+Execution uses the existing Rust host VM verifier and a trusted private binding;
+it does not link the internal `SessionAuthority` implementation or add a native
+credential grant. A regression lowers an actual emitted module and requires a
+compiler error naming `Session.subject`. Scalar and native providers, Session
+issuance, public Payment lowering and compiled commerce remain open gates.
+
+### Audit Bytecode Is Not A Native Provider
+
+The language compiler now emits `call Audit.record 3` with filesystem and time
+capability metadata after checking its three-String/Unit contract. Source,
+direct host VM, language-compiler-produced bytecode and a refreshed persisted
+compiler artifact can use the shared current-host audit provider. None of this
+adds an append grant or implementation to generated C. Native lowering of the
+actual emitted audit module still returns a compiler error, with no host fallback.
+Session/Payment lowering and compiled commerce remain separate open gates.
+See E-commerce for audit storage, lock, sync and failure-acknowledgment semantics.
+
+### Internal Webhook Authority
+
+`WebhookAuthority` now combines existing private snapshots, `Clock.now`, guarded
+public policy lookup and `WebhookSignature` as ordinary language methods. No
+native intrinsic, ABI operation or public `Payment.*` lowering was added.
+Generated C under ASan/UBSan verifies private-key signatures, rejects public
+shadows/modified bodies/stale timestamps, recovers after invalid signatures, and
+refuses unavailable private keys/tolerance or short keys. Pure policy sanitizer
+checks cover the 8,192-byte input boundary and signed maximum. Native admission
+still requires provider grants for all compiled methods, including unused ones;
+the pure policy fixture isolates the policy method without weakening admission.
+
+Use `--secret payment.webhook_secret FILE --time-random system none`, optionally
+granting protected public or private tolerance policy. The complete bounded
+contract and deliberate legacy differences are in `docs/ecommerce.md`. Replay
+consumption, public payment linkage, checkout/audit providers, Linux and installed
+acceptance remain open. An internal adapter pass is not compiled commerce or
+production readiness.
+
+### Configured Session Issuance
+
+`SessionAuthority.issueConfigured:role:` and `csrfConfigured:` compile as ordinary
+language methods using existing private/public snapshots, OS time/randomness,
+bounded signing and JSON string escaping. `SessionIssuancePolicy` normalizes
+bounded TTL text and computes canonical saturating u64 expiry without a new
+provider or numeric primitive. Host verification accepts generated native tokens,
+including expiry above signed maximum. Private policy snapshots override public
+shadows; declared-unavailable policies refuse without fallback. Default-method
+behavior is unchanged. See `docs/ecommerce.md` for the input bound and deliberate
+host differences. Public Session linkage, Linux and deployment acceptance remain
+unproven by library support alone.
+
+### Public Configuration Presence
+
+Direct `Config.has` calls require `configuration` capability and return a Bool
+from the explicit public grant table. Missing public names are false; empty
+values remain present. The shared get/has privacy guard rejects all declared
+private bindings, including unavailable bindings and public shadows, and all four
+reserved credential names before inspecting public membership. Refusal produces
+no presence value or partial output. Startup grants and their fixed bounds are
+unchanged; environment variables do not supply configuration. Missing capability,
+wrong arity/type and unknown Config members still refuse. Native function-reference
+support and trusted configurable TTL policy are not established by direct-call
+support. Linux and installed-image acceptance still require target execution.
+
+### Canonical Envelope Production
+
+`AuthPayload.encode:` and `AuthEnvelope.sign:key:` compile as ordinary `.oox`
+methods using existing bounded operations and the accepted HMAC primitive. No
+new native provider or capability was added. Raw binary payloads are encoded
+without padding or normalization; token byte limits reserve the complete tag and
+separator before payload work. Signing does not publish verified payload state
+or consult private key/clock grants. Public session issuance and deployment
+integration remain separate gates.
+
+### Raw HMAC Signing
+
+Native `Bytes.hmacSha256` requires two byte arguments and returns 32 owned bytes
+using the existing platform crypto provider. Key/payload bounds remain 8 MiB
+each; input kinds and call arity refuse rather than coercing. Signing and
+verification share HMAC computation, while verification preserves its bounded
+32-byte constant-time comparison and early refusal of other signature lengths.
+The digest is computed before result allocation and copied into owned Bytes;
+subsequent signing does not overwrite retained tags. No new capability, implicit
+credential lookup, system randomness, token issuance or foreign dependency was
+added. Linux/OpenSSL target acceptance still requires an actual Linux run.
+
+### Private Credential Grants
+
+Direct native `Secret.bound` and `Secret.require` calls require the existing
+`configuration` capability and explicit `--secret KEY FILE` startup grants.
+Credential bytes are never command-line values: FILE is a locator read once,
+before application execution. `--secret KEY -` declares an unavailable binding;
+use `./-` for a file literally named `-`. A private grant satisfies configuration
+admission without requiring an unrelated public `--config` grant.
+
+Each file must be an owner-readable, owner-only regular file owned by the
+effective user, with one hard link and no special mode bits. Final-component
+symlinks, directories, FIFOs, invalid UTF-8, changed size/metadata during reading,
+duplicate keys and unreadable files fail closed with value/locator-free errors.
+There are at most 256 bindings, 4,096 UTF-8 bytes per nonempty key, and 65,536
+aggregate key/value bytes. Locators are at most 16,384 bytes. Empty files are
+present empty values, not missing bindings; embedded NUL and other valid UTF-8
+bytes are preserved without trimming. Binding snapshots survive later file
+replacement and are released at process exit.
+
+`Secret.bound` includes declared-unavailable keys. `Secret.require` refuses absent
+or unavailable bindings with `secret binding is unavailable`; it never consults
+public configuration, source grants or environment variables. All declared
+private keys, including unavailable custom keys, are blocked through `Config.get`
+regardless of grant order. Reserved credential keys remain blocked even without
+a private grant. Private grants do not create public `File` snapshots. Secret
+function references still explicitly refuse lowering; direct calls are supported.
+
+This is a local native provider, not deployment integration. Granting a credential
+file separately as a public source/output remains an explicit operator action;
+do not do so in deployment profiles. Parent-directory trust, OS/process isolation,
+provisioning and rotation orchestration are deployment responsibilities. This
+does not promise memory zeroization, value tainting, same-user adversary protection
+or atomic snapshots against a malicious writer. Returned Strings are ordinary
+application data. No credential bytes are embedded into generated C.
+
+### Private Configuration Boundary (Historical)
+
+Native `Config.get` refuses the reserved credential keys `session.secret`,
+`payment.webhook_secret`, `payment.provider_secret`, and `server.admin_token`.
+Public `--config` snapshots are not a credential provider. Direct `Secret.bound`
+and `Secret.require` calls, and Secret function references, refuse lowering with
+an unavailable-native-credential-provider diagnostic. Bootstrap private bindings
+are not silently copied into generated C. A native provider with explicit grants
+was required at that checkpoint; the explicit grant contract above supersedes
+this historical refusal description.
+
 ### Local Binding And Frame Helper Boundaries
 
 Local-slot `binding`, frame `finish` and call `arguments` now join `push`, `pop`
@@ -444,7 +971,15 @@ validate the artifact format rather than relying on process exit status alone.
   queries, newline join, and separator-free text, with shared-reference semantics.
 - `SourceCursor` construction, Unicode-scalar peek/next and exhaustion, and
   `TokenCursor` construction, line peek/next, relative lookahead, remaining text,
-  balanced call capture and exhaustion. Aliases share cursor position.
+  balanced call capture and exhaustion. Both expose the read-only, zero-argument
+  Number query `position`, counting consumed Unicode scalars or normalized token
+  records rather than UTF-8 bytes. Aliases share position; lookahead does not
+  advance it and EOF reads saturate. The query exposes existing native cursor
+  bookkeeping without changing cursor layout or resource limits. TokenCursor
+  also supports `prefix:` with one Number count, measured from its original
+  input rather than current position. Negative counts clamp to zero and
+  oversized counts to the input count. A private cursor metadata copy performs
+  normalized extraction without moving the original or allocating a cursor slot.
 - Constructed JSON objects/arrays, typed setters and scalar getters, copied
   nested values, array appends, object extraction, array-to-text extraction,
   deterministic compact encoding and display.
@@ -452,14 +987,38 @@ validate the artifact format rather than relying on process exit status alone.
   parameters, returns, local and object-field storage, and bytecode-compatible
   `<Function name>` display. This does not yet add indirect invocation.
 
+Text source snapshots derive the no-carriage-return flag during their existing
+strict UTF-8 validation pass. CR-free snapshots can therefore use existing
+zero-copy cursor suffix views. CRLF and lone-CR snapshots retain normalization;
+binary snapshots, grants, validation charges and resource ceilings are unchanged.
+The focused library-filter sanitizer test exercises more than 16,384 retained
+segments and mixed CRLF/lone-CR file input under the default native budget. It is
+component evidence, not full native compiler or installed-image acceptance.
+
 Functions, locals, and labels use generated numeric C identities; source names
 and metadata are never injected into C identifiers. Duplicate functions/labels,
 unresolved names, invalid indices/arities/literals, late/duplicate parameters,
 and unsupported records fail before returning C output. Unsupported
-JSON parsing/null/floating-point values, other collections, protocols, indirect
+collections, protocols, indirect
 function invocation/closures, other capabilities, and host calls do not fall back
 to the Rust VM. The backend is a lowering interface for compiler-produced
 bytecode, not a general-purpose bytecode validation or sandbox service.
+
+## HMAC Verification
+
+`Bytes.verifyHmacSha256` takes three borrowed byte values and emits bounded
+HMAC-SHA-256 verification, not a Rust callback. macOS uses CommonCrypto and
+`timingsafe_bcmp`; Linux uses OpenSSL HMAC and `CRYPTO_memcmp`. The existing
+`OOX_LINK_CRYPTO` signal requests Linux crypto linkage. Keys/messages each have
+the existing 8 MiB byte ceiling, and signatures must have exactly 32 octets.
+Bad tags/lengths return false; bad types/arity, resource failures and unavailable
+providers fail closed. No new grant or capability is added. See `bytes.md` for
+the language-owned canonical signature decoder and remaining application policy.
+
+Private macOS generated-C sanitizer fixtures pass RFC vectors, decoder
+equivalence, mutations, collection pressure, raw-IR type/arity rejection and
+exact 8 MiB key/message cases. They do not certify Linux execution, a current
+installed image, secret management or complete Session/Audit/Payment providers.
 
 ## Function Values
 
@@ -580,6 +1139,17 @@ reject missing arguments before bytecode/C output or a build directory is create
 
 ## Native Resource Profile
 
+`SourceCursor.resetTo:` replaces the source view without allocating a cursor
+slot or changing its identity. It validates the receiver, arity and String
+before mutation, returns Unit, resets position to zero and clears all cached
+scan state. Existing aliases observe the reset. Previously returned String
+views remain independent roots; the old source is otherwise eligible for
+collection. TokenCursor rejects this operation. The cursor reset regression
+compares host, bytecode, SourceScalarVm and optimized/sanitized native behavior.
+A separate native arena probe replaces 80 MiB of input through one cursor,
+preserving an earlier owned view across reclamation within the existing 16-MiB
+arena. It does not increase the 8-MiB String or 1,024-cursor limits.
+
 Token lookahead remembers two absolute position/byte-offset pairs per cursor.
 Exact hits and closest cached prefixes charge one reuse tick; remaining cold
 traversal keeps its original per-token/per-byte charges. Position keys belong
@@ -675,8 +1245,9 @@ unchanged, and a saturated table retains full-table scans. The focused
 bounded and original full scans in normal and ASan/UBSan builds, covering roots,
 70000 allocations, wraparound, reuse and exact capacity. Empty-entry collection
 saves 131072 instruction ticks; production quotas are unchanged.
-Dictionary lookup/insertion are linear scans; compiler-scale cost acceptance
-remains open.
+Object lookup uses 64 hash buckets with exact decoded-key comparison. The sorted
+entry list still owns values and controls encoding order; insertion uses a recent
+cursor where possible. Compiler-scale cost acceptance remains separate.
 
 The profile admits 128 nested JSON containers, with leaf scalars not charged
 as containers. Encoding counts escaped UTF-8 bytes before allocating, rejects
@@ -684,7 +1255,9 @@ more than 8 MiB, then writes into one immutable string. Control characters,
 quotes and backslashes use JSON escapes; non-ASCII UTF-8 stays literal. Encoding
 and copy/entry scans consume instruction ticks. Arrays retrieved through `array:`
 return encoded text; objects retrieved through `object:` are independent copies.
-`Json.parse`, null and floating-point values are not implemented in this profile.
+`Json.parse` now materializes null and all numeric kinds. Signed `number:` getters
+remain i64-only and reject floating or wide unsigned payloads. Parsed floating
+values are normalized separately from ordinary language Number arithmetic.
 Native JSON calls never use the Rust provider. Heap fragmentation, input-view
 pinning, recursive-copy C stack use, and total physical-memory acceptance remain
 open; these fixed limits are not compiler/server deployment acceptance.

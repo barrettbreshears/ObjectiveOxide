@@ -1,0 +1,67 @@
+class AuthSignature {
+    msg sextet character: &String -> Number {
+        let alphabet = SourceCursor.new("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
+        let value = 0;
+        while true {
+            if [alphabet isEmpty] {
+                return Number.subtract(0, 1);
+            }
+            if String.equals([alphabet next], character) {
+                return value;
+            }
+            value = Number.add(value, 1);
+        }
+    }
+
+    msg decode signature: &String -> Bytes {
+        if String.equals(Number.toString(Bytes.length(Bytes.fromUtf8(signature))), "43") {
+
+        } else {
+            return Bytes.empty();
+        }
+        let cursor = SourceCursor.new(signature);
+        let output = Bytes.empty();
+        let carry = 0;
+        let bits = 0;
+        while true {
+            if [cursor isEmpty] {
+                if Number.isPositive(carry) {
+                    return Bytes.empty();
+                }
+                return Bytes.concat(output, Bytes.empty());
+            }
+            let digit = [self sextet: [cursor next]];
+            if Number.isPositive(Number.subtract(0, digit)) {
+                return Bytes.empty();
+            }
+            carry = Number.add(carry, carry);
+            carry = Number.add(carry, carry);
+            carry = Number.add(carry, carry);
+            carry = Number.add(carry, carry);
+            carry = Number.add(carry, carry);
+            carry = Number.add(Number.add(carry, carry), digit);
+            bits = Number.add(bits, 6);
+            if Number.isPositive(Number.subtract(bits, 7)) {
+                bits = Number.subtract(bits, 8);
+                let unit = 1;
+                if String.equals(Number.toString(bits), "4") {
+                    unit = 16;
+                }
+                if String.equals(Number.toString(bits), "2") {
+                    unit = 4;
+                }
+                let byte = 0;
+                while Number.isPositive(Number.subtract(carry, Number.subtract(unit, 1))) {
+                    carry = Number.subtract(carry, unit);
+                    byte = Number.add(byte, 1);
+                }
+                output = Bytes.concat(output, Bytes.fromByte(byte));
+            }
+        }
+    }
+
+    msg verify signature: &String key key: &Bytes payload payload: &Bytes -> Bool {
+        let decoded = [self decode: signature];
+        return Bytes.verifyHmacSha256(key, payload, decoded);
+    }
+}

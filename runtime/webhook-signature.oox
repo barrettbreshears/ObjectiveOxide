@@ -1,0 +1,28 @@
+import "auth-signature.oox";
+
+class WebhookSignature {
+    msg verifyAt payload: &String signature signature: &String timestamp timestamp: Number now now: Number tolerance tolerance: Number key key: &Bytes -> Bool {
+        if Number.isPositive(Number.subtract(0, timestamp)) {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(0, now)) {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(0, tolerance)) {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(32, Bytes.length(key))) {
+            return false;
+        }
+        let difference = Number.subtract(timestamp, now);
+        if Number.isPositive(Number.subtract(0, difference)) {
+            difference = Number.subtract(now, timestamp);
+        }
+        if Number.isPositive(Number.subtract(difference, tolerance)) {
+            return false;
+        }
+        let framed = String.concat(String.concat(Number.toString(timestamp), "."), payload);
+        let verifier = AuthSignature;
+        return [verifier verify: signature key: key payload: Bytes.fromUtf8(framed)];
+    }
+}

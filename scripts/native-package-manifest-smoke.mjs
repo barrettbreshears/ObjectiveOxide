@@ -31,6 +31,7 @@ application "src/main.oox"
 harness "harnesses/core.ooxh"
 serve_harness "harnesses/serve.ooxh"
 asset "media/site.css"
+asset "migrations/001.sql"
 typecheck_set "linked/shared.oox" "linked/main.oox"
 model "text" "ollama://example"
 set "port" "3000"
@@ -86,7 +87,7 @@ try {
     assert.deepEqual(graph.entrySources, ['examples/demo.oox', 'src/main.oox']);
     assert.deepEqual(graph.typecheckSets, [['linked/shared.oox', 'linked/main.oox']]);
     assert.deepEqual(graph.linkedSources, ['linked/shared.oox', 'linked/main.oox']);
-    assert.deepEqual(graph.assets, ['media/site.css']);
+    assert.deepEqual(graph.assets, ['media/site.css', 'migrations/001.sql']);
     assert.deepEqual(graph.harnesses, ['harnesses/core.ooxh']);
     assert.equal(graph.serve_harness, 'harnesses/serve.ooxh');
     assert.deepEqual(graph.settings, { port: '3000' });
@@ -102,6 +103,65 @@ try {
     assert.equal(repository.graph.name, 'objective-oxide');
     assert.ok(repository.graph.sources.includes('compiler/ooxc.oox'));
     assert.ok(repository.graph.sources.length >= 173); cases++;
+    for (const directive of ['name', 'version']) {
+      const unsafe = ['', '.', '..', 'trailing.', ' leading', 'trailing ',
+        ...Array.from('/\\:<>"|?*', ch => `a${ch}b`),
+        ...Array.from({ length: 32 }, (_, cp) => `a${String.fromCodePoint(cp)}b`),
+        ...Array.from({ length: 33 }, (_, index) => `a${String.fromCodePoint(127 + index)}b`),
+        ...[0xa0, 0x1680, 0x2000, 0x202f, 0x205f, 0x3000].flatMap(cp =>
+          [`${String.fromCodePoint(cp)}site`, `site${String.fromCodePoint(cp)}`]),
+        'a\u2028b', 'a\u2029b'];
+      for (const label of unsafe) {
+        // A quote inside a bare token reaches label validation without escaping.
+        const token = label.includes('"') ? label : `"${label}"`;
+        const rejected = parse(`${directive} ${token}`)[0];
+        assert.equal(rejected.valid, false, JSON.stringify({ directive, label }));
+        assert.deepEqual(Object.keys(rejected).sort(), ['error', 'formatVersion', 'kind', 'valid']);
+        cases++;
+      }
+      const duplicate = parse(`${directive} "safe"\n${directive} "safe"`)[0];
+      assert.equal(duplicate.valid, false);
+      assert.match(duplicate.error, /duplicate declaration: metadata/); cases++;
+      for (const label of ['site', '.hidden', 'a..b', 'site name', '1.2.3+build.4', 'caf\u00e9', 'a\u00a0b']) {
+        const accepted = parse(`${directive} "${label}"`)[0];
+        assert.equal(accepted.valid, true, accepted.error);
+        assert.equal(accepted.graph[directive], label);
+        cases++;
+      }
+      const recovered = parse(`${directive} "../unsafe"`, `${directive} "safe"`);
+      assert.equal(recovered[0].valid, false);
+      assert.equal(recovered[1].valid, true);
+      assert.equal(recovered[1].graph[directive], 'safe'); cases++;
+    }
+    for (const directive of ['source', 'library', 'compiler', 'application', 'example',
+      'main', 'harness', 'serve_harness', 'asset', 'typecheck_set']) {
+      const extension = ['harness', 'serve_harness'].includes(directive) ? '.ooxh' : '.oox';
+      const prefix = directive === 'asset' ? 'media' : 'src';
+      const declaration = path => `${directive === 'main' ? 'application "src/main.oox"\n' : ''}${directive} "${path}"`;
+      for (const component of ['bad.', 'bad ', ' bad', 'a?b', 'a*b', 'a|b', 'a<b', 'a>b',
+        'a\u0080b', 'a\u009fb', 'a\u2028b', 'a\u2029b', '\u00a0bad', 'bad\u3000']) {
+        const path = `${prefix}/${component}/entry${extension}`;
+        const results = parse(declaration(path), valid);
+        assert.equal(results[0].valid, false, JSON.stringify({ directive, path }));
+        assert.match(results[0].error, /unsafe package path component/);
+        assert.deepEqual(Object.keys(results[0]).sort(), ['error', 'formatVersion', 'kind', 'valid']);
+        assert.deepEqual(results[1], result); cases++;
+      }
+      const path = `${prefix}/.hidden/caf\u00e9 site${extension}`;
+      const accepted = parse(directive === 'main' ? `application "${path}"\nmain "${path}"` : declaration(path))[0];
+      assert.equal(accepted.valid, true, accepted.error);
+      const graph = accepted.graph;
+      const actual = directive === 'main' || directive === 'serve_harness' ? graph[directive]
+        : directive === 'harness' ? graph.harnesses[0]
+          : directive === 'asset' ? graph.assets[0]
+            : directive === 'typecheck_set' ? graph.typecheckSets[0][0] : graph.sources[0];
+      assert.equal(actual, path); cases++;
+    }
+    for (const path of ['media/site.', 'media/site ', 'media/ site', 'media/site?', 'media/site\u0080']) {
+      const rejected = parse(`asset "${path}"`)[0];
+      assert.equal(rejected.valid, false);
+      assert.match(rejected.error, /unsafe package path component/); cases++;
+    }
     for (const [text, error] of [
       ['source "a.oox"\nexample "a.oox"', /duplicate declaration: source/],
       ['source "a.txt"', /invalid path extension/],
@@ -112,6 +172,11 @@ try {
       ['asset "media/x"\nasset "media/x"', /duplicate declaration: asset/],
       ['asset "elsewhere/x"', /asset must be under media/],
       ['asset "media/../x"', /unsafe asset path/],
+      ['asset "migrations/../x.sql"', /unsafe asset path/],
+      ['asset "migrations//x.sql"', /unsafe asset path/],
+      ['asset "migrations/x.txt"', /invalid path extension/],
+      ['asset "migrations-other/x.sql"', /asset must be under media/],
+      ['asset "migrations/x.sql"\nasset "migrations/x.sql"', /duplicate declaration: asset/],
       ['source "/a.oox"', /unsafe source path/],
       ['source "a//b.oox"', /unsafe source path/],
       ['source "../a.oox"', /unsafe source path/],

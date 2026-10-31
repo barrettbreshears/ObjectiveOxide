@@ -1,0 +1,302 @@
+import "auth-signature.oox";
+
+class AuthPayload {
+    var limit: Number;
+
+    var error: String;
+
+    init limit: Number {
+        self.limit = limit;
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg encode bytes: &Bytes -> String {
+        self.error = "";
+        if Number.isPositive(self.limit) {
+            if Number.isPositive(Number.subtract(self.limit, 8192)) {
+                self.error = "invalid authentication payload limit";
+                return "";
+            }
+        } else {
+            self.error = "invalid authentication payload limit";
+            return "";
+        }
+        if Number.isPositive(Number.subtract(Bytes.length(bytes), self.limit)) {
+            self.error = "authentication payload byte limit exceeded";
+            return "";
+        }
+        let alphabet = TokenCursor.new("A\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\nO\nP\nQ\nR\nS\nT\nU\nV\nW\nX\nY\nZ\na\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\nr\ns\nt\nu\nv\nw\nx\ny\nz\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n-\n_");
+        let output = TokenBuffer.new();
+        let index = 0;
+        let count = 0;
+        let carry = 0;
+        let bits = 0;
+        while Number.isPositive(Number.subtract(Bytes.length(bytes), index)) {
+            let shifts = 8;
+            while Number.isPositive(shifts) {
+                carry = Number.add(carry, carry);
+                shifts = Number.subtract(shifts, 1);
+            }
+            carry = Number.add(carry, Bytes.at(bytes, index));
+            index = Number.add(index, 1);
+            bits = Number.add(bits, 8);
+            while Number.isPositive(Number.subtract(bits, 5)) {
+                bits = Number.subtract(bits, 6);
+                let unit = 1;
+                if String.equals(Number.toString(bits), "2") {
+                    unit = 4;
+                }
+                if String.equals(Number.toString(bits), "4") {
+                    unit = 16;
+                }
+                if String.equals(Number.toString(bits), "6") {
+                    unit = 64;
+                }
+                let digit = 0;
+                while Number.isPositive(Number.subtract(carry, Number.subtract(unit, 1))) {
+                    carry = Number.subtract(carry, unit);
+                    digit = Number.add(digit, 1);
+                }
+                count = Number.add(count, 1);
+                if Number.isPositive(Number.subtract(count, self.limit)) {
+                    self.error = "authentication payload byte limit exceeded";
+                    return "";
+                }
+                [output append: [alphabet tokenAt: digit]];
+            }
+        }
+        if Number.isPositive(bits) {
+            carry = Number.add(carry, carry);
+            carry = Number.add(carry, carry);
+            if String.equals(Number.toString(bits), "2") {
+                carry = Number.add(carry, carry);
+                carry = Number.add(carry, carry);
+            }
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, self.limit)) {
+                self.error = "authentication payload byte limit exceeded";
+                return "";
+            }
+            [output append: [alphabet tokenAt: carry]];
+        }
+        return [output text];
+    }
+
+    msg decode encoded: &String -> Bytes {
+        self.error = "";
+        if Number.isPositive(self.limit) {
+            if Number.isPositive(Number.subtract(self.limit, 8192)) {
+                self.error = "invalid authentication payload limit";
+                return Bytes.empty();
+            }
+        } else {
+            self.error = "invalid authentication payload limit";
+            return Bytes.empty();
+        }
+        let alphabet = AuthSignature;
+        let input = SourceCursor.new(encoded);
+        let output = Bytes.empty();
+        let count = 0;
+        let phase = 0;
+        let carry = 0;
+        while true {
+            if [input isEmpty] {
+                if String.equals(Number.toString(phase), "1") {
+                    self.error = "invalid authentication payload encoding";
+                    return Bytes.empty();
+                }
+                if Number.isPositive(carry) {
+                    self.error = "invalid authentication payload encoding";
+                    return Bytes.empty();
+                }
+                return Bytes.concat(output, Bytes.empty());
+            }
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, self.limit)) {
+                self.error = "authentication payload byte limit exceeded";
+                return Bytes.empty();
+            }
+            let digit = [alphabet sextet: [input next]];
+            if Number.isPositive(Number.subtract(0, digit)) {
+                self.error = "invalid authentication payload encoding";
+                return Bytes.empty();
+            }
+            if String.equals(Number.toString(phase), "0") {
+                carry = digit;
+                phase = 1;
+            } else {
+                let unit = 1;
+                let byte = carry;
+                if String.equals(Number.toString(phase), "1") {
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    unit = 16;
+                }
+                if String.equals(Number.toString(phase), "2") {
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    unit = 4;
+                }
+                if String.equals(Number.toString(phase), "3") {
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                    byte = Number.add(byte, byte);
+                }
+                carry = digit;
+                while Number.isPositive(Number.subtract(carry, Number.subtract(unit, 1))) {
+                    carry = Number.subtract(carry, unit);
+                    byte = Number.add(byte, 1);
+                }
+                output = Bytes.concat(output, Bytes.fromByte(byte));
+                phase = Number.add(phase, 1);
+                if String.equals(Number.toString(phase), "4") {
+                    phase = 0;
+                }
+            }
+        }
+    }
+}
+
+class AuthEnvelope {
+    var limit: Number;
+
+    var error: String;
+
+    var verifiedPayload: Bytes;
+
+    init limit: Number {
+        self.limit = limit;
+        self.error = "";
+        self.verifiedPayload = Bytes.empty();
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg payload -> Bytes {
+        return Bytes.concat(self.verifiedPayload, Bytes.empty());
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg sign payload: &Bytes key key: &Bytes -> String {
+        self.error = "";
+        self.verifiedPayload = Bytes.empty();
+        if Number.isPositive(self.limit) {
+            if Number.isPositive(Number.subtract(self.limit, 8192)) {
+                self.error = "invalid authentication token limit";
+                return "";
+            }
+        } else {
+            self.error = "invalid authentication token limit";
+            return "";
+        }
+        if Number.isPositive(Number.subtract(32, Bytes.length(key))) {
+            self.error = "authentication key requires at least 32 bytes";
+            return "";
+        }
+        if Number.isPositive(Bytes.length(payload)) {
+
+        } else {
+            self.error = "invalid authentication token payload";
+            return "";
+        }
+        if Number.isPositive(Number.subtract(46, self.limit)) {
+            self.error = "authentication token byte limit exceeded";
+            return "";
+        }
+        let encoder = AuthPayload limit: Number.subtract(self.limit, 44);
+        let encoded = [encoder encode: payload];
+        if String.isEmpty([encoder diagnostic]) {
+
+        } else {
+            self.error = "authentication token byte limit exceeded";
+            return "";
+        }
+        let tag = Bytes.hmacSha256(key, Bytes.fromUtf8(encoded));
+        let signature = AuthPayload limit: 43;
+        return String.concat(encoded, String.concat(".", [signature encode: tag]));
+    }
+
+    msg verify token: &String key key: &Bytes -> Bool {
+        self.error = "";
+        self.verifiedPayload = Bytes.empty();
+        if Number.isPositive(self.limit) {
+            if Number.isPositive(Number.subtract(self.limit, 8192)) {
+                self.error = "invalid authentication token limit";
+                return false;
+            }
+        } else {
+            self.error = "invalid authentication token limit";
+            return false;
+        }
+        if Number.isPositive(Number.subtract(32, Bytes.length(key))) {
+            self.error = "authentication key requires at least 32 bytes";
+            return false;
+        }
+        let input = SourceCursor.new(token);
+        let payload = TokenBuffer.new();
+        let signature = TokenBuffer.new();
+        let separated = false;
+        let count = 0;
+        while [self not: [input isEmpty]] {
+            let character = [input next];
+            count = Number.add(count, Bytes.length(Bytes.fromUtf8(character)));
+            if Number.isPositive(Number.subtract(count, self.limit)) {
+                self.error = "authentication token byte limit exceeded";
+                return false;
+            }
+            if String.equals(character, ".") {
+                if separated {
+                    self.error = "invalid authentication token";
+                    return false;
+                }
+                separated = true;
+            } else {
+                if separated {
+                    [signature append: character];
+                } else {
+                    [payload append: character];
+                }
+            }
+        }
+        let encoded = [payload text];
+        if separated {
+            if String.isEmpty(encoded) {
+                self.error = "invalid authentication token";
+                return false;
+            }
+        } else {
+            self.error = "invalid authentication token";
+            return false;
+        }
+        let verifier = AuthSignature;
+        if [verifier verify: [signature text] key: key payload: Bytes.fromUtf8(encoded)] {
+            let decoder = AuthPayload limit: self.limit;
+            let decoded = [decoder decode: encoded];
+            self.error = [decoder diagnostic];
+            if String.isEmpty(self.error) {
+                self.verifiedPayload = Bytes.concat(decoded, Bytes.empty());
+                return true;
+            }
+            return false;
+        }
+        self.error = "invalid authentication token signature";
+        return false;
+    }
+}

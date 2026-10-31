@@ -73,6 +73,60 @@ test('canonical hashing uses UTF-8 key order and handles prototype-named JSON ke
   assert.equal(entryInventoryDigest({'\u{10000}':1,'\ue000':2}),sha('{"\ue000":2,"\u{10000}":1}'));
   assert.throws(() => entryInventoryDigest({n:NaN}),/invalid JSON value/);
 });
+test('inventory hashing accepts exact canonical byte ceiling and refuses oversized output', () => {
+  const limit = 2 * 1024 * 1024, value = 'x'.repeat(limit - 2);
+  assert.equal(entryInventoryDigest(value), sha(JSON.stringify(value)));
+  for (const oversized of [value + 'x', 'x'.repeat(limit + 1), '\0'.repeat(limit / 2),
+    { ['x'.repeat(limit + 1)]: 0 }, ['x'.repeat(limit / 2), 'x'.repeat(limit / 2)]]) {
+    assert.throws(() => entryInventoryDigest(oversized), /inventory byte limit exceeded/);
+  }
+  assert.equal(entryInventoryDigest({ok:true}), sha('{"ok":true}'));
+});
+test('inventory hashing bounds nesting and refuses cycles without stack exhaustion', () => {
+  let value = 0;
+  for (let depth = 0; depth < 64; depth++) value = [value];
+  assert.equal(entryInventoryDigest(value), sha(JSON.stringify(value)));
+  assert.throws(() => entryInventoryDigest([value]), /inventory depth limit exceeded/);
+  const cyclic = {}; cyclic.self = cyclic;
+  assert.throws(() => entryInventoryDigest(cyclic), /inventory depth limit exceeded/);
+  let deep = 0;
+  for (let depth = 0; depth < 12000; depth++) deep = {next:deep};
+  assert.throws(() => entryInventoryDigest(deep), /inventory depth limit exceeded/);
+  const shared = {value:1};
+  assert.equal(entryInventoryDigest([shared, shared]), sha('[{"value":1},{"value":1}]'));
+});
+test('inventory hashing bounds aggregate nodes independently of canonical bytes', () => {
+  const exact = Array(65535).fill(0);
+  assert.equal(entryInventoryDigest(exact), sha(JSON.stringify(exact)));
+  for (const value of [Array(65536).fill(0), [Array(32767).fill(0), Array(32767).fill(0)]]) {
+    assert.throws(() => entryInventoryDigest(value), /inventory node limit exceeded/);
+  }
+  const manyKeys = Object.fromEntries(Array.from({length:65536}, (_, index) => [String(index), 0]));
+  assert.throws(() => entryInventoryDigest(manyKeys), /inventory node limit exceeded/);
+});
+test('entry result verification refuses deeply nested upstream inventory metadata', () => {
+  for (const field of ['sourceAdmission','importAdmission','graphAdmission']) {
+    const f = fixture();
+    let metadata = 0;
+    for (let depth = 0; depth < 12000; depth++) metadata = {next:metadata};
+    f[field].inventory.extra = metadata;
+    assert.throws(() => verifyEntryResults(f), /inventory depth limit exceeded/);
+  }
+  assert.equal(verifyEntryResults(fixture()).completeEntryCoverage, true);
+});
+test('source binding rejects escaped ill-formed paths at every shared path boundary', () => {
+  for (const field of ['sources', 'linkedSources', 'entrySources', 'admitted paths']) {
+    const f = fixture(), path = 'bad\ud800.oox';
+    if (field === 'admitted paths') {
+      f.sourceAdmission.inventory.paths[0] = path;
+      seal(f);
+    } else {
+      f.plan.graph[field][0] = path;
+      f.plan = JSON.parse(JSON.stringify(f.plan));
+    }
+    assert.throws(() => verifyEntryResults(f), /unsafe logical source path/, field);
+  }
+});
 for (const [name,mutate] of [
   ['changed manifest',f => {f.manifestBytes=Buffer.from('changed');}],
   ['changed source',f => {f.snapshots.set('lib.oox',Buffer.from('changed'));}],

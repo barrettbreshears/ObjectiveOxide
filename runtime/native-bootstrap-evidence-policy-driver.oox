@@ -29,5 +29,57 @@ fn main() {
     } else {
         Runtime.fail("zero measurement rejected");
     }
+    let stages = TokenCursor.new([evidence stages]);
+    let index = 0;
+    while [evidence not: [stages isEmpty]] {
+        let stage = [stages next];
+        let profile = "compiler";
+        if String.equals(stage, "execute:nested-import") {
+            profile = "default";
+        }
+        if String.equals(stage, "execute:entry-nested-import") {
+            profile = "default";
+        }
+        if String.equals(stage, "reject:unsupported-entry-mode") {
+            profile = "default";
+        }
+        let generation = "seed";
+        if Number.isPositive(Number.subtract(index, 3)) {
+            generation = "regenerated";
+        }
+        if String.isEmpty([evidence stagePlan: Number.toString(index) name: stage generation: generation profile: profile]) {
+
+        } else {
+            Runtime.fail("bootstrap stage profile classification failed");
+        }
+        let wrong = "default";
+        if String.equals(profile, "default") {
+            wrong = "compiler";
+        }
+        if String.equals([evidence stagePlan: Number.toString(index) name: stage generation: generation profile: wrong], "bootstrap stage profile mismatch") {
+
+        } else {
+            Runtime.fail("bootstrap wrong stage profile accepted");
+        }
+        index = Number.add(index, 1);
+    }
+    if String.equals(Number.toString(index), "20") {
+
+    } else {
+        Runtime.fail("bootstrap stage profile inventory differs");
+    }
+    let schema = NativeImageIntegrity;
+    let compile = [evidence stageRecord: "17"];
+    if [schema matches: compile key: "profile" value: "compiler"] {
+
+    } else {
+        Runtime.fail("combined compiler output profile differs");
+    }
+    let execute = [evidence stageRecord: "18"];
+    if [schema matches: execute key: "profile" value: "default"] {
+
+    } else {
+        Runtime.fail("application execution profile differs");
+    }
     println("bootstrap evidence policy checks passed");
 }

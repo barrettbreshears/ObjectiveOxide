@@ -158,6 +158,48 @@ class NativePackageManifest {
         return true;
     }
 
+    msg outputLabelValid: &String -> Bool {
+        if String.isEmpty(value) {
+            return false;
+        }
+        if String.equals(value, ".") {
+            return false;
+        }
+        if String.equals(value, "..") {
+            return false;
+        }
+        let cursor = SourceCursor.new(value);
+        if String.isWhitespace([cursor peek]) {
+            return false;
+        }
+        let last = "";
+        while [self not: [cursor isEmpty]] {
+            last = [cursor next];
+            if String.contains("/\\:<>\"|?*", last) {
+                return false;
+            }
+            let codepoint = String.codepoint(last);
+            if Number.isPositive(Number.subtract(32, codepoint)) {
+                return false;
+            }
+            if Number.isPositive(Number.subtract(codepoint, 126)) {
+                if Number.isPositive(Number.subtract(160, codepoint)) {
+                    return false;
+                }
+            }
+            if String.equals(last, String.fromCodepoint(8232)) {
+                return false;
+            }
+            if String.equals(last, String.fromCodepoint(8233)) {
+                return false;
+            }
+        }
+        if String.isWhitespace(last) {
+            return false;
+        }
+        return [self not: String.equals(last, ".")];
+    }
+
     msg unique namespace: &String key key: &String -> Bool {
         let identity = String.concat(namespace, String.concat("\t", key));
         if [self.seen contains: identity] {
@@ -168,11 +210,32 @@ class NativePackageManifest {
         return true;
     }
 
+    msg pathComponentsValid: &String -> Bool {
+        let cursor = SourceCursor.new(value);
+        let component = TokenBuffer.new();
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            if String.equals(character, "/") {
+                if [self not: [self outputLabelValid: [component text]]] {
+                    return false;
+                }
+                component = TokenBuffer.new();
+            } else {
+                [component append: character];
+            }
+        }
+        return [self outputLabelValid: [component text]];
+    }
+
     msg path value: &String extension extension: &String -> Bool {
         let policy = SourcePath;
         let diagnostic = [policy validate: value];
         if [self not: String.isEmpty(diagnostic)] {
             [self fail: diagnostic];
+            return false;
+        }
+        if [self not: [self pathComponentsValid: value]] {
+            [self fail: "unsafe package path component"];
             return false;
         }
         let suffix = String.concat(value, "");
@@ -378,8 +441,19 @@ class NativePackageManifest {
                 [self fail: "unsafe asset path"];
                 return;
             }
-            if [self not: String.startsWith(value, "media/")] {
-                [self fail: "asset must be under media/"];
+            if [self not: [self pathComponentsValid: value]] {
+                [self fail: "unsafe package path component"];
+                return;
+            }
+            let allowed = String.startsWith(value, "media/");
+            if String.startsWith(value, "migrations/") {
+                if [self not: [self path: value extension: ".sql"]] {
+                    return;
+                }
+                allowed = true;
+            }
+            if [self not: allowed] {
+                [self fail: "asset must be under media/ or migrations/*.sql"];
                 return;
             }
             if [self not: [self unique: "asset" key: value]] {
@@ -410,6 +484,12 @@ class NativePackageManifest {
             return;
         }
         if String.contains("\nname\nversion\nmain\nserve_harness\nactive_profile\n", String.concat("\n", String.concat(directive, "\n"))) {
+            if String.contains("\nname\nversion\n", String.concat("\n", String.concat(directive, "\n"))) {
+                if [self not: [self outputLabelValid: value]] {
+                    [self fail: "unsafe package output label"];
+                    return;
+                }
+            }
             if [self not: [self key: value]] {
                 return;
             }
@@ -432,7 +512,7 @@ class NativePackageManifest {
             [self.graph setString: directive value: value];
             return;
         }
-        [self fail: String.concat("unknown manifest directive: ", directive)];
+        [self fail: "unknown manifest directive"];
     }
 
     msg configuration words: &TokenBuffer secret secret: Bool {
@@ -470,6 +550,10 @@ class NativePackageManifest {
     }
 
     msg parse text: &String -> Json {
+        return [self parse: text characters: 262144];
+    }
+
+    msg parse text: &String characters maximum: Number -> Json {
         self.error = "";
         self.line = 0;
         self.scope = "";
@@ -494,14 +578,24 @@ class NativePackageManifest {
         self.secrets = Json.object();
         self.sets = Json.array();
         self.linked = Json.array();
-        let characters = SourceCursor.new(text);
-        let size = 0;
-        while [self not: [characters isEmpty]] {
-            [characters next];
-            size = Number.add(size, 1);
-            if Number.isPositive(Number.subtract(size, 262144)) {
-                [self fail: "manifest character budget exceeded"];
-                return [self result];
+        if [self not: Number.isPositive(maximum)] {
+            [self fail: "invalid manifest character limit"];
+            return [self result];
+        }
+        if Number.isPositive(Number.subtract(maximum, 1048576)) {
+            [self fail: "invalid manifest character limit"];
+            return [self result];
+        }
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), maximum)) {
+            let characters = SourceCursor.new(text);
+            let size = 0;
+            while [self not: [characters isEmpty]] {
+                [characters next];
+                size = Number.add(size, 1);
+                if Number.isPositive(Number.subtract(size, maximum)) {
+                    [self fail: "manifest character budget exceeded"];
+                    return [self result];
+                }
             }
         }
         let lines = TokenCursor.new(text);
@@ -563,4 +657,10 @@ class NativePackageManifest {
         [self.graph setJson: "linkedSources" value: self.linked];
         return [self result];
     }
+}
+
+fn nativePackageManifestForHost(text: String) -> String {
+    let parser = NativePackageManifest;
+    let report = [parser parse: text characters: 1048576];
+    return [report encode];
 }

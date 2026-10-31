@@ -1,0 +1,48 @@
+import "webhook-authority.oox";
+
+fn webhookSignatureCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("timestamped webhook signature assertion failed");
+    }
+}
+
+fn main() {
+    let authority = WebhookAuthority;
+    webhookSignatureCheck(String.equals(Number.toString([authority tolerance: ""]), "300000"));
+    webhookSignatureCheck(String.equals(Number.toString([authority tolerance: "0"]), "300000"));
+    webhookSignatureCheck(String.equals(Number.toString([authority tolerance: " 1"]), "300000"));
+    webhookSignatureCheck(String.equals(Number.toString([authority tolerance: "+000120000"]), "120000"));
+    webhookSignatureCheck(String.equals(Number.toString([authority tolerance: "9223372036854775807"]), "9223372036854775807"));
+    let verifier = WebhookSignature;
+    let key = Bytes.fromUtf8("0123456789abcdef0123456789abcdef");
+    let payload = "{\"id\":\"evt-2\",\"type\":\"payment.paid\"}";
+    let signature = "ydxVVcmcm4QGHicSPuFJ-R3eIzgJmqK22mTHwtqzx8c";
+    webhookSignatureCheck([verifier verifyAt: payload signature: signature timestamp: 1000000 now: 1000000 tolerance: 300000 key: key]);
+    webhookSignatureCheck([verifier verifyAt: payload signature: signature timestamp: 1000000 now: 700000 tolerance: 300000 key: key]);
+    webhookSignatureCheck([verifier verifyAt: payload signature: signature timestamp: 1000000 now: 1300000 tolerance: 300000 key: key]);
+    webhookSignatureCheck([verifier verifyAt: payload signature: signature timestamp: 1000000 now: 1000000 tolerance: 0 key: key]);
+    if [verifier verifyAt: payload signature: signature timestamp: 1000000 now: 699999 tolerance: 300000 key: key] {
+        Runtime.fail("stale webhook accepted");
+    }
+    if [verifier verifyAt: payload signature: signature timestamp: 1000000 now: 1300001 tolerance: 300000 key: key] {
+        Runtime.fail("future webhook accepted");
+    }
+    if [verifier verifyAt: payload signature: signature timestamp: 1000001 now: 1000001 tolerance: 300000 key: key] {
+        Runtime.fail("timestamp rebinding accepted");
+    }
+    if [verifier verifyAt: String.concat(payload, "\n") signature: signature timestamp: 1000000 now: 1000000 tolerance: 300000 key: key] {
+        Runtime.fail("raw body modification accepted");
+    }
+    if [verifier verifyAt: payload signature: signature timestamp: Number.subtract(0, 1) now: 1000000 tolerance: 300000 key: key] {
+        Runtime.fail("negative webhook timestamp accepted");
+    }
+    if [verifier verifyAt: payload signature: signature timestamp: 1000000 now: Number.subtract(0, 1) tolerance: 300000 key: key] {
+        Runtime.fail("negative webhook clock accepted");
+    }
+    if [verifier verifyAt: payload signature: signature timestamp: 1000000 now: 1000000 tolerance: Number.subtract(0, 1) key: key] {
+        Runtime.fail("negative webhook tolerance accepted");
+    }
+    println("timestamped webhook signature checks passed");
+}

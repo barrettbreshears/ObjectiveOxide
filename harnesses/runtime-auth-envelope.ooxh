@@ -1,0 +1,4 @@
+name "bounded canonical authentication envelopes"
+check conformance ../runtime/auth-envelope-driver.oox
+check bootstrap-vm ../runtime/auth-envelope-driver.oox
+expect-output "authentication envelope checks passed"

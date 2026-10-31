@@ -1,0 +1,76 @@
+import "oox-captured-compiler.oox";
+
+class CompilerCapturePublisher {
+    var error: String;
+
+    msg publish prepared: &Json -> String {
+        self.error = [prepared string: "error"];
+        if String.isEmpty(self.error) {
+
+        } else {
+            return "";
+        }
+        if String.equals([prepared string: "kind"], "oox-compiler-capture") {
+
+        } else {
+            self.error = "invalid compiler capture publication";
+            return "";
+        }
+        if String.equals(Number.toString([prepared number: "formatVersion"]), "1") {
+
+        } else {
+            self.error = "invalid compiler capture publication";
+            return "";
+        }
+        let receipt = Json.object();
+        [receipt setString: "kind" value: "oox-compiler-capture"];
+        [receipt setNumber: "formatVersion" value: 1];
+        [receipt setString: "entry" value: [prepared string: "entry"]];
+        [receipt setString: "sourceGraphSha256" value: [prepared string: "sourceGraphSha256"]];
+        let roles = TokenCursor.new("lexical\ndiscovery\ndebug");
+        while [self not: [roles isEmpty]] {
+            let role = [roles next];
+            let bytes = Bytes.fromUtf8([prepared string: role]);
+            let digest = Bytes.sha256(bytes);
+            let published = File.publishBytes(String.concat("compiler.capture.", role), bytes);
+            if String.equals(Number.toString(published), "1") {
+
+            } else {
+                self.error = "compiler capture publication not acknowledged";
+                return "";
+            }
+            [receipt setString: String.concat(role, "Sha256") value: digest];
+            [receipt setNumber: String.concat(role, "Bytes") value: Bytes.length(bytes)];
+        }
+        return [receipt encode];
+    }
+
+    msg not value: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+}
+
+fn main() -> String {
+    let entry = "";
+    if Config.has("collector.entry") {
+        entry = Config.get("collector.entry");
+    } else {
+        entry = File.readArtifact("compiler.input.entry");
+    }
+    let collector = NativeSourceCollector;
+    [collector collect: "project" entry: entry depth: collectorLimit("collector.depth", 128) sources: collectorLimit("collector.sources", 4096) sourceBytes: collectorLimit("collector.sourceBytes", 4194304) totalBytes: collectorLimit("collector.totalBytes", 8388608)];
+    let adapter = CapturedCompiler;
+    let prepared = [adapter prepare: collector entry: entry];
+    let publisher = CompilerCapturePublisher;
+    let receipt = [publisher publish: prepared];
+    if String.isEmpty(publisher.error) {
+
+    } else {
+        Runtime.fail(publisher.error);
+    }
+    println(String.concat(receipt, ""));
+    return receipt;
+}

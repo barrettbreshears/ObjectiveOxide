@@ -23,6 +23,10 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <libproc.h>
+#include <mach/mach_time.h>
+#endif
 
 static volatile sig_atomic_t child_pid;
 static volatile sig_atomic_t child_group;
@@ -44,6 +48,24 @@ static uint64_t nanoseconds(struct timespec value) {
 static uint64_t microseconds(struct timeval value) {
     return (uint64_t)value.tv_sec * UINT64_C(1000000) + (uint64_t)value.tv_usec;
 }
+
+#if defined(__APPLE__)
+static mach_timebase_info_data_t cpu_timebase;
+static int child_cpu_nanoseconds(pid_t child, uint64_t *total) {
+    struct rusage_info_v0 usage;
+    if (proc_pid_rusage(child, RUSAGE_INFO_V0, (rusage_info_t *)&usage)) return -1;
+    if (UINT64_MAX - usage.ri_user_time < usage.ri_system_time) {
+        errno = EOVERFLOW;
+        return -1;
+    }
+    /* Darwin exposes task CPU counters in Mach absolute-time units. */
+    __uint128_t converted = (__uint128_t)(usage.ri_user_time + usage.ri_system_time) *
+        cpu_timebase.numer / cpu_timebase.denom;
+    if (converted > UINT64_MAX) { errno = EOVERFLOW; return -1; }
+    *total = (uint64_t)converted;
+    return 0;
+}
+#endif
 
 int main(int argc, char **argv) {
     unsigned timeout = 190;
@@ -82,6 +104,16 @@ int main(int argc, char **argv) {
         command += 2;
 #endif
     }
+    unsigned cpu_seconds = 0;
+    if (argc > command && !strcmp(argv[command], "--cpu-seconds")) {
+        if (argc <= command + 2 || argv[command + 1][0] < '1' || argv[command + 1][0] > '9') return 64;
+        for (const char *p = argv[command + 1]; *p; ++p) {
+            if (*p < '0' || *p > '9' || cpu_seconds > 190) return 64;
+            cpu_seconds = cpu_seconds * 10 + (unsigned)(*p - '0');
+        }
+        if (!cpu_seconds || cpu_seconds > 190) return 64;
+        command += 2;
+    }
     int report_pid = argc > command && !strcmp(argv[command], "--pid-fd-3");
     if (report_pid) command++;
     if (argc <= command || argv[command][0] != '/') return 64;
@@ -96,6 +128,22 @@ int main(int argc, char **argv) {
             return 70;
         }
     }
+#if defined(__APPLE__)
+    uint64_t cpu_ceiling = (uint64_t)cpu_seconds * UINT64_C(1000000000);
+    if (cpu_seconds) {
+        if (mach_timebase_info(&cpu_timebase) != KERN_SUCCESS || !cpu_timebase.numer || !cpu_timebase.denom) {
+            fputs("native resource probe CPU timebase inspection failed\n", stderr);
+            return 70;
+        }
+        struct rlimit inherited;
+        if (getrlimit(RLIMIT_CPU, &inherited)) {
+            perror("native resource probe CPU limit inspection");
+            return 70;
+        }
+        if (inherited.rlim_cur < (rlim_t)cpu_seconds)
+            cpu_ceiling = (uint64_t)inherited.rlim_cur * UINT64_C(1000000000);
+    }
+#endif
     struct sigaction action = {0};
     action.sa_handler = forward_signal;
     sigemptyset(&action.sa_mask);
@@ -202,6 +250,28 @@ int main(int argc, char **argv) {
 #else
         (void)address_space_mib;
 #endif
+        if (cpu_seconds) {
+            struct rlimit cpu;
+            if (getrlimit(RLIMIT_CPU, &cpu)) {
+                perror("native resource probe CPU limit inspection");
+                _exit(70);
+            }
+            if (cpu.rlim_cur > (rlim_t)cpu_seconds) cpu.rlim_cur = cpu_seconds;
+            if (cpu.rlim_max > (rlim_t)cpu_seconds) cpu.rlim_max = cpu_seconds;
+            if (setrlimit(RLIMIT_CPU, &cpu)) {
+                perror("native resource probe CPU limit enforcement");
+                _exit(70);
+            }
+            struct rlimit observed;
+            if (getrlimit(RLIMIT_CPU, &observed)) {
+                perror("native resource probe CPU limit readback");
+                _exit(70);
+            }
+            if (observed.rlim_cur != cpu.rlim_cur || observed.rlim_max != cpu.rlim_max) {
+                fputs("native resource probe CPU limit readback mismatch\n", stderr);
+                _exit(70);
+            }
+        }
         execv(argv[command], argv + command);
         perror("native resource probe exec");
         _exit(127);
@@ -217,6 +287,16 @@ int main(int argc, char **argv) {
         return 70;
     }
     child_group = 1;
+#if defined(__APPLE__)
+    uint64_t previous_cpu = 0;
+    if (cpu_seconds && child_cpu_nanoseconds(child, &previous_cpu)) {
+        perror("native resource probe CPU accounting inspection");
+        close(startup[1]);
+        kill(-child, SIGKILL);
+        while (waitpid(child, NULL, 0) < 0 && errno == EINTR) {}
+        return 70;
+    }
+#endif
     if (pending_signal) kill(-child, pending_signal);
     alarm(timeout);
     ssize_t admitted;
@@ -242,8 +322,68 @@ int main(int argc, char **argv) {
     /* Keep the leader waitable until group cleanup: its PID must not be reused. */
     siginfo_t info;
     int observed;
-    do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT); }
-    while (observed < 0 && errno == EINTR);
+    int cpu_failed = 0;
+#if defined(__APPLE__)
+    if (cpu_seconds) {
+        /* Observe only our unreaped leader; this is not a tree-wide CPU budget. */
+        for (;;) {
+            memset(&info, 0, sizeof info);
+            observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT | WNOHANG);
+            if (observed && errno == EINTR) continue;
+            if (observed) { cpu_failed = 1; break; }
+            if (info.si_pid == child) break;
+            uint64_t used;
+            int accounting = child_cpu_nanoseconds(child, &used);
+            if (accounting || used < previous_cpu) {
+                int failure = accounting ? errno : EIO;
+                memset(&info, 0, sizeof info);
+                do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT | WNOHANG); }
+                while (observed && errno == EINTR);
+                if (!observed && info.si_pid == child) break;
+                errno = failure;
+                perror("native resource probe CPU accounting observation");
+                cpu_failed = 1;
+                break;
+            }
+            previous_cpu = used;
+            if (used >= cpu_ceiling) {
+                if (kill(-child, SIGKILL) && errno != ESRCH) {
+                    int failure = errno;
+                    memset(&info, 0, sizeof info);
+                    do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT | WNOHANG); }
+                    while (observed && errno == EINTR);
+                    /* Darwin can deny signals during exit before waitid publishes
+                       the zombie. Keep the leader unreaped and require its actual
+                       exit; EPERM alone is never successful CPU enforcement. */
+                    if (failure == EPERM) {
+                        for (unsigned attempt = 0; attempt < 10 && !observed && info.si_pid != child; ++attempt) {
+                            struct timespec grace = {0, 10000000};
+                            if (nanosleep(&grace, NULL) && errno != EINTR) { observed = -1; break; }
+                            memset(&info, 0, sizeof info);
+                            do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT | WNOHANG); }
+                            while (observed && errno == EINTR);
+                        }
+                    }
+                    if (!observed && info.si_pid == child) break;
+                    errno = failure;
+                    perror("native resource probe CPU termination");
+                    cpu_failed = 1;
+                }
+                break;
+            }
+            struct timespec interval = {0, 10000000};
+            if (nanosleep(&interval, NULL) && errno != EINTR) {
+                perror("native resource probe CPU accounting interval");
+                cpu_failed = 1;
+                break;
+            }
+        }
+    }
+#endif
+    if (!cpu_failed) {
+        do { observed = waitid(P_PID, (id_t)child, &info, WEXITED | WNOWAIT); }
+        while (observed < 0 && errno == EINTR);
+    }
     if (observed) perror("native resource probe waitid");
     int cleanup_failed = kill(-child, SIGKILL) < 0 && errno != ESRCH;
 #if defined(__APPLE__)
@@ -259,7 +399,7 @@ int main(int argc, char **argv) {
     pid_t waited;
     do { waited = wait4(child, &status, 0, &usage); } while (waited < 0 && errno == EINTR);
     if (waited != child) perror("native resource probe wait4");
-    if (observed || waited != child || cleanup_failed) return 70;
+    if (cpu_failed || observed || waited != child || cleanup_failed) return 70;
     if (clock_gettime(CLOCK_MONOTONIC, &end)) {
         perror("native resource probe end clock");
         return 70;

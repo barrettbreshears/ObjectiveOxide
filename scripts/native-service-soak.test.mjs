@@ -1,6 +1,127 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkKernelResources, checkLatencyEvidence, parseSoakOptions, summarizeLatencyTail } from './native-service-soak.mjs';
+import { EventEmitter, once } from 'node:events';
+import { createConnection, createServer } from 'node:net';
+import { checkKernelResources, checkLatencyEvidence, parseSoakOptions, readSoakResponse, requireSilentSoakPeer, summarizeLatencyTail } from './native-service-soak.mjs';
+
+test('silent soak peer guard permits empty data and detaches when the peer closes', () => {
+  const socket = responseSocket();
+  requireSilentSoakPeer(socket);
+  for (let index = 0; index < 1000; index++) socket.emit('data', Buffer.alloc(0));
+  assert.equal(socket.destroyed, false);
+  socket.emit('close');
+  assert.equal(socket.listenerCount('data'), 0);
+  assert.equal(socket.listenerCount('close'), 0);
+});
+test('silent soak peer guard rejects the first response chunk without waiting for EOF', () => {
+  for (const bytes of [Buffer.from('x'), Buffer.alloc(65536), 'text']) {
+    const socket = responseSocket(), errors = [];
+    socket.destroy = error => { errors.push(error); socket.destroyed = true; socket.emit('close'); };
+    requireSilentSoakPeer(socket);
+    socket.emit('data', bytes); socket.emit('data', bytes);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].message, 'unexpected slow-peer response');
+    assert.equal(socket.destroyed, true);
+    assert.equal(socket.listenerCount('data'), 0);
+  }
+});
+test('silent soak peer failure does not poison a subsequent silent peer', () => {
+  const failed = responseSocket();
+  requireSilentSoakPeer(failed); failed.emit('data', Buffer.from('unexpected'));
+  assert.equal(failed.destroyed, true);
+  const fresh = responseSocket();
+  requireSilentSoakPeer(fresh); fresh.emit('end'); fresh.emit('close');
+  assert.equal(fresh.destroyed, false);
+  assert.equal(fresh.listenerCount('data'), 0);
+});
+test('silent soak peer policy rejects output through real owned sockets', {timeout:5000}, async () => {
+  for (const payload of ['', 'unexpected']) {
+    const server = createServer(peer => peer.end(payload));
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const socket = createConnection({host:'127.0.0.1', port:server.address().port});
+    const closed = once(socket, 'close');
+    requireSilentSoakPeer(socket);
+    try {
+      if (payload) await assert.rejects(closed, /unexpected slow-peer response/);
+      else await closed;
+    } finally {
+      socket.destroy(); await new Promise(resolve => server.close(resolve));
+    }
+    assert.equal(socket.listenerCount('data'), 0);
+  }
+});
+
+function responseSocket() {
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.setTimeout = (milliseconds, callback) => {
+    socket.timeout = milliseconds;
+    if (callback) socket.expire = callback;
+  };
+  socket.destroy = () => { socket.destroyed = true; socket.emit('close'); };
+  return socket;
+}
+test('soak response reader accepts exact byte ceiling across chunks and owns captured bytes', async () => {
+  for (const size of [0, 65536]) {
+    const socket = responseSocket(), response = readSoakResponse(socket, size);
+    const bytes = Buffer.alloc(size, 97);
+    socket.emit('data', bytes.subarray(0, size / 2));
+    socket.emit('data', bytes.subarray(size / 2));
+    bytes.fill(98);
+    socket.emit('end');
+    assert.equal(await response, 'a'.repeat(size));
+    assert.equal(socket.timeout, 0);
+    assert.equal(socket.destroyed, false);
+    for (const event of ['data','end','error','close']) assert.equal(socket.listenerCount(event), 0);
+  }
+});
+test('soak response reader rejects oversized output immediately without requiring EOF', async () => {
+  for (const chunks of [[Buffer.alloc(5)], [Buffer.alloc(4), Buffer.alloc(1)], ['text']]) {
+    const socket = responseSocket(), response = readSoakResponse(socket, 4);
+    const refused = assert.rejects(response, /soak response byte limit exceeded/);
+    for (const chunk of chunks) socket.emit('data', chunk);
+    await refused;
+    assert.equal(socket.destroyed, true);
+    assert.equal(socket.timeout, 0);
+    assert.equal(socket.listenerCount('data'), 0);
+  }
+});
+test('soak response reader refuses errors, missing EOF and stalled peers then permits recovery', async () => {
+  for (const event of ['error','close','timeout']) {
+    const socket = responseSocket(), response = readSoakResponse(socket, 4);
+    const refused = assert.rejects(response, /peer failed|before response EOF|request timeout/);
+    if (event === 'timeout') socket.expire();
+    else socket.emit(event, new Error('peer failed'));
+    await refused;
+    assert.equal(socket.destroyed, true);
+  }
+  const socket = responseSocket(), response = readSoakResponse(socket, 4);
+  socket.emit('data', Buffer.from('ok')); socket.emit('end');
+  assert.equal(await response, 'ok');
+});
+test('soak response reader rejects invalid budgets before attaching listeners', () => {
+  for (const limit of [-1, 65537, 0.5, NaN, Infinity, '4', null]) {
+    const socket = responseSocket();
+    assert.throws(() => readSoakResponse(socket, limit), /invalid soak response byte limit/);
+    assert.deepEqual(socket.eventNames(), []);
+  }
+});
+test('soak response bounds work with real owned loopback sockets', { timeout: 5000 }, async () => {
+  for (const payload of ['ok', 'extra']) {
+    const server = createServer(peer => peer.end(payload));
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const socket = createConnection({host:'127.0.0.1', port:server.address().port});
+    try {
+      const response = readSoakResponse(socket, 2);
+      if (payload === 'ok') assert.equal(await response, payload);
+      else await assert.rejects(response, /soak response byte limit exceeded/);
+    } finally {
+      socket.destroy();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+});
 
 const latencyEvidence = values => ({ requests: values.length * 4,
   requestLatencies: Object.fromEntries(['healthy', 'notFound', 'badRequest', 'handlerFailure']
@@ -103,7 +224,7 @@ test('tail summaries reject malformed, sparse and nonfinite durations', () => {
 
 test('peak CLI flag composes with exactly one workload mode in either order', () => {
   assert.deepEqual(parseSoakOptions([]), { concurrent: false, slowClients: false,
-    queuedSlowClients: false, queuedShutdown: false, peakResources: false, descriptorLimit: null, addressSpaceMiB: null });
+    queuedSlowClients: false, queuedShutdown: false, peakResources: false, descriptorLimit: null, addressSpaceMiB: null, cpuSeconds: null });
   assert.equal(parseSoakOptions(['--peak-resources']).concurrent, true);
   for (const mode of ['--concurrent', '--slow-clients', '--queued-slow-clients', '--queued-shutdown']) {
     const options = parseSoakOptions([mode]);
@@ -131,6 +252,52 @@ test('kernel resources require full lifetime, successful termination and bounded
     assert.throws(() => checkKernelResources(report({ ...evidence, ...invalid })));
   }
   assert.throws(() => checkKernelResources('service diagnostic\n' + report(evidence)));
+});
+
+test('kernel resource admission refuses shadowed failure or excessive measurement fields', () => {
+  const evidence = { elapsedNanoseconds: workload.minimumMs * 1000000, userMicroseconds: 1,
+    systemMicroseconds: 1, peakResidentBytes: limits.rssKiB * 1024, exitCode: 0, signal: 0, timedOut: false };
+  const clean = JSON.stringify(evidence);
+  for (const [field, bad] of [['exitCode', 1], ['signal', 15], ['timedOut', true],
+    ['peakResidentBytes', evidence.peakResidentBytes + 1], ['elapsedNanoseconds', 1]]) {
+    const token = JSON.stringify(field);
+    const json = clean.replace(`${token}:`, `${token}:${JSON.stringify(bad)},${token}:`);
+    assert.deepEqual(JSON.parse(json), evidence);
+    const text = `native-resource ${json}\n`;
+    for (const capture of [text, Buffer.from(text)]) {
+      assert.throws(() => checkKernelResources(capture), /duplicate JSON object key/);
+    }
+  }
+  assert.deepEqual(checkKernelResources(`native-resource ${clean}\n`), evidence);
+});
+
+test('CPU CLI limits require a probe and compose in any order with modes and other limits', () => {
+  const permutations = items => items.length ? items.flatMap((item, index) =>
+    permutations(items.filter((_, i) => i !== index)).map(rest => [item, ...rest])) : [[]];
+  for (const mode of ['--concurrent', '--slow-clients', '--queued-slow-clients', '--queued-shutdown']) {
+    const base = [mode, '--peak-resources', '--fd-limit=32', '--cpu-seconds=3'];
+    for (const args of permutations(base)) assert.deepEqual(parseSoakOptions(args), {
+      ...parseSoakOptions([mode, '--peak-resources', '--fd-limit=32']), cpuSeconds: 3,
+    });
+    for (const args of permutations([...base, '--address-space-mib=64'])) {
+      if (process.platform === 'linux') assert.deepEqual(parseSoakOptions(args), {
+        ...parseSoakOptions(base), addressSpaceMiB: 64,
+      });
+      else assert.throws(() => parseSoakOptions(args), /requires Linux/);
+    }
+  }
+  for (const value of ['1', '190']) assert.equal(parseSoakOptions(['--peak-resources', `--cpu-seconds=${value}`]).cpuSeconds, Number(value));
+  for (const args of [['--cpu-seconds=3'],
+    ...['', '0', '191', '03', '3.0', '+3', '-3', '3x', '99999999999999999999'].map(value => ['--peak-resources', `--cpu-seconds=${value}`]),
+    ['--peak-resources', '--cpu-seconds=3', '--cpu-seconds=4'],
+    ['--peak-resources', '--cpu-seconds=3', '--cpu-seconds=3']]) assert.throws(() => parseSoakOptions(args));
+});
+
+test('CPU API limits refuse malformed or unprobed configuration before image access', async () => {
+  for (const cpuSeconds of [0, 191, '3', 3.5, NaN, Infinity, false]) {
+    await assert.rejects(verifyServiceSoak('/missing/image', { peakResources: true, cpuSeconds }), /invalid CPU limit/);
+  }
+  await assert.rejects(verifyServiceSoak('/missing/image', { cpuSeconds: 3 }), /requires resource probe/);
 });
 
 test('descriptor CLI limits require a probe and compose with workload modes', () => {

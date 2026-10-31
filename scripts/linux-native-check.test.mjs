@@ -180,6 +180,49 @@ test('Linux runner accepts address-space boundaries and all resource option orde
   for (const limit of ['64', '4096']) assert.equal(invoke([join(root, 'evidence'), '--address-space-mib', limit]).status, 99);
 });
 
+test('Linux runner refuses malformed duplicate and unpaired CPU options before tools or writes', t => {
+  const { root, marker, invoke } = setup(t);
+  const destination = join(root, 'evidence');
+  for (const args of [['--cpu-seconds'],
+    ...['', '0', '191', '01', '-1', '+1', '1.0', '1e2', '1;touch bad', '99999999999999999999999'].map(value => ['--cpu-seconds', value]),
+    ['--cpu-seconds', '3', '--cpu-seconds', '3'], ['--cpu-seconds', '3', '--cpu-seconds', '4']]) {
+    const result = invoke([destination, ...args]);
+    assert.ifError(result.error);
+    assert.equal(result.status, 64, args.join(' '));
+    assert.equal(existsSync(marker), false);
+    assert.equal(existsSync(destination), false);
+  }
+});
+
+test('CPU configuration cannot bypass the Linux-only guard or create evidence on another host', t => {
+  const { root, bin, marker, invoke } = setup(t);
+  writeFileSync(join(bin, 'uname'), '#!/bin/sh\nprintf "Darwin\\n"\n', { mode: 0o700 });
+  const destination = join(root, 'evidence');
+  const result = invoke([destination, '--cpu-seconds', '3']);
+  assert.ifError(result.error);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Linux native check requires Linux/);
+  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(destination), false);
+});
+
+test('Linux runner accepts CPU boundaries and all five option orders before preflight refusal', t => {
+  const { root, marker, invoke } = setup(t);
+  const destination = join(root, 'evidence');
+  const options = [['--cpu-seconds', '3'], ['--expect-arch', 'arm64'], ['--fd-limit', '32'],
+    ['--address-space-mib', '64'], ['--build-optimization', 'O1']];
+  const permutations = items => items.length ? items.flatMap((item, index) =>
+    permutations(items.filter((_, i) => i !== index)).map(rest => [item, ...rest])) : [[]];
+  for (const order of permutations(options)) {
+    const result = invoke([destination, ...order.flat()]);
+    assert.ifError(result.error);
+    assert.equal(result.status, 99, result.stderr);
+    assert.equal(existsSync(marker), true);
+    assert.equal(existsSync(destination), false);
+  }
+  for (const limit of ['1', '190']) assert.equal(invoke([destination, '--cpu-seconds', limit]).status, 99);
+});
+
 for (const [failedGate, status, options] of [['script-tests', 17, []], ['completion', 23, []], [null, 0, []],
   [null, 0, ['--fd-limit', '32', '--expect-arch', 'arm64']],
   ['concurrent-soak', 31, ['--fd-limit', '32']],
@@ -188,7 +231,15 @@ for (const [failedGate, status, options] of [['script-tests', 17, []], ['complet
   ['queued-shutdown', 32, ['--address-space-mib', '64', '--expect-arch', 'arm64', '--fd-limit', '32']],
   [null, 0, ['--build-optimization', 'O1', '--address-space-mib', '64', '--fd-limit', '32', '--expect-arch', 'arm64']],
   [null, 0, ['--expect-arch', 'arm64', '--build-optimization', 'O2']],
-  ['image-bootstrap', 33, ['--build-optimization', 'O1']]]) {
+  ['image-bootstrap', 33, ['--build-optimization', 'O1']],
+  [null, 0, ['--cpu-seconds', '3']],
+  [null, 0, ['--cpu-seconds', '1']],
+  [null, 0, ['--cpu-seconds', '190']],
+  [null, 0, ['--cpu-seconds', '3', '--fd-limit', '32', '--expect-arch', 'arm64']],
+  [null, 0, ['--build-optimization', 'O1', '--cpu-seconds', '3', '--address-space-mib', '64', '--fd-limit', '32', '--expect-arch', 'arm64']],
+  ['concurrent-soak', 31, ['--cpu-seconds', '3']],
+  ['queued-shutdown', 32, ['--fd-limit', '32', '--cpu-seconds', '3', '--address-space-mib', '64']],
+  ['image-bootstrap', 33, ['--cpu-seconds', '3', '--build-optimization', 'O1']]]) {
   test(`Linux runner journals ${failedGate ?? 'successful completion'} ${options.join(' ')} without continuing after failure`, t => {
     const { root, bin } = setup(t);
     successfulPreflight(root, bin);
@@ -250,21 +301,27 @@ exec "$@"
     assert.equal(invocations.filter(line => line.includes('--build-optimization')).length,
       buildOptions.length ? bootstrapCalls.length : 0);
     const soakCalls = invocations.filter(line => line.startsWith('scripts/native-service-soak.mjs '));
+    const cpuIndex = options.indexOf('--cpu-seconds');
+    const cpuValue = cpuIndex < 0 ? null : options[cpuIndex + 1];
     assert.equal(soakCalls.length, gates.indexOf('concurrent-soak') > last ? 0
       : gates.indexOf('queued-shutdown') > last ? 1 : 2);
     for (const line of soakCalls) {
       assert.equal(line.includes('--fd-limit=32'), options.includes('--fd-limit'));
       assert.equal(line.includes('--address-space-mib=64'), options.includes('--address-space-mib'));
+      assert.equal(line.includes('--cpu-seconds='), cpuValue !== null);
       assert.equal(line.includes('--expect-arch'), false);
       assert.equal(line.includes('--peak-resources'), true);
       const mode = line.includes('--queued-shutdown') ? '--queued-shutdown' : '--concurrent';
       assert.equal(line, ['scripts/native-service-soak.mjs', `${destination}/compiler-image`, mode,
         '--peak-resources', ...(options.includes('--fd-limit') ? ['--fd-limit=32'] : []),
-        ...(options.includes('--address-space-mib') ? ['--address-space-mib=64'] : [])].join(' '));
+        ...(options.includes('--address-space-mib') ? ['--address-space-mib=64'] : []),
+        ...(cpuValue === null ? [] : [`--cpu-seconds=${cpuValue}`])].join(' '));
     }
     assert.equal(invocations.filter(line => line.includes('--fd-limit')).length,
       options.includes('--fd-limit') ? soakCalls.length : 0);
     assert.equal(invocations.filter(line => line.includes('--address-space-mib')).length,
       options.includes('--address-space-mib') ? soakCalls.length : 0);
+    assert.equal(invocations.filter(line => line.includes('--cpu-seconds')).length,
+      options.includes('--cpu-seconds') ? soakCalls.length : 0);
   });
 }

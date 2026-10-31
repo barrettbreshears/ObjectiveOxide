@@ -1,5 +1,52 @@
 # Native Process Execution
 
+## Explicit Source Directory Forwarding
+
+`Process.runTextWithSourceDirectory(executable, arguments, directory, deadlineMs,
+captureLimit, sourceKey, childKey)` adds one explicit source-directory transfer to
+the ordinary process contract below. It requires both `process` and `filesystem`
+capabilities. `sourceKey` must name an existing `--source-directory` grant; a
+source snapshot, output or process-directory grant does not substitute for it.
+The child receives the selected held directory descriptor under `childKey`,
+not a copied physical path. Other descriptors are still scrubbed, the environment
+is still empty, and working-directory selection does not change the source root.
+The parent retains its original close-on-exec descriptor and authority.
+Forwarding uses a separately owned close-on-exec duplicate numbered at least 3,
+so a parent source grant that occupies a closed standard-stream slot also works.
+The transfer duplicate is closed after the child is reaped or during failure
+cleanup; the original grant is neither consumed nor made inheritable.
+
+The provider appends `--source-directory-fd CHILD_KEY DESCRIPTOR` to the native
+child arguments. All three strings count against the existing 64-argument,
+4,096-byte per-argument and 65,536-byte combined bounds; the method does not
+increase the deadline, capture, instruction or arena limits. Thus the new method
+can accept at most 61 caller arguments. Ordinary `Process.runText` retains its
+64-argument contract and still forwards no source descriptors.
+
+The native child accepts this explicit inherited-descriptor grant only for a
+directory handle present at startup, numbered at least 3. It prepares all such
+grants before opening any other grant. This ordering prevents a write-only output
+directory descriptor created during grant parsing from being reinterpreted as
+inherited read authority. Duplicate inherited keys/descriptor numbers, malformed
+numbers, standard streams, unavailable handles and non-directories are refused.
+The child duplicates the admitted descriptor with close-on-exec, checks identity
+and consumes/closes the incoming handle. Forwarded and ordinary source-directory
+grants share the existing 32-root quota and normal bounded capture rules.
+These are per-process quotas, not an aggregate descendant I/O or instruction
+budget. Delegation does not copy the parent's already-consumed capture counters
+into the child. A pipeline must bound its stage count and admit each stage under
+its declared limits; whole-pipeline resource acceptance still needs evidence.
+
+This is native-only mechanical capability transfer: AST/bytecode host execution
+refuses it, and no Rust spawn or path-reopening fallback is present. It does not
+authenticate the granted executable or provide a general process sandbox. The
+language-owned caller must still choose fixed stage arguments, admit successful
+child results, bind artifact receipts and enforce pipeline policy. Compiler
+sequencing, complete staged self-reproduction, public command/image migration
+and production acceptance remain separate gates.
+
+## Ordinary Execution
+
 `Process.runText(executable, arguments, directory, deadlineMs, captureLimit)`
 returns Json in generated native C. Its types are String, Json, String, Number,
 Number. The compiler declares the `process` capability. AST and bytecode VM
@@ -66,10 +113,32 @@ automatic success decision. Callers must admit the result before using outputs.
 Timing uses a monotonic clock; `wait4` resource figures cover the leader, not all
 descendants. They do not prove a physical resource budget.
 
-Each child starts a process group. Deadlines and SIGINT/SIGTERM cancellation kill
-the group. The leader stays waitable until residual group cleanup, then is reaped.
+Each child is held at a private exec barrier immediately after fork, before
+signal reset, cwd/stdio setup, descriptor scrubbing or executable launch. Both
+socketpair endpoints are close-on-exec. The parent establishes the child's group
+or observes its exact matching PGID while the child cannot normally finish or
+exec, checks cancellation and the original deadline, then sends one explicit
+`G` release byte. EOF, errors and a different byte never grant execution. Only
+this trusted parent owns the sending endpoint; this is not an untrusted stream
+parser. The child still checks its own group after release, and both endpoints
+are closed before exec. `EACCES`/`ESRCH` alone are not positive group proof.
+
+The sender is nonblocking and suppresses SIGPIPE per socket/send, without
+changing the caller's SIGPIPE handler or mask. Interrupted release attempts
+check the same original deadline/cancellation state and remain instruction-
+charged. A failed operation can still have side effects after a successful
+release byte: later close/setup/exec/cleanup failure is not rollback.
+
+Deadlines and SIGINT/SIGTERM cancellation kill the group and the owned unreaped
+leader, including before a group exists. The leader stays waitable until
+residual group cleanup, then is reaped.
+Before creating pipes or forking, the provider requires default `SIGCHLD` handling
+and no `SA_NOCLDWAIT`; ignored/custom reapers refuse without changing the caller's
+disposition. This is necessary for the unreaped-leader ownership assumption.
+Foreign code and cooperative handlers must not reap the provider's children.
 Cancellation preserves a pre-existing simple signal handler, including service
-shutdown, and restores handlers after the operation. SA_SIGINFO handlers are
+shutdown, preserves interrupted `errno`, and restores handlers after the
+operation. SA_SIGINFO handlers are
 unsupported. Fatal runtime cleanup kills/reaps the active child. The generated
 runtime is single-threaded; this is not a general multithreaded fork API.
 
@@ -93,6 +162,33 @@ Rust-host removal, physical limits and deployment gates remain separate work.
 This primitive does not establish production readiness.
 
 ## Verification
+
+### Current Pre-Exec Barrier
+
+Three focused tests exercise 16 gate scenarios in both normal and ASan/UBSan
+builds (32 executions), plus 16 signal-handler combinations in each build mode
+(32 evaluations). Gate cases include a delayed parent with a held fast child,
+wrong/EOF release, unknown PGID including injected EACCES/ESRCH, early/during/late
+cancellation, original-deadline exhaustion, interrupted sends and a closed peer
+with SIGPIPE default. Refusals do not execute the payload; cleanup probes verify
+reaping and reset control descriptors. Handler probes never signal fabricated
+PIDs and verify `errno` plus prior simple-handler chaining.
+The reaper regression safely replaces fork with a marker-and-error stub, so no
+real child is created under unsupported reaping modes. For ignored, no-cld-wait
+and custom handlers in both build modes, generated C with only the new preflight
+removed reaches that stub; current code refuses before it. Both variants retain
+the caller's actual SIGCHLD state. The first inherited-signal fixture attempt was
+invalid baseline evidence and is retained separately, not counted as proof.
+
+The historical normal stress refusal was observed after 395 payload markers;
+10,000 subsequent diagnostic launches did not reproduce its precise cause.
+This barrier removes the normal child-completion/parent-group-check window by
+ordering, rather than accepting an unknown group. Current stress tests pass,
+but neither passing repetitions nor this ordering prove all startup failures,
+escaped-descendant containment or physical-resource enforcement. Current local
+checks are Darwin arm64; older image-backed/Linux reports below do not certify
+these changed sources. No new image was exported, installed or deployed.
+The current scoped receipt is `build/verification/process-exec-gate.json`.
 
 `node scripts/native-process-smoke.mjs <native-image>` compiles fixtures with the
 native image and checks optimized and ASan/UBSan builds. Coverage includes literal

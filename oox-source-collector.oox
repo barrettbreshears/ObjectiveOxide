@@ -1,0 +1,241 @@
+import "runtime/import-graph.oox";
+
+import "runtime/source-path.oox";
+
+import "runtime/source-syntax.oox";
+
+class NativeSourceCollector {
+    var paths: Json;
+
+    var indices: Json;
+
+    var snapshots: Json;
+
+    var collected: Json;
+
+    var knownPaths: String;
+
+    var emittedPaths: String;
+
+    var successful: Bool;
+
+    var nextIndex: Number;
+
+    var error: String;
+
+    init  {
+        self.error = "";
+        self.successful = false;
+    }
+
+    msg identify path: &String -> String {
+        let indices = self.indices;
+        let marker = String.concat("\n", String.concat(path, "\n"));
+        if String.contains(String.concat("\n", self.knownPaths), marker) {
+            return [indices string: path];
+        } else {
+            let identity = Number.toString(self.nextIndex);
+            self.nextIndex = Number.add(self.nextIndex, 1);
+            [indices setString: path value: identity];
+            let paths = self.paths;
+            [paths setString: identity value: path];
+            self.knownPaths = String.concat(self.knownPaths, String.concat(path, "\n"));
+            return identity;
+        }
+    }
+
+    msg parent path: &String -> String {
+        let cursor = SourceCursor.new(path);
+        let prefix = "";
+        let parent = "";
+        while [self not: [cursor isEmpty]] {
+            let character = [cursor next];
+            prefix = String.concat(prefix, character);
+            if String.equals(character, "/") {
+                parent = String.concat(prefix, "");
+            }
+        }
+        return parent;
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg discovery -> String {
+        if self.successful {
+            return self.knownPaths;
+        }
+        return "";
+    }
+
+    msg postorder -> String {
+        if self.successful {
+            return self.emittedPaths;
+        }
+        return "";
+    }
+
+    msg captured path: &String -> Json {
+        if self.successful {
+            let marker = String.concat("\n", String.concat(path, "\n"));
+            if String.contains(String.concat("\n", self.knownPaths), marker) {
+                let indices = self.indices;
+                let snapshots = self.snapshots;
+                return [snapshots object: [indices string: path]];
+            }
+        }
+        self.error = "native compiler capture missing";
+        self.successful = false;
+        return Json.object();
+    }
+
+    msg collect root: &String entry entry: &String depth depth: Number sources sources: Number sourceBytes sourceBytes: Number totalBytes totalBytes: Number -> Json {
+        self.error = "";
+        self.successful = false;
+        self.paths = Json.object();
+        self.indices = Json.object();
+        self.snapshots = Json.object();
+        self.nextIndex = 0;
+        self.knownPaths = "";
+        self.emittedPaths = "";
+        self.collected = Json.array();
+        let validator = SourcePath;
+        self.error = [validator validate: entry];
+        if [self not: String.isEmpty(self.error)] {
+            return Json.array();
+        }
+        if [self not: Number.isPositive(depth)] {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if Number.isPositive(Number.subtract(depth, 128)) {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if [self not: Number.isPositive(sources)] {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if Number.isPositive(Number.subtract(sources, 4096)) {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if Number.isPositive(Number.subtract(0, sourceBytes)) {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if Number.isPositive(Number.subtract(sourceBytes, 4194304)) {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if Number.isPositive(Number.subtract(0, totalBytes)) {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        if Number.isPositive(Number.subtract(totalBytes, 8388608)) {
+            self.error = "invalid native import limits";
+            return Json.array();
+        }
+        let identity = [self identify: entry];
+        let graph = nativeImportGraphNew(identity, depth, sources, sourceBytes, totalBytes);
+        let syntax = SourceSyntax;
+        let empty = TokenBuffer.new();
+        while String.isEmpty(self.error) {
+            let action = graph.action;
+            if String.equals(action, "done") {
+                self.successful = true;
+                return self.collected;
+            }
+            if String.equals(action, "failed") {
+                self.error = graph.error;
+                return Json.array();
+            }
+            identity = graph.path;
+            let paths = self.paths;
+            let path = [paths string: identity];
+            if String.equals(action, "load") {
+                let allowance = graph.remaining;
+                if Number.isPositive(Number.subtract(allowance, sourceBytes)) {
+                    allowance = sourceBytes;
+                }
+                let snapshot = Directory.captureSourceBounded(String.concat(root, ""), String.concat(path, ""), allowance);
+                let text = [snapshot string: "text"];
+                self.error = [syntax validateSource: text];
+                if [self not: String.isEmpty(self.error)] {
+                    return Json.array();
+                }
+                let imports = [syntax imports];
+                [snapshot setString: "imports" value: [imports join]];
+                [snapshot setString: "lexical" value: [syntax compilerTokens]];
+                let snapshots = self.snapshots;
+                [snapshots setJson: identity value: snapshot];
+                [graph advance: "load" identity: identity bytes: [snapshot number: "bytes"] imports: imports];
+            } else {
+                if String.equals(action, "resolve") {
+                    let requested = graph.requested;
+                    self.error = [validator validate: requested];
+                    if [self not: String.isEmpty(self.error)] {
+                        return Json.array();
+                    }
+                    let resolved = String.concat([self parent: path], requested);
+                    self.error = [validator validate: resolved];
+                    if [self not: String.isEmpty(self.error)] {
+                        return Json.array();
+                    }
+                    let next = [self identify: resolved];
+                    [graph advance: "resolve" identity: next bytes: 0 imports: empty];
+                } else {
+                    if String.equals(action, "emit") {
+                        let snapshots = self.snapshots;
+                        let record = [snapshots object: identity];
+                        [record setString: "path" value: path];
+                        [self.collected appendJson: record];
+                        self.emittedPaths = String.concat(self.emittedPaths, String.concat(path, "\n"));
+                        [graph advance: "emit" identity: identity bytes: 0 imports: empty];
+                    } else {
+                        self.error = "invalid native import action";
+                        return Json.array();
+                    }
+                }
+            }
+        }
+        return Json.array();
+    }
+}
+
+fn collectorLimit(key: &String, fallback: Number) -> Number {
+    if Config.has(String.concat(key, "")) {
+
+    } else {
+        return fallback;
+    }
+    let text = Config.get(String.concat(key, ""));
+    if String.isEmpty(text) {
+        return fallback;
+    }
+    let value = Number.parseOr(text, Number.subtract(0, 1));
+    if String.equals(text, Number.toString(value)) {
+        return value;
+    }
+    Runtime.fail("invalid native import limit setting");
+    return 0;
+}
+
+fn main() {
+    let collector = NativeSourceCollector;
+    let sources = [collector collect: "project" entry: Config.get("collector.entry") depth: collectorLimit("collector.depth", 128) sources: collectorLimit("collector.sources", 4096) sourceBytes: collectorLimit("collector.sourceBytes", 4194304) totalBytes: collectorLimit("collector.totalBytes", 8388608)];
+    let report = Json.object();
+    [report setString: "kind" value: "native-source-collection"];
+    [report setNumber: "formatVersion" value: 1];
+    [report setString: "error" value: [collector diagnostic]];
+    [report setJson: "sources" value: sources];
+    println([report encode]);
+}

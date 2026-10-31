@@ -1,4 +1,12 @@
 import assert from 'node:assert/strict';
+import { parseUniqueJson } from './unique-json.mjs';
+
+export function parseBootstrapCapture(bytes) {
+  assert.ok(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 16 * 1024 * 1024,
+    'invalid bootstrap JSON capture size');
+  // Preserve a BOM so JSON parsing refuses it instead of silently stripping it.
+  return parseUniqueJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+}
 
 const identifier = /^[A-Za-z][A-Za-z0-9-]{0,63}$/;
 const logicalPath = /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;

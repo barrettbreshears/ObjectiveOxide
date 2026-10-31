@@ -1,0 +1,4 @@
+name "typed session claims and unsigned expiry policy"
+check conformance ../runtime/session-claim-policy-driver.oox
+check bootstrap-vm ../runtime/session-claim-policy-driver.oox
+expect-output "session claim policy checks passed"

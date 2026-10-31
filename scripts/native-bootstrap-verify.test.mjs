@@ -19,7 +19,10 @@ for (const options of [['--from-image'], ['--unknown', 'value'], ['--from-image'
 
 // Deliberately invalid native seeds isolate the verifier's rejection paths.
 const fixtureProgram = {"version":1,"stages":[{"stage":"compile:compiler/ooxc.oox","generation":"seed","profile":"compiler","binary":"seed-compiler","configs":{"compiler.input":"compiler/ooxc.oox","compiler.mode":"bytecode"},"sources":[{"name":"compiler/ooxc.oox","origin":"source","key":"compiler/ooxc.oox"}],"output":"compilerArtifact","build":""},{"stage":"compile:runtime/native-driver.oox","generation":"seed","profile":"compiler","binary":"seed-compiler","configs":{"compiler.input":"runtime/native-driver.oox","compiler.mode":"bytecode"},"sources":[{"name":"runtime/native-driver.oox","origin":"source","key":"runtime/native-driver.oox"},{"name":"runtime/native-c.oox","origin":"source","key":"runtime/native-c.oox"},{"name":"runtime/json-string-codec.oox","origin":"source","key":"runtime/json-string-codec.oox"}],"output":"driverArtifact","build":""},{"stage":"lower:compiler.ooxbc","generation":"seed","profile":"compiler","binary":"seed-driver","configs":{"native.input":"compiler.ooxbc"},"sources":[{"name":"compiler.ooxbc","origin":"output","key":"compilerArtifact"}],"output":"regeneratedCompilerC","build":"regenerated-compiler"}]};
-function nativeSeed(program = fixtureProgram, rejectChild = false, rejectRunner = false) {
+function nativeSeed(program = fixtureProgram, rejectChild = false, rejectRunner = false, duplicateReceipt = false) {
+  let receipt = JSON.stringify(program.stages.map(() => ({ elapsedNanoseconds: 1, userMicroseconds: 0, systemMicroseconds: 0, peakResidentBytes: 1, exitCode: 0, signal: 0, timedOut: false })));
+  if (duplicateReceipt) receipt = receipt.replace('"exitCode":0', duplicateReceipt === 'escaped'
+    ? '"ex\\u0069tCode":1,"exitCode":0' : '"exitCode":1,"exitCode":0');
   const processTool = `#include <stdio.h>
 #include <string.h>
 int main(int argc,char **argv){
@@ -32,7 +35,7 @@ int main(int argc,char **argv){
   }
  }
  ${rejectRunner ? 'fputs("native-error: execution deadline exceeded", stderr); return 1;' : ''}
- puts(${JSON.stringify(JSON.stringify(program.stages.map(() => ({ elapsedNanoseconds: 1, userMicroseconds: 0, systemMicroseconds: 0, peakResidentBytes: 1, exitCode: 0, signal: 0, timedOut: false }))))});return 0;
+ puts(${JSON.stringify(receipt)});return 0;
 }
 `;
   const stageTool = `#include <stdio.h>
@@ -92,7 +95,9 @@ int main(int argc, char **argv) {
   return seed;
 }
 
-for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, truncated, rejectChild, rejectRunner] of [
+for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, truncated, rejectChild, rejectRunner, duplicateReceipt] of [
+  ['shadowed resource receipt', 'compiler', 'driver', 'duplicate JSON object key', false, false, false, false, true],
+  ['escaped shadowed resource receipt', 'compiler', 'driver', 'duplicate JSON object key', false, false, false, false, 'escaped'],
   ['stale compiler bytecode', 'stale-compiler', 'driver', 'bootstrap stage output differs: 0'],
   ['stale driver bytecode', 'compiler', 'stale-driver', 'bootstrap stage output differs: 1'],
   ['changed regenerated C', 'compiler', 'driver', 'bootstrap stage output differs: 2'],
@@ -124,8 +129,9 @@ for (const [name, compilerArtifact, driverArtifact, diagnostic, omitEntry, trunc
       copyFileSync(join(dirname(script), 'native-system-compiler.mjs'), join(root, 'scripts/native-system-compiler.mjs'));
       copyFileSync(join(dirname(script), 'native-compiler-image.mjs'), join(root, 'scripts/native-compiler-image.mjs'));
       copyFileSync(join(dirname(script), 'checked-file-read.mjs'), join(root, 'scripts/checked-file-read.mjs'));
+      copyFileSync(join(dirname(script), 'unique-json.mjs'), join(root, 'scripts/unique-json.mjs'));
       copyFileSync(join(dirname(script), 'native-resource-probe.c'), join(root, 'scripts/native-resource-probe.c'));
-      const seed = nativeSeed(truncated ? { version: 1, stages: fixtureProgram.stages.slice(0, 1) } : fixtureProgram, rejectChild, rejectRunner);
+      const seed = nativeSeed(truncated ? { version: 1, stages: fixtureProgram.stages.slice(0, 1) } : fixtureProgram, rejectChild, rejectRunner, duplicateReceipt);
       writeFileSync(join(root, 'build/native-compiler.c'), seed);
       writeFileSync(join(root, 'build/native-driver.c'), seed);
       writeFileSync(join(root, 'build/bytecode/ooxc.oox.ooxbc'), compilerArtifact);

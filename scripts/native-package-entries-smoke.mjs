@@ -8,11 +8,19 @@ import { fileURLToPath } from 'node:url';
 import { verifyCompilerImage } from './native-compiler-image.mjs';
 import { systemCompiler } from './native-system-compiler.mjs';
 import { buildCurrentCompiler } from './native-current-compiler.mjs';
+import { checkedNativeSmokeResult } from './native-smoke-result.mjs';
 import { entryInventoryDigest, verifyEntryResults } from './native-package-entry-results.mjs';
 import { classifyEntryAttempt } from './native-package-entry-attempt.mjs';
+import { instrumentNativeFrames, readNativeFrameProfile } from './native-frame-profile.mjs';
+import { compareSweeps, readSweep } from './native-package-sweep-progress.mjs';
 
 const sweep = process.argv[3] === '--repository-sweep';
-assert.ok(process.argv.length === 3 || (process.argv.length === 4 && sweep), 'usage: native-package-entries-smoke.mjs <trusted-native-image> [--repository-sweep]');
+const diagnosticEntry = process.argv[3] === '--diagnose-entry' ? process.argv[4] : null;
+const baselinePath = sweep && process.argv[4] === '--baseline' ? process.argv[5] : null;
+assert.ok(process.argv.length === 3 || (process.argv.length === 4 && sweep) || (process.argv.length === 5 && diagnosticEntry)
+  || (process.argv.length === 6 && sweep && baselinePath),
+  'usage: native-package-entries-smoke.mjs <trusted-native-image> [--repository-sweep [--baseline <smoke.json>] | --diagnose-entry <entry>]');
+const baselineSweep = baselinePath ? readSweep(resolve(baselinePath)) : null;
 const image = resolve(process.argv[2]), manifest = verifyCompilerImage(image);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'oxide-package-entries-'));
@@ -23,12 +31,11 @@ let cases = 0, compilerCheckCases = 0, repositoryEntries = 0;
 let evidenceBindingCases = 0;
 let tokenMergeCases = 0;
 let repositorySweep = null;
+let nativeFrameProfile = null;
 const repositoryCheckedEntries = ['examples/hello.oox','fixtures/compiler-local-shadow.oox','examples/compile-shape.oox'];
 function run(command, args, env = {}) {
   const result = spawnSync(command,args,{cwd:scratch,env,timeout:170000,maxBuffer:2*1024*1024});
-  assert.ifError(result.error); assert.equal(result.signal,null);
-  assert.equal(result.status,0,result.stderr.toString()); assert.equal(result.stderr.length,0,result.stderr.toString());
-  return result.stdout;
+  return checkedNativeSmokeResult(command, args, result);
 }
 try {
   const current = buildCurrentCompiler({ image, manifest, root, scratch, run });
@@ -43,7 +50,7 @@ try {
   const checkArtifact = join(scratch,'entry-check.ooxbc'), checkC = join(scratch,'entry-check.c');
   writeFileSync(checkArtifact,run(current.binary,['--resource-profile','compiler','--config','compiler.mode','bytecode',
     '--config','compiler.input','oox-package-entry-check.oox','--source','oox-package-entry-check.oox',join(root,'oox-package-entry-check.oox'),
-    '--source','compiler/ooxc.oox',join(root,'compiler/ooxc.oox')]));
+    '--source','compiler/ooxc.oox',join(root,'compiler/ooxc.oox'),'--source','compiler-message-returns.oox',join(root,'compiler-message-returns.oox')]));
   assert.ok(readFileSync(checkArtifact,'utf8').startsWith('oox-bytecode 1\n'),readFileSync(checkArtifact,'utf8').slice(0,512));
   writeFileSync(checkC,run(join(image,manifest.commandEntrypoint),['lower',checkArtifact,'--resource-profile','compiler']));
   for (const sanitized of [false,true]) {
@@ -54,7 +61,7 @@ try {
     const checkBinary = join(scratch,sanitized?'check-sanitized':'check-optimized');
     run(systemCompiler(),['-std=c11',...(sanitized?['-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all']:['-O2']),
       ...(process.platform==='linux'?['-B/usr/bin/']:[]),checkC,'-o',checkBinary,...(process.platform==='linux'?['-lcrypto']:[])]);
-    function invokeCheck(entry, order, files, next = null, capture = false) {
+    function invokeCheck(entry, order, files, next = null, capture = false, executable = checkBinary) {
       const input = join(scratch,'order'), again = join(scratch,'order-again');
       writeFileSync(input,order); if (next !== null) writeFileSync(again,next);
       const grants = Object.entries(files).flatMap(([logical,bytes], index) => {
@@ -62,8 +69,11 @@ try {
       });
       const args = ['--resource-profile','compiler','--config','package.entry',entry,'--source','package.order',input,
         ...(next===null?[]:['--source','package.again',again]),...grants];
-      if (capture) return classifyEntryAttempt(entry,spawnSync(checkBinary,args,{cwd:scratch,env,timeout:20000,maxBuffer:2*1024*1024}));
-      return run(checkBinary,args,env)
+      if (capture) {
+        const result = spawnSync(executable,args,{cwd:scratch,env,timeout:20000,maxBuffer:2*1024*1024});
+        return capture === 'profile' ? result : classifyEntryAttempt(entry,result);
+      }
+      return run(executable,args,env)
         .toString().trim().split('\n').map(line => JSON.parse(line));
     }
     function checkManifest(body, files) {
@@ -234,6 +244,19 @@ try {
       assert.match(rejected.error,diagnostic); assert.deepEqual(Object.keys(rejected).sort(),['error','formatVersion','kind','valid']); compilerCheckCases++;
     }
     const checkedPair = invokeCheck('a.oox','lib.oox\na.oox',checkFiles,'a.oox');
+    for (const [target,args] of [
+      ['Session.issue','"subject"'], ['Session.subject','"session"'],
+      ['Session.csrf','"session"'], ['Session.role','"session"'],
+      ['Session.issueRole','"subject", "role"'], ['Session.validateCsrf','"session", "token"'],
+      ['Session.hasRole','"session", "role"'], ['Audit.record','"actor", "action", "target"'],
+      ['Payment.verifyWebhook','"body", "signature"'], ['Payment.verifyWebhookAt','"body", "signature", 1'],
+      ['Payment.checkoutRedirect','"url"'], ['Payment.createCheckout','"order", 1, "success", "cancel"'],
+    ]) {
+      const rejected = invokeCheck('a.oox','a.oox',{'a.oox':`fn main() { ${target}(${args}); }`})[0];
+      assert.equal(rejected.valid,false);
+      assert.equal(rejected.error,`unsupported bootstrap bytecode static call emission: ${target}`);
+      assert.deepEqual(Object.keys(rejected).sort(),['error','formatVersion','kind','valid']); compilerCheckCases++;
+    }
     assert.equal(checkedPair[0].inventorySha256,checkFirst.inventorySha256);
     assert.equal(checkedPair[1].valid,false); compilerCheckCases++;
     const checkRecovery = invokeCheck('a.oox','bad.oox\na.oox',{'a.oox':'fn main() {}','bad.oox':'fn main() { missing(); } fn bad() { missing(); }'},'a.oox');
@@ -261,6 +284,36 @@ try {
     const evidence = {manifestBytes:Buffer.from(body),snapshots:new Map(Object.entries(snapshots)),plan,
       sourceAdmission:invoke(body,snapshots,null,'sources')[0],importAdmission:invoke(body,snapshots,null,'imports')[0],
       graphAdmission:repository,entryChecks:repositoryChecks};
+    if (diagnosticEntry && !sanitized) {
+      assert.ok(Object.hasOwn(repository.inventory.entries, diagnosticEntry), 'diagnostic entry must be a repository entry root');
+      const graph = repository.inventory.entries[diagnosticEntry];
+      const base = invokeCheck(diagnosticEntry, graph.order, snapshots, null, 'profile');
+      assert.ifError(base.error); assert.equal(base.signal, null);
+      assert.ok(base.status === 0 || base.status === 1);
+      const rawC = readFileSync(checkC, 'utf8'), bytecode = readFileSync(checkArtifact, 'utf8');
+      const tracedC = instrumentNativeFrames(rawC);
+      const traceSource = join(scratch, 'entry-frame-profile.c'), traceBinary = join(scratch, 'entry-frame-profile');
+      writeFileSync(traceSource, tracedC);
+      run(systemCompiler(), ['-std=c11', '-O2', ...(process.platform === 'linux' ? ['-B/usr/bin/'] : []),
+        traceSource, '-o', traceBinary, ...(process.platform === 'linux' ? ['-lcrypto'] : [])]);
+      const traced = invokeCheck(diagnosticEntry, graph.order, snapshots, null, 'profile', traceBinary);
+      assert.ifError(traced.error); assert.equal(traced.signal, null);
+      assert.equal(traced.status, base.status, 'native diagnostic changed exit status');
+      assert.ok(traced.stdout.equals(base.stdout), 'native diagnostic changed stdout');
+      const baseline = classifyEntryAttempt(diagnosticEntry, base);
+      assert.ok(['accepted','compiler-rejected','process-failed'].includes(baseline.status), 'invalid native baseline output');
+      if (baseline.status === 'accepted') verifyEntryResults({...evidence, entryChecks:[baseline.report], requireComplete:false});
+      const digest = value => createHash('sha256').update(value).digest('hex');
+      const failure = traced.status === 1;
+      if (failure) assert.ok(traced.stderr.toString().endsWith(base.stderr.toString()), 'native diagnostic changed fatal diagnostic');
+      else assert.equal(traced.stderr.length, 0);
+      nativeFrameProfile = {diagnosticOnly:true, productionAccepted:false, nativeEntryAccepted:false,
+        entry:diagnosticEntry, baselineStatus:baseline.status, baselineDiagnostic:baseline.diagnostic ?? '',
+        sourceOrder:graph.order, sourceSha256:Object.fromEntries(graph.order.split('\n').map(path => [path,digest(snapshots[path])])),
+        checkerArtifactSha256:digest(bytecode), nativeCSha256:digest(rawC), instrumentedCSha256:digest(tracedC),
+        statusAndStdoutPreserved:true, fatalDiagnosticPreserved:true, framesOnlyOnFailure:true,
+        profile:failure ? readNativeFrameProfile(tracedC, bytecode, traced.stderr.toString()) : null};
+    }
     assert.throws(() => verifyEntryResults(evidence),/coverage incomplete/);
     const partial = verifyEntryResults({...evidence,requireComplete:false});
     assert.equal(partial.checkedEntryCount,3); assert.equal(partial.inventory.pendingEntries.length,repositoryEntries-3);
@@ -292,7 +345,11 @@ try {
         packageTypecheckExecuted:false,defaultRustHostRemoved:false,productionAccepted:false};
     }
   }
-  console.log(JSON.stringify({cases,compilerCheckCases,evidenceBindingCases,tokenMergeCases,repositoryEntries,repositoryCheckedEntries,repositorySweep,repositoryEntryGraphsResolved:true,normalAndSanitized:true,
+  const repositorySweepProgress = baselineSweep ? compareSweeps(baselineSweep, repositorySweep) : null;
+  console.log(JSON.stringify({cases,compilerCheckCases,evidenceBindingCases,tokenMergeCases,repositoryEntries,repositoryCheckedEntries,repositorySweep,
+    ...(repositorySweepProgress ? {repositorySweepProgress} : {}),
+    ...(nativeFrameProfile ? {nativeFrameProfile} : {}),repositoryEntryGraphsResolved:true,normalAndSanitized:true,
     selfBytecodeReproduced:true,fixtureEntryCompilerChecksExecuted:true,repositoryEntryCompilerChecksExecuted:false,entryTypecheckExecuted:false,
     packageTypecheckExecuted:false,defaultRustHostRemoved:false,productionAccepted:false}));
+  if (repositorySweepProgress && !repositorySweepProgress.noAcceptanceRegression) process.exitCode = 1;
 } finally { rmSync(scratch,{recursive:true,force:true}); }

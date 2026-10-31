@@ -1,0 +1,80 @@
+class JobSummary {
+    var total: Number = 0;
+
+    var pending: Number = 0;
+
+    var running: Number = 0;
+
+    var complete: Number = 0;
+
+    var failed: Number = 0;
+
+    var canceled: Number = 0;
+
+    init  {
+
+    }
+
+    msg record status: &String {
+        if Number.isPositive(Number.subtract(self.total, 4095)) {
+            Runtime.fail("job summary entry limit exceeded");
+        }
+        if String.equals(status, "pending") {
+            self.pending = Number.add(self.pending, 1);
+        } else {
+            if String.equals(status, "running") {
+                self.running = Number.add(self.running, 1);
+            } else {
+                if String.equals(status, "complete") {
+                    self.complete = Number.add(self.complete, 1);
+                } else {
+                    if String.equals(status, "failed") {
+                        self.failed = Number.add(self.failed, 1);
+                    } else {
+                        if String.equals(status, "canceled") {
+                            self.canceled = Number.add(self.canceled, 1);
+                        } else {
+                            Runtime.fail("invalid job summary status");
+                        }
+                    }
+                }
+            }
+        }
+        self.total = Number.add(self.total, 1);
+    }
+
+    msg encode -> String {
+        let output = TokenBuffer.new();
+        [output append: "{\"total\":"];
+        [output append: Number.toString(self.total)];
+        [output append: ",\"pending\":"];
+        [output append: Number.toString(self.pending)];
+        [output append: ",\"running\":"];
+        [output append: Number.toString(self.running)];
+        [output append: ",\"complete\":"];
+        [output append: Number.toString(self.complete)];
+        [output append: ",\"failed\":"];
+        [output append: Number.toString(self.failed)];
+        [output append: ",\"canceled\":"];
+        [output append: Number.toString(self.canceled)];
+        [output append: "}"];
+        return [output text];
+    }
+}
+
+fn jobSummaryFromStates(states: &String) -> String {
+    if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(states)), 36863)) {
+        Runtime.fail("job summary input limit exceeded");
+    }
+    let summary = JobSummary;
+    let cursor = TokenCursor.new(states);
+    let scanning = true;
+    while scanning {
+        if [cursor isEmpty] {
+            scanning = false;
+        } else {
+            [summary record: [cursor next]];
+        }
+    }
+    return [summary encode];
+}

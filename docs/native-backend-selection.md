@@ -1,5 +1,63 @@
 # Native Backend Selection
 
+## Staged Selection (2026-10-30)
+
+Format-4 staged images can now be selected explicitly through `bin/oox` using the
+[standalone staged verifier](native-staged-image-verifier.md):
+
+```sh
+OOX_NATIVE_IMAGE=/absolute/accepted-staged-image \
+OOX_NATIVE_VERIFIER=/absolute/trusted-tool/oox-staged-verify \
+OOX_NATIVE_MANIFEST_SHA256=TRUSTED_MANIFEST_SHA256 \
+OOX_NATIVE_RECEIPT_SHA256=TRUSTED_RECEIPT_SHA256 \
+OOX_NATIVE_INVENTORY_SHA256=TRUSTED_INVENTORY_SHA256 \
+./bin/oox --project-root /absolute/project run /absolute/project/main.oox
+```
+
+The three digests are independent, externally trusted lowercase SHA-256 values,
+not hashes obtained from a candidate and implicitly promoted to trusted pins.
+Trust the verifier installation separately. Presence of either new receipt or
+inventory variable, even empty, requires both valid extra pins plus the original
+image/verifier/manifest configuration. Any incomplete native configuration fails
+without Rust fallback. With both extra variables absent, the legacy format-3
+selection contract remains available. Only all five variables absent retains
+the unselected package-engine behavior.
+
+Staged selection supports `bytecode`, `compile`, `lower`, `build`, `run`, `serve`
+and `--help`, with an optional `--project-root directory` before the command.
+Command validation examines the command after that option without changing argv;
+it cannot be used to route unsupported lifecycle commands to Rust. All four
+stage executables must be available. The verifier receives image, manifest pin,
+receipt pin and inventory pin as four literal arguments. It must return status
+zero, no stderr and the exact LF-terminated success receipt before the candidate
+command is executed. Caller cwd/argv are preserved; caller secrets and selection
+variables are removed from both verifier and candidate environments.
+
+Verifier failure status is preserved, but raw verification stdout/stderr are not
+echoed. Successful operations with diagnostics are also refused. Candidate
+command output/status, including semantic compiler diagnostics, still pass
+through after verification. Cancellation while a verifier is starting is retained
+until its PID is published; active cancellation forwards the exact signal and
+reaps the verifier. Idle cancellation exits rather than reaching candidate exec.
+
+Staged tools must contain the regular executable `signal-exec` beside the
+verifier wrapper. This small native bridge resets/unblocks HUP/INT/QUIT/TERM
+before exec. Without it, a background shell verifier inherited ignored SIGINT on
+the observed macOS host even though the selector forwarded that signal. Plain
+shell-verifier tests now check actual HUP/INT/TERM delivery and reaping, without
+depending on Node to reset signal handling. Missing/symlinked bridges refuse
+selection. The standalone adapter uses the same bridge for its native operations.
+Those signal tests observe ready verifiers, not pre-main cancellation latency,
+descendant containment or a deadline for uncooperative processes.
+Legacy format-3 tools do not acquire a new bridge requirement; forwarding still
+does not impose a deadline on an uncooperative legacy verifier.
+
+This is explicit selection, not default Rust-host removal or migration of package
+lifecycle commands. Verification still does not retain executable leases or
+atomically bind checks to later execution. Keep images and trusted verifiers
+private and immutable. No producer authentication, physical-resource acceptance,
+installation, deployment or Linux/clean-host acceptance follows from selection.
+
 ## Verifier Cancellation Signals
 
 While waiting for image verification, `bin/oox` forwards the actual `SIGHUP`,
@@ -62,13 +120,14 @@ verifier construction and execution against accepted images pass. Reports:
 No full bootstrap or default-host migration is established by these checks.
 
 The repository command `bin/oox` can explicitly select an accepted native image.
-Only when all three selection variables are unset does it retain the existing
+Only when all five recognized selection variables are unset does it retain the existing
 Rust release/debug engine behavior. A present variable, even with an empty value,
 selects the native configuration-validation path and cannot fall back to Rust.
 This is an opt-in migration path, not removal of the default Rust host or migration
 of package lifecycle commands.
 
-Provide all three environment variables for a native invocation:
+Provide the original three environment variables for a legacy format-3 invocation,
+with both staged-only variables absent:
 
 ```sh
 OOX_NATIVE_IMAGE=/absolute/path/to/accepted-image \
@@ -97,11 +156,12 @@ For native serving, supply a source and application listener grant:
 
 That example assumes the selection variables are exported. Selecting native mode
 for `release`, package `test`, default package `serve` without a source, or another
-unsupported workflow does not route that workflow to Rust. Unset all three variables
+unsupported workflow does not route that workflow to Rust. Unset all five variables
 to use the existing package engine explicitly.
 
 ```sh
 unset OOX_NATIVE_IMAGE OOX_NATIVE_VERIFIER OOX_NATIVE_MANIFEST_SHA256
+unset OOX_NATIVE_RECEIPT_SHA256 OOX_NATIVE_INVENTORY_SHA256
 ./bin/oox release
 ```
 
@@ -112,7 +172,8 @@ Partial selection, malformed digests, unavailable/symlinked executables, failed
 verification and noncanonical verifier acknowledgements reject without Rust fallback.
 The trusted verifier runs before candidate command execution, in a clean environment.
 Its success receipt must equal `native image snapshots verified` plus exactly one
-LF. Diagnostics/nonzero status are preserved without leaking verification stdout;
+LF. Nonzero status is preserved without leaking verification stdout/stderr;
+status-zero diagnostics are refused as well;
 candidate command status/output are passed through. Cancellation forwards to the
 owned verifier process and waits for it before scratch cleanup. The native command
 is then executed in a clean environment, retaining the installed launcher's own

@@ -1,0 +1,4 @@
+name "authenticated CSRF exact session binding and recovery"
+check conformance ../runtime/verified-csrf-driver.oox
+check bootstrap-vm ../runtime/verified-csrf-driver.oox
+expect-output "verified CSRF checks passed"

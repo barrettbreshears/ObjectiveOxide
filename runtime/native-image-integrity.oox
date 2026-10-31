@@ -3,6 +3,19 @@ import "artifact-digest.oox";
 import "json-syntax-parser.oox";
 
 class NativeImageIntegrity {
+    var profileVersion: Number;
+    var selectedPath: String;
+    var inventoryRequired: Bool;
+    var inventoryOnly: Bool;
+    var inventoryExpected: String;
+
+    init {
+        self.profileVersion = 3;
+        self.selectedPath = "";
+        self.inventoryRequired = false;
+        self.inventoryOnly = false;
+        self.inventoryExpected = "";
+    }
     msg not: Bool -> Bool {
         if value {
             return false;
@@ -77,8 +90,58 @@ class NativeImageIntegrity {
         return [codec read: cursor];
     }
 
+    msg pipeline -> NativeImageIntegrity {
+        let verifier = NativeImageIntegrity;
+        verifier.profileVersion = 4;
+        return verifier;
+    }
+
+    msg pipelineFile path: &String -> NativeImageIntegrity {
+        let verifier = NativeImageIntegrity;
+        verifier.profileVersion = 4;
+        verifier.selectedPath = String.concat(path, "");
+        if String.isEmpty(path) { verifier.selectedPath = "\n"; }
+        return verifier;
+    }
+
+    msg pipelinePaths -> String {
+        return "bin/oox\nbin/oox-native\nbin/oox-capture\nbin/oox-body\nbin/oox-backend\nshare/bootstrap-verification.json\nshare/pipeline.c\nshare/capture.c\nshare/body.c\nshare/backend.c\nshare/pipeline.ooxbc\nshare/capture.ooxbc\nshare/body.ooxbc\nshare/backend.ooxbc\nsrc/oox-compiler-pipeline.oox\nsrc/oox-compiler-capture.oox\nsrc/oox-compiler-body.oox\nsrc/oox-captured-compiler.oox\nsrc/oox-captured-bytecode.oox\nsrc/oox-source-collector.oox\nsrc/compiler/ooxc.oox\nsrc/runtime/native-compiler-pipeline.oox\nsrc/runtime/native-pipeline-build.oox\nsrc/runtime/native-compiler-backend.oox\nsrc/runtime/native-staged-backend.oox\nsrc/runtime/native-c.oox\nsrc/runtime/compiler-stage-receipt.oox\nsrc/runtime/import-graph.oox\nsrc/runtime/source-path.oox\nsrc/runtime/source-syntax.oox\nsrc/runtime/json-syntax-parser.oox\nsrc/runtime/json-string-codec.oox\n";
+    }
+
+    msg pinnedPipelineFile path: &String inventory expected: &String -> NativeImageIntegrity {
+        let verifier = NativeImageIntegrity;
+        verifier.profileVersion = 4;
+        verifier.selectedPath = String.concat(path, "");
+        if String.isEmpty(path) { verifier.selectedPath = "\n"; }
+        verifier.inventoryRequired = true;
+        verifier.inventoryExpected = String.concat(expected, "");
+        return verifier;
+    }
+
+    msg pipelineInventory expected: &String -> NativeImageIntegrity {
+        let verifier = NativeImageIntegrity;
+        verifier.profileVersion = 4;
+        verifier.inventoryRequired = true;
+        verifier.inventoryOnly = true;
+        verifier.inventoryExpected = String.concat(expected, "");
+        return verifier;
+    }
+
+    msg compilerInventoryPaths -> String {
+        return "bin/oox-backend\nbin/oox-body\nbin/oox-capture\nbin/oox-native\nshare/backend.c\nshare/backend.ooxbc\nshare/body.c\nshare/body.ooxbc\nshare/capture.c\nshare/capture.ooxbc\nshare/pipeline.c\nshare/pipeline.ooxbc\nsrc/compiler/ooxc.oox\nsrc/oox-captured-bytecode.oox\nsrc/oox-captured-compiler.oox\nsrc/oox-compiler-body.oox\nsrc/oox-compiler-capture.oox\nsrc/oox-compiler-pipeline.oox\nsrc/oox-source-collector.oox\nsrc/runtime/compiler-stage-receipt.oox\nsrc/runtime/import-graph.oox\nsrc/runtime/json-string-codec.oox\nsrc/runtime/json-syntax-parser.oox\nsrc/runtime/native-c.oox\nsrc/runtime/native-compiler-backend.oox\nsrc/runtime/native-compiler-pipeline.oox\nsrc/runtime/native-pipeline-build.oox\nsrc/runtime/native-staged-backend.oox\nsrc/runtime/source-path.oox\nsrc/runtime/source-syntax.oox\n";
+    }
+
     msg verify text: &String expected expected: &String platform platform: &String architecture architecture: &String -> String {
+        let version = 3;
+        if String.equals(Number.toString(self.profileVersion), "4") { version = 4; } else {
+            if String.equals(Number.toString(self.profileVersion), "3") {} else { return "unsupported image manifest format"; }
+        }
         let digest = ArtifactDigest;
+        if self.inventoryRequired {
+            if [self not: [digest validHash: self.inventoryExpected]] {
+                return "invalid staged inventory pin";
+            }
+        }
         if [self not: [digest validHash: expected]] {
             return "invalid image manifest digest";
         }
@@ -94,7 +157,9 @@ class NativeImageIntegrity {
         if [self not: String.equals(Bytes.sha256(Bytes.fromUtf8(text)), expected)] {
             return "image manifest digest mismatch";
         }
-        let syntax = JsonSyntaxParser characters: 16384 items: 128 depth: 8;
+        let itemLimit = 128;
+        if String.equals(Number.toString(version), "4") { itemLimit = 512; }
+        let syntax = JsonSyntaxParser characters: 16384 items: itemLimit depth: 8;
         let compact = [syntax parse: text];
         if [self not: String.isEmpty([syntax diagnostic])] {
             return "invalid image manifest JSON";
@@ -103,7 +168,7 @@ class NativeImageIntegrity {
         if [self not: String.isEmpty([tree string: "error"])] {
             return "invalid image manifest schema";
         }
-        if [self not: String.equals([tree string: "formatVersion"], "3")] {
+        if [self not: String.equals([tree string: "formatVersion"], Number.toString(version))] {
             return "unsupported image manifest format";
         }
         if [self not: [self matches: tree key: "kind" value: "objective-oxide-native-compiler"]] {
@@ -138,7 +203,20 @@ class NativeImageIntegrity {
         [input next];
         let seen = "\n";
         let allowed = "\nbin/oox\nbin/oox-native\nshare/bootstrap-verification.json\nshare/compiler.ooxbc\nshare/native-entry.c\nsrc/compiler/ooxc.oox\nsrc/oox-native.oox\nsrc/runtime/json-string-codec.oox\nsrc/runtime/native-c.oox\n";
+        let expectedCount = 9;
+        if String.equals(Number.toString(version), "4") {
+            allowed = String.concat("\n", [self pipelinePaths]);
+            expectedCount = 32;
+        }
+        if [self not: String.isEmpty(self.selectedPath)] {
+            let selectedMarker = String.concat("\n", String.concat(self.selectedPath, "\n"));
+            if String.contains(self.selectedPath, "\n") { return "invalid image snapshot selection"; }
+            if [self not: String.contains(allowed, selectedMarker)] { return "invalid image snapshot selection"; }
+        }
         let count = 0;
+        let inventoryRows = Json.object();
+        let manifestBytes = Bytes.length(Bytes.fromUtf8(text));
+        let retainedBytes = manifestBytes;
         while [self not: String.equals([input peek], "]")] {
             let parser = JsonSyntaxParser characters: 16384 items: 128 depth: 8;
             let recordText = [parser value: input depth: 0];
@@ -186,22 +264,48 @@ class NativeImageIntegrity {
             if Number.isPositive(Number.subtract(size, 8388608)) {
                 return "invalid image file size";
             }
-            if [self not: File.existsBytes(path)] {
-                return "image snapshot not granted";
+            if self.inventoryRequired {
+                if Number.isPositive(Number.subtract(size, Number.subtract(8388608, manifestBytes))) {
+                    return "staged snapshot exceeds native batch budget";
+                }
+                retainedBytes = Number.add(retainedBytes, size);
+                if Number.isPositive(Number.subtract(retainedBytes, 16777216)) {
+                    return "staged retained snapshot byte limit exceeded";
+                }
+                [inventoryRows setString: path value: String.concat(sizeValue, String.concat("\t", String.concat(expectedHash, "\n")))];
             }
-            if [self not: String.equals(Number.toString(Bytes.length(File.readBytes(path))), sizeValue)] {
-                return "image file size mismatch";
-            }
-            let error = [digest verify: path expected: expectedHash bytes: size];
-            if [self not: String.isEmpty(error)] {
-                return error;
+            let inspect = String.isEmpty(self.selectedPath);
+            if String.equals(path, self.selectedPath) { inspect = true; }
+            if self.inventoryOnly { inspect = false; }
+            if inspect {
+                if [self not: File.existsBytes(path)] {
+                    return "image snapshot not granted";
+                }
+                if [self not: String.equals(Number.toString(Bytes.length(File.readBytes(path))), sizeValue)] {
+                    return "image file size mismatch";
+                }
+                let error = [digest verify: path expected: expectedHash bytes: size];
+                if [self not: String.isEmpty(error)] {
+                    return error;
+                }
             }
             if String.equals([input peek], ",") {
                 [input next];
             }
         }
-        if [self not: String.equals(Number.toString(count), "9")] {
+        if [self not: String.equals(Number.toString(count), Number.toString(expectedCount))] {
             return "invalid image file inventory";
+        }
+        if self.inventoryRequired {
+            let paths = TokenCursor.new([self compilerInventoryPaths]);
+            let rows = "";
+            while [self not: [paths isEmpty]] {
+                let path = [paths next];
+                rows = String.concat(rows, String.concat(path, String.concat("\t", [inventoryRows string: path])));
+            }
+            if [self not: String.equals(Bytes.sha256(Bytes.fromUtf8(rows)), self.inventoryExpected)] {
+                return "staged compiler inventory pin mismatch";
+            }
         }
         return "";
     }

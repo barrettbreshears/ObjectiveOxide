@@ -1,0 +1,851 @@
+class SourceSyntax {
+    var cursor: TokenCursor;
+
+    var error: String;
+
+    var depth: Number;
+
+    var pending: TokenBuffer;
+
+    var admitted: TokenBuffer;
+
+    var values: Json;
+
+    var raw: Bool;
+
+    var lexical: TokenBuffer;
+
+    var lexicalText: String;
+
+    var lexicalCount: Number;
+
+    var characters: SourceCursor;
+
+    var importLiteral: Bool;
+
+    var compiled: TokenBuffer;
+
+    var compiledText: String;
+
+    var projectionToken: String;
+
+    var successful: Bool;
+
+    init  {
+        self.values = Json.object();
+        self.raw = false;
+        self.lexical = TokenBuffer.new();
+        self.lexicalText = "";
+        self.lexicalCount = 0;
+        self.characters = SourceCursor.new("");
+        self.importLiteral = false;
+        self.compiled = TokenBuffer.new();
+        self.compiledText = "";
+        self.projectionToken = "";
+        self.successful = false;
+        self.cursor = TokenCursor.new("");
+        self.error = "";
+        self.depth = 0;
+        self.pending = TokenBuffer.new();
+        self.admitted = TokenBuffer.new();
+    }
+
+    msg imports -> TokenBuffer {
+        return self.admitted;
+    }
+
+    msg compilerTokens -> String {
+        if self.raw {
+            if self.successful {
+                return self.compiledText;
+            }
+        }
+        return "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail text: &String -> Bool {
+        if String.isEmpty(self.error) {
+            self.error = String.concat(text, "");
+        }
+        return false;
+    }
+
+    msg at token: &String -> Bool {
+        return String.equals([self.cursor peek], token);
+    }
+
+    msg take token: &String -> Bool {
+        if [self at: token] {
+            [self.cursor next];
+            return true;
+        }
+        return false;
+    }
+
+    msg need token: &String diagnostic diagnostic: &String -> Bool {
+        if [self take: token] {
+            return true;
+        }
+        return [self fail: diagnostic];
+    }
+
+    msg isIdent -> Bool {
+        return String.startsWith([self.cursor peek], "ident ");
+    }
+
+    msg ident diagnostic: &String -> Bool {
+        if [self isIdent] {
+            [self.cursor next];
+            return true;
+        }
+        return [self fail: diagnostic];
+    }
+
+    msg keywordPiece -> Bool {
+        if [self isIdent] {
+            return String.equals([self.cursor tokenAt: 1], "colon");
+        }
+        return false;
+    }
+
+    msg enter -> Bool {
+        if Number.isPositive(Number.subtract(self.depth, 127)) {
+            return [self fail: "source syntax nesting limit exceeded"];
+        }
+        self.depth = Number.add(self.depth, 1);
+        return true;
+    }
+
+    msg suffix token: &String count count: Number -> String {
+        let value = String.concat(token, "");
+        let remaining = count;
+        while Number.isPositive(remaining) {
+            value = String.afterFirstChar(value);
+            remaining = Number.subtract(remaining, 1);
+        }
+        return value;
+    }
+
+    msg decode token: &String -> String {
+        if self.raw {
+            return [self.values string: Number.toString(Number.subtract([self.cursor position], 1))];
+        }
+        return [self decodeLiteral: token];
+    }
+
+    msg decodeLiteral token: &String -> String {
+        let characters = SourceCursor.new([self suffix: token count: 7]);
+        let output = TokenBuffer.new();
+        while [self not: [characters isEmpty]] {
+            let character = [characters next];
+            if String.equals(character, "\\") {
+                if [characters isEmpty] {
+                    [self fail: "unterminated string escape"];
+                    return "";
+                }
+                character = [characters next];
+                if String.equals(character, "n") {
+                    character = "\n";
+                } else {
+                    if String.equals(character, "r") {
+                        character = "\r";
+                    } else {
+                        if String.equals(character, "t") {
+                            character = "\t";
+                        }
+                    }
+                }
+            }
+            [output append: character];
+        }
+        return [output text];
+    }
+
+    msg validate tokens: &String -> String {
+        self.raw = false;
+        self.values = Json.object();
+        return [self parseTokens: tokens];
+    }
+
+    msg parseTokens tokens: &String -> String {
+        self.successful = false;
+        self.cursor = TokenCursor.new(tokens);
+        self.error = "";
+        self.depth = 0;
+        self.pending = TokenBuffer.new();
+        self.admitted = TokenBuffer.new();
+        while [self not: [self.cursor isEmpty]] {
+            if [self not: [self item]] {
+                return self.error;
+            }
+        }
+        self.admitted = self.pending;
+        self.successful = true;
+        return "";
+    }
+
+    msg item -> Bool {
+        if [self take: "import"] {
+            let token = [self.cursor peek];
+            if [self not: String.startsWith(token, "string ")] {
+                return [self fail: "expected import path string"];
+            }
+            [self.cursor next];
+            let path = [self decode: token];
+            if [self not: String.isEmpty(self.error)] {
+                return false;
+            }
+            if [self not: [self need: "semicolon" diagnostic: "expected `;`"]] {
+                return false;
+            }
+            [self.pending append: path];
+            return true;
+        }
+        if [self take: "fn"] {
+            if [self not: [self ident: "expected function name"]] {
+                return false;
+            }
+            if [self not: [self need: "lparen" diagnostic: "expected `(`"]] {
+                return false;
+            }
+            if [self not: [self at: "rparen"]] {
+                if [self not: [self param]] {
+                    return false;
+                }
+                while [self take: "comma"] {
+                    if [self not: [self param]] {
+                        return false;
+                    }
+                }
+            }
+            if [self not: [self need: "rparen" diagnostic: "expected `)`"]] {
+                return false;
+            }
+            if [self take: "arrow"] {
+                if [self not: [self type]] {
+                    return false;
+                }
+            }
+            return [self block];
+        }
+        if [self take: "class"] {
+            if [self not: [self ident: "expected class name"]] {
+                return false;
+            }
+            if [self take: "colon"] {
+                if [self not: [self ident: "expected protocol name"]] {
+                    return false;
+                }
+                while [self take: "comma"] {
+                    if [self not: [self ident: "expected protocol name"]] {
+                        return false;
+                    }
+                }
+            }
+            if [self not: [self need: "lbrace" diagnostic: "expected `{`"]] {
+                return false;
+            }
+            while [self not: [self take: "rbrace"]] {
+                if [self not: [self member]] {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if [self take: "protocol"] {
+            if [self not: [self ident: "expected protocol name"]] {
+                return false;
+            }
+            if [self not: [self need: "lbrace" diagnostic: "expected `{`"]] {
+                return false;
+            }
+            while [self not: [self take: "rbrace"]] {
+                if [self not: [self take: "msg"]] {
+                    return [self fail: "expected protocol requirement"];
+                }
+                if [self not: [self methodSelector]] {
+                    return false;
+                }
+                if [self not: [self need: "semicolon" diagnostic: "expected `;`"]] {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return [self fail: "expected `import`, `fn`, `class`, or `protocol`"];
+    }
+
+    msg member -> Bool {
+        if [self take: "var"] {
+            if [self not: [self ident: "expected field name"]] {
+                return false;
+            }
+            if [self not: [self need: "colon" diagnostic: "expected `:`"]] {
+                return false;
+            }
+            if [self not: [self type]] {
+                return false;
+            }
+            if [self take: "eq"] {
+                if [self not: [self expr]] {
+                    return false;
+                }
+            }
+            return [self need: "semicolon" diagnostic: "expected `;`"];
+        }
+        if [self take: "init"] {
+            while [self not: [self at: "lbrace"]] {
+                if [self not: [self param]] {
+                    return false;
+                }
+                [self take: "comma"];
+            }
+            return [self block];
+        }
+        if [self take: "msg"] {
+            if [self not: [self methodSelector]] {
+                return false;
+            }
+            if [self take: "arrow"] {
+                if [self not: [self type]] {
+                    return false;
+                }
+            }
+            return [self block];
+        }
+        return [self fail: "expected class member"];
+    }
+
+    msg param -> Bool {
+        if [self not: [self ident: "expected parameter name"]] {
+            return false;
+        }
+        if [self isIdent] {
+            if [self not: String.equals([self.cursor tokenAt: 1], "colon")] {
+                if [self not: [self ident: "expected parameter name"]] {
+                    return false;
+                }
+            }
+        }
+        if [self not: [self need: "colon" diagnostic: "expected `:`"]] {
+            return false;
+        }
+        return [self type];
+    }
+
+    msg type -> Bool {
+        if [self not: [self enter]] {
+            return false;
+        }
+        let valid = [self typeBody];
+        self.depth = Number.subtract(self.depth, 1);
+        return valid;
+    }
+
+    msg typeBody -> Bool {
+        if [self take: "amp"] {
+            [self take: "mut"];
+        }
+        if [self not: [self ident: "expected type name"]] {
+            return false;
+        }
+        if [self take: "less"] {
+            if [self not: [self type]] {
+                return false;
+            }
+            while [self take: "comma"] {
+                if [self not: [self type]] {
+                    return false;
+                }
+            }
+            return [self need: "greater" diagnostic: "expected `>`"];
+        }
+        return true;
+    }
+
+    msg methodSelector -> Bool {
+        if [self not: [self ident: "expected message selector"]] {
+            return false;
+        }
+        if [self keywordPiece] {
+            [self.cursor next];
+            [self.cursor next];
+            if [self not: [self type]] {
+                return false;
+            }
+            while [self isIdent] {
+                if String.equals([self.cursor tokenAt: 1], "lbrace") {
+                    return true;
+                }
+                [self.cursor next];
+                if [self not: [self take: "colon"]] {
+                    if [self not: [self ident: "expected message parameter name"]] {
+                        return false;
+                    }
+                    if [self not: [self need: "colon" diagnostic: "expected `:`"]] {
+                        return false;
+                    }
+                }
+                if [self not: [self type]] {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if [self take: "colon"] {
+            return [self type];
+        }
+        return true;
+    }
+
+    msg block -> Bool {
+        if [self not: [self enter]] {
+            return false;
+        }
+        let valid = [self blockBody];
+        self.depth = Number.subtract(self.depth, 1);
+        return valid;
+    }
+
+    msg blockBody -> Bool {
+        if [self not: [self need: "lbrace" diagnostic: "expected `{`"]] {
+            return false;
+        }
+        while [self not: [self take: "rbrace"]] {
+            if [self not: [self statement]] {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    msg statement -> Bool {
+        if [self take: "let"] {
+            if [self not: [self ident: "expected binding name"]] {
+                return false;
+            }
+            if [self not: [self need: "eq" diagnostic: "expected `=`"]] {
+                return false;
+            }
+            [self take: "try"];
+            if [self not: [self expr]] {
+                return false;
+            }
+            return [self need: "semicolon" diagnostic: "expected `;`"];
+        }
+        if [self take: "if"] {
+            if [self not: [self expr]] {
+                return false;
+            }
+            if [self not: [self block]] {
+                return false;
+            }
+            if [self take: "else"] {
+                return [self block];
+            }
+            return true;
+        }
+        if [self take: "while"] {
+            if [self not: [self expr]] {
+                return false;
+            }
+            return [self block];
+        }
+        if [self take: "return"] {
+            if [self take: "semicolon"] {
+                return true;
+            }
+            if [self not: [self expr]] {
+                return false;
+            }
+            return [self need: "semicolon" diagnostic: "expected `;`"];
+        }
+        if [self not: [self expr]] {
+            return false;
+        }
+        if [self take: "eq"] {
+            if [self not: [self expr]] {
+                return false;
+            }
+        }
+        return [self need: "semicolon" diagnostic: "expected `;`"];
+    }
+
+    msg expr -> Bool {
+        if [self not: [self enter]] {
+            return false;
+        }
+        let valid = [self exprBody];
+        self.depth = Number.subtract(self.depth, 1);
+        return valid;
+    }
+
+    msg exprBody -> Bool {
+        let token = [self.cursor peek];
+        if String.startsWith(token, "string ") {
+            [self.cursor next];
+            if self.raw {
+                return true;
+            }
+            [self decode: token];
+            return String.isEmpty(self.error);
+        }
+        if String.startsWith(token, "number ") {
+            [self.cursor next];
+            return true;
+        }
+        if [self take: "true"] {
+            return true;
+        }
+        if [self take: "false"] {
+            return true;
+        }
+        if [self at: "lbracket"] {
+            return [self message];
+        }
+        if [self isIdent] {
+            return [self identExpr: true];
+        }
+        return [self fail: "expected expression"];
+    }
+
+    msg identExpr allowConstructor: Bool -> Bool {
+        if [self not: [self ident: "expected identifier"]] {
+            return false;
+        }
+        if allowConstructor {
+            if [self at: "colon"] {
+                return [self selector];
+            }
+            if [self keywordPiece] {
+                return [self selector];
+            }
+        }
+        while [self take: "dot"] {
+            if [self not: [self ident: "expected member name"]] {
+                return false;
+            }
+        }
+        if [self take: "lparen"] {
+            if [self not: [self at: "rparen"]] {
+                if [self not: [self expr]] {
+                    return false;
+                }
+                while [self take: "comma"] {
+                    if [self not: [self expr]] {
+                        return false;
+                    }
+                }
+            }
+            return [self need: "rparen" diagnostic: "expected `)`"];
+        }
+        return true;
+    }
+
+    msg message -> Bool {
+        if [self not: [self enter]] {
+            return false;
+        }
+        let valid = [self messageBody];
+        self.depth = Number.subtract(self.depth, 1);
+        return valid;
+    }
+
+    msg messageBody -> Bool {
+        [self.cursor next];
+        if [self isIdent] {
+            if [self not: [self identExpr: false]] {
+                return false;
+            }
+        } else {
+            if [self not: [self at: "lbracket"]] {
+                return [self fail: "expected message receiver"];
+            }
+            if [self not: [self message]] {
+                return false;
+            }
+        }
+        if [self not: [self selector]] {
+            return false;
+        }
+        return [self need: "rbracket" diagnostic: "expected `]`"];
+    }
+
+    msg selector -> Bool {
+        if [self not: [self ident: "expected selector"]] {
+            return false;
+        }
+        if [self take: "colon"] {
+            if [self not: [self argument]] {
+                return false;
+            }
+            while [self keywordPiece] {
+                [self.cursor next];
+                [self.cursor next];
+                if [self not: [self argument]] {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    msg argument -> Bool {
+        if [self isIdent] {
+            return [self identExpr: false];
+        }
+        return [self expr];
+    }
+
+    msg emit token: &String -> Bool {
+        if Number.isPositive(Number.subtract(self.lexicalCount, 262143)) {
+            return [self fail: "source syntax token limit exceeded"];
+        }
+        [self.lexical append: token];
+        let projection = String.concat(token, "");
+        if String.isEmpty(self.projectionToken) {
+
+        } else {
+            projection = String.concat(self.projectionToken, "");
+        }
+        [self.compiled append: projection];
+        self.projectionToken = "";
+        self.importLiteral = String.equals(token, "import");
+        self.lexicalCount = Number.add(self.lexicalCount, 1);
+        if Number.isPositive(Number.subtract([self.lexical count], 16383)) {
+            [self flushLexical];
+        }
+        return true;
+    }
+
+    msg flushLexical {
+        if [self.lexical isEmpty] {
+            return;
+        }
+        if String.isEmpty(self.lexicalText) {
+            self.lexicalText = [self.lexical join];
+        } else {
+            self.lexicalText = String.concat(self.lexicalText, String.concat("\n", [self.lexical join]));
+        }
+        if String.isEmpty(self.compiledText) {
+            self.compiledText = [self.compiled join];
+        } else {
+            self.compiledText = String.concat(self.compiledText, String.concat("\n", [self.compiled join]));
+        }
+        self.lexical = TokenBuffer.new();
+        self.compiled = TokenBuffer.new();
+    }
+
+    msg asciiStart character: &String -> Bool {
+        if String.isEmpty(character) {
+            return false;
+        }
+        return String.contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", character);
+    }
+
+    msg asciiDigit character: &String -> Bool {
+        if String.isEmpty(character) {
+            return false;
+        }
+        return String.contains("0123456789", character);
+    }
+
+    msg asciiContinue character: &String -> Bool {
+        if [self asciiStart: character] {
+            return true;
+        }
+        return [self asciiDigit: character];
+    }
+
+    msg integer text: &String -> Bool {
+        let digits = SourceCursor.new(text);
+        while String.equals([digits peek], "0") {
+            [digits next];
+        }
+        let significant = TokenBuffer.new();
+        let count = 0;
+        while [self not: [digits isEmpty]] {
+            let digit = [digits next];
+            if [self not: [self asciiDigit: digit]] {
+                return [self fail: "invalid integer literal"];
+            }
+            [significant append: digit];
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 19)) {
+                return [self fail: "invalid integer literal"];
+            }
+        }
+        if Number.isPositive(Number.subtract(19, count)) {
+            return true;
+        }
+        let actual = SourceCursor.new([significant text]);
+        let maximum = SourceCursor.new("9223372036854775807");
+        while [self not: [actual isEmpty]] {
+            let delta = Number.subtract(Number.parse([actual next]), Number.parse([maximum next]));
+            if Number.isPositive(delta) {
+                return [self fail: "invalid integer literal"];
+            }
+            if Number.isPositive(Number.subtract(0, delta)) {
+                return true;
+            }
+        }
+        return true;
+    }
+
+    msg lexString -> Bool {
+        let output = "";
+        while true {
+            if [self.characters isEmpty] {
+                return [self fail: "unterminated string literal"];
+            }
+            let character = [self.characters next];
+            if String.equals(character, "\"") {
+                self.projectionToken = String.concat("string ", output);
+                if self.importLiteral {
+                    [self.values setString: Number.toString(self.lexicalCount) value: [self decodeLiteral: self.projectionToken]];
+                }
+                return [self emit: "string "];
+            }
+            if String.equals(character, "\n") {
+                return [self fail: "unterminated string literal"];
+            }
+            if String.equals(character, "\\") {
+                output = String.concat(output, character);
+                if [self.characters isEmpty] {
+                    return [self fail: "unterminated string escape"];
+                }
+                character = [self.characters next];
+            }
+            output = String.concat(output, character);
+        }
+        return [self fail: "unterminated string literal"];
+    }
+
+    msg lexSource -> Bool {
+        let symbols = Json.object();
+        [symbols setString: "(" value: "lparen"];
+        [symbols setString: ")" value: "rparen"];
+        [symbols setString: "{" value: "lbrace"];
+        [symbols setString: "}" value: "rbrace"];
+        [symbols setString: "[" value: "lbracket"];
+        [symbols setString: "]" value: "rbracket"];
+        [symbols setString: ":" value: "colon"];
+        [symbols setString: ";" value: "semicolon"];
+        [symbols setString: "," value: "comma"];
+        [symbols setString: "." value: "dot"];
+        [symbols setString: "&" value: "amp"];
+        [symbols setString: "=" value: "eq"];
+        [symbols setString: "<" value: "less"];
+        [symbols setString: ">" value: "greater"];
+        while true {
+            if [self.characters isEmpty] {
+                return true;
+            }
+            let character = [self.characters next];
+            if String.contains(" \r\t\n", character) {
+                [self.characters takeAsciiWhile: " \r\t\n"];
+            } else {
+                if String.equals(character, "/") {
+                    if [self not: String.equals([self.characters peek], "/")] {
+                        return [self fail: "unexpected character"];
+                    }
+                    let comment = true;
+                    while comment {
+                        if [self.characters isEmpty] {
+                            comment = false;
+                        } else {
+                            if String.equals([self.characters next], "\n") {
+                                comment = false;
+                            }
+                        }
+                    }
+                } else {
+                    if String.equals(character, "\"") {
+                        if [self not: [self lexString]] {
+                            return false;
+                        }
+                    } else {
+                        if String.isIdentifierStart(character) {
+                            let word = String.concat(character, [self.characters takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"]);
+                            let value = word;
+                            let key = String.concat("\n", String.concat(value, "\n"));
+                            if String.contains("\nimport\nfn\nclass\nprotocol\nvar\ninit\nmsg\nlet\ntry\nif\nelse\nwhile\nreturn\ntrue\nfalse\nmut\n", key) {
+                                if [self not: [self emit: value]] {
+                                    return false;
+                                }
+                            } else {
+                                self.projectionToken = String.concat("ident ", value);
+                                if [self not: [self emit: "ident "]] {
+                                    return false;
+                                }
+                            }
+                        } else {
+                            if String.isDigit(character) {
+                                let digits = String.concat(character, [self.characters takeAsciiWhile: "0123456789"]);
+                                if [self not: [self integer: digits]] {
+                                    return false;
+                                }
+                                self.projectionToken = String.concat("number ", digits);
+                                if [self not: [self emit: "number "]] {
+                                    return false;
+                                }
+                            } else {
+                                if String.equals(character, "-") {
+                                    if [self not: String.equals([self.characters next], ">")] {
+                                        return [self fail: "unexpected character"];
+                                    }
+                                    if [self not: [self emit: "arrow"]] {
+                                        return false;
+                                    }
+                                } else {
+                                    if String.contains("(){}[]:;,.&=<>", character) {
+                                        if [self not: [self emit: [symbols string: character]]] {
+                                            return false;
+                                        }
+                                    } else {
+                                        return [self fail: "unexpected character"];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    msg validateSource source: &String -> String {
+        self.error = "";
+        self.successful = false;
+        self.depth = 0;
+        self.raw = true;
+        self.values = Json.object();
+        self.lexical = TokenBuffer.new();
+        self.lexicalText = "";
+        self.lexicalCount = 0;
+        self.compiled = TokenBuffer.new();
+        self.compiledText = "";
+        self.projectionToken = "";
+        self.pending = TokenBuffer.new();
+        self.admitted = TokenBuffer.new();
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(source)), 8388608)) {
+            [self fail: "source syntax byte limit exceeded"];
+            return self.error;
+        }
+        self.characters = SourceCursor.new(source);
+        self.importLiteral = false;
+        if [self not: [self lexSource]] {
+            return self.error;
+        }
+        [self flushLexical];
+        return [self parseTokens: self.lexicalText];
+    }
+}

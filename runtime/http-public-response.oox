@@ -140,16 +140,24 @@ fn httpResponseRedirect(target: String) -> Response {
     if String.startsWith(target, "//") {
         valid = false;
     }
-    if String.contains(target, "\r") {
+    if String.contains(target, "\\") {
         valid = false;
     }
-    if String.contains(target, "\n") {
-        valid = false;
+    let cursor = SourceCursor.new(target);
+    while [response.syntax not: [cursor isEmpty]] {
+        let character = [cursor next];
+        let point = String.codepoint(character);
+        if Number.isPositive(Number.subtract(32, point)) {
+            valid = false;
+        }
+        if String.equals(character, String.fromCodepoint(127)) {
+            valid = false;
+        }
     }
     if valid {
         response.location = target;
     } else {
-        Runtime.fail("redirect target must be a local absolute path without line breaks");
+        Runtime.fail("redirect target must be a local absolute path without backslashes or ASCII controls");
     }
     return response;
 }

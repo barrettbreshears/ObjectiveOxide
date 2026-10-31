@@ -1,0 +1,471 @@
+import "compiler/ooxc.oox";
+
+class NativeMessageReturnCheck {
+    var scopes: Json;
+
+    var bindings: Json;
+
+    var depth: Number;
+
+    var context: String;
+
+    var parameterIndex: Json;
+
+    var refreshReady: Bool;
+
+    var refreshNames: String;
+
+    var refreshPending: Bool;
+
+    var refreshName: String;
+
+    var refreshType: String;
+
+    var refreshAppend: Bool;
+
+    init {
+        [self invalidateRefresh];
+        self.refreshNames = "";
+    }
+
+    msg check sourceTokens: &String compiler compiler: &OxCompiler -> String {
+        [self indexParameters: compiler];
+        compiler.validationNullaryReturns = true;
+        compiler.validationFunctionSource = String.concat(sourceTokens, "");
+        let cursor = TokenCursor.new(sourceTokens);
+        let container = "";
+        while true {
+            [cursor advanceUntil: "class\nprotocol\nmsg"];
+            if [cursor isEmpty] {
+                compiler.validationLocalScope = "";
+                compiler.validationNullaryReturns = false;
+                return String.concat(compiler.unknownType, "");
+            }
+            let token = [cursor next];
+            if String.equals(token, "class") {
+                container = [compiler identifierName: [cursor next]];
+            }
+            if String.equals(token, "protocol") {
+                [compiler skipBlock: cursor];
+            }
+            if String.equals(token, "msg") {
+                let name = [compiler identifierName: [cursor next]];
+                [compiler validationScopeTokenAt: token cursor: cursor];
+                let scope = String.concat(compiler.validationLocalScope, "");
+                if String.isEmpty(scope) {} else {
+                    let expected = [compiler returnTypeFrom: scope];
+                    if String.isEmpty(expected) { expected = "Unit"; }
+                    let label = String.concat("message ", String.concat(container, String.concat(".", name)));
+                    [self validate: scope compiler: compiler expected: expected label: label source: sourceTokens container: container];
+                }
+            }
+        }
+    }
+
+    msg bind name: &String type valueType: &String {
+        let ready = self.refreshReady;
+        if ready {
+            if String.contains(name, "\n") { ready = false; }
+            if String.contains(name, "\r") { ready = false; }
+        }
+        let level = Number.toString(self.depth);
+        let names = [self.scopes string: level];
+        let present = String.contains(String.concat("\n", names), String.concat("\n", String.concat(name, "\n")));
+        [self invalidateRefresh];
+        if ready {
+            self.refreshPending = true;
+            self.refreshName = String.concat(name, "");
+            self.refreshType = String.concat(valueType, "");
+            if present {} else { self.refreshAppend = true; }
+        }
+        if present {} else {
+            [self.scopes setString: level value: String.concat(names, String.concat(name, "\n"))];
+        }
+        [self.bindings setString: String.concat(level, String.concat(":", name)) value: valueType];
+    }
+
+    msg invalidateRefresh {
+        self.refreshReady = false;
+        self.refreshPending = false;
+        self.refreshName = "";
+        self.refreshType = "";
+        self.refreshAppend = false;
+    }
+
+    msg rememberRefresh compiler: &OxCompiler {
+        [self invalidateRefresh];
+        self.refreshReady = true;
+        self.refreshNames = String.concat(compiler.validationLocalTypeNames, "");
+    }
+
+    msg refresh compiler: &OxCompiler {
+        if self.refreshReady { if String.equals(self.refreshNames, compiler.validationLocalTypeNames) { return; } }
+        if self.refreshPending {
+            if String.equals(self.refreshNames, compiler.validationLocalTypeNames) {
+                [compiler.validationLocalTypes setString: self.refreshName value: String.concat("cached\n", self.refreshType)];
+                if self.refreshAppend {
+                    compiler.validationLocalTypeNames = String.concat(compiler.validationLocalTypeNames, String.concat(self.refreshName, "\n"));
+                }
+                compiler.validationLocalInitializerNames = "";
+                [self rememberRefresh: compiler];
+                return;
+            }
+        }
+        [self invalidateRefresh];
+        compiler.validationLocalTypes = Json.object();
+        compiler.validationLocalTypeNames = "";
+        compiler.validationLocalInitializerNames = "";
+        let level = 0;
+        while Number.isPositive(Number.subtract(Number.add(self.depth, 1), level)) {
+            let key = Number.toString(level);
+            let names = TokenCursor.new([self.scopes string: key]);
+            while [compiler packagePlanHasLine: names] {
+                let name = [names next];
+                let valueType = [self.bindings string: String.concat(key, String.concat(":", name))];
+                [compiler.validationLocalTypes setString: name value: String.concat("cached\n", valueType)];
+                compiler.validationLocalTypeNames = String.concat(compiler.validationLocalTypeNames, String.concat(name, "\n"));
+            }
+            level = Number.add(level, 1);
+        }
+        [self rememberRefresh: compiler];
+    }
+
+    msg expression tokens: &String compiler compiler: &OxCompiler source source: &String -> String {
+        if String.equals(String.firstLine(tokens), "lbracket") {
+            let cursor = TokenCursor.new(tokens);
+            return [self message: cursor compiler: compiler source: source];
+        }
+        let first = String.firstLine(tokens);
+        if String.startsWith(first, "ident ") {
+            let tail = String.afterFirstLine(tokens);
+            if String.startsWith(String.firstLine(tail), "ident ") {
+                if String.equals(String.firstLine(String.afterFirstLine(tail)), "colon") {
+                    let name = [compiler identifierName: first];
+                    if [compiler.validationLocalTypes has: name] {
+                        return [compiler localLiteralType: name tokens: source];
+                    }
+                }
+            }
+        }
+        return [compiler argumentExpressionType: tokens source: source];
+    }
+
+    msg expressionAt cursor: &TokenCursor compiler compiler: &OxCompiler source source: &String -> String {
+        if String.equals([cursor peek], "lbracket") { return [self message: cursor compiler: compiler source: source]; }
+        return [self expression: [cursor remaining] compiler: compiler source: source];
+    }
+
+    msg indexParameters compiler: &OxCompiler {
+        self.parameterIndex = Json.object();
+        let records = TokenCursor.new(compiler.classMessages);
+        let signatures = TokenCursor.new(compiler.classMessageParameterTypes);
+        let returnTypes = TokenCursor.new(compiler.classMessageReturnTypes);
+        while [compiler packagePlanHasLine: records] {
+            let record = [records next];
+            let signature = [signatures next];
+            let returned = [returnTypes next];
+            if [self.parameterIndex has: record] {} else {
+                [self.parameterIndex setString: record value: String.concat("known\n", String.concat([self valueType: returned], String.concat("\n", signature)))];
+            }
+        }
+        let protocols = TokenCursor.new(compiler.requiredProtocols);
+        let messages = TokenCursor.new(compiler.requiredMessages);
+        let types = TokenCursor.new(compiler.requiredParameterTypes);
+        let protocolReturns = TokenCursor.new(compiler.requiredReturnTypes);
+        while [compiler packagePlanHasLine: protocols] {
+            let receiver = [protocols next];
+            let selector = [messages next];
+            let signature = [types next];
+            let returned = [protocolReturns next];
+            let record = String.concat(receiver, String.concat(" ", selector));
+            if [self.parameterIndex has: record] {} else {
+                [self.parameterIndex setString: record value: String.concat("known\n", String.concat([self valueType: returned], String.concat("\n", signature)))];
+            }
+        }
+    }
+
+    msg parameters receiver: &String selector selector: &String compiler compiler: &OxCompiler -> String {
+        let record = String.concat(receiver, String.concat(" ", selector));
+        if [self.parameterIndex has: record] {
+            return String.concat("known\n", String.afterFirstLine(String.afterFirstLine([self.parameterIndex string: record])));
+        }
+        if String.equals(receiver, "Json") {
+            if String.equals(selector, "has:") { return "known\n&String;"; }
+        }
+        return "";
+    }
+
+    msg parameterType declared: &String -> String {
+        let cursor = SourceCursor.new(declared);
+        let skip = 0;
+        if String.startsWith(declared, "&mut ") { skip = 5; } else {
+            if String.startsWith(declared, "&") { skip = 1; }
+        }
+        while Number.isPositive(skip) { [cursor next]; skip = Number.subtract(skip, 1); }
+        let text = TokenBuffer.new();
+        while true {
+            if [cursor isEmpty] { return [self valueType: [text text]]; }
+            [text append: [cursor next]];
+        }
+    }
+
+    msg arguments actual: &Json count count: Number expected signature: &String receiver receiver: &String selector selector: &String compiler compiler: &OxCompiler {
+        let cursor = SourceCursor.new(signature);
+        let raw = TokenBuffer.new();
+        let index = 0;
+        while true {
+            if [cursor isEmpty] {
+                if String.equals(Number.toString(index), Number.toString(count)) {} else {
+                    if String.isEmpty(compiler.unknownType) { compiler.unknownType = String.concat(self.context, " message argument count differs from declaration"); }
+                }
+                return;
+            }
+            let character = [cursor next];
+            if String.equals(character, ";") {
+                if Number.isPositive(Number.subtract(count, index)) {
+                    let expected = [self parameterType: [raw text]];
+                    let valueType = [actual string: Number.toString(index)];
+                    if String.isEmpty(valueType) {} else {
+                        if [compiler typeAccepts: expected actual: valueType] {} else {
+                            if String.isEmpty(compiler.unknownType) {
+                                let position = Number.toString(Number.add(index, 1));
+                                let prefix = String.concat(self.context, String.concat(" argument ", String.concat(position, String.concat(" of ", String.concat(receiver, String.concat(".", selector))))));
+                                compiler.unknownType = String.concat(prefix, String.concat(" expects ", String.concat(expected, String.concat(" but got ", valueType))));
+                            }
+                        }
+                    }
+                }
+                index = Number.add(index, 1);
+                raw = TokenBuffer.new();
+            } else { [raw append: character]; }
+        }
+    }
+
+    msg argument cursor: &TokenCursor compiler compiler: &OxCompiler source source: &String {
+        let parentheses = 0;
+        let brackets = 0;
+        while true {
+            if [cursor isEmpty] { return; }
+            if Number.isPositive(parentheses) {} else {
+                if Number.isPositive(brackets) {} else {
+                    if String.equals([cursor peek], "rbracket") { return; }
+                    if String.startsWith([cursor peek], "ident ") {
+                        if String.equals([cursor tokenAt: 1], "colon") { return; }
+                    }
+                }
+            }
+            if String.equals([cursor peek], "lbracket") {
+                [self message: cursor compiler: compiler source: source];
+            } else {
+                let token = [cursor next];
+                if String.equals(token, "lparen") { parentheses = Number.add(parentheses, 1); }
+                if String.equals(token, "rparen") { parentheses = Number.subtract(parentheses, 1); }
+                if String.equals(token, "lbracket") { brackets = Number.add(brackets, 1); }
+                if String.equals(token, "rbracket") { brackets = Number.subtract(brackets, 1); }
+            }
+        }
+    }
+
+    msg valueType declared: &String -> String {
+        if String.isEmpty(declared) { return "Unit"; }
+        let cursor = SourceCursor.new(declared);
+        let output = TokenBuffer.new();
+        while true {
+            if [cursor isEmpty] { return [output text]; }
+            let character = [cursor next];
+            if String.equals(character, "&") { return ""; }
+            if String.equals(character, "<") { return [output text]; }
+            [output append: character];
+        }
+    }
+
+    msg result receiver: &String selector selector: &String compiler compiler: &OxCompiler -> String {
+        let record = String.concat(receiver, String.concat(" ", selector));
+        if [self.parameterIndex has: record] {
+            return String.firstLine(String.afterFirstLine([self.parameterIndex string: record]));
+        }
+        if String.equals(receiver, "Json") {
+            if String.equals(selector, "has:") { return "Bool"; }
+        }
+        let known = [compiler hasDeclaredName: receiver records: compiler.bytecodeClassNames];
+        if [compiler hasDeclaredName: receiver records: compiler.knownProtocols] { known = true; }
+        if known {
+            if String.isEmpty(compiler.unknownType) {
+                compiler.unknownType = String.concat(self.context, String.concat(" cannot resolve message ", String.concat(receiver, String.concat(".", selector))));
+            }
+        }
+        return "";
+    }
+
+    msg message cursor: &TokenCursor compiler compiler: &OxCompiler source source: &String -> String {
+        if String.equals([cursor next], "lbracket") {} else { return ""; }
+        return [self messageBody: cursor compiler: compiler source: source];
+    }
+
+    msg messageBody cursor: &TokenCursor compiler compiler: &OxCompiler source source: &String -> String {
+        let receiver = "";
+        if String.equals([cursor peek], "lbracket") {
+            receiver = [self message: cursor compiler: compiler source: source];
+        } else {
+            let token = [cursor next];
+            if String.startsWith(token, "ident ") {} else { return ""; }
+            receiver = [compiler localLiteralType: [compiler identifierName: token] tokens: source];
+            while String.equals([cursor peek], "dot") {
+                [cursor next];
+                let field = [compiler identifierName: [cursor next]];
+                receiver = [compiler argumentFieldType: receiver field: field source: source];
+            }
+        }
+        let selector = "";
+        let arguments = Json.object();
+        let count = 0;
+        while true {
+            if [cursor isEmpty] { return ""; }
+            let token = [cursor next];
+            if String.equals(token, "rbracket") {
+                if String.isEmpty(receiver) { return ""; }
+                let result = [self result: receiver selector: selector compiler: compiler];
+                let signature = [self parameters: receiver selector: selector compiler: compiler];
+                if String.isEmpty(signature) {} else {
+                    [self arguments: arguments count: count expected: String.afterFirstLine(signature) receiver: receiver selector: selector compiler: compiler];
+                }
+                return result;
+            }
+            if String.startsWith(token, "ident ") {
+                selector = String.concat(selector, [compiler identifierName: token]);
+                if String.equals([cursor peek], "colon") {
+                    [cursor next];
+                    selector = String.concat(selector, ":");
+                    let valueType = [self expressionAt: cursor compiler: compiler source: source];
+                    [arguments setString: Number.toString(count) value: valueType];
+                    count = Number.add(count, 1);
+                    [self argument: cursor compiler: compiler source: source];
+                }
+            }
+        }
+    }
+
+    msg assignment token: &String cursor cursor: &TokenCursor compiler compiler: &OxCompiler label label: &String source source: &String {
+        let offset = 0;
+        while String.equals([cursor tokenAt: offset], "dot") {
+            if String.startsWith([cursor tokenAt: Number.add(offset, 1)], "ident ") {} else { return; }
+            offset = Number.add(offset, 2);
+        }
+        if String.equals([cursor tokenAt: offset], "eq") {} else { return; }
+        [self refresh: compiler];
+        let target = [compiler identifierName: token];
+        let expected = [compiler localLiteralType: target tokens: source];
+        let field = 0;
+        while Number.isPositive(Number.subtract(offset, field)) {
+            let name = [compiler identifierName: [cursor tokenAt: Number.add(field, 1)]];
+            target = String.concat(target, String.concat(".", name));
+            expected = [compiler argumentFieldType: expected field: name source: source];
+            field = Number.add(field, 2);
+        }
+        [cursor advance: Number.add(offset, 1)];
+        let actual = [self expressionAt: cursor compiler: compiler source: source];
+        if String.isEmpty(expected) { return; }
+        if String.isEmpty(actual) { return; }
+        if [compiler typeAccepts: expected actual: actual] { return; }
+        if String.isEmpty(compiler.unknownType) {
+            let prefix = String.concat(label, String.concat(" assignment to ", target));
+            compiler.unknownType = String.concat(prefix, String.concat(" expects ", String.concat(expected, String.concat(" but got ", actual))));
+        }
+    }
+
+    msg validate scope: &String compiler compiler: &OxCompiler expected expected: &String label label: &String source source: &String container container: &String {
+        [self invalidateRefresh];
+        self.scopes = Json.object();
+        self.bindings = Json.object();
+        self.depth = 0;
+        self.context = String.concat(label, "");
+        [self.scopes setString: "0" value: ""];
+        [self bind: "self" type: container];
+        let cursor = TokenCursor.new(scope);
+        let opened = false;
+        let parameter = "value";
+        let previous = "";
+        while true {
+            let skipped = [cursor advanceUntil: "colon\narrow\nlbrace\nrbrace\nlet\nreturn\nif\nwhile\nlbracket" prefix: "ident "];
+            if Number.isPositive(skipped) { previous = [cursor previous]; }
+            if [cursor isEmpty] { return; }
+            let token = [cursor next];
+            if opened {} else {
+                if String.equals(token, "colon") {
+                    if String.equals([cursor peek], "amp") {
+                        [cursor next];
+                        if String.equals([cursor peek], "mut") { [cursor next]; }
+                    }
+                    let valueType = [compiler identifierName: [cursor peek]];
+                    [compiler bytecodeSignatureType: cursor validateTypes: false];
+                    [self bind: parameter type: valueType];
+                    parameter = "";
+                }
+                if String.startsWith(token, "ident ") { parameter = [compiler identifierName: token]; }
+                if String.equals(token, "arrow") { [compiler bytecodeSignatureType: cursor validateTypes: false]; }
+            }
+            if String.equals(token, "lbrace") {
+                opened = true;
+                self.depth = Number.add(self.depth, 1);
+                [self.scopes setString: Number.toString(self.depth) value: ""];
+            }
+            if String.equals(token, "rbrace") {
+                let changed = true;
+                let level = Number.toString(self.depth);
+                if [self.scopes has: level] {
+                    if String.isEmpty([self.scopes string: level]) { changed = false; }
+                }
+                self.depth = Number.subtract(self.depth, 1);
+                if changed { [self invalidateRefresh]; }
+            }
+            if String.equals(token, "let") {
+                let name = [compiler identifierName: [cursor next]];
+                if String.equals([cursor next], "eq") {
+                    [self refresh: compiler];
+                    let valueType = [self expressionAt: cursor compiler: compiler source: source];
+                    [self bind: name type: valueType];
+                }
+            }
+            if String.equals(token, "return") {
+                [self refresh: compiler];
+                let empty = String.equals([cursor peek], "semicolon");
+                let actual = [self expressionAt: cursor compiler: compiler source: source];
+                if empty { actual = "Unit"; }
+                if String.isEmpty(actual) {} else {
+                    if [compiler typeAccepts: expected actual: actual] {} else {
+                        if String.isEmpty(compiler.unknownType) {
+                            let prefix = String.concat(label, String.concat(" returns ", actual));
+                            compiler.unknownType = String.concat(prefix, String.concat(" but declares ", expected));
+                        }
+                    }
+                }
+            }
+            if opened {
+                let condition = String.equals(token, "if");
+                if String.equals(token, "while") { condition = true; }
+                if condition {
+                    [self refresh: compiler];
+                    let actual = [self expressionAt: cursor compiler: compiler source: source];
+                    if String.isEmpty(actual) {} else {
+                        if String.equals(actual, "Bool") {} else {
+                            if String.isEmpty(compiler.unknownType) {
+                                let prefix = String.concat(label, String.concat(" ", token));
+                                compiler.unknownType = String.concat(prefix, String.concat(" condition expects Bool but got ", actual));
+                            }
+                        }
+                    }
+                }
+                if String.equals(token, "lbracket") {
+                    [self refresh: compiler];
+                    [self messageBody: cursor compiler: compiler source: source];
+                }
+                if String.startsWith(token, "ident ") {
+                    if String.equals(previous, "dot") {} else {
+                        [self assignment: token cursor: cursor compiler: compiler label: label source: source];
+                    }
+                }
+            }
+            previous = String.concat(token, "");
+        }
+    }
+}

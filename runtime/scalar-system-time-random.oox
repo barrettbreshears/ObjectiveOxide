@@ -1,0 +1,11 @@
+import "scalar-vm.oox";
+
+fn scalarSystemClock(context: &mut Json, value: &mut Json) {
+    [value setNumber: "value" value: Clock.now()];
+}
+
+fn scalarSystemIdentifier(context: &mut Json, value: &mut Json) {
+    [value setString: "value" value: Id.new()];
+}
+
+fn main() {}

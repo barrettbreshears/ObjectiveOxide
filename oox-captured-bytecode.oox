@@ -1,0 +1,84 @@
+import "compiler/ooxc.oox";
+
+import "runtime/compiler-stage-receipt.oox";
+
+class CapturedBytecodeCompiler {
+    msg receiptMetadata receipt: &String -> Json {
+        let schema = CompilerStageReceipt;
+        return [schema read: receipt fields: "\nkind\nformatVersion\nentry\nsourceGraphSha256\nlexicalSha256\nlexicalBytes\ndiscoverySha256\ndiscoveryBytes\ndebugSha256\ndebugBytes\n" strings: "\nkind\nentry\nsourceGraphSha256\n" diagnostic: "invalid compiler capture receipt"];
+    }
+
+    msg receiptRole text: &String role role: &String receipt receipt: &Json {
+        let bytes = Bytes.fromUtf8(text);
+        [receipt setString: String.concat(role, "Sha256") value: Bytes.sha256(bytes)];
+        [receipt setNumber: String.concat(role, "Bytes") value: Bytes.length(bytes)];
+    }
+
+    msg compileCapture receipt: &String entry entry: &String lexical lexical: &String discovery discovery: &String debug debug: &String -> String {
+        let metadata = [self receiptMetadata: receipt];
+        if String.equals([metadata string: "kind"], "oox-compiler-capture") {
+
+        } else {
+            Runtime.fail("invalid compiler capture receipt");
+        }
+        if String.equals([metadata string: "formatVersion"], "1") {
+
+        } else {
+            Runtime.fail("invalid compiler capture receipt");
+        }
+        if String.equals([metadata string: "entry"], entry) {
+
+        } else {
+            Runtime.fail("invalid compiler capture receipt");
+        }
+        let graph = [metadata string: "sourceGraphSha256"];
+        let characters = SourceCursor.new(graph);
+        [characters takeAsciiWhile: "0123456789abcdef"];
+        if String.equals(Number.toString([characters position]), "64") {
+
+        } else {
+            Runtime.fail("invalid compiler capture receipt");
+        }
+        if [characters isEmpty] {
+
+        } else {
+            Runtime.fail("invalid compiler capture receipt");
+        }
+        let expected = Json.object();
+        [expected setString: "kind" value: "oox-compiler-capture"];
+        [expected setNumber: "formatVersion" value: 1];
+        [expected setString: "entry" value: entry];
+        [expected setString: "sourceGraphSha256" value: graph];
+        [self receiptRole: lexical role: "lexical" receipt: expected];
+        [self receiptRole: discovery role: "discovery" receipt: expected];
+        [self receiptRole: debug role: "debug" receipt: expected];
+        if String.equals(receipt, String.concat([expected encode], "\n")) {
+
+        } else {
+            Runtime.fail("invalid compiler capture receipt");
+        }
+        return [self compile: lexical entry: entry discovery: discovery debug: debug];
+    }
+
+    msg compile lexical: &String entry entry: &String discovery discovery: &String debug debug: &String -> String {
+        if String.equals(String.firstLine(discovery), entry) {
+
+        } else {
+            return "compiler-error\ncaptured entry does not match discovery";
+        }
+        let compiler = OxCompiler target: "oox-ir";
+        compiler.unknownType = "";
+        compiler.bytecodeImportedPaths = String.concat(discovery, "");
+        compiler.bytecodeImportError = "";
+        compiler.bytecodeBlockError = "";
+        compiler.bytecodeCapabilities = "";
+        compiler.bytecodeConstants = TokenBuffer.new();
+        compiler.bytecodeConstantCount = 0;
+        compiler.bytecodeUseConstants = true;
+        let body = [compiler bytecodeCompiledBody: String.concat(lexical, "")];
+        if String.startsWith(body, "compiler-error\n") {
+            return String.concat(body, "");
+        }
+        return [compiler bytecodeModule: entry imports: discovery capabilities: compiler.bytecodeCapabilities constants: [compiler.bytecodeConstants text] debug: debug body: body];
+    }
+}

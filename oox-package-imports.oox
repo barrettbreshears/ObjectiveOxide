@@ -19,6 +19,8 @@ class NativePackageImports {
 
     var visits: Number;
 
+    var packageAllowed: NativePackageKeys;
+
     init  {
         self.error = "";
     }
@@ -203,32 +205,30 @@ class NativePackageImports {
                     [output append: resolved];
                 }
             } else {
-                if String.contains("\nlbrace\nlparen\nlbracket\n", String.concat("\n", String.concat(token, "\n"))) {
+                let delimiter = String.concat("\n", String.concat(token, "\n"));
+                if String.contains("\nlbrace\nlparen\nlbracket\n", delimiter) {
                     [delimiters setString: Number.toString(depth) value: token];
                     depth = Number.add(depth, 1);
-                }
-                if String.contains("\nrbrace\nrparen\nrbracket\n", String.concat("\n", String.concat(token, "\n"))) {
-                    if [self not: Number.isPositive(depth)] {
-                        self.error = "unbalanced source delimiters";
-                        return;
+                } else {
+                    if String.contains("\nrbrace\nrparen\nrbracket\n", delimiter) {
+                        if [self not: Number.isPositive(depth)] {
+                            self.error = "unbalanced source delimiters";
+                            return;
+                        }
+                        depth = Number.subtract(depth, 1);
+                        let opening = [delimiters string: Number.toString(depth)];
+                        let expected = "rbracket";
+                        if String.equals(opening, "lbrace") {
+                            expected = "rbrace";
+                        }
+                        if String.equals(opening, "lparen") {
+                            expected = "rparen";
+                        }
+                        if [self not: String.equals(token, expected)] {
+                            self.error = "unbalanced source delimiters";
+                            return;
+                        }
                     }
-                    depth = Number.subtract(depth, 1);
-                    let opening = [delimiters string: Number.toString(depth)];
-                    let expected = "rbracket";
-                    if String.equals(opening, "lbrace") {
-                        expected = "rbrace";
-                    }
-                    if String.equals(opening, "lparen") {
-                        expected = "rparen";
-                    }
-                    if [self not: String.equals(token, expected)] {
-                        self.error = "unbalanced source delimiters";
-                        return;
-                    }
-                }
-                if Number.isPositive(Number.subtract(0, depth)) {
-                    self.error = "unbalanced source delimiters";
-                    return;
                 }
             }
         }
@@ -295,6 +295,9 @@ class NativePackageImports {
         }
         [self.roots setString: label value: [paths join]];
         [self.orders setString: label value: [order join]];
+        if String.equals(label, "package") {
+            self.packageAllowed = allowed;
+        }
     }
 
     msg admit text: &String -> Json {
@@ -306,6 +309,7 @@ class NativePackageImports {
         self.roots = Json.object();
         self.orders = Json.object();
         self.graph = Json.object();
+        self.packageAllowed = NativePackageKeys;
         let source = NativePackageSources;
         let snapshots = [source admit: text];
         if [self not: [snapshots bool: "valid"]] {

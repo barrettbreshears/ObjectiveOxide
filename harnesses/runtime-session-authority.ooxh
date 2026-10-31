@@ -1,0 +1,4 @@
+name "session authority linkage without credential access"
+check conformance ../runtime/session-authority-driver.oox
+check bootstrap-vm ../runtime/session-authority-driver.oox
+expect-output "session authority linkage passed"

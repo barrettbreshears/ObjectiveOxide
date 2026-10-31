@@ -1,0 +1,4 @@
+name "authentication JSON finite number ranges"
+check conformance ../runtime/auth-json-number-driver.oox
+check bootstrap-vm ../runtime/auth-json-number-driver.oox
+expect-output "authentication JSON number checks passed"

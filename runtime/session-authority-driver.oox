@@ -1,0 +1,16 @@
+import "session-authority.oox";
+
+fn main() {
+    let authority = SessionAuthority;
+    if String.equals(Number.toString([authority expiry: 1 ttl: 86400000]), "86400001") {
+
+    } else {
+        Runtime.fail("default session expiry mismatch");
+    }
+    if String.equals(Number.toString([authority expiry: 9223372036768375807 ttl: 86400000]), "9223372036854775807") {
+
+    } else {
+        Runtime.fail("maximum session expiry mismatch");
+    }
+    println("session authority linkage passed");
+}

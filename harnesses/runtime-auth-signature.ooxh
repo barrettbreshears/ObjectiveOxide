@@ -1,0 +1,4 @@
+name "canonical authentication signature verification"
+check conformance ../runtime/auth-signature-driver.oox
+check bootstrap-vm ../runtime/auth-signature-driver.oox
+expect-output "authentication signature checks passed"

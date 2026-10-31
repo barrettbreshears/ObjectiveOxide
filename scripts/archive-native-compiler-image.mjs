@@ -5,6 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { verifyCompilerImage } from './native-compiler-image.mjs';
 import { readEvidenceFile } from './linux-native-evidence.mjs';
+import { checkedNativeSmokeResult } from './native-smoke-result.mjs';
+import { parseUniqueJson } from './unique-json.mjs';
+
+const maximumArchiveBytes = 16 * 1024 * 1024;
 
 export function archiveCompilerImage(image, destination, { run = spawnSync } = {}) {
   image = resolve(image);
@@ -38,7 +42,7 @@ export function archiveCompilerImage(image, destination, { run = spawnSync } = {
       fs.chmodSync(path, mode);
     }
     const manifestBytes = readEvidenceFile(join(image, 'manifest.json'), 2 * 1024 * 1024);
-    assert.deepEqual(JSON.parse(manifestBytes.toString('utf8')), manifest, 'image manifest changed before snapshot');
+    assert.deepEqual(parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes)), manifest, 'image manifest changed before snapshot');
     for (const record of [...manifest.files, { path: 'manifest.json', bytes: manifestBytes.length }]) {
       const source = join(image, record.path), target = join(snapshot, record.path);
       const bytes = record.path === 'manifest.json' ? manifestBytes : readEvidenceFile(source, record.bytes);
@@ -48,18 +52,18 @@ export function archiveCompilerImage(image, destination, { run = spawnSync } = {
     }
     assert.deepEqual(verifyCompilerImage(snapshot), manifest, 'image snapshot differs');
     const staged = join(scratch, 'image.tar');
-    const result = run('/usr/bin/tar', ['-cf', staged, '-C', snapshotRoot, '--', basename(image)], {
-      timeout: 120000, maxBuffer: 65536, shell: false, stdio: ['ignore', 'pipe', 'pipe'],
+    const args = ['-cf', staged, '-C', snapshotRoot, '--', basename(image)];
+    const result = run('/usr/bin/tar', args, {
+      timeout: 120000, maxBuffer: 65536, shell: false, env: {}, cwd: snapshotRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, `native image archive failed: ${result.stderr?.toString() ?? ''}`);
-    assert.equal(result.signal ?? null, null, 'native image archive interrupted');
-    const stat = fs.lstatSync(staged);
-    assert.ok(stat.isFile() && stat.nlink === 1 && stat.size > 0, 'invalid native image archive');
+    assert.equal(checkedNativeSmokeResult('/usr/bin/tar', args, result).length, 0, 'unexpected archive stdout');
+    const bytes = readEvidenceFile(staged, maximumArchiveBytes);
+    assert.ok(bytes.length > 0, 'invalid native image archive');
     fs.chmodSync(staged, 0o600);
     // Linking publishes a complete archive without replacing an existing destination.
     fs.linkSync(staged, destination);
-    return { archive: destination, bytes: stat.size, platform: manifest.platform,
+    return { archive: destination, bytes: bytes.length, platform: manifest.platform,
       architecture: manifest.architecture, productionAccepted: false };
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });

@@ -1,0 +1,115 @@
+import "json-syntax-parser.oox";
+
+class CompilerStageReceipt {
+    msg read receipt: &String fields fields: &String strings strings: &String diagnostic diagnostic: &String -> Json {
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(receipt)), 65536)) {
+            Runtime.fail(diagnostic);
+        }
+        let syntax = JsonSyntaxParser characters: 65536 items: 64 depth: 4;
+        let compact = [syntax parseUnique: receipt];
+        if String.isEmpty([syntax diagnostic]) {} else { Runtime.fail(diagnostic); }
+        let input = SourceCursor.new(compact);
+        if String.equals([input next], "{") {} else { Runtime.fail(diagnostic); }
+        let metadata = Json.object();
+        let names = TokenCursor.new(fields);
+        let initializing = true;
+        while initializing {
+            if [names isEmpty] {
+                initializing = false;
+            } else {
+                let name = [names next];
+                if String.isEmpty(name) {} else { [metadata setString: name value: ""]; }
+            }
+        }
+        let codec = JsonStringCodec characters: 65536;
+        let reading = true;
+        if String.equals([input peek], "}") { [input next]; reading = false; }
+        while reading {
+            let name = [codec read: input];
+            if String.isEmpty([codec diagnostic]) {} else { Runtime.fail(diagnostic); }
+            let marker = String.concat("\n", String.concat(name, "\n"));
+            if String.contains(fields, marker) {} else { Runtime.fail(diagnostic); }
+            [input next];
+            let value = [syntax value: input depth: 0 unique: true];
+            if String.isEmpty([syntax diagnostic]) {} else { Runtime.fail(diagnostic); }
+            if String.contains(strings, marker) {
+                let decoded = [codec decode: value];
+                if String.isEmpty([codec diagnostic]) {} else { Runtime.fail(diagnostic); }
+                [metadata setString: name value: decoded];
+            } else {
+                [metadata setString: name value: value];
+            }
+            if String.equals([input next], "}") { reading = false; }
+        }
+        return metadata;
+    }
+
+    msg hash value: &String diagnostic diagnostic: &String -> String {
+        let input = SourceCursor.new(value);
+        [input takeAsciiWhile: "0123456789abcdef"];
+        if String.equals(Number.toString([input position]), "64") {} else { Runtime.fail(diagnostic); }
+        if [input isEmpty] {} else { Runtime.fail(diagnostic); }
+        return String.concat(value, "");
+    }
+
+    msg count value: &String diagnostic diagnostic: &String -> Number {
+        let input = SourceCursor.new(value);
+        [input takeAsciiWhile: "0123456789"];
+        let length = [input position];
+        if Number.isPositive(length) {} else { Runtime.fail(diagnostic); }
+        if Number.isPositive(Number.subtract(length, 7)) { Runtime.fail(diagnostic); }
+        if [input isEmpty] {} else { Runtime.fail(diagnostic); }
+        let number = Number.parse(value);
+        if String.equals(Number.toString(number), value) {} else { Runtime.fail(diagnostic); }
+        if Number.isPositive(Number.subtract(number, 8388608)) { Runtime.fail(diagnostic); }
+        return number;
+    }
+
+    msg header metadata: &Json kind kind: &String entry entry: &String diagnostic diagnostic: &String {
+        if String.equals([metadata string: "kind"], kind) {} else { Runtime.fail(diagnostic); }
+        if String.equals([metadata string: "formatVersion"], "1") {} else { Runtime.fail(diagnostic); }
+        if String.equals([metadata string: "entry"], entry) {} else { Runtime.fail(diagnostic); }
+    }
+
+    msg capture receipt: &String entry entry: &String -> Json {
+        let diagnostic = "invalid compiler pipeline capture receipt";
+        let metadata = [self read: receipt fields: "\nkind\nformatVersion\nentry\nsourceGraphSha256\nlexicalSha256\nlexicalBytes\ndiscoverySha256\ndiscoveryBytes\ndebugSha256\ndebugBytes\n" strings: "\nkind\nentry\nsourceGraphSha256\nlexicalSha256\ndiscoverySha256\ndebugSha256\n" diagnostic: diagnostic];
+        [self header: metadata kind: "oox-compiler-capture" entry: entry diagnostic: diagnostic];
+        let expected = Json.object();
+        [expected setString: "kind" value: "oox-compiler-capture"];
+        [expected setNumber: "formatVersion" value: 1];
+        [expected setString: "entry" value: entry];
+        [expected setString: "sourceGraphSha256" value: [self hash: [metadata string: "sourceGraphSha256"] diagnostic: diagnostic]];
+        let roles = TokenCursor.new("lexical\ndiscovery\ndebug");
+        while [self not: [roles isEmpty]] {
+            let role = [roles next];
+            let digest = String.concat(role, "Sha256");
+            let count = String.concat(role, "Bytes");
+            [expected setString: digest value: [self hash: [metadata string: digest] diagnostic: diagnostic]];
+            [expected setNumber: count value: [self count: [metadata string: count] diagnostic: diagnostic]];
+        }
+        if String.equals(receipt, String.concat([expected encode], "\n")) {} else { Runtime.fail(diagnostic); }
+        return metadata;
+    }
+
+    msg body receipt: &String entry entry: &String -> Json {
+        let diagnostic = "invalid compiler pipeline body receipt";
+        let metadata = [self read: receipt fields: "\nkind\nformatVersion\nentry\nsha256\nbytes\n" strings: "\nkind\nentry\nsha256\n" diagnostic: diagnostic];
+        [self header: metadata kind: "oox-compiler-body" entry: entry diagnostic: diagnostic];
+        let expected = Json.object();
+        [expected setString: "kind" value: "oox-compiler-body"];
+        [expected setNumber: "formatVersion" value: 1];
+        [expected setString: "entry" value: entry];
+        [expected setString: "sha256" value: [self hash: [metadata string: "sha256"] diagnostic: diagnostic]];
+        let count = [self count: [metadata string: "bytes"] diagnostic: diagnostic];
+        if Number.isPositive(count) {} else { Runtime.fail(diagnostic); }
+        [expected setNumber: "bytes" value: count];
+        if String.equals(receipt, String.concat([expected encode], "\n")) {} else { Runtime.fail(diagnostic); }
+        return metadata;
+    }
+
+    msg not value: Bool -> Bool {
+        if value { return false; }
+        return true;
+    }
+}

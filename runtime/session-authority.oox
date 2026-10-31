@@ -1,0 +1,166 @@
+import "verified-csrf.oox";
+
+class SessionAuthority {
+    msg configuredTTL name: &String fallback fallback: &String -> String {
+        let text = "";
+        if Secret.bound(name) {
+            text = Secret.require(name);
+        } else {
+            if Config.has(String.concat(name, "")) {
+                text = Config.get(String.concat(name, ""));
+            }
+        }
+        let policy = SessionIssuancePolicy;
+        return [policy duration: text fallback: fallback];
+    }
+
+    msg issueConfigured subject: &String role role: &String -> String {
+        let key = [self key];
+        let now = Clock.now();
+        let ttl = [self configuredTTL: "session.ttl_ms" fallback: "86400000"];
+        let issuance = SessionIssuancePolicy;
+        let expiry = [issuance expiry: now ttl: ttl fallback: "86400000"];
+        let claims = SessionClaimPolicy;
+        if [claims validate: subject role: role expiresAt: expiry now: now] {
+            let codec = JsonStringCodec characters: 8192;
+            let payload = TokenBuffer.new();
+            [payload append: "{\"subject\":"];
+            [payload append: [codec quote: subject]];
+            [payload append: ",\"role\":"];
+            [payload append: [codec quote: role]];
+            [payload append: ",\"expiresAt\":"];
+            [payload append: expiry];
+            [payload append: ",\"nonce\":"];
+            [payload append: [codec quote: String.concat(Id.new(), Id.new())]];
+            [payload append: "}"];
+            let envelope = AuthEnvelope limit: 4096;
+            let token = [envelope sign: Bytes.fromUtf8([payload text]) key: key];
+            if String.isEmpty([envelope diagnostic]) {
+                return token;
+            }
+        }
+        Runtime.fail("invalid session issuance claims");
+        return "";
+    }
+
+    msg csrfConfigured session: &String -> String {
+        let key = [self key];
+        let now = Clock.now();
+        let claims = VerifiedSessionClaims;
+        if [claims verify: session key: key now: now] {
+            let ttl = [self configuredTTL: "csrf.ttl_ms" fallback: "3600000"];
+            let issuance = SessionIssuancePolicy;
+            let codec = JsonStringCodec characters: 8192;
+            let payload = TokenBuffer.new();
+            [payload append: "{\"session\":"];
+            [payload append: [codec quote: session]];
+            [payload append: ",\"expiresAt\":"];
+            [payload append: [issuance expiry: now ttl: ttl fallback: "3600000"]];
+            [payload append: ",\"nonce\":"];
+            [payload append: [codec quote: String.concat(Id.new(), Id.new())]];
+            [payload append: "}"];
+            let envelope = AuthEnvelope limit: 8192;
+            let token = [envelope sign: Bytes.fromUtf8([payload text]) key: key];
+            if String.isEmpty([envelope diagnostic]) {
+                return token;
+            }
+        }
+        Runtime.fail("invalid CSRF issuance session");
+        return "";
+    }
+
+    msg expiry now: Number ttl ttl: Number -> Number {
+        if Number.isPositive(now) {
+            if Number.isPositive(ttl) {
+                let latest = Number.subtract(9223372036854775807, ttl);
+                if Number.isPositive(Number.subtract(now, latest)) {
+                    Runtime.fail("session issuance expiry overflow");
+                }
+                return Number.add(now, ttl);
+            }
+        }
+        Runtime.fail("invalid session issuance time policy");
+        return 0;
+    }
+
+    msg issueDefault subject: &String role role: &String -> String {
+        let key = [self key];
+        let now = Clock.now();
+        let expiry = [self expiry: now ttl: 86400000];
+        let policy = SessionClaimPolicy;
+        if [policy validate: subject role: role expiresAt: Number.toString(expiry) now: now] {
+            let payload = Json.object();
+            [payload setString: "subject" value: subject];
+            [payload setString: "role" value: role];
+            [payload setNumber: "expiresAt" value: expiry];
+            [payload setString: "nonce" value: String.concat(Id.new(), Id.new())];
+            let envelope = AuthEnvelope limit: 4096;
+            let token = [envelope sign: Bytes.fromUtf8([payload encode]) key: key];
+            if String.isEmpty([envelope diagnostic]) {
+                return token;
+            }
+        }
+        Runtime.fail("invalid session issuance claims");
+        return "";
+    }
+
+    msg csrfDefault session: &String -> String {
+        let key = [self key];
+        let now = Clock.now();
+        let claims = VerifiedSessionClaims;
+        if [claims verify: session key: key now: now] {
+            let payload = Json.object();
+            [payload setString: "session" value: session];
+            [payload setNumber: "expiresAt" value: [self expiry: now ttl: 3600000]];
+            [payload setString: "nonce" value: String.concat(Id.new(), Id.new())];
+            let envelope = AuthEnvelope limit: 8192;
+            let token = [envelope sign: Bytes.fromUtf8([payload encode]) key: key];
+            if String.isEmpty([envelope diagnostic]) {
+                return token;
+            }
+        }
+        Runtime.fail("invalid CSRF issuance session");
+        return "";
+    }
+
+    msg key -> Bytes {
+        let key = Bytes.fromUtf8(Secret.require("session.secret"));
+        if Number.isPositive(Number.subtract(32, Bytes.length(key))) {
+            Runtime.fail("session secret binding requires at least 32 bytes");
+        }
+        return key;
+    }
+
+    msg subject token: &String -> String {
+        let claims = VerifiedSessionClaims;
+        if [claims verify: token key: [self key] now: Clock.now()] {
+            return [claims subject];
+        }
+        Runtime.fail("invalid session token");
+        return "";
+    }
+
+    msg role token: &String -> String {
+        let claims = VerifiedSessionClaims;
+        if [claims verify: token key: [self key] now: Clock.now()] {
+            return [claims role];
+        }
+        Runtime.fail("invalid session token");
+        return "";
+    }
+
+    msg hasRole token: &String role required: &String -> Bool {
+        let key = [self key];
+        let now = Clock.now();
+        let claims = VerifiedSessionClaims;
+        if [claims verify: token key: key now: now] {
+            return [claims permits: required now: now];
+        }
+        return false;
+    }
+
+    msg validateCsrf session: &String token token: &String -> Bool {
+        let verifier = VerifiedCsrf;
+        return [verifier verify: token session: session key: [self key] now: Clock.now()];
+    }
+}

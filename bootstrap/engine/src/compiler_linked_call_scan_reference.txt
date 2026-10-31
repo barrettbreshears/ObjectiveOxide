@@ -1,0 +1,37 @@
+        let calls = TokenCursor.new(tokens);
+        let previous = "";
+        checking = true;
+        while checking {
+            if [calls isEmpty] {
+                checking = false;
+            } else {
+                let token = [calls next];
+                if String.startsWith(token, "ident ") {
+                    if String.equals([calls peek], "lparen") {
+                        let invocation = true;
+                        if String.equals(previous, "fn") {
+                            invocation = false;
+                        }
+                        if String.equals(previous, "dot") {
+                            invocation = false;
+                        }
+                        if invocation {
+                            let name = [self identifierName: token];
+                            let known = [self hasDeclaredName: name records: self.bytecodeFunctionNames];
+                            if [self hasDeclaredName: name records: self.bytecodeClassNames] {
+                                known = true;
+                            }
+                            if String.equals(name, "println") {
+                                known = true;
+                            }
+                            if known {
+
+                            } else {
+                                return String.concat("unknown linked function ", name);
+                            }
+                        }
+                    }
+                }
+                previous = String.concat(token, "");
+            }
+        }

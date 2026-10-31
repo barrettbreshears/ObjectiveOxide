@@ -1,0 +1,100 @@
+class AuthText {
+    var error: String;
+
+    init  {
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg less left: Number than right: Number -> Bool {
+        return Number.isPositive(Number.subtract(right, left));
+    }
+
+    msg invalid -> String {
+        self.error = "invalid authentication payload UTF-8";
+        return "";
+    }
+
+    msg decode bytes: &Bytes -> String {
+        self.error = "";
+        let length = Bytes.length(bytes);
+        if Number.isPositive(Number.subtract(length, 8192)) {
+            self.error = "authentication text byte limit exceeded";
+            return "";
+        }
+        let output = TokenBuffer.new();
+        let index = 0;
+        while [self less: index than: length] {
+            let first = Bytes.at(bytes, index);
+            index = Number.add(index, 1);
+            let point = first;
+            let remaining = 0;
+            let minimum = 0;
+            if [self less: first than: 128] {
+
+            } else {
+                if [self less: first than: 194] {
+                    return [self invalid];
+                }
+                if [self less: first than: 224] {
+                    point = Number.subtract(first, 192);
+                    remaining = 1;
+                    minimum = 128;
+                } else {
+                    if [self less: first than: 240] {
+                        point = Number.subtract(first, 224);
+                        remaining = 2;
+                        minimum = 2048;
+                    } else {
+                        if [self less: first than: 245] {
+                            point = Number.subtract(first, 240);
+                            remaining = 3;
+                            minimum = 65536;
+                        } else {
+                            return [self invalid];
+                        }
+                    }
+                }
+            }
+            while Number.isPositive(remaining) {
+                if [self less: index than: length] {
+
+                } else {
+                    return [self invalid];
+                }
+                let next = Bytes.at(bytes, index);
+                index = Number.add(index, 1);
+                if [self less: next than: 128] {
+                    return [self invalid];
+                }
+                if [self less: 191 than: next] {
+                    return [self invalid];
+                }
+                point = Number.add(point, point);
+                point = Number.add(point, point);
+                point = Number.add(point, point);
+                point = Number.add(point, point);
+                point = Number.add(point, point);
+                point = Number.add(point, point);
+                point = Number.add(point, Number.subtract(next, 128));
+                remaining = Number.subtract(remaining, 1);
+            }
+            if [self less: point than: minimum] {
+                return [self invalid];
+            }
+            if [self less: 1114111 than: point] {
+                return [self invalid];
+            }
+            if [self less: 55295 than: point] {
+                if [self less: point than: 57344] {
+                    return [self invalid];
+                }
+            }
+            [output append: String.fromCodepoint(point)];
+        }
+        return [output text];
+    }
+}

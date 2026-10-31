@@ -1,0 +1,249 @@
+import "native-package-manifest.oox";
+
+import "json-syntax-parser.oox";
+
+class NativePackageConfiguration {
+    var error: String;
+
+    var selected: Number;
+
+    var indices: Json;
+
+    init  {
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg record text: &String -> Json {
+        let syntax = JsonSyntaxParser characters: 65536 items: 16 depth: 1;
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), 65536)) {
+            Runtime.fail("invalid configuration record");
+        }
+        let input = SourceCursor.new(text);
+        [syntax whitespace: input];
+        if [self not: String.equals([input next], "{")] {
+            Runtime.fail("invalid configuration record");
+        }
+        let codec = JsonStringCodec characters: 65536;
+        let row = Json.object();
+        let fields = "\n";
+        [syntax whitespace: input];
+        while [self not: String.equals([input peek], "}")] {
+            let field = [codec read: input];
+            if [self not: String.isEmpty([codec diagnostic])] {
+                Runtime.fail("invalid configuration record");
+            }
+            let marker = String.concat("\n", String.concat(field, "\n"));
+            if String.contains(fields, marker) {
+                Runtime.fail("invalid configuration record");
+            }
+            fields = String.concat(fields, String.concat(field, "\n"));
+            [syntax whitespace: input];
+            if [self not: String.equals([input next], ":")] {
+                Runtime.fail("invalid configuration record");
+            }
+            [syntax whitespace: input];
+            let textual = String.equals(field, "kind");
+            if String.equals(field, "key") {
+                textual = true;
+            }
+            if textual {
+                let value = [codec read: input];
+                if [self not: String.isEmpty([codec diagnostic])] {
+                    Runtime.fail("invalid configuration record");
+                }
+                [row setString: field value: value];
+            } else {
+                let numeric = String.equals(field, "scope");
+                if String.equals(field, "index") {
+                    numeric = true;
+                }
+                if [self not: numeric] {
+                    Runtime.fail("invalid configuration record");
+                }
+                let encoded = [syntax number: input];
+                if [self not: String.isEmpty([syntax diagnostic])] {
+                    Runtime.fail("invalid configuration record");
+                }
+                if String.contains(encoded, ".") {
+                    Runtime.fail("invalid configuration record");
+                }
+                if String.contains(encoded, "e") {
+                    Runtime.fail("invalid configuration record");
+                }
+                if String.contains(encoded, "E") {
+                    Runtime.fail("invalid configuration record");
+                }
+                let value = Number.parse(encoded);
+                if [self not: String.equals(Number.toString(value), encoded)] {
+                    Runtime.fail("invalid configuration record");
+                }
+                [row setNumber: field value: value];
+            }
+            [syntax whitespace: input];
+            if [self not: String.equals([input peek], "}")] {
+                if [self not: String.equals([input peek], ",")] {
+                    Runtime.fail("invalid configuration record");
+                }
+                [input next];
+                [syntax whitespace: input];
+                if String.equals([input peek], "}") {
+                    Runtime.fail("invalid configuration record");
+                }
+            }
+        }
+        [input next];
+        [syntax whitespace: input];
+        if [self not: [input isEmpty]] {
+            Runtime.fail("invalid configuration record");
+        }
+        return row;
+    }
+
+    msg result -> Json {
+        let report = Json.object();
+        [report setString: "kind" value: "native-package-configuration-selection"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setBool: "valid" value: String.isEmpty(self.error)];
+        [report setString: "error" value: self.error];
+        if String.isEmpty(self.error) {
+            [report setJson: "bindings" value: self.indices];
+        }
+        return report;
+    }
+
+    msg apply records: &String scope scope: Number kind kind: &String {
+        let rows = TokenCursor.new(records);
+        let codec = JsonStringCodec characters: 65536;
+        let scopeKey = Number.toString(scope);
+        while [self not: [rows isEmpty]] {
+            let rowScope = [rows next];
+            let rowKind = [rows next];
+            let identity = [rows next];
+            let index = Number.parse([rows next]);
+            if String.equals(rowKind, kind) {
+                if String.equals(rowScope, scopeKey) {
+                    [self.indices setNumber: [codec decode: identity] value: index];
+                }
+            }
+        }
+    }
+
+    msg resolve records: &String selected name: &String requested requested: Bool -> Json {
+        self.error = "";
+        self.selected = 0;
+        self.indices = Json.object();
+        let profiles = NativePackageKeys;
+        let used = NativePackageKeys;
+        let scopes = TokenBuffer.new();
+        let nextIndex = 0;
+        let projection = TokenBuffer.new();
+        let codec = JsonStringCodec characters: 65536;
+        let rows = TokenCursor.new(records);
+        let count = 0;
+        while [self not: [rows isEmpty]] {
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 4096)) {
+                self.error = "configuration metadata row limit exceeded";
+                return [self result];
+            }
+            let row = [self record: [rows next]];
+            let kind = [row string: "kind"];
+            let scope = [row number: "scope"];
+            let scopeKey = Number.toString(scope);
+            if String.startsWith(scopeKey, "-") {
+                self.error = "invalid configuration scope";
+                return [self result];
+            }
+            if Number.isPositive(Number.subtract(scope, 32)) {
+                self.error = "invalid configuration scope";
+                return [self result];
+            }
+            if String.equals(kind, "profile") {
+                if String.equals(scopeKey, "0") {
+                    self.error = "invalid configuration profile";
+                    return [self result];
+                }
+                if [profiles contains: scopeKey] {
+                    self.error = "duplicate configuration scope";
+                    return [self result];
+                }
+                [profiles append: scopeKey];
+                let profileName = [row string: "key"];
+                if requested {
+                    if String.equals(Number.toString(self.selected), "0") {
+                        if String.equals(profileName, name) {
+                            self.selected = scope;
+                        }
+                    }
+                }
+            } else {
+                if [self not: String.equals(kind, "setting")] {
+                    if [self not: String.equals(kind, "secret")] {
+                        self.error = "invalid configuration kind";
+                        return [self result];
+                    }
+                }
+                let key = [row string: "key"];
+                let index = [row number: "index"];
+                let indexKey = Number.toString(index);
+                if String.startsWith(indexKey, "-") {
+                    self.error = "invalid configuration index";
+                    return [self result];
+                }
+                if Number.isPositive(Number.subtract(index, 4095)) {
+                    self.error = "invalid configuration index";
+                    return [self result];
+                }
+                if [self not: String.equals(indexKey, Number.toString(nextIndex))] {
+                    self.error = "noncanonical configuration index";
+                    return [self result];
+                }
+                nextIndex = Number.add(nextIndex, 1);
+                [projection append: scopeKey];
+                [projection append: kind];
+                [projection append: [codec quote: key]];
+                [projection append: indexKey];
+                if [self not: String.equals(scopeKey, "0")] {
+                    if [self not: [used contains: scopeKey]] {
+                        [used append: scopeKey];
+                        [scopes append: scopeKey];
+                    }
+                }
+            }
+        }
+        let referenced = TokenCursor.new([scopes join]);
+        while [self not: [referenced isEmpty]] {
+            if [self not: [profiles contains: [referenced next]]] {
+                self.error = "unknown configuration scope";
+                return [self result];
+            }
+        }
+        let projected = [projection join];
+        if requested {
+            if String.equals(Number.toString(self.selected), "0") {
+                self.error = "unknown active profile";
+                return [self result];
+            }
+        }
+        [self apply: projected scope: 0 kind: "setting"];
+        [self apply: projected scope: 0 kind: "secret"];
+        if requested {
+            [self apply: projected scope: self.selected kind: "setting"];
+            [self apply: projected scope: self.selected kind: "secret"];
+        }
+        return [self result];
+    }
+}
+
+fn nativePackageConfigurationForHost(records: String, selected: String, requested: Bool) -> String {
+    let policy = NativePackageConfiguration;
+    let report = [policy resolve: records selected: selected requested: requested];
+    return [report encode];
+}

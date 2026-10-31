@@ -3,7 +3,7 @@ set -eu
 umask 077
 [ "$(uname -s)" = Linux ] || { printf '%s\n' 'Linux native check requires Linux' >&2; exit 1; }
 usage() {
-  printf '%s\n' 'usage: linux-native-check.sh <new-evidence-directory> [--expect-arch x64|arm64] [--fd-limit 16..1024] [--address-space-mib 64..4096] [--build-optimization O1|O2]' >&2
+  printf '%s\n' 'usage: linux-native-check.sh <new-evidence-directory> [--expect-arch x64|arm64] [--fd-limit 16..1024] [--address-space-mib 64..4096] [--cpu-seconds 1..190] [--build-optimization O1|O2]' >&2
   exit 64
 }
 [ "$#" -ge 1 ] || usage
@@ -12,6 +12,7 @@ shift
 expected_arch=
 fd_limit=
 address_space_mib=
+cpu_seconds=
 build_optimization=
 while [ "$#" -gt 0 ]; do
   [ "$#" -ge 2 ] || usage
@@ -37,6 +38,13 @@ while [ "$#" -gt 0 ]; do
       [ "${#2}" -le 4 ] || usage
       [ "$2" -ge 64 ] && [ "$2" -le 4096 ] || usage
       address_space_mib=$2
+      ;;
+    --cpu-seconds)
+      [ -z "$cpu_seconds" ] || usage
+      case "$2" in ''|0*|*[!0-9]*) usage ;; esac
+      [ "${#2}" -le 3 ] || usage
+      [ "$2" -ge 1 ] && [ "$2" -le 190 ] || usage
+      cpu_seconds=$2
       ;;
     *) usage ;;
   esac
@@ -82,6 +90,7 @@ run_gate selection node scripts/repo-native-launcher-smoke.mjs "$output/compiler
 set --
 [ -z "$fd_limit" ] || set -- "--fd-limit=$fd_limit"
 [ -z "$address_space_mib" ] || set -- "$@" "--address-space-mib=$address_space_mib"
+[ -z "$cpu_seconds" ] || set -- "$@" "--cpu-seconds=$cpu_seconds"
 run_gate concurrent-soak node scripts/native-service-soak.mjs "$output/compiler-image" --concurrent --peak-resources "$@" > "$output/concurrent-soak.json" 2> "$output/concurrent-soak.err"
 run_gate queued-shutdown node scripts/native-service-soak.mjs "$output/compiler-image" --queued-shutdown --peak-resources "$@" > "$output/queued-shutdown.json" 2> "$output/queued-shutdown.err"
 run_gate completion node scripts/linux-native-evidence.mjs "$output" > "$output/completion.json" 2> "$output/completion.err"

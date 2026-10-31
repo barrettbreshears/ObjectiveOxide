@@ -1,0 +1,92 @@
+import "verified-session-claims.oox";
+
+class VerifiedCsrf {
+    var error: String;
+
+    init  {
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg reject -> Bool {
+        self.error = "invalid verified CSRF token";
+        return false;
+    }
+
+    msg verify token: &String session session: &String key key: &Bytes now now: Number -> Bool {
+        self.error = "";
+        let claims = VerifiedSessionClaims;
+        if [claims verify: session key: key now: now] {
+
+        } else {
+            return [self reject];
+        }
+        let envelope = AuthEnvelope limit: 8192;
+        if [envelope verify: token key: key] {
+
+        } else {
+            return [self reject];
+        }
+        let decoder = AuthText;
+        let text = [decoder decode: [envelope payload]];
+        if String.isEmpty([decoder diagnostic]) {
+
+        } else {
+            return [self reject];
+        }
+        let grammar = AuthJsonSyntax;
+        let compact = [grammar parse: text limit: 8192];
+        if String.isEmpty([grammar diagnostic]) {
+
+        } else {
+            return [self reject];
+        }
+        let input = SourceCursor.new(compact);
+        if String.equals([input next], "{") {
+
+        } else {
+            return [self reject];
+        }
+        let boundSession = "";
+        let expiry = "";
+        let codec = JsonStringCodec characters: 8192;
+        let syntax = JsonSyntaxParser characters: 8192 items: 8192 depth: 64;
+        while true {
+            if String.equals([input peek], "}") {
+                if String.equals(boundSession, session) {
+                    let policy = SessionClaimPolicy;
+                    if [policy future: expiry now: now] {
+                        return true;
+                    }
+                }
+                return [self reject];
+            }
+            let name = [codec read: input];
+            [input next];
+            if String.equals(name, "session") {
+                if String.equals([input peek], "\"") {
+                    boundSession = [codec read: input];
+                } else {
+                    return [self reject];
+                }
+            } else {
+                if String.equals(name, "expiresAt") {
+                    expiry = [syntax number: input];
+                    if String.isEmpty([syntax diagnostic]) {
+
+                    } else {
+                        return [self reject];
+                    }
+                } else {
+                    [grammar skipValidated: input];
+                }
+            }
+            if String.equals([input peek], ",") {
+                [input next];
+            }
+        }
+    }
+}

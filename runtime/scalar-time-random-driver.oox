@@ -1,0 +1,68 @@
+import "scalar-vm.oox";
+
+fn fixtureScalarClock(context: &mut Json, value: &mut Json) {
+    [context setNumber: "clocks" value: Number.add([context number: "clocks"], 1)];
+    [value setNumber: "value" value: 123456];
+}
+
+fn fixtureScalarIdentifier(context: &mut Json, value: &mut Json) {
+    [context setNumber: "identifiers" value: Number.add([context number: "identifiers"], 1)];
+    [value setString: "value" value: "0123456789abcdef0123456789abcdef"];
+}
+
+fn main() {
+    let vm = ScalarVm limit: 100;
+    let provider = Json.object();
+    [provider setNumber: "clocks" value: 0];
+    [provider setNumber: "identifiers" value: 0];
+    let clock = "oox-bytecode 1\nmodule clock\nentry main\nfn main\ncall Clock.now 0\ncall Number.isPositive 1\ncall println 1\npop\nend";
+    let identifier = "oox-bytecode 1\nmodule identifier\nentry main\nfn main\ncall Id.new 0\npush_string \"0123456789abcdef0123456789abcdef\"\ncall String.equals 2\ncall println 1\npop\nend";
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    [vm setting: "clock.now" value: "999"];
+    [vm setting: "random" value: "system"];
+    println([vm execute: clock]);
+    [vm timeRandom: fixtureScalarClock identifiers: fixtureScalarIdentifier context: provider clock: true random: false];
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    [vm timeRandomGrants: false random: true];
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    [vm timeRandomGrants: true random: true];
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    println([vm execute: "oox-bytecode 1\nmodule wrong\nentry main\nfn main\npush_number 1\ncall Clock.now 1\nend"]);
+    println([vm execute: "oox-bytecode 1\nmodule wrong\nentry main\nfn main\npush_string \"ignored\"\ncall Id.new 1\nend"]);
+    println([vm.timeRandomContext number: "clocks"]);
+    println([vm.timeRandomContext number: "identifiers"]);
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    [vm timeRandomGrants: false random: false];
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    println([vm.timeRandomContext number: "clocks"]);
+    println([vm.timeRandomContext number: "identifiers"]);
+    [vm timeRandomCallbacks: scalarTimeRandomUnavailable identifiers: scalarTimeRandomUnavailable];
+    [vm timeRandomGrants: true random: true];
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    [vm timeRandomCallbacks: fixtureScalarClock identifiers: fixtureScalarIdentifier];
+    println([vm execute: clock]);
+    println([vm execute: identifier]);
+    println([vm.timeRandomContext number: "clocks"]);
+    println([vm.timeRandomContext number: "identifiers"]);
+    let declared = "oox-bytecode 1\nmodule declared\ncapability time_random\nentry main\nfn main\nend";
+    let fresh = ScalarVm limit: 100;
+    println([fresh execute: declared]);
+    [fresh timeRandomGrants: false random: false];
+    println([fresh execute: declared]);
+    println([fresh execute: "oox-bytecode 1\nmodule duplicate\ncapability time_random\ncapability time_random\nentry main\nfn main\nend"]);
+    println([fresh execute: "oox-bytecode 1\nmodule misplaced\nentry main\ncapability time_random\nfn main\nend"]);
+    let declaredClock = "oox-bytecode 1\nmodule declared-clock\ncapability time_random\nentry main\nfn main\ncall Clock.now 0\ncall Number.isPositive 1\ncall println 1\npop\nend";
+    let declaredId = "oox-bytecode 1\nmodule declared-id\ncapability time_random\nentry main\nfn main\ncall Id.new 0\npush_string \"0123456789abcdef0123456789abcdef\"\ncall String.equals 2\ncall println 1\npop\nend";
+    println([vm execute: declaredClock]);
+    println([vm execute: declaredId]);
+    [vm timeRandomGrants: false random: false];
+    println([vm execute: declared]);
+    println([vm execute: declaredClock]);
+}

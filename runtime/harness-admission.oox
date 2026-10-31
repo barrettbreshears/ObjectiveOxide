@@ -1,0 +1,326 @@
+import "native-package-manifest.oox";
+
+import "json-string-codec.oox";
+
+class NativeHarnessAdmission {
+    var error: String;
+
+    var line: Number;
+
+    var name: String;
+
+    var named: Bool;
+
+    var settings: Json;
+
+    var keys: NativePackageKeys;
+
+    var checks: TokenBuffer;
+
+    var current: Json;
+
+    var kind: String;
+
+    var output: TokenBuffer;
+
+    var errorSeen: Bool;
+
+    var sourceSeen: Bool;
+
+    var bytecodeSeen: Bool;
+
+    init  {
+        self.error = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail message: &String {
+        if String.isEmpty(self.error) {
+            self.error = String.concat("line ", String.concat(Number.toString(self.line), String.concat(": ", message)));
+        }
+    }
+
+    msg spaces input: &SourceCursor {
+        while String.isWhitespace([input peek]) {
+            [input next];
+        }
+    }
+
+    msg head input: &SourceCursor diagnostic diagnostic: &String -> String {
+        let word = TokenBuffer.new();
+        while [self not: [input isEmpty]] {
+            if String.equals([input peek], " ") {
+                [input next];
+                return [word text];
+            }
+            [word append: [input next]];
+        }
+        [self fail: diagnostic];
+        return "";
+    }
+
+    msg trimmed text: &String -> String {
+        let input = SourceCursor.new(text);
+        [self spaces: input];
+        let value = TokenBuffer.new();
+        let pending = TokenBuffer.new();
+        while [self not: [input isEmpty]] {
+            let character = [input next];
+            if String.isWhitespace(character) {
+                [pending append: character];
+            } else {
+                [value append: [pending text]];
+                pending = TokenBuffer.new();
+                [value append: character];
+            }
+        }
+        return [value text];
+    }
+
+    msg quoted input: &SourceCursor diagnostic diagnostic: &String -> String {
+        [self spaces: input];
+        let codec = JsonStringCodec characters: 8388608;
+        let value = [codec read: input];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            [self fail: diagnostic];
+            return "";
+        }
+        [self spaces: input];
+        if [self not: [input isEmpty]] {
+            [self fail: diagnostic];
+        }
+        return value;
+    }
+
+    msg flush {
+        if [self not: String.isEmpty(self.kind)] {
+            [self.current setString: "output" value: [self.output join]];
+            [self.checks append: [self.current encode]];
+        }
+    }
+
+    msg check input: &SourceCursor {
+        [self flush];
+        let kind = [self head: input diagnostic: "expected `check <kind> <path>`"];
+        let allowed = "\nparse\nrun\nvm\nbootstrap-vm\nbootstrap-vm-error\nconformance\nconformance-error\nconformance-limit\ntypecheck\n";
+        if [self not: String.contains(allowed, String.concat("\n", String.concat(kind, "\n")))] {
+            [self fail: "unknown check kind"];
+            return;
+        }
+        let paths = Json.array();
+        let count = 0;
+        [self spaces: input];
+        while [self not: [input isEmpty]] {
+            let path = TokenBuffer.new();
+            let reading = true;
+            while reading {
+                if [input isEmpty] {
+                    reading = false;
+                } else {
+                    if String.isWhitespace([input peek]) {
+                        reading = false;
+                    } else {
+                        [path append: [input next]];
+                    }
+                }
+            }
+            count = Number.add(count, 1);
+            if String.equals(kind, "typecheck") {
+                if Number.isPositive(Number.subtract(count, 1024)) {
+                    [self fail: "harness typecheck exceeds 1024 source entry limit"];
+                    return;
+                }
+                [paths appendString: [path text]];
+            } else {
+                if String.equals(Number.toString(count), "1") {
+                    [paths appendString: [path text]];
+                }
+            }
+            [self spaces: input];
+        }
+        if [self not: Number.isPositive(count)] {
+            [self fail: "expected at least one path"];
+            return;
+        }
+        self.current = Json.object();
+        [self.current setString: "kind" value: kind];
+        [self.current setJson: "paths" value: paths];
+        self.kind = kind;
+        self.output = TokenBuffer.new();
+        self.errorSeen = false;
+        self.sourceSeen = false;
+        self.bytecodeSeen = false;
+    }
+
+    msg expectation keyword: &String input input: &SourceCursor {
+        let executable = String.contains("\nrun\nvm\nbootstrap-vm\n", String.concat("\n", String.concat(self.kind, "\n")));
+        let output = String.equals(keyword, "expect-output");
+        if String.equals(keyword, "expect-output-prefix") {
+            output = true;
+        }
+        if output {
+            if String.isEmpty(self.kind) {
+                [self fail: "`expect-output` must follow an executable check"];
+                return;
+            }
+            if [self not: executable] {
+                [self fail: "`expect-output` cannot follow this check"];
+                return;
+            }
+            let value = [self quoted: input diagnostic: "expected quoted output string"];
+            let row = Json.object();
+            [row setString: "kind" value: keyword];
+            [row setString: "value" value: value];
+            [self.output append: [row encode]];
+            return;
+        }
+        if String.equals(keyword, "expect-error-prefix") {
+            if String.isEmpty(self.kind) {
+                [self fail: "`expect-error-prefix` must follow an error check"];
+                return;
+            }
+            if [self not: String.equals(self.kind, "bootstrap-vm-error")] {
+                [self fail: "`expect-error-prefix` must follow a `bootstrap-vm-error` check"];
+                return;
+            }
+            if self.errorSeen {
+                [self fail: "an error check accepts one `expect-error-prefix` directive"];
+                return;
+            }
+            self.errorSeen = true;
+            [self.current setString: "errorPrefix" value: [self quoted: input diagnostic: "expected quoted error string"]];
+            return;
+        }
+        if String.equals(keyword, "expect-error") {
+            if [self not: String.equals(self.kind, "conformance-error")] {
+                [self fail: "`expect-error` must follow a `conformance-error` check"];
+                return;
+            }
+            if self.errorSeen {
+                [self fail: "`conformance-error` accepts one `expect-error` directive"];
+                return;
+            }
+            self.errorSeen = true;
+            [self.current setString: "error" value: [self quoted: input diagnostic: "expected quoted error string"]];
+            return;
+        }
+        if [self not: String.equals(self.kind, "conformance-limit")] {
+            [self fail: "resource error prefixes must follow a `conformance-limit` check"];
+            return;
+        }
+        let duplicate = self.bytecodeSeen;
+        let field = "bytecodeErrorPrefix";
+        if String.equals(keyword, "expect-source-error-prefix") {
+            duplicate = self.sourceSeen;
+            self.sourceSeen = true;
+            field = "sourceErrorPrefix";
+        } else {
+            self.bytecodeSeen = true;
+        }
+        if duplicate {
+            [self fail: String.concat("`", String.concat(keyword, "` accepts one value"))];
+            return;
+        }
+        [self.current setString: field value: [self quoted: input diagnostic: "expected quoted error prefix"]];
+    }
+
+    msg directive text: &String {
+        let input = SourceCursor.new(text);
+        [self spaces: input];
+        if [input isEmpty] {
+            return;
+        }
+        if String.equals([input peek], "#") {
+            return;
+        }
+        let keyword = [self head: input diagnostic: "expected harness directive"];
+        if [self not: String.isEmpty(self.error)] {
+            return;
+        }
+        if String.equals(keyword, "name") {
+            if self.named {
+                [self fail: "duplicate harness name"];
+                return;
+            }
+            self.named = true;
+            self.name = [self quoted: input diagnostic: "expected quoted harness name"];
+            return;
+        }
+        if String.equals(keyword, "set") {
+            let key = [self trimmed: [self head: input diagnostic: "expected `set <key> <quoted value>`"]];
+            if String.isEmpty(key) {
+                [self fail: "empty harness setting key"];
+                return;
+            }
+            if [self.keys contains: key] {
+                [self fail: "duplicate harness setting"];
+                return;
+            }
+            [self.keys append: key];
+            [self.settings setString: key value: [self quoted: input diagnostic: "expected quoted setting value"]];
+            return;
+        }
+        if String.equals(keyword, "check") {
+            [self check: input];
+            return;
+        }
+        let expectations = "\nexpect-output\nexpect-output-prefix\nexpect-error\nexpect-error-prefix\nexpect-source-error-prefix\nexpect-bytecode-error-prefix\n";
+        if String.contains(expectations, String.concat("\n", String.concat(keyword, "\n"))) {
+            [self expectation: keyword input: input];
+            return;
+        }
+        [self fail: "unknown directive"];
+    }
+
+    msg result -> Json {
+        let report = Json.object();
+        [report setString: "kind" value: "native-harness-admission"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setBool: "valid" value: String.isEmpty(self.error)];
+        [report setString: "error" value: self.error];
+        if String.isEmpty(self.error) {
+            [report setBool: "named" value: self.named];
+            [report setString: "name" value: self.name];
+            [report setJson: "settings" value: self.settings];
+            [report setString: "checks" value: [self.checks join]];
+        }
+        return report;
+    }
+
+    msg parse text: &String -> Json {
+        self.error = "";
+        self.line = 0;
+        self.name = "";
+        self.named = false;
+        self.settings = Json.object();
+        self.keys = NativePackageKeys;
+        self.checks = TokenBuffer.new();
+        self.kind = "";
+        self.current = Json.object();
+        self.output = TokenBuffer.new();
+        self.errorSeen = false;
+        self.sourceSeen = false;
+        self.bytecodeSeen = false;
+        let lines = TokenCursor.new(text);
+        while [self not: [lines isEmpty]] {
+            self.line = Number.add(self.line, 1);
+            [self directive: [lines next]];
+            if [self not: String.isEmpty(self.error)] {
+                return [self result];
+            }
+        }
+        [self flush];
+        return [self result];
+    }
+}
+
+fn nativeHarnessAdmissionForHost(text: String) -> String {
+    let policy = NativeHarnessAdmission;
+    return [[policy parse: text] encode];
+}

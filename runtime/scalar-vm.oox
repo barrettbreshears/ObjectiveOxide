@@ -14,10 +14,27 @@ import "call-frames.oox";
 
 import "value-sizes.oox";
 
+fn scalarTimeRandomUnavailable(context: &mut Json, value: &mut Json) {}
+
 class ScalarVm {
+    var clockProvider: Function;
+
+    var identifierProvider: Function;
+
+    var timeRandomContext: Json;
+
+    var clockGranted: Bool;
+
+    var randomGranted: Bool;
+
+    var timeRandomBound: Bool;
     var settingsSeed: StringSettings;
 
     var settingsState: StringSettings;
+
+    var secretSeed: StringSettings;
+
+    var secretState: StringSettings;
 
     var sourceFiles: SourceFiles;
 
@@ -158,8 +175,16 @@ class ScalarVm {
     var maxJsonArrays: Number;
 
     init limit: Number {
+        self.clockProvider = scalarTimeRandomUnavailable;
+        self.identifierProvider = scalarTimeRandomUnavailable;
+        self.timeRandomContext = Json.object();
+        self.clockGranted = false;
+        self.randomGranted = false;
+        self.timeRandomBound = false;
         self.settingsSeed = StringSettings bindings: 1024 characters: 65536;
         self.settingsState = StringSettings bindings: 1024 characters: 65536;
+        self.secretSeed = StringSettings bindings: 256 characters: 65536;
+        self.secretState = StringSettings bindings: 256 characters: 65536;
         self.sourceFiles = SourceFiles files: 64 characters: 1048576;
         self.valueSizes = ValueSizes;
         self.imports = "";
@@ -834,8 +859,40 @@ class ScalarVm {
             }
             return;
         }
+        if String.equals(target, "Clock.now 0") {
+            if self.clockGranted {
+                let value = Json.object();
+                Function.invokeAs(self.clockProvider, scalarTimeRandomUnavailable, self.timeRandomContext, value);
+                if [value has: "value"] {
+                    [self pushNumber: [value number: "value"]];
+                } else {
+                    [self fail: "clock provider returned no value"];
+                }
+            } else {
+                [self fail: "clock provider not granted"];
+            }
+            return;
+        }
+        if String.equals(target, "Id.new 0") {
+            if self.randomGranted {
+                let value = Json.object();
+                Function.invokeAs(self.identifierProvider, scalarTimeRandomUnavailable, self.timeRandomContext, value);
+                if [value has: "value"] {
+                    [self push: [self stringValue: [value string: "value"]]];
+                } else {
+                    [self fail: "random provider returned no value"];
+                }
+            } else {
+                [self fail: "random provider not granted"];
+            }
+            return;
+        }
         if String.equals(target, "File.read 1") {
             [self fileCall: true];
+            return;
+        }
+        if String.equals(target, "File.readArtifact 1") {
+            [self fail: "File.readArtifact requires native artifact grants"];
             return;
         }
         if String.equals(target, "File.exists 1") {
@@ -846,12 +903,28 @@ class ScalarVm {
             [self configurationCall: false];
             return;
         }
+        if String.equals(target, "Config.has 1") {
+            [self configurationHasCall];
+            return;
+        }
         if String.equals(target, "Config.set 2") {
             [self configurationCall: true];
             return;
         }
+        if String.equals(target, "Secret.bound 1") {
+            [self secretCall: false];
+            return;
+        }
+        if String.equals(target, "Secret.require 1") {
+            [self secretCall: true];
+            return;
+        }
         if String.equals(target, "Json.parse 1") {
             [self parseJson];
+            return;
+        }
+        if String.equals(target, "Json.numberEncoding 1") {
+            [self encodeJsonNumber];
             return;
         }
         if String.equals(target, "Json.object 0") {
@@ -969,6 +1042,10 @@ class ScalarVm {
         if [self numericCall: target] {
             if String.equals(leftKind, "number") {
                 if String.equals(rightKind, "number") {
+                    if String.equals(target, "Number.bitAnd 2") {
+                        [self pushNumber: Number.bitAnd([left number: "value"], [right number: "value"])];
+                        return;
+                    }
                     let sum = Number.add([left number: "value"], [right number: "value"]);
                     if String.equals(target, "Number.subtract 2") {
                         sum = Number.subtract([left number: "value"], [right number: "value"]);
@@ -977,10 +1054,14 @@ class ScalarVm {
                     return;
                 }
             }
+            if String.equals(target, "Number.bitAnd 2") {
+                [self fail: "scalar Number.bitAnd expected Number arguments"];
+            } else {
             if String.equals(target, "Number.subtract 2") {
                 [self fail: "scalar Number.subtract expected Number arguments"];
             } else {
                 [self fail: "scalar Number.add expected Number arguments"];
+            }
             }
             return;
         }
@@ -1360,6 +1441,7 @@ class ScalarVm {
     }
 
     msg numericCall target: &String -> Bool {
+        if String.equals(target, "Number.bitAnd 2") { return true; }
         if String.equals(target, "Number.add 2") {
             return true;
         }
@@ -1388,6 +1470,38 @@ class ScalarVm {
 
     msg setting key: &String value value: &String -> String {
         return [self.settingsSeed set: key value: value];
+    }
+
+    msg timeRandom clockCallback: Function identifiers identifierCallback: Function context context: Json clock clock: Bool random random: Bool {
+        self.clockProvider = clockCallback;
+        self.identifierProvider = identifierCallback;
+        self.timeRandomContext = context;
+        self.timeRandomBound = true;
+        self.clockGranted = clock;
+        self.randomGranted = random;
+    }
+
+    msg timeRandomGrants clock: Bool random random: Bool {
+        self.timeRandomBound = true;
+        self.clockGranted = clock;
+        self.randomGranted = random;
+    }
+
+    msg timeRandomCallbacks clockCallback: Function identifiers identifierCallback: Function {
+        self.clockProvider = clockCallback;
+        self.identifierProvider = identifierCallback;
+    }
+
+    msg secret key: &String value value: &String -> String {
+        return [self.secretSeed set: key value: String.concat("bound\n", value)];
+    }
+
+    msg missingSecret key: &String -> String {
+        return [self.secretSeed set: key value: "missing"];
+    }
+
+    msg secretLimits bindings: Number characters characters: Number {
+        [self.secretSeed limits: bindings characters: characters];
     }
 
     msg source path: &String content content: &String -> String {
@@ -1467,6 +1581,64 @@ class ScalarVm {
         [self.settingsSeed limits: bindings characters: characters];
     }
 
+    msg reservedConfigKey key: &String -> Bool {
+        if [self.secretState has: key] { return true; }
+        if String.contains(key, "\n") {
+            return false;
+        }
+        return String.contains("\nsession.secret\npayment.webhook_secret\npayment.provider_secret\nserver.admin_token\n", String.concat("\n", String.concat(key, "\n")));
+    }
+
+    msg protectedConfigPolicy key: &String -> Bool {
+        if String.startsWith(key, "session.") {
+            return true;
+        }
+        if String.startsWith(key, "csrf.") {
+            return true;
+        }
+        return String.startsWith(key, "payment.");
+    }
+
+    msg secretCall requiring: Bool {
+        let keyText = [self pop];
+        if [self not: String.isEmpty(self.error)] { return; }
+        let key = Json.parse(keyText);
+        if [self not: String.equals([key string: "kind"], "string")] {
+            [self fail: "scalar Secret expected String argument"];
+            return;
+        }
+        let name = [key string: "value"];
+        let declared = [self.secretState has: name];
+        if requiring {
+            if declared {
+                let record = [self.secretState get: name];
+                if String.startsWith(record, "bound\n") {
+                    [self push: [self stringValue: String.afterFirstLine(record)]];
+                    return;
+                }
+            }
+            [self fail: "secret binding is unavailable"];
+        } else {
+            [self pushBool: declared];
+        }
+    }
+
+    msg configurationHasCall {
+        let keyText = [self pop];
+        if [self not: String.isEmpty(self.error)] { return; }
+        let key = Json.parse(keyText);
+        if [self not: String.equals([key string: "kind"], "string")] {
+            [self fail: "scalar Config expected String arguments"];
+            return;
+        }
+        let name = [key string: "value"];
+        if [self reservedConfigKey: name] {
+            [self fail: "secret bindings are not available through Config.has"];
+            return;
+        }
+        [self pushBool: [self.settingsState has: name]];
+    }
+
     msg configurationCall writing: Bool {
         let valueText = "";
         if writing {
@@ -1487,6 +1659,14 @@ class ScalarVm {
                 [self fail: "scalar Config expected String arguments"];
                 return;
             }
+            if [self reservedConfigKey: [key string: "value"]] {
+                [self fail: "secret bindings cannot be changed through Config.set"];
+                return;
+            }
+            if [self protectedConfigPolicy: [key string: "value"]] {
+                [self fail: "trusted runtime policy cannot be changed through Config.set"];
+                return;
+            }
             let diagnostic = [self.settingsState set: [key string: "value"] value: [value string: "value"]];
             if [self not: String.isEmpty(diagnostic)] {
                 [self fail: String.concat("scalar Config: ", diagnostic)];
@@ -1494,6 +1674,10 @@ class ScalarVm {
             }
             [self pushUnit];
         } else {
+            if [self reservedConfigKey: [key string: "value"]] {
+                [self fail: "secret bindings are not available through Config.get"];
+                return;
+            }
             if [self not: [self.settingsState has: [key string: "value"]]] {
                 [self fail: String.concat("scalar Config unknown key: ", [key string: "value"])];
                 return;
@@ -2070,6 +2254,10 @@ class ScalarVm {
         }
         let reference = Json.parse(receiver);
         if String.equals([reference string: "kind"], "json_scalar") {
+            if String.equals([self head: target], "has:") {
+                [self fail: "scalar JSON key presence requires object"];
+                return;
+            }
             if String.equals(target, "encode 0") {
                 [self push: [self stringValue: [self display: receiver]]];
             } else {
@@ -2087,6 +2275,10 @@ class ScalarVm {
         }
         if String.equals([reference string: "kind"], "json_array") {
             let selector = [self head: target];
+            if String.equals(selector, "has:") {
+                [self fail: "scalar JSON key presence requires object"];
+                return;
+            }
             let appending = false;
             if String.equals(selector, "appendString:") {
                 appending = true;
@@ -2207,6 +2399,19 @@ class ScalarVm {
         return result;
     }
 
+    msg encodeJsonNumber {
+        let operand = Json.parse([self pop]);
+        if [self not: String.isEmpty(self.error)] {
+            return;
+        }
+        if [self not: String.equals([operand string: "kind"], "string")] {
+            [self fail: "scalar Json.numberEncoding expected String argument"];
+            return;
+        }
+        let encoded = Json.numberEncoding([operand string: "value"]);
+        [self push: [self stringValue: encoded]];
+    }
+
     msg parseJson {
         let operand = Json.parse([self pop]);
         if [self not: String.isEmpty(self.error)] {
@@ -2235,6 +2440,24 @@ class ScalarVm {
     }
 
     msg jsonObjectMessage receiver: &String selector selector: &String arity arity: &String arguments arguments: &String {
+        if String.equals(selector, "has:") {
+            if [self not: String.equals(arity, "1")] {
+                [self fail: "scalar JSON has arity mismatch"];
+                return;
+            }
+            let key = Json.parse(String.firstLine(arguments));
+            if [self not: String.equals([key string: "kind"], "string")] {
+                [self fail: "scalar JSON key expected string"];
+                return;
+            }
+            let record = [self jsonRecord: receiver];
+            if [self not: String.isEmpty(self.error)] { return; }
+            let object = Json.parse(record);
+            let encoded = [self lookup: [self jsonQuotedString: [key string: "value"]] records: [object string: "fields"]];
+            if [self not: String.isEmpty(self.error)] { return; }
+            [self pushBool: [self not: String.isEmpty(encoded)]];
+            return;
+        }
         if String.equals(selector, "encode") {
             if String.equals(arity, "0") {
                 [self push: [self stringValue: [self display: receiver]]];
@@ -2758,6 +2981,19 @@ class ScalarVm {
         if String.equals(selector, "isEmpty") {
             supported = true;
         }
+        if String.equals(selector, "position") {
+            supported = true;
+        }
+        if source {
+            if String.equals(selector, "resetTo:") {
+                supported = true;
+                expected = "1";
+            }
+            if String.equals(selector, "takeAsciiWhile:") {
+                supported = true;
+                expected = "1";
+            }
+        }
         if [self not: source] {
             if String.equals(selector, "remaining") {
                 supported = true;
@@ -2772,6 +3008,29 @@ class ScalarVm {
             if String.equals(selector, "callTokensAfter:") {
                 supported = true;
                 expected = "1";
+            }
+            if String.equals(selector, "prefix:") {
+                supported = true;
+                expected = "1";
+            }
+            if String.equals(selector, "advance:") {
+                supported = true;
+                expected = "1";
+            }
+            if String.equals(selector, "advanceUntil:") {
+                supported = true;
+                expected = "1";
+            }
+            if String.equals(selector, "takeUntil:") {
+                supported = true;
+                expected = "1";
+            }
+            if String.equals(selector, "advanceUntil:prefix:") {
+                supported = true;
+                expected = "2";
+            }
+            if String.equals(selector, "previous") {
+                supported = true;
             }
         }
         if [self not: supported] {
@@ -2788,6 +3047,169 @@ class ScalarVm {
         }
         let count = [cursor number: "count"];
         let position = [cursor number: "cursor"];
+        if String.equals(selector, "resetTo:") {
+            let argument = Json.parse(String.firstLine(arguments));
+            if [self not: String.equals([argument string: "kind"], "string")] {
+                [self fail: "scalar source cursor reset expected String"];
+                return;
+            }
+            let replacement = [argument string: "value"];
+            let characters = SourceCursor.new(replacement);
+            let characterCount = 0;
+            while [self not: [characters isEmpty]] {
+                characterCount = Number.add(characterCount, 1);
+                if Number.isPositive(Number.subtract(characterCount, self.maxCursorCharacters)) {
+                    [self fail: "scalar cursor character budget exceeded"];
+                    return;
+                }
+                [characters next];
+            }
+            let entry = [self sourceCursorStorage];
+            let id = Number.toString([reference number: "id"]);
+            while [self not: String.equals(Number.toString(entry.id), id)] {
+                if [self not: entry.linked] {
+                    [self fail: "unknown scalar source cursor storage"];
+                    return;
+                }
+                entry = entry.previous;
+            }
+            [entry.cursor resetTo: replacement];
+            [cursor setNumber: "cursor" value: 0];
+            [cursor setNumber: "count" value: characterCount];
+            self.cursors = [self replaceRecord: id records: self.cursors value: [cursor encode]];
+            [self pushUnit];
+            return;
+        }
+        if String.equals(selector, "takeAsciiWhile:") {
+            let argument = Json.parse(String.firstLine(arguments));
+            if [self not: String.equals([argument string: "kind"], "string")] {
+                [self fail: "scalar source cursor alphabet expected String"];
+                return;
+            }
+            let alphabet = [argument string: "value"];
+            let characters = SourceCursor.new(alphabet);
+            while [self not: [characters isEmpty]] {
+                if Number.isPositive(Number.subtract(String.codepoint([characters next]), 127)) {
+                    [self fail: "source cursor alphabet must be ASCII"];
+                    return;
+                }
+            }
+            let entry = [self sourceCursorStorage];
+            let id = Number.toString([reference number: "id"]);
+            while [self not: String.equals(Number.toString(entry.id), id)] {
+                if [self not: entry.linked] {
+                    [self fail: "unknown scalar source cursor storage"];
+                    return;
+                }
+                entry = entry.previous;
+            }
+            let result = [entry.cursor takeAsciiWhile: alphabet];
+            [cursor setNumber: "cursor" value: [entry.cursor position]];
+            self.cursors = [self replaceRecord: id records: self.cursors value: [cursor encode]];
+            [self push: [self stringValue: result]];
+            return;
+        }
+        if String.equals(selector, "position") {
+            [self pushNumber: position];
+            return;
+        }
+        if String.equals(selector, "previous") {
+            if Number.isPositive(position) {
+                let items = TokenCursor.new([cursor string: "items"]);
+                let item = Json.parse([items tokenAt: Number.subtract(position, 1)]);
+                [self push: [self stringValue: [item string: "value"]]];
+            } else { [self push: [self stringValue: ""]]; }
+            return;
+        }
+        if String.equals(selector, "advanceUntil:prefix:") {
+            let prefixArgument = Json.parse(String.firstLine(arguments));
+            let stopArgument = Json.parse(String.firstLine(String.afterFirstLine(arguments)));
+            if [self not: String.equals([stopArgument string: "kind"], "string")] {
+                [self fail: "scalar cursor stop rows expected String"];
+                return;
+            }
+            if [self not: String.equals([prefixArgument string: "kind"], "string")] {
+                [self fail: "scalar cursor prefix expected String"];
+                return;
+            }
+            let stops = [stopArgument string: "value"];
+            let prefix = [prefixArgument string: "value"];
+            let items = TokenCursor.new([cursor string: "items"]);
+            let start = position;
+            let scanning = true;
+            while scanning {
+                if Number.isPositive(Number.subtract(count, position)) {
+                    let item = Json.parse([items tokenAt: position]);
+                    let token = [item string: "value"];
+                    let found = String.startsWith(token, prefix);
+                    let candidates = TokenCursor.new(stops);
+                    while [self not: [candidates isEmpty]] {
+                        if String.equals(token, [candidates next]) { found = true; }
+                    }
+                    if found { scanning = false; } else { position = Number.add(position, 1); }
+                } else { scanning = false; }
+            }
+            [cursor setNumber: "cursor" value: position];
+            self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            [self pushNumber: Number.subtract(position, start)];
+            return;
+        }
+        if String.equals(selector, "takeUntil:") {
+            let argument = Json.parse(String.firstLine(arguments));
+            if [self not: String.equals([argument string: "kind"], "string")] {
+                [self fail: "scalar cursor stop rows expected String"];
+                return;
+            }
+            let items = TokenCursor.new([cursor string: "items"]);
+            let stops = [argument string: "value"];
+            let captured = TokenBuffer.new();
+            let scanning = true;
+            while scanning {
+                if Number.isPositive(Number.subtract(count, position)) {
+                    let item = Json.parse([items tokenAt: position]);
+                    let token = [item string: "value"];
+                    let candidates = TokenCursor.new(stops);
+                    let found = false;
+                    while [self not: [candidates isEmpty]] {
+                        if String.equals(token, [candidates next]) { found = true; }
+                    }
+                    if found { scanning = false; } else {
+                        [captured append: token];
+                        position = Number.add(position, 1);
+                    }
+                } else { scanning = false; }
+            }
+            [cursor setNumber: "cursor" value: position];
+            self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            [self push: [self stringValue: [captured join]]];
+            return;
+        }
+        if String.equals(selector, "advanceUntil:") {
+            let argument = Json.parse(String.firstLine(arguments));
+            if [self not: String.equals([argument string: "kind"], "string")] {
+                [self fail: "scalar cursor stop rows expected String"];
+                return;
+            }
+            let items = TokenCursor.new([cursor string: "items"]);
+            let stops = [argument string: "value"];
+            let start = position;
+            let scanning = true;
+            while scanning {
+                if Number.isPositive(Number.subtract(count, position)) {
+                    let item = Json.parse([items tokenAt: position]);
+                    let candidates = TokenCursor.new(stops);
+                    let found = false;
+                    while [self not: [candidates isEmpty]] {
+                        if String.equals([item string: "value"], [candidates next]) { found = true; }
+                    }
+                    if found { scanning = false; } else { position = Number.add(position, 1); }
+                } else { scanning = false; }
+            }
+            [cursor setNumber: "cursor" value: position];
+            self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            [self pushNumber: Number.subtract(position, start)];
+            return;
+        }
         let offset = 0;
         if String.equals(expected, "1") {
             let argument = Json.parse(String.firstLine(arguments));
@@ -2799,6 +3221,22 @@ class ScalarVm {
             if Number.isPositive(requested) {
                 offset = requested;
             }
+        }
+        if String.equals(selector, "advance:") {
+            let remaining = Number.subtract(count, position);
+            if Number.isPositive(Number.subtract(offset, remaining)) {
+                offset = remaining;
+            }
+            if Number.isPositive(offset) {
+                [cursor setNumber: "cursor" value: Number.add(position, offset)];
+                self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            }
+            [self pushNumber: offset];
+            return;
+        }
+        if String.equals(selector, "prefix:") {
+            [self push: [self stringValue: [self cursorPrefix: cursor count: offset]]];
+            return;
         }
         if String.equals(selector, "isEmpty") {
             if Number.isPositive(Number.subtract(count, position)) {
@@ -2977,6 +3415,45 @@ class ScalarVm {
             position = Number.add(position, 1);
         }
         [self push: [self stringValue: text]];
+    }
+
+    msg cursorPrefix cursor: &Json count requested: Number -> String {
+        let items = TokenCursor.new([cursor string: "items"]);
+        let count = [cursor number: "count"];
+        let read = 0;
+        let output = TokenBuffer.new();
+        let chunks = "";
+        while Number.isPositive(Number.subtract(count, read)) {
+            if Number.isPositive(Number.subtract(requested, read)) {
+
+            } else {
+                if String.isEmpty(chunks) {
+                    return [output join];
+                }
+                if [output isEmpty] {
+                    return String.concat(chunks, "");
+                }
+                return String.concat(chunks, String.concat("\n", [output join]));
+            }
+            let item = Json.parse([items tokenAt: read]);
+            [output append: [item string: "value"]];
+            read = Number.add(read, 1);
+            if Number.isPositive(Number.subtract([output count], 16383)) {
+                if String.isEmpty(chunks) {
+                    chunks = [output join];
+                } else {
+                    chunks = String.concat(chunks, String.concat("\n", [output join]));
+                }
+                output = TokenBuffer.new();
+            }
+        }
+        if String.isEmpty(chunks) {
+            return [output join];
+        }
+        if [output isEmpty] {
+            return String.concat(chunks, "");
+        }
+        return String.concat(chunks, String.concat("\n", [output join]));
     }
 
     msg loadClass name: &String lines lines: &TokenCursor {
@@ -3306,6 +3783,7 @@ class ScalarVm {
         self.jsonArrays = "";
         self.nextJsonArray = 1;
         self.settingsState = [self.settingsSeed clone];
+        self.secretState = [self.secretSeed clone];
         let sourceBindings = self.sourceFiles.entries.maxBindings;
         let sourceCharacters = self.sourceFiles.entries.maxCharacters;
         if [self not: Number.isPositive(sourceBindings)] {
@@ -3325,6 +3803,16 @@ class ScalarVm {
         let configurationError = [self.settingsState diagnostic];
         if [self not: String.isEmpty(configurationError)] {
             return String.concat("runtime-error\nscalar Config: ", configurationError);
+        }
+        let secretError = [self.secretState diagnostic];
+        if [self not: String.isEmpty(secretError)] {
+            return String.concat("runtime-error\nscalar Secret: ", secretError);
+        }
+        if [self not: Number.isPositive(self.secretState.maxBindings)] {
+            return "runtime-error\nscalar Secret: settings binding limit must be positive";
+        }
+        if [self not: Number.isPositive(self.secretState.maxCharacters)] {
+            return "runtime-error\nscalar Secret: settings character limit must be positive";
         }
         let configurationBindings = self.settingsState.maxBindings;
         let configurationCharacters = self.settingsState.maxCharacters;
@@ -3417,6 +3905,7 @@ class ScalarVm {
             return "runtime-error\nmissing scalar module identity";
         }
         let entered = false;
+        let timeRandomDeclared = false;
         let importSection = true;
         while [self not: [lines isEmpty]] {
             if [self not: String.isEmpty(self.error)] {
@@ -3481,9 +3970,20 @@ class ScalarVm {
                                             [self fail: "scalar filesystem capability requires source grants"];
                                         }
                                     } else {
-                                        if [self not: String.equals(line, "capability configuration")] {
-                                            if [self not: String.isEmpty(line)] {
-                                                [self fail: String.concat("unsupported scalar metadata: ", line)];
+                                        if String.equals(line, "capability time_random") {
+                                            if timeRandomDeclared {
+                                                [self fail: "duplicate scalar time_random capability"];
+                                            } else {
+                                                timeRandomDeclared = true;
+                                                if [self not: self.timeRandomBound] {
+                                                    [self fail: "scalar time_random capability requires provider grants"];
+                                                }
+                                            }
+                                        } else {
+                                            if [self not: String.equals(line, "capability configuration")] {
+                                                if [self not: String.isEmpty(line)] {
+                                                    [self fail: String.concat("unsupported scalar metadata: ", line)];
+                                                }
                                             }
                                         }
                                     }

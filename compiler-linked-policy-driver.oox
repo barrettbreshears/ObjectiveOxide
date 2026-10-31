@@ -1,4 +1,4 @@
-import "compiler/ooxc.oox";
+import "compiler-message-returns.oox";
 
 class CompilerLinkedPolicy {
     msg flow checker: &CompilerLocalFlow body body: &String initial initialized: &String names names: &String expected expected: &String {
@@ -20,6 +20,10 @@ class CompilerLinkedPolicy {
 
     msg check compiler: &OxCompiler source source: &String expected expected: &String {
         let diagnostic = [compiler checkLinkedTokens: [compiler lex: String.concat(source, "")]];
+        if String.isEmpty(diagnostic) {
+            let returns = NativeMessageReturnCheck;
+            diagnostic = [returns check: [compiler lex: String.concat(source, "")] compiler: compiler];
+        }
         if compiler.bytecodeCheckLexicalLocals {
             Runtime.fail("linked lexical mode leaked after checking");
         }
@@ -48,14 +52,90 @@ class CompilerLinkedPolicy {
 fn main() {
     let compiler = OxCompiler target: "oox-ir";
     let policy = CompilerLinkedPolicy;
+    [policy check: compiler source: "class S { msg take first: Number with other: Number -> Number { return first; } } class C { msg value item: S number: Number -> Number { return [item take: number with: 2]; } }" expected: ""];
+    [policy check: compiler source: "class S { msg take first: Number with other: Number -> Number { return first; } } class C { msg value item: S number: String -> Number { return [item take: number with: 2]; } }" expected: "argument 1 of S.take:with: expects Number but got String"];
+    [policy check: compiler source: "class S { msg take first: Number with other: Number -> Number { return first; } } class C { msg value item: S -> Number { let number = 1; return [item take: number with: 2]; } }" expected: ""];
+    [policy check: compiler source: "class S { msg take first: Number with other: Number -> Number { return first; } } class C { msg value item: S -> Number { let number = 1; if true { let number = \"x\"; return [item take: number with: 2]; } return 1; } }" expected: "argument 1 of S.take:with: expects Number but got String"];
     let flow = CompilerLocalFlow;
+    [policy check: compiler source: "class S { msg number -> Number { return 1; } } class C { msg value item: S { if [item number] {} } }" expected: "message C.value if condition expects Bool but got Number"];
+    [policy check: compiler source: "class S { msg number -> Number { return 1; } } class C { msg value item: S { while [item number] {} } }" expected: "message C.value while condition expects Bool but got Number"];
+    [policy check: compiler source: "class S { msg flag -> Bool { return false; } } class C { msg value item: S { if [item flag] {} } }" expected: ""];
+    [policy check: compiler source: "class S { msg take value: Number -> Number { return value; } } class C { msg value item: S -> Number { return [item take: Number.add([item take: \"x\"], 1)]; } }" expected: "message C.value argument 1 of S.take: expects Number but got String"];
+    [policy check: compiler source: "class S { msg take value: Number -> Number { return value; } } class C { msg value item: S -> Number { return [item take: \"x\"]; } }" expected: "message C.value argument 1 of S.take: expects Number but got String"];
+    [policy check: compiler source: "class S { msg take value: Number -> Number { return value; } } class C { msg value item: S -> Number { return [item take: 1]; } }" expected: ""];
+    [policy check: compiler source: "class S { msg take value: Number -> Number { return value; } } class C { msg value item: S { [item take: \"x\"]; } }" expected: "message C.value argument 1 of S.take: expects Number but got String"];
+    [policy check: compiler source: "class S { msg number -> Number { return 1; } } class C { msg value item: S -> String { return [item number]; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class S { msg number -> Number { return 1; } } class C { msg value item: S -> Number { return [item number]; } }" expected: ""];
+    [policy check: compiler source: "class S { msg next -> S { return S; } msg number -> Number { return 1; } } class C { msg value item: S -> String { return [[item next] number]; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class C { msg value { let item = 1; item = \"x\"; } }" expected: "message C.value assignment to item expects Number but got String"];
+    [policy check: compiler source: "class C { msg value { let item = 1; item = 2; } }" expected: ""];
+    [policy check: compiler source: "class Box { var n: Number; } class C { msg value item: Box { item.n = \"x\"; } }" expected: "message C.value assignment to item.n expects Number but got String"];
+    [policy check: compiler source: "class C { msg value: Number -> String { return value; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class C { msg value -> Number { let item = 1; if true { let item = \"x\"; return item; } return item; } }" expected: "message C.value returns String but declares Number"];
+    [policy check: compiler source: "class C { msg value -> Number { let item = 1; if true { let item = \"x\"; println(item); } return item; } }" expected: ""];
+    [policy check: compiler source: "class C { msg value -> String { return 1; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class C { msg value -> String { let result = 1; return result; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "fn number() -> Number { return 1; } class C { msg value -> String { return number(); } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class C { msg value item: Number -> String { return item; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class C { msg value -> Number { if true { return \"no\"; } return 1; } }" expected: "message C.value returns String but declares Number"];
+    [policy check: compiler source: "class C { msg value { return 1; } }" expected: "message C.value returns Number but declares Unit"];
+    [policy check: compiler source: "class C { msg value -> String { return; } }" expected: "message C.value returns Unit but declares String"];
+    [policy check: compiler source: "protocol P { msg value -> String; } class C: P { msg value -> String { return 1; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "fn unused() {} class C { msg value -> String { return 1; } }" expected: "message C.value returns Number but declares String"];
+    [policy check: compiler source: "class C { msg value item: Number -> Number { return item; } }" expected: ""];
+    [policy check: compiler source: "fn main() { while 1 {} }" expected: "while condition expects Bool but got Number"];
+    [policy check: compiler source: "fn main() { while \"no\" {} }" expected: "while condition expects Bool but got String"];
+    [policy check: compiler source: "fn main() { let ready = 1; while ready {} }" expected: "while condition expects Bool but got Number"];
+    [policy check: compiler source: "fn ready() -> String { return \"no\"; } fn main() { while ready() {} }" expected: "while condition expects Bool but got String"];
+    [policy check: compiler source: "fn main() { while false { while 1 {} } }" expected: "while condition expects Bool but got Number"];
+    [policy check: compiler source: "fn ready() -> Bool { return false; } fn main() { while ready() {} }" expected: ""];
+    [policy check: compiler source: "fn main() { let ready = false; while ready { ready = false; } }" expected: ""];
+    let inventorySource = "fn\nident named\nlparen\nrparen\nlbrace\nrbrace";
+    if String.equals([compiler functionNames: inventorySource], "named") {
+
+    } else {
+        Runtime.fail("function inventory cold lookup differs");
+    }
+    if String.equals([compiler functionNames: inventorySource], "named") {
+
+    } else {
+        Runtime.fail("function inventory warm lookup differs");
+    }
+    if String.isEmpty([compiler functionNames: ""]) {
+
+    } else {
+        Runtime.fail("function inventory did not invalidate changed source");
+    }
+    let fieldSource = "class\nident C\nlbrace\nvar\nident value\ncolon\nident String\nsemicolon\nrbrace";
+    if String.isEmpty([compiler argumentFieldType: "Missing" field: "value" source: fieldSource]) {
+
+    } else {
+        Runtime.fail("field class guard fabricated an absent class");
+    }
+    if String.equals([compiler argumentFieldType: "C" field: "value" source: fieldSource], "String") {
+
+    } else {
+        Runtime.fail("field scan changed type");
+    }
+    if String.equals([compiler argumentFieldType: "C" field: "value" source: fieldSource], "String") {
+
+    } else {
+        Runtime.fail("repeated field scan changed type");
+    }
+    if String.isEmpty([compiler argumentFieldType: "C" field: "value" source: ""]) {
+
+    } else {
+        Runtime.fail("field scan reused a changed source");
+    }
     let metadataRecords = "";
     let metadataValues = "";
     let metadataCount = 0;
     let declarationNames = "";
     let parameterTokens = "";
     let requirementProtocols = "";
+    let parameterInstructions = "";
     while Number.isPositive(Number.subtract(128, metadataCount)) {
+        parameterInstructions = String.concat(parameterInstructions, "param value\n");
         requirementProtocols = String.concat(requirementProtocols, "Other\n");
         parameterTokens = String.concat(parameterTokens, "ident value\ncolon\nident Number\ncomma\n");
         declarationNames = String.concat(declarationNames, "value\n");
@@ -65,6 +145,11 @@ fn main() {
     }
     metadataRecords = String.concat(metadataRecords, "C target:\n");
     metadataValues = String.concat(metadataValues, "String\n");
+    if String.equals([compiler bytecodeParameters: declarationNames], parameterInstructions) {
+
+    } else {
+        Runtime.fail("long parameter instruction emission changed output");
+    }
     if String.equals([compiler bytecodeFunctionParameterNames: String.concat(parameterTokens, "rparen")], declarationNames) {
 
     } else {
@@ -216,13 +301,15 @@ fn main() {
     [policy check: compiler source: "protocol Named { msg use value: &String; } class Example: Named { msg use value: &String {} }" expected: ""];
     [policy check: compiler source: "protocol Named { msg use value: &mut Json; } class Example: Named { msg use value: &mut Json {} }" expected: ""];
     [policy check: compiler source: "protocol Named { msg use value: &String; } class Example: Named { msg use value: &Number {} }" expected: "incompatible parameter types"];
-    [policy check: compiler source: "fn main() { let customerId = Session.subject(\"session\"); println(customerId); }" expected: "unsupported bootstrap bytecode static call emission"];
-    [policy check: compiler source: "fn main() { Session.subject(\"session\"); }" expected: "unsupported bootstrap bytecode static call emission"];
-    [policy check: compiler source: "fn subject() -> String { return Session.subject(\"session\"); }" expected: "unsupported bootstrap bytecode static call emission"];
-    [policy check: compiler source: "fn main() { Audit.record(\"actor\", \"action\", \"target\"); }" expected: "unsupported bootstrap bytecode static call emission"];
-    [policy check: compiler source: "class Example { init { Audit.record(\"actor\", \"action\", \"target\"); } }" expected: "unsupported bootstrap bytecode static call emission"];
-    [policy check: compiler source: "class Example { msg run { Audit.record(\"actor\", \"action\", \"target\"); } }" expected: "unsupported bootstrap bytecode static call emission"];
-    [policy check: compiler source: "fn main() { if Session.validateCsrf(\"session\", \"token\") { println(\"ok\"); } }" expected: "unsupported bootstrap bytecode static call emission"];
+    [policy check: compiler source: "fn main() { let customerId = Session.subject(\"session\"); println(customerId); }" expected: ""];
+    [policy check: compiler source: "fn main() { Session.subject(\"session\"); }" expected: ""];
+    [policy check: compiler source: "fn subject() -> String { return Session.subject(\"session\"); }" expected: ""];
+    [policy check: compiler source: "fn main() { Audit.record(\"actor\", \"action\", \"target\"); }" expected: ""];
+    [policy check: compiler source: "class Example { init { Audit.record(\"actor\", \"action\", \"target\"); } }" expected: ""];
+    [policy check: compiler source: "class Example { msg run { Audit.record(\"actor\", \"action\", \"target\"); } }" expected: ""];
+    [policy check: compiler source: "fn main() { Audit.record(\"actor\", \"action\"); }" expected: "expects 3 arguments"];
+    [policy check: compiler source: "fn main() { Audit.record(\"actor\", 1, \"target\"); }" expected: "argument expects String"];
+    [policy check: compiler source: "fn main() { if Session.validateCsrf(\"session\", \"token\") { println(\"ok\"); } }" expected: ""];
     [policy check: compiler source: "class Api {} fn main() { let api = Api.new(); Session.subject(\"session\"); }" expected: "Api factory provider missing function `httpApiNew`"];
     [policy check: compiler source: "fn main() { let value = String.concat(\"a\", \"b\"); println(value); }" expected: ""];
     [policy check: compiler source: "fn choose(flag: Bool) -> Number { if flag { return 1; } else { return 2; } }" expected: ""];

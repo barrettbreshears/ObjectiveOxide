@@ -1,6 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseBootstrapProgram, executeBootstrapProgram } from './native-bootstrap-program.mjs';
+import { parseBootstrapProgram, executeBootstrapProgram, parseBootstrapCapture } from './native-bootstrap-program.mjs';
+
+test('bootstrap JSON captures retain valid values and reject shadowed decoded keys', () => {
+  const bytes = Buffer.from('[{"exitCode":0,"signal":0,"timedOut":false}]\n');
+  const before = Buffer.from(bytes);
+  assert.deepEqual(parseBootstrapCapture(bytes), JSON.parse(bytes.toString()));
+  assert.deepEqual(bytes, before);
+  for (const text of ['[{"exitCode":1,"exitCode":0}]', '[{"ex\\u0069tCode":1,"exitCode":0}]',
+    '{"resources":[{"timedOut":true,"timedOut":false}]}']) {
+    assert.throws(() => parseBootstrapCapture(Buffer.from(text)), /duplicate JSON object key/);
+  }
+  assert.deepEqual(parseBootstrapCapture(bytes), [{ exitCode: 0, signal: 0, timedOut: false }]);
+});
+
+test('bootstrap JSON captures refuse malformed UTF-8, BOM, incomplete grammar and invalid transport', () => {
+  for (const bytes of [Buffer.from([255]), Buffer.concat([Buffer.from('{"note":"'), Buffer.from([255]), Buffer.from('"}')]),
+    Buffer.concat([Buffer.from([239, 187, 191]), Buffer.from('{}')]), Buffer.from('{'), Buffer.from('{}{}'),
+    Buffer.alloc(0), Buffer.alloc(16 * 1024 * 1024 + 1), '{}', null]) {
+    assert.throws(() => parseBootstrapCapture(bytes));
+  }
+});
+
+test('bootstrap JSON captures accept the exact existing byte ceiling', () => {
+  const bytes = Buffer.alloc(16 * 1024 * 1024, 32);
+  bytes.write('{}');
+  assert.deepEqual(parseBootstrapCapture(bytes), {});
+});
 
 function fixture() {
   return { version: 1, stages: [

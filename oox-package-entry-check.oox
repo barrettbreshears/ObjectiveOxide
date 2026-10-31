@@ -1,4 +1,4 @@
-import "compiler/ooxc.oox";
+import "compiler-message-returns.oox";
 
 class NativeEntryTokenBuffer {
     var buffer: TokenBuffer;
@@ -81,6 +81,29 @@ class NativePackageEntryCheck {
         return report;
     }
 
+    msg appendTokens lexical: &String to merged: &NativeEntryTokenBuffer {
+        let tokens = TokenCursor.new(lexical);
+        while true {
+            let start = [tokens position];
+            let span = [tokens takeUntil: "import"];
+            let count = Number.subtract([tokens position], start);
+            if Number.isPositive(count) {
+                [merged append: span];
+                merged.total = Number.add(merged.total, Number.subtract(count, 1));
+            }
+            if [tokens isEmpty] {
+                return;
+            }
+            let token = [tokens next];
+            if String.equals(token, "import") {
+                [tokens next];
+                [tokens next];
+            } else {
+                [merged append: token];
+            }
+        }
+    }
+
     msg checkSources path: &String order order: &String -> Json {
         let compiler = OxCompiler target: "oox-ir";
         let sources = TokenCursor.new(order);
@@ -128,16 +151,7 @@ class NativePackageEntryCheck {
                     return Json.object();
                 }
             }
-            let tokens = TokenCursor.new(lexical);
-            while [self not: [tokens isEmpty]] {
-                let token = [tokens next];
-                if String.equals(token, "import") {
-                    [tokens next];
-                    [tokens next];
-                } else {
-                    [merged append: token];
-                }
-            }
+            [self appendTokens: lexical to: merged];
             last = String.concat(member, "");
         }
         if String.isEmpty(path) {
@@ -149,6 +163,10 @@ class NativePackageEntryCheck {
             return Json.object();
         }
         self.error = [compiler checkLinkedTokens: [merged join]];
+        if String.isEmpty(self.error) {
+            let returns = NativeMessageReturnCheck;
+            self.error = [returns check: [merged join] compiler: compiler];
+        }
         if [self not: String.isEmpty(self.error)] {
             return Json.object();
         }

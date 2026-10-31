@@ -1,0 +1,204 @@
+import "compiler/ooxc.oox";
+
+import "oox-source-collector.oox";
+
+class CapturedCompiler {
+    var visited: String;
+
+    var error: String;
+
+    var compiler: OxCompiler;
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg lexical collector: &NativeSourceCollector path path: &String root root: Bool -> String {
+        let marker = String.concat("\n", String.concat(path, "\n"));
+        if String.contains(String.concat("\n", self.visited), marker) {
+            return "";
+        }
+        self.visited = String.concat(self.visited, String.concat(path, "\n"));
+        let record = [collector captured: path];
+        if String.isEmpty([collector diagnostic]) {
+
+        } else {
+            self.error = [collector diagnostic];
+            return "";
+        }
+        let compiler = self.compiler;
+        let lexical = [record string: "lexical"];
+        let paths = TokenCursor.new([record string: "imports"]);
+        let imports = TokenBuffer.new();
+        let base = [collector parent: path];
+        while [self not: [paths isEmpty]] {
+            let requested = [paths next];
+            if [compiler bytecodeAllowedImportPath: requested previous: ""] {
+                let resolved = String.concat(base, requested);
+                let child = [self lexical: collector path: resolved root: false];
+                if String.isEmpty(self.error) {
+
+                } else {
+                    return "";
+                }
+                if String.isEmpty(child) {
+
+                } else {
+                    [imports append: child];
+                }
+            } else {
+                self.error = "unsafe bootstrap bytecode import path";
+                return "";
+            }
+        }
+        if root {
+            return String.concat([imports join], String.concat("\n", lexical));
+        }
+        let kept = [compiler bytecodeWithoutLibraryMain: lexical];
+        if String.isEmpty(compiler.bytecodeBlockError) {
+
+        } else {
+            self.error = compiler.bytecodeBlockError;
+            return "";
+        }
+        return String.concat([imports join], String.concat("\n", kept));
+    }
+
+    msg preparationError text: &String -> Json {
+        let result = Json.object();
+        [result setString: "error" value: text];
+        return result;
+    }
+
+    msg prepare collector: &NativeSourceCollector entry entry: &String -> Json {
+        if String.isEmpty([collector diagnostic]) {
+
+        } else {
+            return [self preparationError: [collector diagnostic]];
+        }
+        let discovery = [collector discovery];
+        if String.equals(String.firstLine(discovery), entry) {
+
+        } else {
+            return [self preparationError: "captured entry does not match discovery"];
+        }
+        self.compiler = OxCompiler target: "oox-ir";
+        let compiler = self.compiler;
+        self.visited = "";
+        self.error = "";
+        compiler.unknownType = "";
+        compiler.bytecodeImportedPaths = String.concat(discovery, "");
+        compiler.bytecodeImportError = "";
+        compiler.bytecodeBlockError = "";
+        compiler.bytecodeCapabilities = "";
+        compiler.bytecodeConstants = TokenBuffer.new();
+        compiler.bytecodeConstantCount = 0;
+        compiler.bytecodeUseConstants = true;
+        let lexical = [self lexical: collector path: entry root: true];
+        if String.isEmpty(self.error) {
+
+        } else {
+            return [self preparationError: self.error];
+        }
+        [compiler bytecodeCollectNames: lexical];
+        let debug = "";
+        let graphDigest = Bytes.sha256(Bytes.fromUtf8("oox-compiler-source-graph 1\n"));
+        let paths = TokenCursor.new(discovery);
+        while [self not: [paths isEmpty]] {
+            let path = [paths next];
+            let record = [collector captured: path];
+            if String.isEmpty([collector diagnostic]) {
+
+            } else {
+                return [self preparationError: [collector diagnostic]];
+            }
+            let digest = Bytes.sha256(Bytes.fromUtf8([record string: "text"]));
+            graphDigest = Bytes.sha256(Bytes.fromUtf8(String.concat(graphDigest, String.concat("\n", String.concat(path, String.concat("\n", String.concat(digest, "\n")))))));
+            let include = true;
+            if String.equals(compiler.bytecodeFunctionNames, "main") {
+                include = String.equals(path, entry);
+            }
+            if include {
+                debug = String.concat(debug, [compiler bytecodeDebugSourceLines: [record string: "text"] path: path line: 1]);
+            }
+        }
+        let prepared = Json.object();
+        [prepared setString: "kind" value: "oox-compiler-capture"];
+        [prepared setNumber: "formatVersion" value: 1];
+        [prepared setString: "entry" value: entry];
+        [prepared setString: "discovery" value: discovery];
+        [prepared setString: "lexical" value: lexical];
+        [prepared setString: "debug" value: debug];
+        [prepared setString: "sourceGraphSha256" value: graphDigest];
+        [prepared setString: "error" value: ""];
+        return prepared;
+    }
+
+    msg compile collector: &NativeSourceCollector entry entry: &String -> String {
+        if String.isEmpty([collector diagnostic]) {
+
+        } else {
+            return String.concat("compiler-error\n", [collector diagnostic]);
+        }
+        let discovery = [collector discovery];
+        if String.equals(String.firstLine(discovery), entry) {
+
+        } else {
+            return "compiler-error\ncaptured entry does not match discovery";
+        }
+        self.compiler = OxCompiler target: "oox-ir";
+        let compiler = self.compiler;
+        self.visited = "";
+        self.error = "";
+        compiler.unknownType = "";
+        compiler.bytecodeImportedPaths = String.concat(discovery, "");
+        compiler.bytecodeImportError = "";
+        compiler.bytecodeBlockError = "";
+        compiler.bytecodeCapabilities = "";
+        compiler.bytecodeConstants = TokenBuffer.new();
+        compiler.bytecodeConstantCount = 0;
+        compiler.bytecodeUseConstants = true;
+        let lexical = [self lexical: collector path: entry root: true];
+        if String.isEmpty(self.error) {
+
+        } else {
+            return String.concat("compiler-error\n", self.error);
+        }
+        let body = [compiler bytecodeCompiledBody: lexical];
+        if String.startsWith(body, "compiler-error\n") {
+            return String.concat(body, "");
+        }
+        let debug = "";
+        let paths = TokenCursor.new(discovery);
+        while [self not: [paths isEmpty]] {
+            let path = [paths next];
+            let include = true;
+            if String.equals(compiler.bytecodeFunctionNames, "main") {
+                include = String.equals(path, entry);
+            }
+            if include {
+                let record = [collector captured: path];
+                if String.isEmpty([collector diagnostic]) {
+
+                } else {
+                    return String.concat("compiler-error\n", [collector diagnostic]);
+                }
+                debug = String.concat(debug, [compiler bytecodeDebugSourceLines: [record string: "text"] path: path line: 1]);
+            }
+        }
+        return [compiler bytecodeModule: entry imports: discovery capabilities: compiler.bytecodeCapabilities constants: [compiler.bytecodeConstants text] debug: debug body: body];
+    }
+}
+
+fn main() -> String {
+    let collector = NativeSourceCollector;
+    let entry = Config.get("collector.entry");
+    [collector collect: "project" entry: entry depth: collectorLimit("collector.depth", 128) sources: collectorLimit("collector.sources", 4096) sourceBytes: collectorLimit("collector.sourceBytes", 4194304) totalBytes: collectorLimit("collector.totalBytes", 8388608)];
+    let compiler = CapturedCompiler;
+    let result = [compiler compile: collector entry: entry];
+    println(result);
+    return result;
+}

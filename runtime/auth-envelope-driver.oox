@@ -1,0 +1,50 @@
+import "auth-envelope.oox";
+
+fn authEnvelopeCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("authentication envelope assertion failed");
+    }
+}
+
+fn main() {
+    let envelope = AuthEnvelope limit: 4096;
+    let key = Bytes.fromUtf8("0123456789abcdef0123456789abcdef");
+    let token = "Zm9v.O7DfeT5p2ed713kNK5ovoCJh_vthbH9l1L9apSNJWVs";
+    authEnvelopeCheck(String.equals([envelope sign: Bytes.fromUtf8("foo") key: key], token));
+    authEnvelopeCheck(String.equals(Number.toString(Bytes.length([envelope payload])), "0"));
+    let encoding = AuthPayload limit: 4;
+    authEnvelopeCheck(String.equals([encoding encode: Bytes.fromUtf8("foo")], "Zm9v"));
+    authEnvelopeCheck(String.isEmpty([encoding encode: Bytes.fromUtf8("fooo")]));
+    authEnvelopeCheck(String.equals([encoding diagnostic], "authentication payload byte limit exceeded"));
+    authEnvelopeCheck(String.equals([encoding encode: Bytes.fromUtf8("f")], "Zg"));
+    authEnvelopeCheck(String.isEmpty([encoding diagnostic]));
+    authEnvelopeCheck([envelope verify: token key: key]);
+    authEnvelopeCheck(String.equals(Bytes.sha256([envelope payload]), Bytes.sha256(Bytes.fromUtf8("foo"))));
+    let saved = [envelope payload];
+    if [envelope verify: String.concat(token, "=") key: key] {
+        Runtime.fail("padded authentication signature accepted");
+    }
+    authEnvelopeCheck(String.equals(Number.toString(Bytes.length([envelope payload])), "0"));
+    authEnvelopeCheck(String.equals(Bytes.sha256(saved), Bytes.sha256(Bytes.fromUtf8("foo"))));
+    authEnvelopeCheck([envelope verify: token key: key]);
+    let payload = AuthPayload limit: 4096;
+    authEnvelopeCheck(String.equals(Bytes.sha256([payload decode: "AAEC_w"]), Bytes.sha256(Bytes.concat(Bytes.concat(Bytes.fromByte(0), Bytes.fromByte(1)), Bytes.concat(Bytes.fromByte(2), Bytes.fromByte(255))))));
+    [payload decode: "AAEC_x"];
+    authEnvelopeCheck(String.equals([payload diagnostic], "invalid authentication payload encoding"));
+    let invalid = AuthEnvelope limit: 8193;
+    if [invalid verify: token key: key] {
+        Runtime.fail("oversized authentication token policy accepted");
+    }
+    authEnvelopeCheck(String.equals([invalid diagnostic], "invalid authentication token limit"));
+    let zero = AuthPayload limit: 0;
+    [zero decode: "AA"];
+    authEnvelopeCheck(String.equals([zero diagnostic], "invalid authentication payload limit"));
+    let small = AuthPayload limit: 1;
+    [small decode: "AA"];
+    authEnvelopeCheck(String.equals([small diagnostic], "authentication payload byte limit exceeded"));
+    [payload decode: "AAEC_w"];
+    authEnvelopeCheck(String.isEmpty([payload diagnostic]));
+    println("authentication envelope checks passed");
+}

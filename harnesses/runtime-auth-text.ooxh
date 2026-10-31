@@ -1,0 +1,4 @@
+name "strict authentication text and unique JSON keys"
+check conformance ../runtime/auth-text-driver.oox
+check bootstrap-vm ../runtime/auth-text-driver.oox
+expect-output "authentication text checks passed"

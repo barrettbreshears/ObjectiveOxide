@@ -57,8 +57,8 @@ try {
   const failures = [
     ...['-9223372036854775808', '-1', '0', '99', '600', '9223372036854775807']
       .map(status => [`Response.status(Number.parse(${JSON.stringify(status)}), "body")`, 'Response.status code must be 100 through 599']),
-    ...['', 'relative', '//host/path', 'https://host/path', '/a\r', '/a\n', '/a\r\nb']
-      .map(target => [`Response.redirect(${JSON.stringify(target)})`, 'redirect target must be a local absolute path without line breaks']),
+    ...['', 'relative', '//host/path', 'https://host/path', '/a\r', '/a\n', '/a\r\nb', '/\\host/path', '/safe\\path', '/\t//host/path']
+      .map(target => [`Response.redirect(${JSON.stringify(target)})`, 'redirect target must be a local absolute path without backslashes or ASCII controls']),
   ];
   for (const [index, [expression, diagnostic]] of failures.entries()) {
     const failureInput = join(scratch, `failure-${index}.oox`);

@@ -1,0 +1,377 @@
+class NativeHarnessController {
+    var kind: String;
+
+    var action: String;
+
+    var error: String;
+
+    var expected: TokenBuffer;
+
+    var expectedError: String;
+
+    var sourcePrefix: String;
+
+    var bytecodePrefix: String;
+
+    var sourceOutput: TokenBuffer;
+
+    var sourceError: String;
+
+    init  {
+        self.action = "failed";
+        self.error = "harness controller is not configured";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail message: &String {
+        self.action = "failed";
+        self.error = String.concat(message, "");
+        if String.isEmpty(self.error) {
+            self.error = "harness stage failed";
+        }
+    }
+
+    msg copy values: &TokenBuffer -> TokenBuffer {
+        let copied = TokenBuffer.new();
+        [values reset];
+        while [self not: [values isEmpty]] {
+            [copied append: [values next]];
+        }
+        return copied;
+    }
+
+    msg configure kind: &String output expected: &TokenBuffer errorDeclared errorDeclared: Bool error error: &String sourceDeclared sourceDeclared: Bool sourcePrefix sourcePrefix: &String bytecodeDeclared bytecodeDeclared: Bool bytecodePrefix bytecodePrefix: &String {
+        self.kind = String.concat(kind, "");
+        self.action = "ready";
+        self.error = "";
+        self.expected = [self copy: expected];
+        self.expectedError = String.concat(error, "");
+        self.sourcePrefix = String.concat(sourcePrefix, "");
+        self.bytecodePrefix = String.concat(bytecodePrefix, "");
+        self.sourceOutput = TokenBuffer.new();
+        self.sourceError = "";
+        if String.contains(kind, "\n") {
+            [self fail: "unknown harness check kind"];
+            return;
+        }
+        let known = "\nparse\nrun\nvm\nbootstrap-vm\nbootstrap-vm-error\nconformance\nconformance-error\nconformance-limit\ntypecheck\n";
+        if [self not: String.contains(known, String.concat("\n", String.concat(kind, "\n")))] {
+            [self fail: "unknown harness check kind"];
+            return;
+        }
+        let executable = String.contains("\nrun\nvm\nbootstrap-vm\n", String.concat("\n", String.concat(kind, "\n")));
+        if [self not: executable] {
+            if Number.isPositive([expected count]) {
+                [self fail: "unexpected harness output expectation"];
+                return;
+            }
+        }
+        let expectations = self.expected;
+        [expectations reset];
+        while [self not: [expectations isEmpty]] {
+            let mode = [expectations next];
+            if [self not: String.equals(mode, "exact")] {
+                if [self not: String.equals(mode, "prefix")] {
+                    [self fail: "invalid harness output expectation"];
+                    return;
+                }
+            }
+            if [expectations isEmpty] {
+                [self fail: "invalid harness output expectation"];
+                return;
+            }
+            [expectations next];
+        }
+        let errorCheck = String.equals(kind, "bootstrap-vm-error");
+        if String.equals(kind, "conformance-error") {
+            errorCheck = true;
+        }
+        if errorCheck {
+            if [self not: errorDeclared] {
+                if String.equals(kind, "bootstrap-vm-error") {
+                    [self fail: "bootstrap-vm-error requires an `expect-error-prefix` directive"];
+                } else {
+                    [self fail: "conformance-error requires an `expect-error` directive"];
+                }
+                return;
+            }
+        } else {
+            if errorDeclared {
+                [self fail: "unexpected harness error expectation"];
+                return;
+            }
+        }
+        if String.equals(kind, "conformance-limit") {
+            if [self not: sourceDeclared] {
+                [self fail: "conformance-limit requires `expect-source-error-prefix`"];
+                return;
+            }
+            if [self not: bytecodeDeclared] {
+                [self fail: "conformance-limit requires `expect-bytecode-error-prefix`"];
+                return;
+            }
+        } else {
+            if sourceDeclared {
+                [self fail: "unexpected harness resource expectation"];
+                return;
+            }
+            if bytecodeDeclared {
+                [self fail: "unexpected harness resource expectation"];
+                return;
+            }
+        }
+        self.action = "run-source";
+        if String.equals(kind, "parse") {
+            self.action = "parse";
+        }
+        if String.equals(kind, "typecheck") {
+            self.action = "typecheck";
+        }
+        if String.equals(kind, "vm") {
+            self.action = "compile-legacy";
+        }
+        if String.startsWith(kind, "bootstrap-vm") {
+            self.action = "compile-bootstrap";
+        }
+    }
+
+    msg matchLine actual: &String expectations expectations: &TokenBuffer -> Bool {
+        if [expectations isEmpty] {
+            return false;
+        }
+        let mode = [expectations next];
+        let expected = [expectations next];
+        if String.equals(mode, "prefix") {
+            return String.startsWith(actual, expected);
+        }
+        return String.equals(actual, expected);
+    }
+
+    msg matches actual: &TokenBuffer flatten flatten: Bool -> Bool {
+        let expectations = self.expected;
+        let chunks = actual;
+        [expectations reset];
+        [chunks reset];
+        while [self not: [chunks isEmpty]] {
+            let chunk = [chunks next];
+            if flatten {
+                let lines = TokenCursor.new(chunk);
+                while [self not: [lines isEmpty]] {
+                    if [self not: [self matchLine: [lines next] expectations: expectations]] {
+                        return false;
+                    }
+                }
+            } else {
+                if [self not: [self matchLine: chunk expectations: expectations]] {
+                    return false;
+                }
+            }
+        }
+        return [expectations isEmpty];
+    }
+
+    msg sameOutput actual: &TokenBuffer -> Bool {
+        let source = self.sourceOutput;
+        let bytecode = actual;
+        [source reset];
+        [bytecode reset];
+        while [self not: [source isEmpty]] {
+            if [bytecode isEmpty] {
+                return false;
+            }
+            let left = [source next];
+            let right = [bytecode next];
+            if [self not: String.equals(left, right)] {
+                return false;
+            }
+        }
+        return [bytecode isEmpty];
+    }
+
+    msg advance stage: &String available available: Bool succeeded succeeded: Bool output output: &TokenBuffer error error: &String diagnostic diagnostic: &String {
+        if String.equals(self.action, "passed") {
+            [self fail: "invalid harness transition"];
+            return;
+        }
+        if String.equals(self.action, "failed") {
+            return;
+        }
+        if [self not: String.equals(self.action, stage)] {
+            [self fail: "invalid harness transition"];
+            return;
+        }
+        if succeeded {
+            if [self not: String.isEmpty(error)] {
+                [self fail: "inconsistent harness observation"];
+                return;
+            }
+            if [self not: String.isEmpty(diagnostic)] {
+                [self fail: "inconsistent harness observation"];
+                return;
+            }
+            if [self not: available] {
+                [self fail: "inconsistent harness observation"];
+                return;
+            }
+        }
+        if [self not: available] {
+            [self fail: diagnostic];
+            return;
+        }
+        if String.equals(stage, "parse") {
+            if succeeded {
+                self.action = "passed";
+            } else {
+                [self fail: diagnostic];
+            }
+            return;
+        }
+        if String.equals(stage, "typecheck") {
+            if succeeded {
+                self.action = "passed";
+            } else {
+                [self fail: diagnostic];
+            }
+            return;
+        }
+        if String.equals(stage, "compile-legacy") {
+            if succeeded {
+                self.action = "run-source";
+            } else {
+                [self fail: diagnostic];
+            }
+            return;
+        }
+        if String.equals(stage, "compile-bootstrap") {
+            if succeeded {
+                self.action = "run-bytecode";
+            } else {
+                [self fail: diagnostic];
+            }
+            return;
+        }
+        if String.equals(stage, "run-source") {
+            let errorCheck = String.equals(self.kind, "conformance-error");
+            if String.equals(self.kind, "conformance-limit") {
+                errorCheck = true;
+            }
+            if errorCheck {
+                if succeeded {
+                    [self fail: "source runtime unexpectedly succeeded"];
+                } else {
+                    self.sourceError = String.concat(error, "");
+                    self.action = "compile-bootstrap";
+                }
+                return;
+            }
+            if [self not: succeeded] {
+                [self fail: diagnostic];
+                return;
+            }
+            if String.equals(self.kind, "conformance") {
+                self.sourceOutput = [self copy: output];
+                self.action = "compile-bootstrap";
+                return;
+            }
+            if [self matches: output flatten: true] {
+                self.action = "passed";
+            } else {
+                if [self not: String.equals(self.action, "failed")] {
+                    [self fail: "harness output mismatch"];
+                }
+            }
+            return;
+        }
+        if String.equals(self.kind, "bootstrap-vm") {
+            if [self not: succeeded] {
+                [self fail: diagnostic];
+                return;
+            }
+            if [self matches: output flatten: false] {
+                self.action = "passed";
+            } else {
+                if [self not: String.equals(self.action, "failed")] {
+                    [self fail: "harness output mismatch"];
+                }
+            }
+            return;
+        }
+        if String.equals(self.kind, "conformance") {
+            if [self not: succeeded] {
+                [self fail: diagnostic];
+                return;
+            }
+            if [self sameOutput: output] {
+                self.action = "passed";
+            } else {
+                if [self not: String.equals(self.action, "failed")] {
+                    [self fail: "source output differs from bytecode output"];
+                }
+            }
+            return;
+        }
+        if succeeded {
+            [self fail: "bootstrap vm unexpectedly succeeded"];
+            return;
+        }
+        if String.equals(self.kind, "bootstrap-vm-error") {
+            if String.startsWith(error, self.expectedError) {
+                self.action = "passed";
+            } else {
+                [self fail: "harness error prefix mismatch"];
+            }
+            return;
+        }
+        if String.equals(self.kind, "conformance-error") {
+            if [self not: String.equals(self.sourceError, error)] {
+                [self fail: "source error differs from bytecode error"];
+                return;
+            }
+            if String.equals(error, self.expectedError) {
+                self.action = "passed";
+            } else {
+                [self fail: "harness error mismatch"];
+            }
+            return;
+        }
+        if [self not: String.startsWith(self.sourceError, self.sourcePrefix)] {
+            [self fail: "source error prefix mismatch"];
+            return;
+        }
+        if [self not: String.startsWith(error, self.bytecodePrefix)] {
+            [self fail: "bytecode error prefix mismatch"];
+            return;
+        }
+        self.action = "passed";
+    }
+
+    msg result -> Json {
+        let report = Json.object();
+        [report setString: "kind" value: "native-harness-check-transition"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setString: "action" value: self.action];
+        [report setString: "error" value: self.error];
+        return report;
+    }
+}
+
+fn nativeHarnessControllerNew(kind: String, expected: &TokenBuffer, errorDeclared: Bool, error: String, sourceDeclared: Bool, sourcePrefix: String, bytecodeDeclared: Bool, bytecodePrefix: String) -> NativeHarnessController {
+    let controller = NativeHarnessController;
+    [controller configure: kind output: expected errorDeclared: errorDeclared error: error sourceDeclared: sourceDeclared sourcePrefix: sourcePrefix bytecodeDeclared: bytecodeDeclared bytecodePrefix: bytecodePrefix];
+    return controller;
+}
+
+fn nativeHarnessControllerView(controller: &NativeHarnessController) -> String {
+    return [[controller result] encode];
+}
+
+fn nativeHarnessControllerAdvance(controller: &NativeHarnessController, stage: String, available: Bool, succeeded: Bool, output: &TokenBuffer, error: String, diagnostic: String) -> String {
+    [controller advance: stage available: available succeeded: succeeded output: output error: error diagnostic: diagnostic];
+    return [[controller result] encode];
+}

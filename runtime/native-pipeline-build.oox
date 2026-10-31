@@ -1,0 +1,48 @@
+class NativePipelineBuild {
+    msg run source: &String {
+        if String.startsWith(source, "#define _POSIX_C_SOURCE 200809L\n") {} else { Runtime.fail("native build requires valid C output"); }
+        let platform = Config.get("build.platform");
+        if String.equals(platform, "darwin") {} else {
+            if String.equals(platform, "linux") {} else { Runtime.fail("unsupported native build platform"); }
+        }
+        if String.equals(Number.toString(File.publishBytes("build.source", Bytes.fromUtf8(source))), "1") {} else { Runtime.fail("native build source publication failed"); }
+        let arguments = Json.array();
+        [arguments appendString: "-std=c11"];
+        [arguments appendString: "-O2"];
+        if String.equals(platform, "linux") { [arguments appendString: "-B/usr/bin/"]; }
+        [arguments appendString: "program.c"];
+        [arguments appendString: "-o"];
+        [arguments appendString: "program"];
+        if String.equals(platform, "linux") {
+            if String.contains(source, "#define OOX_LINK_CRYPTO 1\n") { [arguments appendString: "-lcrypto"]; }
+        }
+        let child = Process.runText("build.compiler", arguments, "build.work", 170000, 2097152);
+        if String.equals(Number.toString([child number: "cancelledSignal"]), "0") {} else { Runtime.fail("native build cancelled"); }
+        if [child bool: "timedOut"] { Runtime.fail("native build compiler timed out"); }
+        if String.equals(Number.toString([child number: "signal"]), "0") {} else { Runtime.fail("native build compiler signalled"); }
+        if String.equals(Number.toString([child number: "exitCode"]), "0") {} else { Runtime.fail("native build compiler failed"); }
+        if String.isEmpty([child string: "stderr"]) {} else { Runtime.fail("native build compiler diagnostics"); }
+        if String.isEmpty([child string: "stdout"]) {} else { Runtime.fail("native build unexpected compiler output"); }
+        if Process.admitExecutable("program", "build.work", "program") {} else { Runtime.fail("native build executable admission failed"); }
+        println("native compiler build complete");
+    }
+
+    msg createDestination {
+        if String.equals(Number.toString(Directory.createNew("build.destination")), "1") {} else { Runtime.fail("native build directory creation not acknowledged"); }
+        println(Directory.identity("build.destination"));
+    }
+
+    msg publishDestination {
+        let expected = String.concat("448:", File.read("build.receipt"));
+        let actual = String.concat(Number.toString(Directory.snapshotMode("build.destination")), String.concat(":", String.concat(Directory.snapshotIdentity("build.destination"), "\n")));
+        if String.equals(expected, actual) {} else { Runtime.fail("native build destination identity or permissions differ"); }
+        let bytes = File.readBytes("build.executable");
+        if Number.isPositive(Bytes.length(bytes)) {} else { Runtime.fail("native build executable snapshot is empty"); }
+        if String.equals(Number.toString(File.publishExecutableBytes("build.program", bytes)), "1") {} else { Runtime.fail("native build executable publication not acknowledged"); }
+        println("native build publication complete");
+    }
+}
+
+fn main() {
+    println("native pipeline build contract");
+}

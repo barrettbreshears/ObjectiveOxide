@@ -1,0 +1,47 @@
+import "webhook-signature.oox";
+
+import "session-claim-policy.oox";
+
+class WebhookAuthority {
+    msg tolerance text: &String -> Number {
+        let policy = SessionIssuancePolicy;
+        let canonical = [policy normalize: text];
+        if String.isEmpty(canonical) {
+            return 300000;
+        }
+        let value = Number.parseOr(canonical, 0);
+        if Number.isPositive(value) {
+            return value;
+        }
+        Runtime.fail("webhook tolerance exceeds signed Number range");
+        return 0;
+    }
+
+    msg configuredTolerance -> Number {
+        let text = "";
+        if Secret.bound("payment.webhook_tolerance_ms") {
+            text = Secret.require("payment.webhook_tolerance_ms");
+        } else {
+            if Config.has("payment.webhook_tolerance_ms") {
+                text = Config.get("payment.webhook_tolerance_ms");
+            }
+        }
+        return [self tolerance: text];
+    }
+
+    msg key -> Bytes {
+        let key = Bytes.fromUtf8(Secret.require("payment.webhook_secret"));
+        if Number.isPositive(Number.subtract(32, Bytes.length(key))) {
+            Runtime.fail("webhook secret binding requires at least 32 bytes");
+        }
+        return key;
+    }
+
+    msg verify payload: &String signature signature: &String timestamp timestamp: Number -> Bool {
+        let key = [self key];
+        let now = Clock.now();
+        let tolerance = [self configuredTolerance];
+        let verifier = WebhookSignature;
+        return [verifier verifyAt: payload signature: signature timestamp: timestamp now: now tolerance: tolerance key: key];
+    }
+}

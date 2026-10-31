@@ -35,6 +35,17 @@ fn main() {
         Runtime.fail("colliding package key was not retained");
     }
     let parser = NativePackageManifest;
+    let migrations = [parser parse: "asset \"migrations/001-commerce.sql\"\nasset \"migrations/nested/002.sql\""];
+    if [migrations bool: "valid"] {
+        let migrationGraph = [migrations object: "graph"];
+        if String.equals([migrationGraph array: "assets"], "[\"migrations/001-commerce.sql\",\"migrations/nested/002.sql\"]") {
+
+        } else {
+            Runtime.fail("migration asset paths changed");
+        }
+    } else {
+        Runtime.fail("SQL migration assets refused");
+    }
     let bounded = NativePackageKeys;
     let index = 0;
     while Number.isPositive(Number.subtract(260, index)) {
@@ -69,6 +80,29 @@ fn main() {
         Runtime.fail("full bucket cache grew after membership queries");
     }
     let checks = NativePackageManifestChecks;
+    [checks rejected: parser text: "source \"src./main.oox\"" diagnostic: "unsafe package path component"];
+    [checks rejected: parser text: "main \"src /main.oox\"" diagnostic: "unsafe package path component"];
+    [checks rejected: parser text: "harness \"bad?/test.ooxh\"" diagnostic: "unsafe package path component"];
+    [checks rejected: parser text: "serve_harness \"bad*/test.ooxh\"" diagnostic: "unsafe package path component"];
+    [checks rejected: parser text: "asset \"media/file.\"" diagnostic: "unsafe package path component"];
+    [checks rejected: parser text: "typecheck_set \"linked|bad/main.oox\"" diagnostic: "unsafe package path component"];
+    let safePaths = [parser parse: "application \".hidden/site name.oox\"\nmain \".hidden/site name.oox\"\nasset \"media/site name.css\""];
+    if [safePaths bool: "valid"] {
+
+    } else {
+        Runtime.fail("safe package paths refused after rejection");
+    }
+    [checks rejected: parser text: "name \"../site\"" diagnostic: "unsafe package output label"];
+    [checks rejected: parser text: "version \"1.0.\"" diagnostic: "unsafe package output label"];
+    [checks rejected: parser text: "name \" site\"" diagnostic: "unsafe package output label"];
+    [checks rejected: parser text: String.concat("name \"site", String.concat(String.fromCodepoint(159), "\"")) diagnostic: "unsafe package output label"];
+    [checks rejected: parser text: String.concat("version \"1", String.concat(String.fromCodepoint(8232), "0\"")) diagnostic: "unsafe package output label"];
+    let labels = [parser parse: "name \".hidden site\"\nversion \"1.2.3+build.4\""];
+    if [labels bool: "valid"] {
+
+    } else {
+        Runtime.fail("safe package labels refused after rejection");
+    }
     let multiline = NativePackageKeys;
     [multiline append: "a\nb"];
     if [multiline contains: "a\nb"] {
@@ -144,6 +178,14 @@ fn main() {
     [checks rejected: parser text: "main \"missing.oox\"" diagnostic: "main is not a declared source"];
     [checks rejected: parser text: "source \"../a.oox\"" diagnostic: "unsafe source path"];
     [checks rejected: parser text: "asset \"media/../a\"" diagnostic: "unsafe asset path"];
+    [checks rejected: parser text: "asset \"migrations/../001.sql\"" diagnostic: "unsafe asset path"];
+    [checks rejected: parser text: "asset \"migrations//001.sql\"" diagnostic: "unsafe asset path"];
+    [checks rejected: parser text: "asset \"migrations/./001.sql\"" diagnostic: "unsafe asset path"];
+    [checks rejected: parser text: "asset \"migrations/001.sql/\"" diagnostic: "unsafe asset path"];
+    [checks rejected: parser text: "asset \"migrations/001.SQL\"" diagnostic: "invalid path extension"];
+    [checks rejected: parser text: "asset \"migrations/001.txt\"" diagnostic: "invalid path extension"];
+    [checks rejected: parser text: "asset \"migrations-other/001.sql\"" diagnostic: "asset must be under media/"];
+    [checks rejected: parser text: "asset \"migrations/001.sql\"\nasset \"migrations/001.sql\"" diagnostic: "duplicate declaration: asset"];
     [checks rejected: parser text: "harness \"a.oox\"" diagnostic: "invalid path extension"];
     [checks rejected: parser text: "profile \"local\"\nprofile \"local\"" diagnostic: "duplicate declaration: profile"];
     [checks rejected: parser text: "active_profile \"missing\"" diagnostic: "unknown active profile"];

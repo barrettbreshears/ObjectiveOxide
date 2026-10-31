@@ -1,0 +1,131 @@
+import "auth-envelope.oox";
+
+import "auth-text.oox";
+
+import "auth-json-syntax.oox";
+
+import "session-claim-policy.oox";
+
+class VerifiedSessionClaims {
+    var error: String;
+
+    var verifiedSubject: String;
+
+    var verifiedRole: String;
+
+    var verifiedExpiry: String;
+
+    init  {
+        self.error = "";
+        self.verifiedSubject = "";
+        self.verifiedRole = "";
+        self.verifiedExpiry = "";
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg subject -> String {
+        return String.concat(self.verifiedSubject, "");
+    }
+
+    msg role -> String {
+        return String.concat(self.verifiedRole, "");
+    }
+
+    msg expiresAt -> String {
+        return String.concat(self.verifiedExpiry, "");
+    }
+
+    msg reject -> Bool {
+        self.error = "invalid verified session claims";
+        return false;
+    }
+
+    msg verify token: &String key key: &Bytes now now: Number -> Bool {
+        self.error = "";
+        self.verifiedSubject = "";
+        self.verifiedRole = "";
+        self.verifiedExpiry = "";
+        let envelope = AuthEnvelope limit: 4096;
+        if [envelope verify: token key: key] {
+
+        } else {
+            return [self reject];
+        }
+        let decoder = AuthText;
+        let text = [decoder decode: [envelope payload]];
+        if String.isEmpty([decoder diagnostic]) {
+
+        } else {
+            return [self reject];
+        }
+        let grammar = AuthJsonSyntax;
+        let compact = [grammar parse: text];
+        if String.isEmpty([grammar diagnostic]) {
+
+        } else {
+            return [self reject];
+        }
+        let input = SourceCursor.new(compact);
+        if String.equals([input next], "{") {
+
+        } else {
+            return [self reject];
+        }
+        let subject = "";
+        let role = "";
+        let expiry = "";
+        let codec = JsonStringCodec characters: 4096;
+        let syntax = JsonSyntaxParser characters: 4096 items: 4096 depth: 64;
+        while true {
+            if String.equals([input peek], "}") {
+                let policy = SessionClaimPolicy;
+                if [policy validate: subject role: role expiresAt: expiry now: now] {
+                    self.verifiedSubject = subject;
+                    self.verifiedRole = role;
+                    self.verifiedExpiry = expiry;
+                    return true;
+                }
+                return [self reject];
+            }
+            let name = [codec read: input];
+            [input next];
+            if String.equals(name, "subject") {
+                if String.equals([input peek], "\"") {
+                    subject = [codec read: input];
+                } else {
+                    return [self reject];
+                }
+            } else {
+                if String.equals(name, "role") {
+                    if String.equals([input peek], "\"") {
+                        role = [codec read: input];
+                    } else {
+                        return [self reject];
+                    }
+                } else {
+                    if String.equals(name, "expiresAt") {
+                        expiry = [syntax number: input];
+                        if String.isEmpty([syntax diagnostic]) {
+
+                        } else {
+                            return [self reject];
+                        }
+                    } else {
+                        [grammar skipValidated: input];
+                    }
+                }
+            }
+            if String.equals([input peek], ",") {
+                [input next];
+            }
+        }
+    }
+
+    msg permits required: &String now now: Number -> Bool {
+        let policy = SessionClaimPolicy;
+        return [policy permits: self.verifiedSubject role: self.verifiedRole expiresAt: self.verifiedExpiry now: now required: required];
+    }
+}

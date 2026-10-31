@@ -1,0 +1,39 @@
+import "auth-json-syntax.oox";
+
+fn authJsonCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("iterative authentication JSON assertion failed");
+    }
+}
+
+fn main() {
+    let parser = AuthJsonSyntax;
+    authJsonCheck(String.equals([parser parse: " { \"x\" : [1, true, {\"x\":2}] } "], "{\"x\":[1,true,{\"x\":2}]}"));
+    authJsonCheck(String.isEmpty([parser diagnostic]));
+    [parser parse: "{\"x\":{},\"\\u0078\":1}"];
+    authJsonCheck(String.equals([parser diagnostic], "invalid authentication JSON"));
+    [parser parse: "[1,]"];
+    authJsonCheck(String.equals([parser diagnostic], "invalid authentication JSON"));
+    [parser parse: "{\"extra\":[{\"number\":1e999}]}"];
+    authJsonCheck(String.equals([parser diagnostic], "invalid authentication JSON"));
+    authJsonCheck(String.equals([parser parse: "{\"extra\":1e-999}"], "{\"extra\":1e-999}"));
+    authJsonCheck(String.isEmpty([parser diagnostic]));
+    let opening = TokenBuffer.new();
+    let closing = TokenBuffer.new();
+    let remaining = 127;
+    while Number.isPositive(remaining) {
+        [opening append: "["];
+        [closing append: "]"];
+        remaining = Number.subtract(remaining, 1);
+    }
+    let deep = String.concat([opening text], String.concat("0", [closing text]));
+    authJsonCheck(String.equals([parser parse: deep], deep));
+    authJsonCheck(String.isEmpty([parser diagnostic]));
+    [parser parse: String.concat("[", String.concat(deep, "]"))];
+    authJsonCheck(String.equals([parser diagnostic], "invalid authentication JSON"));
+    authJsonCheck(String.equals([parser parse: "{\"x\":{},\"y\":{\"x\":1}}"], "{\"x\":{},\"y\":{\"x\":1}}"));
+    authJsonCheck(String.isEmpty([parser diagnostic]));
+    println("iterative authentication JSON checks passed");
+}

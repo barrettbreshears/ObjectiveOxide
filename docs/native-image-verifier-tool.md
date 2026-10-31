@@ -1,5 +1,50 @@
 # Standalone Native Image Verifier
 
+For format 4, see the separate
+[Standalone Staged Image Verifier](native-staged-image-verifier.md). Its explicit
+adapter requires three independent pins and does not migrate public commands.
+
+## Staged Policy Entrypoint
+
+`runtime/staged-image-tool-driver.oox` is a separate, package-registered native
+policy entrypoint for format 4. `operation=verify-file` consumes text grant
+`manifest`, configuration `selected`, `expected` and `inventory`, and the selected
+raw asset grant. `NativeImageIntegrity.pinnedPipelineFile` checks the complete
+manifest metadata and independently pinned manifest digest, verifies that selected
+payload and compares the canonical compiler inventory to the separate pin.
+`operation=verify-inventory` performs the same metadata/inventory checks without
+payload grants; it does not claim to verify the payload bytes.
+`operation=verify-evidence` consumes text grant `manifest` plus independent
+`receipt` and `inventory` configuration pins. Both operations require host
+`platform` and `architecture` configuration. Success is exactly one LF; failure
+raises a runtime diagnostic with no success acknowledgement. Unknown operations
+are refused, not treated as verification or publication.
+
+The inventory digest is SHA-256 over ASCII-path-sorted rows of
+`path<TAB>canonical-decimal-size<TAB>lowercase-sha256<LF>`, covering the thirty
+compiler files. The launcher and bootstrap evidence are excluded to avoid a
+circular evidence binding; they remain required members of the full thirty-two
+file manifest and still require their own payload verification. Record ordering
+and JSON whitespace do not change this canonical inventory, but the separate
+manifest pin always binds the original manifest bytes. Both pinned operations
+enforce the per-batch 8 MiB budget including the manifest and the 16 MiB retained
+budget including all thirty-two payloads and the manifest.
+
+This entrypoint deliberately verifies one bounded batch at a time. A trusted
+coordinator must still check exact directory layout, modes and all 32 snapshots,
+provide independent pins, and bind evidence to those pins.
+Use of candidate executables as the trusted verifier is not supported. The
+native inventory smoke builds the registered entrypoint into optimized and
+ASan/UBSan executables and uses it for actual admission/publication callbacks;
+the executable does not need Rust or Node at verification time.
+
+The standalone shell tool documented below remains format-3-only. The separate
+staged adapter uses this entrypoint plus `verify-file-mode` and `verify-layout`;
+it does not migrate public commands, authenticate a producer or establish
+physical-resource acceptance.
+
+## Legacy Standalone Tool
+
 Build a trusted verifier once using a separately trusted native compiler image:
 
 ```sh

@@ -1,5 +1,14416 @@
 # Production Readiness
 
+**Current execution plan:** [Finish plan](finish-plan.md). Production requires
+zero Rust; this requirement was explicitly reaffirmed by the user. The sections
+below are chronological checkpoints, not a substitute for the delivery gates.
+
+### Public Native JSON Parsing and Normalization (2026-10-30)
+
+Public `Json.parse` now lowers to strict native document materialization for all
+root kinds. Numeric conversion/formatting matches the pinned source/bytecode
+provider, including negative zero, exact u64, overflow, fractions, exponents and
+long tokens. Existing String/output, arena, depth, heap and instruction limits
+are unchanged. Process argument schemas now reject invalid JSON shapes before
+grant lookup, argument allocation, source-descriptor duplication or launch.
+
+Seven native JSON tests pass optimized/sanitizer runs, including 140,899 floating
+encodings, 19,189 parsed numbers, 1,397 documents, 17 public root documents with
+71 output lines, 24 process-schema refusals, GC construction and exact 8 MiB
+boundaries. Three process lifecycle tests, 18 source-directory regressions,
+key-presence tests and seven unchanged compiler budget tests pass. Backend
+generation costs 47,109,617 instructions under the existing 50-million limit.
+
+Both seeds reproduce bytecode/C exactly. Fresh staged bootstrap passes 112 checks
+plus eight retained executions. The 411 package, 434 native semantic and 935
+tooling checks pass. Build/benchmark cover 238 sources totaling 1,731,144 bytes.
+Six local requests pass, as do source-bound security and editor metadata checks.
+
+Native entry acceptance remains 107/142 with 35 budget failures. ScalarVm still
+preserves numeric lexemes (`1.00` rather than `1.0`), explicitly recorded by a
+regression. Full semantics/runtime/platform qualification and default Rust host
+removal remain incomplete. Public native JSON support does not establish
+production readiness. See [the parsing/normalization contract](native-json-number-normalization.md)
+and `build/verification/native-json-public/`. Earlier entries describe prior
+checkpoints. Nothing was installed or deployed; no live provider was called.
+
+Both publication profiles reproduce 238 artifacts (26,908,104 bytes each), with
+ten refusal checks passing. The final release audit passes 21/29 checks: six
+stale release metadata fields, runtime-boundary evidence and the installation
+manifest still fail. Those failures are not waived by native JSON support.
+
+### Private Native JSON Materializer (2026-10-30)
+
+A private native document parser now validates complete documents, decodes strict
+UTF-8/escapes/surrogates, constructs scalar identities and nested containers,
+and handles decoded duplicate keys without cloning whole subtrees. Allocation
+frames retain the source, partially built containers, keys and children through
+GC. Public `Json.parse` remains disabled: numeric normalization and provider
+schema checks are still required, and the provisional numeric restrictions are
+not accepted as a public API contract.
+
+Optimized/sanitizer fixtures compare 1,387 documents with provider encoding,
+check 36 malformed inputs, exercise GC during construction and verify exact
+depth/container/entry bounds plus refusal beyond them. All five native JSON
+regressions, key-presence regression and seven generation-budget tests pass.
+Backend generation uses 47,096,796 instructions under the unchanged 50-million
+limit. Both seeds reproduce bytecode/C exactly; staged bootstrap passes 112
+checks plus eight retained executions.
+
+The 411 package, 434 native semantic and 935 tooling checks pass. Build and
+benchmark cover 238 sources totaling 1,722,923 bytes. Native entry acceptance
+remains 107/142 with 35 instruction-budget failures. Six local requests pass;
+security and editor metadata checks pass. The [private parser contract](native-json-private-parser.md)
+states the remaining numeric gaps. Production readiness and default Rust host
+removal remain incomplete. No installation, deployment or live-provider calls
+occurred. Evidence: `build/verification/native-json-private-parser/`.
+
+Both native publication profiles reproduce all 238 artifacts (26,866,517 bytes
+each), with ten refusal checks passing. The release audit passes 21/29 checks;
+six stale release metadata fields, runtime-boundary evidence and installation
+manifest checks still fail. Public parsing and zero-Rust acceptance remain open
+independently of these package reproduction results.
+
+### Native JSON Number Storage (2026-10-30)
+
+Native JSON storage now preserves exact u64 values and prepared floating-point
+encodings through snapshots and garbage collection. Four native JSON tests pass
+with optimized and sanitizer fixtures, including 275 numeric representations and
+21 refusals per profile. Seven unchanged compiler budget tests pass; backend
+generation uses 47,092,560 instructions of the existing 50-million limit.
+
+Both seeds reproduce bytecode and C exactly. Fresh bootstrap verification passes
+112 checks and eight retained executions. All 411 package, 434 native semantic
+and 935 tooling checks pass. Both publication profiles reproduce all 238 package
+artifacts (26,834,722 bytes each), including ten refusal checks. Build and
+benchmark cover 238 sources totaling 1,716,564 bytes.
+
+The fresh release audit passes 21/29 checks. Six stale release metadata fields,
+runtime-boundary evidence and the installation manifest still fail. Six local
+requests pass; security and editor metadata checks also pass.
+
+Native entry acceptance remains 107/142, with 35 instruction-budget failures.
+Public native JSON parsing, number normalization, full runtime/compiler parity
+and default Rust host removal remain unfinished. Prepared numeric storage does
+not establish parsed-number parity. See [the storage contract](native-json-number-storage.md)
+and `build/verification/native-json-numbers/` for evidence. Production readiness
+remains incomplete; no installation, deployment or live-provider calls occurred.
+
+### Native JSON Scalar Storage (2026-10-30)
+
+The native JSON heap now retains scalar identities for null, Boolean, String
+and signed-integer payloads through typed function calls, return checks,
+dispatch, printing, cloning and GC. Null values encode correctly. Scalar
+`setJson:`/`appendJson:` inputs store the underlying value, preserving typed
+getters and snapshots without another JSON record allocation. This is internal
+provider infrastructure; `Json.parse` still has no native lowering path.
+
+Optimized/sanitizer fixtures verify owned NUL/Unicode String retention,
+5,000-record churn, exact 1,024-record capacity, full-heap scalar setters,
+128-container depth and refusal at 129, invalid receivers and typed getters.
+All three native JSON regressions, key-presence regressions and seven unchanged
+generation-budget tests pass. Native-backend VM generation costs 47,091,182
+instructions under the same 50-million limit. Both seeds reproduce bytecode/C
+exactly; a fresh bootstrap passes 112 checks plus eight retained executions.
+
+All 434 native semantic, 935 tooling and 411 package tests pass. Build/benchmark
+cover 238 sources (1,714,504 bytes). Both publication profiles reproduce 238
+artifacts (26,824,422 bytes each), with ten refusal checks passing. Evidence:
+`build/verification/native-json-scalars/`.
+
+Native entry acceptance remains 107/142 with 35 budget failures. Strict parsing,
+unsigned/fraction/exponent materialization, full runtime/semantic parity and
+default Rust host removal remain open. The [scalar storage evidence](native-json-scalars.md)
+does not prove public parsing support. Production readiness remains incomplete.
+Nothing was installed, deployed or exported as a persistent image; no live
+provider was called.
+Six local requests, security and editor metadata checks pass. Final release audit
+remains 21/29 with eight release metadata/runtime-boundary/installation failures.
+
+### Compiler String Spans (2026-10-30)
+
+Printable ASCII spans preserve full string-lexer tokens, cursor positions,
+escapes, Unicode, import projection and borrowed initial text. Focused and full
+lexer comparisons cover 308 and 1,776 snapshots. Ten lexer regressions and
+explicit optimized/sanitizer native verification pass. Seven generation tests
+pass at unchanged limits; the native-backend VM generation case falls from
+49,879,429 to 47,078,448 instructions, increasing headroom for runtime provider
+code. The actual JSON parser must still pass that limit after implementation.
+
+A fresh bootstrap passes 112 checks plus eight retained executions, with exact
+seed bytecode/C reproduction. All 434 native semantic and 411 package checks
+pass. Build/benchmark cover 238 sources (1,713,431 bytes). Native publication
+fixtures reproduce 238 artifacts (26,818,792 bytes each), with ten passing refusal
+checks. Evidence: `build/verification/compiler-string-spans/`.
+
+Native entry acceptance remains 107/142, with 35 budget failures. Native JSON
+parsing/materialization, full native semantics, default Rust host removal and
+production readiness remain incomplete. The [materialization gate](native-json-materialization-plan.md)
+lists the required scalar, number, ownership, grammar and resource evidence.
+No installation, deployment, persistent image export or live-provider call occurred.
+All 935 tooling tests pass. Six local requests, security and editor metadata
+checks pass. Release audit remains 21/29 with eight release metadata/runtime-
+boundary/installation failures, independently of native semantic/runtime gates.
+
+### JSON Key Presence (2026-10-30)
+
+Readonly `Json.has:` is implemented in the source, bytecode, scalar and native
+backends. It uses exact keys and rejects invalid receivers, key types and
+arities. Cross-backend tests cover false/zero/empty fields, aliases, clones,
+Unicode/NUL keys, readonly key reuse and recovery. Native optimized/sanitizer
+index tests preserve collection and exact capacity behavior. The semantic
+checker now validates the Boolean result and String parameter and uses key
+presence instead of a parallel signature-key string. Its 280-query differential
+fixture falls from 11,860 to 9,382 VM instructions, including construction.
+
+Fresh verification passes 112 bootstrap checks plus eight retained executions,
+seven compiler budget tests, 434 native semantic checks, 935 tooling tests and
+411 package tests. Build/benchmark cover 238 sources (1,713,173 bytes). Native
+publication fixtures reproduce all 238 artifacts (26,813,152 bytes per profile),
+with ten refusal checks passing. Evidence:
+`build/verification/json-key-presence/`.
+
+Native entry acceptance is still 107/142, with 35 budget failures. General
+native `Json.parse` is still refused, and native zero-kind/null encoding is
+unsupported; the internal presence fixture proves neither parsing nor encoding.
+Full native semantic/runtime parity, default Rust host removal and production
+readiness remain incomplete. See [JSON key presence](json-key-presence.md).
+No installation, deployment, persistent image export or live-provider call occurred.
+Six local requests, security and editor metadata checks pass. Release audit is
+21/29, with eight failures in release metadata, runtime-boundary and installation
+evidence. This audit count does not replace the separate native parity gates.
+
+### Flow Membership Prefix (2026-10-30)
+
+Flow membership avoids copying the entire record list for each lookup while
+preserving byte-exact row boundaries. All nine flow regressions pass, including
+24,344 differential comparisons and optimized/sanitized native execution. The
+native 128-query fixture improves modestly from 989,941 to 988,830 instructions;
+VM interior/missing queries increase from ten to fifteen instructions. All seven
+compiler generation-budget tests pass at unchanged limits. A fresh bootstrap
+passes 112 checks plus eight retained executions, with exact seed reproduction.
+
+All 418 native semantic checks pass. Build/benchmark cover 238 sources
+(1,711,876 bytes). The native entry sweep remains at 107/142 accepted with the
+same 35 budget failures. This change has not closed an entry gate. Evidence:
+`build/verification/native-flow-membership/`. Production readiness remains
+incomplete; nothing was installed, deployed or exported as a persistent image,
+and no live provider was called.
+All 411 package tests pass. Optimized/sanitizer publication fixtures reproduce
+238 artifacts (26,769,912 bytes each), with ten passing refusal checks. Six local
+requests, current security reports and editor metadata checks pass.
+Release audit remains 21/29, with six release metadata failures plus mismatched
+runtime-boundary and installation evidence.
+
+### Message Parameter Signature Index (2026-10-30)
+
+The separate native semantic checker rebuilds a signature index per check,
+preserving class/protocol precedence, first declarations, empty signatures and
+checker reuse. All 280 differential lookups match the original implementation;
+the VM fixture falls from 146,478 to 11,860 instructions including construction.
+All 418 native semantic checks and 411 package tests pass. The existing bootstrap
+proof's 26 input bindings are unchanged and were independently rechecked.
+
+Build and benchmark cover 238 sources (1,711,785 bytes). Both optimized and
+sanitizer publication fixtures reproduce all 238 artifacts (26,768,217 bytes
+each); ten refusal checks pass. Evidence:
+`build/verification/native-message-parameter-index/`.
+
+Native entry coverage remains 107/142 with 35 instruction-budget failures.
+The paired sampled trace reaches argument checking while preserving the exit,
+stdout and fatal diagnostic. Full semantic parity, default host removal and
+production readiness remain incomplete. After refreshing source-bound load,
+security and editor reports, release audit passes 21/29 checks. Six release
+metadata checks plus runtime-boundary and installation evidence still fail.
+Nothing was installed, deployed or
+exported as a persistent compiler image; no live provider was called.
+
+### Native JSON And Flow Indexing (2026-10-30)
+
+Native JSON now indexes exact keys while preserving sorted encoding, cloning
+and garbage-collection ownership. A guarded insertion cursor accelerates
+sequential keys. Flow reachability uses an initialized Boolean table. Optimized
+and sanitizer regressions preserve collisions, embedded NUL/Unicode keys,
+canonical encoding, reuse, exact capacity and diagnostics. Lookup work in the
+focused fixture falls from 6,306,816 to 135,510 instructions; sequential insertion
+falls from 1,122,000 to 54,499.
+
+Fresh verification passes 112 bootstrap checks plus eight retained executions,
+411 package tests, 935 tooling tests, 418 native semantic checks and 22 native
+graph checks. All 238 artifacts reproduce in optimized/sanitizer publication
+fixtures (26,762,973 bytes each); ten refusal checks pass. Build and benchmark
+cover 238 sources (1,710,759 bytes). Local requests, security and editor metadata
+checks pass. Source-bound evidence: `build/verification/native-json-flow-indexing/`.
+
+Production readiness is still incomplete. Native entry acceptance remains
+107/142, with 35 instruction-budget failures. A native trace, rather than the
+earlier larger-budget host diagnostic, determines the next optimization target.
+The current paired native trace reaches message-parameter checking, beyond the
+previous flow-analysis stop. Release audit passes 21/29: six release metadata
+mismatches plus runtime-boundary and installation evidence remain unresolved.
+No installation, deployment, persistent image export or live-provider call occurred.
+
+### Bounded Frame Word Parsing (2026-10-30)
+
+Bounded ASCII word spans preserve the original parser's suffix and long-line
+behavior. Fifteen boundary cases pass, and a representative frame check drops
+from 487,553 instructions to 424,629. All seven compiler budget tests pass at
+unchanged limits. A fresh staged bootstrap passes 112 optimized/sanitizer checks
+plus eight retained executions, with exact compiler bytecode and C reproduction.
+
+All 411 package, 935 tooling, 418 native semantic and 22 native graph checks
+pass. Build and benchmark cover 238 sources (1,709,808 bytes). Native
+optimized/sanitizer receipt and publication runs match all 238 artifacts
+(26,755,798 bytes each), with ten refusal checks passing. Six local requests,
+security and editor metadata checks pass. Current evidence:
+`build/verification/native-frame-word-parsing/`.
+
+Production readiness remains incomplete: native entry acceptance is unchanged
+at 107/142, with 35 instruction-budget failures; release audit remains 21/29
+with eight failures. A larger-budget host diagnostic identifies repeated field
+type scans as the next major cost and supplies no native acceptance evidence.
+There was no installation, deployment, persistent image export or live-provider
+call.
+
+### Flow Normalization And Rebuilt Bootstrap (2026-10-30)
+
+Local-flow normalization now reuses a state only for an identical declaration
+order. Differential tests preserve diagnostics, states and update counts; a
+linear workload drops from 1,413,588 instructions to 474,717. All seven flow and
+six compiler budget tests pass. A fresh 112-check optimized/sanitizer bootstrap
+proof reproduces all four stages and executes the regenerated pipeline. The
+compiler seed also reproduces its bytecode and native C exactly.
+
+All 411 package, 935 tooling, 418 native semantic and 22 native graph checks pass.
+The 238-source build/benchmark covers 1,709,133 bytes. Native receipt/publication
+runs reproduce all 238 artifacts (26,741,893 bytes each), with ten refusal checks
+passing. Local server checks have zero failures, security has zero warnings,
+and editor metadata is current. Evidence:
+`build/verification/native-flow-normalization/`.
+
+Production readiness remains incomplete: entry acceptance is still 107/142,
+with 35 instruction-budget failures, and release audit is still 21/29 with eight
+failures. The optimization is verified but does not close those entry failures.
+Full native typechecking, default Rust-host removal and platform/provider gates
+remain open. Nothing was installed, deployed or exported as a persistent image;
+no live provider was called.
+
+### Native Entry Graph And Message Argument Progress (2026-10-30)
+
+Production readiness remains incomplete. Native entry-graph admission now fits
+the unchanged resource profile, and a real package sweep attempts all 142 entry
+roots. Reusing admitted source membership, avoiding repeated source-array
+parsing, retaining bounded path-hash caches across independent entry walks and
+removing redundant delimiter checks close the graph-admission budget failure.
+All 22 optimized/sanitizer graph regression checks pass.
+
+The sweep then exposed a message argument inference error at selector
+boundaries. Resolving visible variables before constructor shorthand removes
+all 43 semantic rejections: 107 entries now pass, with no loss of the previous
+64 accepted entries. The remaining 35 all exceed the instruction budget.
+The failing VM regression was reproduced before the fix and passes afterward;
+all 418 optimized/sanitizer semantic checks, 411 package tests and 935 tooling
+tests pass. Build and benchmark cover 238 sources (1,708,418 source bytes).
+Six local compiled-server requests pass with zero failures; security checks
+have zero warnings and editor metadata is current. The fresh release audit is
+21/29, with the same eight release inventory/artifact, runtime-boundary and
+installed-manifest failures. Compiler self-reproduction and all 238 package
+bytecode reproduction checks pass. Evidence is retained under
+`build/verification/native-entry-graph/`.
+The actual native package coordinator also reproduces all 238 artifacts in
+optimized and sanitizer receipt/publication runs: 26,724,973 bytes per run,
+verified private directory commits and ten refusal checks. This is local
+fixture publication, with no installation or production promotion.
+
+These results do not establish full typechecking or ownership/generic parity,
+default Rust-host removal, platform/provider acceptance or release readiness.
+No installation, deployment, persistent compiler-image export or live-provider
+call is part of this work. See [local native entry sweep](native-local-entry-sweep.md)
+and [native message checking](native-message-return-checking.md).
+
+### Full Native Package Artifact Parity (2026-10-30)
+
+The new [native package sweep](native-package-artifact-parity.md) executes the
+actual staged compiler against every artifact declared by the `.oox` package
+parser. All 236 package bytecode artifacts reproduce exactly: 26,466,626 bytes
+compared sequentially with the existing references. The private source snapshot
+contains 238 declared/linked files totaling 1,668,699 bytes. No ambient workspace
+imports are available, and source/helper/reference bytes are rechecked. Exactly
+one CLI framing LF is removed; artifact whitespace is preserved byte-for-byte.
+
+Six focused tests cover source-plan shape/count/path guards, duplicate and
+artifact-name collisions, framing and process failures. The defensive snapshot
+bounds match package analysis (1,024 files, 32 MiB), without changing native
+compiler limits. Empty sources are permitted. Review closed a host-side bare
+`..` path-check gap; the final source-bound sweep was rerun after that change.
+The native parser already refused such package paths.
+
+The final proof also executes the compiler's independent `packagePlan` routine
+in a separate native utility. Its ordered list must equal the native manifest
+parser's list, preventing incomplete self-consistent coverage claims. All 932
+tooling tests and 411 package checks pass. The fresh release audit confirms
+compiler self-reproduction and all 236 reference artifacts and remains 21/29
+with the same eight release inventory, runtime-boundary and install-manifest
+failures. No language sources or existing artifact bytes were changed. Current
+source-bound proof, focused/full test logs and the audit are retained in
+`build/verification/native-package-artifact-parity/`.
+
+The server-platform workflow now runs the sweep against its freshly retained
+compiler and uploads the complete result and progress log. This configures a
+regression gate; it does not assert an observed Linux/clean-host run. The test
+harness is still Node-owned orchestration, not the native package lifecycle.
+Linked typecheck execution, lowering all artifacts to C, application/model
+execution, default Rust-host removal and physical-resource acceptance are
+explicitly unclaimed. No persistent image export, package artifact publication,
+installation or deployment occurred; temporary fixtures are removed.
+
+### Explicit Staged Repository Command Selection (2026-10-30)
+
+`bin/oox` now supports explicit staged selection with image, separately trusted
+verifier, and independent manifest/receipt/compiler-inventory pins. Presence of
+either new pin variable requires the complete staged configuration; empty,
+missing or malformed settings refuse without Rust fallback. Legacy format-3
+selection remains available when both new variables are absent. Only all five
+selection variables absent preserves the existing unselected package engine.
+Optional `--project-root directory` is validated before staged commands without
+altering argv or allowing unsupported lifecycle commands through.
+
+The trusted verifier must finish successfully with an exact receipt and no
+stderr before candidate execution. Verification diagnostics are not echoed;
+candidate diagnostics/status still pass through. Staged selection and verifier
+operations use a small trusted `signal-exec` bridge to reset/unblock signal
+handling before exec. An observed macOS diagnostic showed background shells
+ignored SIGINT even after a shell-level trap reset. The bridge fixes delivery to
+ready shell verifiers; tests observe exact HUP/INT/TERM and child reaping without
+Node signal-handler assistance. Missing/symlinked bridges refuse selection.
+Idle and pre-PID-publication cancellation retain their no-success/no-fallback
+checks. No pre-main cancellation-latency or process-tree containment acceptance
+is inferred from ready-verifier signal tests.
+
+All 739 native checks pass with current source hashes. Ten checks run the actual
+six compiler commands through repository selection using the verifier built by
+the staged `.oox` compiler. They cover C/IR parity, nested imports, literal config,
+built executable execution, existing-output preservation, project escape,
+semantic refusal and a local TCP serve exchange. The direct launcher smoke also
+passes eleven checks. All 926 tooling tests pass, including 53 repository
+selector and eight standalone-adapter tests. All 411 package checks pass again.
+
+No language sources changed in this checkpoint. The final audit confirms exact
+compiler self-reproduction and all 236 package artifacts, with current benchmark
+and source-bound load evidence. Six fresh local compiled-host requests have zero
+failures, with model hydration/job cleanup skipped and the listener stopped.
+The release audit remains 21/29 with the same eight release inventory,
+runtime-boundary and install-manifest failures. Evidence and exact sources are
+retained in `build/verification/staged-command-selection/`.
+
+This enables explicit native compiler commands, not the unconfigured default
+Rust-host removal, native package lifecycle migration, atomic activation,
+producer authenticity or platform/physical-resource/AI acceptance. Candidate and
+trusted-tool trees must remain private and immutable across check/exec. No
+persistent compiler image was exported, and nothing was installed or deployed.
+Temporary native image/tool/application fixtures were removed after verification.
+
+### Standalone Native Staged Verifier (2026-10-30)
+
+The explicit [standalone staged verifier](native-staged-image-verifier.md) now
+checks format-4 candidates without Node, Rust or candidate-code execution at
+verification time. Its independently trusted installation contains the `.oox`
+policy executable, a bounded C metadata transport and a POSIX adapter. Three
+independent manifest/receipt/inventory pins are required. `.oox` owns exact tree,
+kind, mode, single-link-file, manifest, compiler-inventory and evidence policy.
+The adapter verifies all thirty-two payloads individually, checks admitted file
+descriptor modes, and compares full canonical metadata snapshots before/after.
+
+The C transport never opens payload contents and does not decide image layout;
+it captures at most sixty-four entries, eight directory levels and 1,023-byte
+relative paths, with a requested thirty-second alarm. It does not follow final
+root/directory symlinks; symlink/special entries fail `.oox` kind policy. Exact
+layout requires thirty-nine records, including root, five children and manifest.
+This remains checked snapshots, not an atomic directory transaction or a lease
+on future path contents. Trusted tools and candidate trees must stay immutable.
+
+All 729 optimized/sanitized native checks pass, including thirteen normal and
+twelve sanitized standalone cases. The normal proof builds another verifier
+using the actual staged `.oox` compiler and executes that verifier. Cases cover
+wrong pins, extra paths, unsafe modes, hard links, symlinks, tampering, metadata
+changes and a deliberately repinned candidate launcher that must never execute.
+All eight focused adapter tests, five source/VM policy tests and 903 tooling
+tests pass. Cancellation forwards/reaps active children, retains signals during
+PID publication, and exits immediately while idle, including before final ack.
+
+Intermediate failures caught a macOS Node-injected environment variable, an
+absent `/usr/bin/test` in the harness and JavaScript rewriting `$$` in injected
+signal fixtures. Those tests were corrected without weakening diagnostics,
+acknowledgements or candidate checks. Review also found and fixed the real idle
+cancellation edge; the final source-bound native proof was rerun after the fix.
+Evidence and exact sources are retained in
+`build/verification/staged-verifier-adapter/`. The legacy verifier and default
+command selection are unchanged. Next connect explicit staged command selection
+to the new three-pin adapter; public command migration and production acceptance
+remain unproven.
+
+The full package suite passes 411/411. Local regeneration and exact reproduction
+cover all 236 package source artifacts. The 236-source benchmark (1,668,318
+bytes), six local compiled-server requests with zero failures, and zero-warning
+configuration security audit pass. Model hydration, live providers and job
+cleanup were skipped, and the temporary listener was stopped. The final release
+audit remains 21/29 with the same eight release inventory, runtime-boundary and
+installation-manifest failures. Native proof input hashes match the current
+sources after regeneration. No persistent compiler image was exported and
+nothing was installed or deployed; private native image/tool fixtures were
+removed after verification. Linux/clean-host, sustained-load, physical-resource,
+AI/model and other remaining production gates are not accepted by these checks.
+
+### Language-Owned Staged Inventory Binding (2026-10-30)
+
+The staged `.oox` verifier now requires the independent compiler-inventory pin
+for each `verify-file` operation. It computes canonical inventory rows from the
+complete validated manifest and compares their SHA-256 with that pin, in
+addition to the manifest digest and selected payload checks. The thirty compiler
+paths have fixed ASCII order, canonical decimal sizes and lowercase SHA-256
+values. Launcher and evidence records remain mandatory and payload-verified but
+are excluded from the compiler inventory to avoid a circular evidence binding.
+
+A separate `verify-inventory` operation performs metadata/inventory validation
+without payload grants; it must not be treated as payload verification. Both
+pinned modes enforce the 8 MiB per-batch ceiling including manifest bytes and
+16 MiB retained ceiling including the complete thirty-two-file inventory. Record
+reordering leaves the inventory unchanged; original manifest bytes still require
+their separately trusted digest. Legacy unpinned policy entrypoints retain their
+existing contracts; the standalone legacy shell CLI is unchanged.
+
+All 704 optimized/sanitized native checks pass, including inventory-only checks
+and real compiler admission/publication through pinned native file callbacks.
+Ten source/VM inventory cases cover valid/reordered metadata, independent pin
+failures, excluded records, changed compiler metadata, both byte ceilings,
+missing records and duplicates; all four focused inventory/evidence tests pass.
+The full tooling suite passes 895/895. Exact tree/mode checks, complete snapshot
+coverage, trusted verifier selection and evidence binding remain coordinator
+responsibilities. This does not yet provide the standalone staged adapter or
+change default command selection, authenticate producers or accept production.
+
+The final native run also rejects wrong, malformed and missing independent
+inventory pins for an otherwise valid selected payload. All 411 package checks
+pass. Local regeneration and exact reproduction cover all 235 source artifacts;
+the 235-source benchmark (1,662,437 bytes), six local compiled-server requests
+with zero failures, and zero-warning configuration security audit pass. Model
+hydration, live providers and job cleanup were not invoked; the temporary server
+was stopped. The final release audit remains 21/29 with the same eight release
+inventory, runtime-boundary and install-manifest failures. No image was exported
+and nothing was installed or deployed. Current source-bound native proof and
+focused/package/tooling/build/benchmark/load/audit logs are retained in
+`build/verification/staged-inventory-binding/`; the intermediate 698-check proof
+is retained as historical evidence, not the final source-matching proof.
+
+### Registered Staged Verification Entrypoint (2026-10-30)
+
+`runtime/staged-image-tool-driver.oox` now provides the real package-registered
+`verify-file` and `verify-evidence` operations. The native smoke compiles this
+entrypoint and uses it instead of inline test-driver code for bounded snapshot,
+directory admission and publication callbacks. Each file operation validates the
+entire pinned manifest metadata while hashing only its selected granted asset;
+evidence verification separately binds the receipt and compiler inventory pins.
+Success is exactly one LF; invalid operations and policy failures terminate
+without a successful acknowledgement. No candidate entrypoint is executed.
+
+Both optimized and ASan/UBSan variants pass all 678 native checks. Source and VM
+tests additionally refuse empty, legacy, publication and private-canary operation
+names without echoing them. The 895-test tooling suite passes. The new entrypoint
+is a native policy component, not yet a complete standalone shell adapter: its
+trusted coordinator still owns exact tree/mode checks, aggregate inventory and
+all-file coverage. The existing standalone CLI remains format-3-only; default
+command migration, physical-resource acceptance, producer authenticity and the
+remaining production gates are not established by these results.
+
+The full package suite passes 411 checks with zero failures. Local regeneration
+builds all 235 source artifacts, and the final audit confirms exact compiler
+self-reproduction and exact reproduction of all 235 package artifacts. The
+source-bound benchmark passes for 235 sources (1,658,571 bytes); six local
+compiled-server requests have zero failures, with model hydration and job
+cleanup skipped and the temporary server stopped afterward. The configuration
+security audit reports zero warnings. An intermediate audit was 19/29 because
+the new package entry made benchmark/load receipts stale; after refreshing them,
+the final audit is 21/29 with the same eight release/install failures. These
+checks do not accept Linux, sustained load, model execution or live providers.
+
+Sources, native proof, focused source/VM result, package/tooling/build logs and
+both audit outcomes are retained in `build/verification/staged-image-tool/`.
+Native proof input hashes were rechecked after package regeneration. No image
+was exported and nothing was installed or deployed. Next implement the trusted
+standalone staged adapter and inventory binding before public command selection.
+
+### Controlled Staged Snapshot Publication (2026-10-30)
+
+The opt-in `publishStagedCompilerImage(destination, options)` API now consumes
+detached snapshots, validates independent manifest/receipt/compiler-inventory
+pins, and writes the exact staged image through a pinned native kernel adapter.
+The adapter uses held directory descriptors and exclusive creation; directories
+are 0700, executables 0755 and other files 0600. Files and directories are synced,
+the manifest is written last, and the complete destination is admitted again.
+Existing destinations are never replaced. Failure leaves partial output for
+inspection rather than deleting potentially changed paths. This is exclusive,
+manifest-last publication, not atomic directory visibility or producer identity.
+
+Eight focused tests cover detached input buffers, existing destinations, invalid
+pins, partial failures, restrictive umasks, diagnostic refusal, malformed kernel
+requests and writes through held descriptors after pathname replacement. All
+895 tooling tests pass. All 668 optimized/sanitized native checks pass, including
+66 publication verifications per build against the real saved compiler payloads.
+The original source fixture is deliberately changed after admission; publication
+still reproduces the admitted bytes. The separate eleven-check real launcher
+smoke also passes. These are temporary fixtures, removed after verification.
+
+An initial sanitizer run failed because its symbolizer emitted startup warnings
+under the publisher's intentionally empty environment. The sanitizer fixture now
+sets its compiled-in symbolization option to off; memory/undefined-behavior
+instrumentation and strict stderr refusal remain enabled. The regression test
+confirms that even successful kernel operations with diagnostics are refused.
+Evidence and exact relevant sources are retained under
+`build/verification/staged-image-publication/`.
+
+No package-language sources changed in this checkpoint; the prior full package
+suite remains 411 checks. The release audit reproduces all 234 current package
+artifacts and exact compiler self-reproduction, but remains 21/29: package digest,
+source/asset/harness inventories, IR/bytecode inventories, runtime boundary and
+installation manifest remain failed. Nothing was installed, deployed or exported
+as a persistent compiler image. Public format-4 selection/default-command
+migration, producer authenticity, physical-resource acceptance, Linux/soak and
+remaining production gates are still open. Next connect standalone staged
+selection verification before migrating public commands.
+
+### Explicit Staged Image Snapshot Admission (2026-10-30)
+
+The image tooling now exposes an asynchronous, opt-in
+`verifyStagedCompilerImage(directory, options)` API. Its caller supplies trusted
+manifest, saved-receipt and compiler-inventory pins plus trusted native file and
+evidence process adapters. The verifier requires the exact 32-file layout and
+manifest, checks every directory and file, enforces per-batch 8 MiB and retained
+16 MiB bounds before reading payloads, verifies each snapshot through the native
+policy, and validates staged evidence against the independent pins. It returns
+detached checked buffers, not a lease on mutable paths. File and directory
+identity/metadata and exact layout are checked again after native callbacks.
+
+Directory enumeration stops at the first unexpected entry rather than allocating
+an unbounded listing. Symlinks, hard links, set-id bits, missing executable bits,
+extra executable text and group/world-writable paths are refused. Directory and
+executable modes are restricted to 0700/0755/0500/0555; other files, including the
+manifest, to 0600/0644/0400/0444. Four native executables remain binary snapshots;
+the launcher and other files must also decode as UTF-8. The existing legacy
+`verifyCompilerImage` API and CLI still reject format 4. The opt-in API lazy-loads
+its staged dependencies so isolated legacy bootstrap tooling remains usable.
+
+Six new host-side tests cover permission profiles, links, inventory and pin
+failures, aggregate limits, native acknowledgement failures and mutations during
+callbacks. The final full tooling run passes 887/887. Both optimized and sanitized
+native verifiers admit the actual complete staged directory fixture through this
+API: all 536 checks pass, including 32 file verifications plus staged-evidence
+verification per build. The eleven-check launcher smoke was rerun against the
+current helpers and passes. An intermediate full run caught the eager-export
+dependency regression; lazy loading fixed it without adding staged dependencies
+to legacy fixture bundles. Both failure and final logs are retained in
+`build/verification/staged-image-admission/` with source-bound native evidence.
+
+This verifies snapshot admission and permission policy in temporary fixtures, not
+atomic publication, producer authenticity, a mutable path's future contents,
+physical-resource acceptance or default command migration. Consumers must use
+the returned buffers for controlled publication/use. No image was exported and
+nothing was installed or deployed. No package-language sources changed; the prior
+411-check package suite remains the latest full package run. The fresh audit
+reproduces all 234 artifacts and remains 21/29 with the same eight release
+inventory, runtime-boundary and installation failures. Next connect the checked
+snapshots to the staged publisher and standalone selection verifier before
+activating public format-4 commands.
+
+### Executable Staged Launcher Contract (2026-10-30)
+
+`scripts/native-pipeline-launcher.sh` now implements all six commands against the
+actual four-stage compiler: bytecode, compile, lower, build, run and serve. Source
+commands delegate the bounded project directory only to capture through the
+language-owned pipeline; lower/build-bytecode receive their IR snapshot and fixed
+backend, not project capture authority. Optional `--project-root directory` before
+the command selects the project root; otherwise it is the physical input parent.
+The entry must remain inside that root. Compiler options are configuration grants
+and an optional single `--resource-profile compiler`; virtual `--source` aliases
+are not accepted by this staged contract. The collector's source-path restrictions
+still apply. Application grants remain separate after `--`; serve requires one
+explicit listener and fixes the service profile.
+
+The launcher uses fixed stage paths, an empty environment for native execution,
+the existing quiet C-build and identity-checked publication acknowledgements,
+private scratch directories and cancellation forwarding/reaping across child PID
+registration. Missing/symlinked stages, project escapes, malformed envelopes,
+semantic failures, invalid profiles and existing build destinations fail without
+Rust or host-build fallback. The legacy launcher and repository default command
+remain unchanged.
+
+Eleven real-stage smoke checks exercise all six commands in a private temporary
+fixture, including bytecode/C/lowering parity, imported sources under an explicit
+root, literal application values, built/published executable execution and a local
+TCP serve round-trip. Eight focused launcher tests cover argv/environment bounds,
+admission failures and deterministic startup cancellation with child reaping.
+All 881 tooling tests pass on the final rerun. The complete 470-check native
+inventory proof now includes the real launcher and generated staged evidence,
+with no placeholder slots. This does not yet verify final image permissions or
+accept a public format-4 image. CI runs both proofs against its freshly retained
+build and retains their reports; local YAML/shell syntax checks pass, not the
+remote platform matrix. Evidence is in `build/verification/staged-launcher/`.
+
+No package-language sources changed in this checkpoint; the preceding 411-check
+package run remains the latest full package suite. Nothing was exported,
+installed or deployed. The temporary runnable fixture is removed after testing;
+it is not an exported or authenticated image. Next connect final image directory
+and executable permissions, the checked snapshots, evidence and launcher to the
+writer/public verifier before migrating public command selection.
+The fresh release audit independently reproduces all 234 package artifacts and
+remains 21/29 with the same eight release inventory, runtime-boundary and
+installation failures; its report is retained with this checkpoint's evidence.
+
+### Language-Owned Staged Bootstrap Evidence (2026-10-30)
+
+The new `StagedBootstrapEvidence` package library validates the distinct
+`objective-oxide-staged-bootstrap` evidence contract. It requires an externally
+pinned saved-build receipt and compiler-inventory digest, matching platform and
+architecture, four stages, 84 successful proof checks, executed second-generation
+stages and exact reproduction. Here exact reproduction means C and bytecode,
+not bit-for-bit executable reproducibility. Physical-resource, producer-origin,
+installation, deployment, export and production-acceptance claims must all remain
+false. Missing/unknown fields, duplicate decoded keys, noncanonical/type-mismatched
+counts, changed pins and incomplete proof flags are refused. The legacy monolithic
+bootstrap evidence policy is unchanged.
+
+The checked local-build mapper derives this evidence only after validating the
+saved proof and all thirty compiler payloads. `compilerInventorySha256` hashes
+UTF-8 rows sorted by fixed image path: `path`, tab, decimal byte length, tab,
+lowercase SHA-256, newline. The launcher and evidence itself are excluded from
+this digest to avoid self-reference; the pinned image manifest separately binds
+those bytes. Receipt and inventory hashes bind evidence, not producer identity
+or a new execution of an untrusted producer's report. The existing externally
+trusted receipt remains required.
+
+All 470 optimized/sanitized native checks pass, including 39 evidence-policy
+checks per build. The complete actual-payload test now uses generated staged
+evidence instead of a placeholder; only the launcher slot remains a fixture.
+The source/VM parity test passes six binding/schema cases at unchanged limits,
+and all 873 tooling tests pass. Evidence is retained in
+`build/verification/staged-bootstrap-evidence/`. The safe compiled application
+also passed six requests without model hydration, provider calls or job cleanup.
+The package build and benchmark cover all 234 current sources; all 411 package
+checks pass. Security reports zero warnings, and editor and symbol metadata were
+regenerated for the added library.
+
+This accepts the staged evidence binding contract, not a runnable image, image
+permissions, producer authentication, physical-resource acceptance, installation
+or production. Public format-4 image verification remains disabled. The selected
+saved build still refers to its original captured package/tool inputs; its
+eighteen compiler sources match current bytes. This does not claim a fresh full
+package bootstrap from that historical receipt. No image was exported and no
+command was installed or deployed. The first native attempt correctly refused
+a concurrently changed bound helper; the complete successful rerun uses fixed
+current inputs.
+The final release audit independently reproduces all 234 current package
+artifacts and remains 21/29 with the same eight release inventory, runtime-boundary
+and installation failures. Its result is retained as `release-audit.json` with
+this checkpoint's source snapshots and logs.
+
+### Darwin CPU Exit-Publication Recovery (2026-10-30)
+
+The resource probe now handles the observed permission-denied termination/exit
+publication race without accepting `EPERM` as proof of enforcement. After a
+CPU-ceiling group kill is denied, it keeps the same leader unreaped and performs
+at most ten additional nonblocking exit observations, separated by 10 ms sleep
+requests. Only that leader's actual waitable exit permits normal accounting;
+continued liveness, wait/sleep errors or exhaustion still suppress the resource
+report. The existing wall alarm remains active. CPU thresholds, inherited limits,
+process-group cleanup and Linux behavior are unchanged.
+
+A deterministic Darwin fixture kills the leader but returns `EPERM`, then hides
+three nonblocking exit observations; all three repetitions now return the real
+SIGKILL result and measured CPU usage. A denied kill while the leader remains
+alive still fails closed, as do injected wait and sleep errors during recovery.
+The focused resource suite passed 38/38 before the final error variants were
+added. Two consecutive full runs of the final test code pass 872/872, including
+those variants and the formerly failing real busy-worker check. An earlier
+intermediate full run also passed 872/872; logs retain their original scope.
+Source snapshots and logs are in `build/verification/cpu-exit-publication/`.
+
+This resolves the observed test failure and verifies bounded exit-publication
+recovery, not complete physical-resource acceptance. The CPU policy still
+observes only the leader and is not a tree-wide aggregate budget. Linux target
+runs, sustained resource soaks, runnable staged-image/bootstrap integration and
+public command migration remain open. No package-language sources changed; the
+prior 411-check package run remains the latest full package suite. Nothing was
+exported, installed or deployed and no provider was called.
+The final release audit reproduces all 233 current package artifacts and remains
+21/29 with the same eight release inventory, runtime-boundary and installation
+failures. Its report is retained alongside the logs; the source-bound checkpoint
+index is `build/verification/cpu-exit-publication.json`.
+
+### Actual Compiler Payload Admission (2026-10-30)
+
+`scripts/native-pipeline-image-payloads.mjs` now reads a local build through its
+externally pinned receipt and maps the exact four stage executables, four C files,
+four bytecode files and eighteen compiler sources into their thirty fixed image
+roles. It requires the expected stage entry names and exact `.oox` source closure,
+checks C/bytecode framing and UTF-8 sources, and can require byte-for-byte matches
+against current compiler sources. The underlying checked reader enforces the
+saved private executable permissions and rejects altered files or receipts.
+It supplies neither a launcher nor staged bootstrap evidence and does not write
+an image. Four focused mapping tests cover positive mapping, changed entries,
+extra/missing sources, malformed artifacts, receipt/permission changes and current
+source drift.
+
+The inventory smoke test's `--local-build directory pinned-receipt-sha256` mode
+now sends those actual retained compiler bytes through the native coordinator.
+All 392 optimized/sanitized checks pass. The thirty compiler payloads total
+12,348,149 bytes; the test's complete manifest/inventory totals 12,352,582 bytes
+including explicitly labelled fixture launcher and bootstrap-evidence slots.
+Those two placeholders are not runnable-image acceptance. The saved receipt and
+current compiler sources are checked again after both runs. CI now selects its
+own freshly retained build using its trusted preceding report rather than testing
+only synthetic inventory bytes. Local YAML parsing passes; this is not a claim
+that the remote platform matrix has run. Evidence is in
+`build/verification/pipeline-real-payloads/`.
+
+The full tooling run initially passed 870/871: the recurring Darwin CPU supervision
+test failed with `native resource probe CPU termination: Operation not permitted`.
+Its isolated repeat passes, but the cause has not been resolved. The failed run
+and repeat are retained; no assertion, CPU policy or termination behavior was
+weakened. Physical-resource acceptance remains open. A second full tooling run
+also passes 870/871 with the same CPU termination
+failure; this is now reproducible in the full suite, not just an unexplained
+historical observation. The suite is not green. The next hardening task must
+resolve this termination race with deterministic regression coverage rather than
+accepting isolated repeats as a fix. The CI shell block also passes syntax checks.
+No package-language sources changed; the prior 411-check package suite remains
+the latest full package run.
+Image executable permissions, staged bootstrap-evidence semantics, producer
+authentication, writer/public-verifier integration and command migration remain
+unaccepted. Nothing was exported, installed or deployed.
+The fresh release audit reproduces all 233 current package artifacts and remains
+21/29 with the eight existing release inventory, runtime-boundary and installation
+failures. Its result does not override the separately failing CPU tooling test.
+`release-audit.json` is retained with this checkpoint's evidence.
+
+### Bounded Snapshot Coordinator (2026-10-30)
+
+`scripts/native-pipeline-snapshots.mjs` now coordinates all 32 fixed staged-image
+paths against one externally pinned manifest. Before invoking its trusted native
+process adapter it checks complete routing inventory, per-batch admission and an
+explicit 16,777,216-byte retained-data ceiling (including the manifest). It copies
+all payloads before callbacks, requires successful quiet exact acknowledgements
+from every native selected-file verification, refuses adapter buffer mutation,
+and returns detached checked snapshots only after all 32 succeed. Callers must
+consume those returned bytes rather than reopen unverified image paths. The
+adapter is trusted host code, never code chosen by the image. Manifest semantics
+remain enforced by the language-owned policy on every native invocation.
+
+All 328 optimized/sanitized native checks pass, including 32 coordinated native
+verifications in each build of a complete 12,804,392-byte binary fixture inventory.
+Each process stays within the unchanged 8 MiB source/asset budget. Six focused
+coordinator tests cover incomplete inventories, duplicate keys, pin/payload
+substitution, native failure, cancellation, malformed acknowledgements, mutation
+and byte ceilings; all 867 tooling tests pass. Native source-bound evidence and
+logs are in `build/verification/pipeline-snapshot-coordinator/`. No package-language
+sources changed in this checkpoint; the preceding 411-check package suite remains
+the latest full package run.
+
+The 16 MiB ceiling is a new coordinator data bound, not a change to the legacy
+image verifier or native loader, and not physical-resource acceptance. This
+fixture proves complete bounded snapshot coordination, not a runnable staged
+image, executable permissions, bootstrap evidence semantics or producer
+authentication. Writer/public-verifier integration, actual retained stage payload
+admission and command migration remain open. Nothing was installed, deployed or
+exported. The provider-free compiled app passed six requests without hydration
+or job cleanup; security and editor reports were refreshed. A first native run
+caught reuse of a large fixture across build variants; fixture reset was fixed
+before the complete successful rerun, without changing production limits.
+The refreshed benchmark covers all 233 sources. The final release audit
+independently reproduces all 233 package artifacts and returns to 21/29: the four
+stale report failures are cleared, while the eight release inventory, runtime
+boundary and installation gates remain failed. Its `release-audit.json` is
+retained with the coordinator evidence. This is not production acceptance.
+
+### Per-File Staged Snapshot Verification (2026-10-30)
+
+The language-owned `NativeImageIntegrity.pipelineFile:` API verifies one selected
+binary snapshot against a pinned complete format-4 manifest. It still validates
+all 32 inventory records, unique allowed paths, canonical positive bounded sizes
+and lowercase digests, including records whose payloads are not granted in this
+invocation. Empty/unsafe selections, absent selected grants and selected size or
+digest substitutions are refused. The whole-inventory and legacy APIs retain
+their behavior and the native startup snapshot budget remains 8 MiB.
+
+All 264 optimized/sanitized native policy checks pass, including acceptance and
+missing-grant refusal for each of the 32 individual selections, malformed
+unselected metadata, incomplete/duplicate inventories and exact startup budget
+boundaries. The source/VM contract passes ten schema/profile cases, and both
+legacy integrity harness checks pass without changing the VM call-depth limit.
+Native evidence is `build/verification/pipeline-inventory-selected.json`.
+The 233-source package build, all 411 package checks and 99 focused image and
+local-retention tooling tests pass. Logs are retained in the adjacent
+`build/verification/pipeline-inventory-selected/` directory. The full tooling
+suite was not rerun at this checkpoint.
+The fresh release audit independently reproduces all 233 current package
+artifacts but passes 17/29: the eight existing release inventory, boundary and
+installation failures remain, and the source change invalidates the older
+benchmark, load, security and LSP reports. Those four source-bound reports must
+be regenerated; their historical passes are not current acceptance evidence.
+`release-audit.json` is retained with the logs.
+
+This is the native primitive for bounded one-file batches, not completed image
+admission. A coordinator must cover every path against the same trusted manifest
+and retain the checked snapshots for publication/use; permissions, staged
+bootstrap evidence, physical resource acceptance and actual image integration
+remain required. The public image verifier still rejects format 4. No image was
+exported and no command was installed or deployed. Historical receipts below
+retain their original input scope; the prior whole-inventory proof's source hash
+is superseded by this report, not silently reused.
+
+### Native Snapshot Admission Boundary (2026-10-30)
+
+The inventory smoke test now executes exact startup snapshot boundary checks
+under both optimized and address/undefined-behavior sanitized builds. A two-byte
+text source plus an 8,388,606-byte binary asset is accepted; adding one byte is
+refused before the language entry point runs, with no standard output. All 118
+inventory checks and eight local-retention tests pass. Source and binary-asset
+grants share the native loader's 8,388,608-byte aggregate budget and 256-grant
+count; the compiler resource profile does not enlarge that snapshot budget.
+Evidence is `build/verification/pipeline-inventory-boundary.json`.
+The fresh release audit reproduces all 233 package bytecode artifacts and remains
+21/29 with the same eight failures; its report is
+`build/verification/pipeline-inventory-boundary-audit.json`. No package-language
+sources changed, and the complete package test suite was not rerun here.
+
+This confirms that the complete measured staged payload cannot be admitted by
+the current single-process snapshot verifier. Fixing only the JavaScript image
+size check would not fix admission. The next implementation must provide an
+explicit bounded staged-image admission design, including native loading and
+resource verification, or a complete bounded multi-process verification protocol.
+Required payloads must not be omitted. No runtime limit, source compiler,
+public command, installation or deployment changed at this checkpoint; physical
+resource acceptance and actual staged-image verification remain open.
+
+### Retained Executable Stage Payloads (2026-10-29)
+
+`scripts/native-compiler-pipeline-smoke.mjs --retain-local-build` now saves the
+four normal second-generation executables with their exact C, bytecode and
+26 captured verification inputs in a fresh private local build directory. It
+does so only after all 84 normal/sanitized pipeline checks pass, then executes
+the saved chain through eight additional complete bytecode/C reproduction
+checks. The source-bound receipt records every payload's bytes, digest and
+permissions. The checked reader requires an externally pinned receipt digest,
+rejects symlinks, hard links, unexpected files, changed modes and altered bytes,
+and returns checked in-memory snapshots to the next build consumer. This is
+local artifact retention, not an image writer, atomic installer or producer
+authentication mechanism. CI runs the retention check and saves its report;
+it does not archive a portable staged image.
+
+Eight focused retention tests and all 861 tooling tests pass. The package's
+`.oox` sources are unchanged at this checkpoint; release audit independently
+reproduces all 233 current artifacts and remains 21/29 with the same eight
+release inventory, runtime-boundary and installation failures. The prior
+114-check inventory-policy proof still matches its current inputs. Evidence is
+`build/verification/pipeline-local-build.json` and its adjacent directory.
+
+The actual retained files expose another unaccepted image constraint: the
+twelve stage executable/C/bytecode payloads plus eighteen stage sources total
+12,348,149 bytes before the launcher or bootstrap report. That exceeds the
+legacy image verifier's 8,388,608-byte aggregate snapshot limit. The local store
+is 14,397,591 bytes including bootstrap/tool inputs; it is not subject to or
+accepted as that legacy image. No existing limit was raised. The staged image
+resource/admission contract must address the measured complete payload before
+writer, verifier and public command integration can be accepted. Nothing was
+installed, deployed or exported; no provider was called and no historical job
+was restored. Earlier checkpoints retain their original scope.
+
+### Staged Image Inventory Verification (2026-10-29)
+
+`NativeImageIntegrity.pipeline` now creates a distinct format-4 verifier. Its
+fixed inventory requires the launcher, four actual stage executables, four C
+files, four bytecode files, bootstrap evidence and eighteen stage-source files.
+All 32 immutable binary snapshots must be explicitly granted and match exact
+sizes and SHA-256 digests. The manifest is independently bound to its expected
+digest; unsafe, unknown, duplicate and missing paths are refused. The default
+instance retains the nine-file format-3 policy and its original parser bounds.
+The staged profile alone allows 512 JSON items within the same character bound.
+
+All 114 normal/sanitized native checks pass, including separate refusal of every
+missing snapshot and legacy/staged profile separation. The source/VM contract
+passes its nine schema/profile cases. The existing two image-integrity harness
+checks pass at the original VM call-depth limit: profile selection uses a
+separate instance, not an extra forwarding frame on the parser call chain.
+All 233 sources build and typecheck; 411 package checks, 197 CLI tests and 853
+tooling tests pass. Benchmark, security and six provider-free compiled-app
+requests pass without hydration or job cleanup.
+
+These are inventory-policy fixtures, not an assembled runnable staged image.
+Executable permissions, staged bootstrap-evidence semantics, origin/signatures,
+image writer/export and public command integration remain unaccepted. The public
+JavaScript image verifier still rejects format 4. No image was exported, no
+installed command changed and nothing was deployed. An intermediate tooling run
+failed to produce a CPU-supervision report; its focused repeat and complete
+853-test rerun pass, but the cause was not established and physical resource
+acceptance remains open. Earlier checkpoints below retain their recorded scope.
+The final release audit independently reproduces all 233 package artifacts and
+remains 21/29 with the same eight failures documented below. Source-bound
+evidence, including the failed intermediate runs, is retained in
+`build/verification/pipeline-inventory.json` and its adjacent directory. The prior
+84-check compiler/build proof still matches all of its current input hashes.
+
+### Native Build And Publication Contract (2026-10-29)
+
+`oox-compiler-pipeline.oox` now implements source build, bytecode build, private
+destination creation and identity-checked executable publication through
+`runtime/native-pipeline-build.oox`. It invokes an explicitly granted C compiler
+with fixed arguments, requires successful quiet completion and admits the
+result through the execute-directory provider. Diagnostics and unexpected tool
+output are not relayed. Missing executables are refused by the admission provider
+before any successful acknowledgement. Publication preserves the directory
+identity/mode check, immutable executable snapshot and explicit executable-output
+grant; it does not grant general installation authority.
+
+All 84 normal/sanitized native pipeline checks pass under unchanged limits.
+They retain exact bytecode/C reproduction and executed second-generation chains
+for all four compiler stages. Eighteen additional checks build from source and
+bytecode, execute built and published programs, reject malformed publication
+receipts and refuse compiler failure, private stderr, unexpected stdout and
+missing executable output. The seven pipeline contract tests and three package
+admission tests pass. All 233 sources build and typecheck; 411 package checks,
+197 CLI tests and 853 tooling tests pass. The benchmark covers 233 sources,
+security reports zero warnings, and six local compiled-app requests pass without
+model hydration or job cleanup. The final release audit reproduces all 233
+package artifacts and remains 21/29 with the same eight failures listed below.
+Source-bound evidence is `build/verification/compiler-pipeline-build.json` and
+its adjacent directory. Earlier checkpoints are historical for their inputs.
+
+This closes the local build/publication protocol prerequisite, not public command
+or image migration. The legacy launcher, image inventory and default Rust host
+are unchanged. Release inventory/install, runtime boundary and remaining
+Linux/resource, sustained-soak and clean-host/staging/model gates remain open.
+Only private temporary fixture executables were published; nothing was installed,
+deployed or exported. No live-provider call or historical-job restoration occurred.
+
+### Self-Rebuilding Native Pipeline (2026-10-29)
+
+The new `oox-compiler-pipeline.oox` entry now owns successful capture, body
+compilation and C lowering in executable language code. It passes the project
+directory descriptor only to capture, publishes the entry through a fixed
+artifact, validates canonical acknowledgements and binds each handoff to its
+exact digest. The body retains four immutable artifact grants. No raw-source
+compiler, C backend, host JSON parser or Rust spawning fallback is embedded in
+the orchestrator. This is a separate local entry, not the default public command.
+
+All 66 native pipeline checks pass across normal and sanitized parents. Each
+reproduces complete bytecode and C for the actual capture, body, pipeline and
+backend units, builds second-generation executables, then executes that rebuilt
+chain to reproduce all four units again exactly. Eleven altered-payload, mutated
+receipt, missing/extra framing, missing-field and private-stderr cases are refused
+in each variant. No instruction, deadline or publication bound was increased.
+Process limits are still per process; aggregate descendant resource acceptance
+is not implied. Successful trusted executables remain the source of authority;
+digest receipts do not authenticate arbitrary producers.
+
+The 100 capture/body native regressions, six pipeline contract tests and three
+package-admission tests pass. All 232 sources build and typecheck; 411 package
+checks, 197 CLI tests and 853 tooling tests pass. The benchmark covers 232 sources;
+security reports zero warnings. Six compiled-app requests pass without model
+hydration or historical-job cleanup. Source-bound native evidence and logs are
+retained in `build/verification/compiler-pipeline/`.
+The final release audit reproduces all 232 current package bytecode artifacts
+and remains 21/29. Its eight failures are `release_package_digest`,
+`release_sources`, `release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary` and `install_manifest`.
+The combined verification receipt is `build/verification/compiler-pipeline.json`.
+
+This resolves complete executable staged self-reproduction for the replacement
+pipeline, not the former monolithic entry's recorded budget failures. Public
+build/run/serve and command/image migration, default Rust-host removal, release
+inventory/install and remaining Linux/resource, sustained-soak and clean-host,
+staging/model acceptance gates remain open. No installation, deployment, image
+export, live-provider call or restoration of the 1,749 missing jobs occurred.
+Earlier checkpoints below describe their recorded historical inputs.
+
+### Source Directory Delegation (2026-10-29)
+
+The native compiler now supports `Process.runTextWithSourceDirectory`: a
+language-owned orchestrator can delegate its selected project directory through
+a held descriptor while using a separate working directory. No physical project
+path is forwarded or reopened. Ordinary child execution still inherits no source
+descriptors. Child startup validates inherited handles before opening any other
+grant, preventing descriptor-number reuse from turning output authority into
+read authority. A separately owned transfer duplicate also supports source grants
+in closed standard-stream slots without consuming the parent's original handle.
+Existing per-process argument, deadline, capture and root quotas remain in force;
+this does not prove an aggregate descendant resource budget.
+
+Three focused forwarding tests and all 14 directory regressions pass, normally
+and with sanitizers. Coverage includes selected-handle-only inheritance, separate
+cwd/source roots, directory-path replacement, forced descriptor 0, closed stdin,
+argument overhead, unavailable roots, malformed inherited handles and output-only
+descriptor alias refusal. The three process-gate tests retain their refusal,
+signal, cancellation and reaping assertions. A reaper test hook now targets the
+shared process implementation; no production signal/reaper guard was weakened.
+The current native compiler/backend also compile and execute the forwarding
+parent/child pair end to end without Rust spawning or filesystem fallbacks.
+All 229 sources build; 411 package checks, 197 CLI tests and 853 tooling tests
+pass. Syntax projections match all 235 package/literal inputs. Exact compiler
+self-reproduction uses 37,081,530/36,491,655 VM instructions under unchanged
+limits. Two fresh 20-stage native bootstraps reproduce current artifacts exactly.
+The 100 preparation/body and 18 captured-compiler native regressions pass;
+staged component checks pass 50 while both required monolithic self-builds fail.
+Six provider-free compiled-app requests pass without hydration or job cleanup;
+security reports zero warnings. Release audit independently reproduces all 229
+package artifacts and remains 21/29 with the same eight release inventory,
+runtime-boundary and installation failures documented below.
+
+The public compiler pipeline is still unintegrated. This closes the descriptor
+delegation prerequisite, not trusted capture/body/lowering sequencing or complete
+staged self-reproduction. The required monolithic staged self-build still fails
+its unchanged instruction budget. Default Rust-host removal, command/image
+migration, release/install and remaining Linux/resource, sustained-soak and
+clean-host/staging/model gates remain open. Current scoped evidence is
+`build/verification/source-transfer-final.json` and its adjacent directory.
+No install, deployment, image export, live-provider call or restoration of the
+1,749 missing historical jobs occurred. Earlier checkpoints remain historical
+for their recorded hashes.
+
+### Production Body Entry And Artifact Grants (2026-10-29)
+
+`File.readArtifact` now consumes explicit, read-only immutable startup snapshots.
+Four grants of at most 8 MiB each carry the preparation receipt and three role
+files without narrowing the existing shared ordinary-source allowance or granting
+reads through output permissions. Descriptor metadata and strict UTF-8 checks
+refuse unsafe files and observed mutation before execution. The additional
+32 MiB snapshot bound is explicit; it is not a whole-process RSS acceptance claim.
+See `docs/native-artifact-inputs.md` for the contract and authority boundaries.
+
+The actual `oox-compiler-body.oox` entry now replaces the generated test body
+driver. All 100 normal/sanitized preparation/body checks pass, including exact
+reproduction of both production stage units, immutable captured input, canonical
+receipt refusal and acknowledged bytecode publication. Three focused artifact
+tests pass, including 35 native authority cases, maximum-sized snapshots and
+deterministic mutation detection; the complete directory suite passes 11 tests.
+Source/VM receipt tests pass four, package admission three, syntax six, CLI 197
+and tooling 853. All 229 sources build; 411 package checks pass. Exact core
+self-reproduction uses 37,048,042/36,458,600 VM instructions under unchanged limits.
+Two fresh 20-stage native bootstraps reproduce the compiler/backend/legacy entry
+exactly. Captured compiler regression checks pass 18; the staged entry passes
+50 component checks but still fails both required monolithic self-builds.
+Six provider-free compiled-app requests pass without model hydration or job
+cleanup; security reports zero warnings. Release audit independently reproduces
+all 229 package artifacts and remains 21/29, with the same eight release
+inventory, runtime-boundary and installation failures listed below.
+
+These are executable production stages, not a completed public compiler pipeline.
+Trusted production orchestration, lowering/command/image integration and full
+staged self-reproduction remain required. The existing monolithic staged entry
+still fails its instruction budget; passing per-stage checks do not waive it.
+Default Rust-host removal and the release/install, Linux/resource, sustained-soak
+and clean-host/staging/model gates remain open. Current scoped evidence is
+`build/verification/artifact-input.json` and its adjacent directory. No install,
+deployment, image export, live-provider call or historical-job restoration occurs.
+Earlier checkpoints below remain historical for their recorded source hashes.
+
+### Verified Compiler Preparation Handoff (2026-10-29)
+
+The compiler now has separate native preparation and body-compilation units.
+`oox-compiler-capture.oox` captures and admits the source graph once, then
+publishes exact lexical, discovery and debug files with a small digest receipt.
+`oox-captured-bytecode.oox` verifies that receipt with language-owned unique JSON
+parsing and exact size/hash/framing checks before semantic compilation. It does
+not import source collection or raw source admission, or reopen source files.
+The existing captured compiler method retains its previous validation order.
+The receipt is a successful trusted producer's acknowledgement, not independent
+authentication of arbitrary supplied tokens or an atomic three-file rename.
+
+All 92 normal/sanitized native checks pass, including exact reproduction of each
+stage unit, complete legacy-output parity, Unicode entry paths, immutable
+captured inputs and a lexical output larger than the existing stdout bound.
+Four focused source/VM tests pass, including twelve receipt refusal cases in
+both execution modes. No instruction, deadline or publication limit was raised.
+The test body driver supplies file IO only; production `.oox` owns validation.
+All 228 sources build and typecheck; all 411 package checks, 197 CLI tests and
+853 tooling tests pass. Exact core compiler self-reproduction retains
+37,047,294/36,457,854 VM instructions. Six local compiled-app requests pass
+without model hydration or job cleanup; security reports zero warnings.
+The final release audit independently reproduces all 228 package bytecode
+artifacts and remains 21/29. The eight failures are `release_package_digest`,
+`release_sources`, `release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary` and `install_manifest`.
+Existing unchanged compiler/backend references retain their two prior verified
+20-stage bootstrap reports; no fresh bootstrap run is claimed for this checkpoint.
+
+This is a verified component milestone, not the completed executable pipeline.
+Explicit production readback/transport, staged command/image integration and
+required full staged self-reproduction remain open. The current monolithic
+staged entry still fails its unchanged instruction budget in both native
+variants; its 50 passing component checks do not waive that failure. The
+default Rust host remains. Scoped evidence is
+`build/verification/compiler-preparation.json` and its adjacent directory.
+No install, deployment, image export, live-provider call or restoration of the
+1,749 missing historical jobs occurred. Earlier checkpoints certify only their
+recorded input hashes.
+
+### Bounded Raw Source Runs (2026-10-29)
+
+`SourceCursor.takeAsciiWhile:` now provides a bounded span operation in source
+execution, bytecode, the scalar VM and generated C. The language-owned raw lexer
+chooses its identifier, digit and exact whitespace alphabets. Unicode/NUL
+boundaries, atomic import publication, integer/token limits and complete grammar
+admission are preserved. Native alphabet validation and scanned bytes remain
+metered. No compiler instruction or deadline limit was increased.
+
+The focused long-run differential drops from 231,379 to 22,464 VM instructions;
+this is not an overall compiler speedup or completion estimate. Exact scanner
+state comparisons cover 656 inputs, and compiler projections match all 232
+package/literal inputs. Source/VM/scalar and normal/sanitized native checks cover
+borrowed state, retained views, invalid arguments and work-budget refusals.
+All 226 sources build and typecheck; all 411 package checks pass.
+
+The regenerated native backend and compiler reproduce exactly. All 50 staged
+component checks pass, but required staged captured self-reproduction still
+exceeds the unchanged instruction limit, normally and with sanitizers. This
+remains a failed migration gate, not an ignored test. The default command,
+image format and Rust host are not migrated. Scoped evidence is
+`build/verification/cursor-span.json` and its adjacent directory. No install,
+image export, deployment, live-provider call or historical-job restoration
+occurred. Older checkpoints below certify only their recorded inputs.
+
+### Executable Staged Compiler Contract (2026-10-29)
+
+`oox-staged-compiler.oox` now executes captured-source compilation and delegates
+lowering to a separately granted native backend through the language-owned
+`NativeCompilerBackend` contract. The frontend does not embed `NativeC`. It
+supports `bytecode`, `compile` (the default) and `lower`; build/publication modes
+are explicitly refused rather than silently routed to the legacy command.
+This removes the backend's implementation from the frontend's compilation unit,
+without splitting application semantic validation or increasing resource limits.
+
+Normal and ASan/UBSan execution each pass 25 component checks: complete bytecode
+and C parity, import deduplication/library-main removal, parent syntax admission,
+fixed backend arguments, empty child environment, publication/grant failures,
+deadlines, signals, output bounds, framing and redacted diagnostics. A dedicated
+staged backend verifies the frontend's SHA-256 over the exact published bytecode
+before lowering; substituted working-directory input is refused. A metadata
+artifact larger than 4 MiB retains the existing 8 MiB input/publication contract.
+Three source/VM contract tests cover early rejection, digest binding, diagnostic
+reset and limits; LF and CRLF bytecode retain complete output parity.
+The argument scanner also preserves 29,282 malformed/nested boundary cases and
+complete outputs for the compiler, legacy entry and staged entry under the
+original 50-million/30-second limits. Its whole-input savings are small; they are
+not reported as resolution of the combined-entry budget blocker.
+
+The required staged captured self-reproduction gate still refuses the native
+instruction budget, both normally and with sanitizers. Consequently
+`node scripts/native-staged-compiler-smoke.mjs` intentionally exits nonzero after
+reporting its passing component checks and failed required self-admission. No
+gate was ignored, weakened or promoted. The default command, image inventory and
+Rust host have not been migrated. Staged self-admission and command/image
+integration remain work, not acceptance claims.
+
+Local builds cover 226 sources. Exact compiler self-reproduction uses
+37,047,294/36,457,854 VM instructions; local native compiler/legacy-command
+references are refreshed only after artifact parity and native reproduction.
+Scoped evidence is `build/verification/staged-compiler.json` and its adjacent
+directory. Earlier checkpoints below are historical for their recorded hashes.
+No install, image export, deployment, live-provider call or historical-job
+restoration occurred.
+
+### Bounded Validation Cursor Advancement (2026-10-29)
+
+`TokenCursor.advance:` now consumes a clamped number of normalized records and
+returns the actual count. Source execution, bytecode, the scalar VM and generated
+C agree on empty records, CRLF, Unicode/NUL, borrowed state and EOF. Invalid
+arguments do not move the cursor; native record/byte work stays metered under the
+unchanged limits. The compiler retains its language-owned scope selection and
+fallback policy, using the primitive only for alignment and restart traversal.
+
+Four focused tests pass, including 1,120 old/new complete scope-state comparisons,
+normal and ASan/UBSan native execution, cursor collection and budget refusal.
+The long alignment fixture drops from 74,251 to 530 VM steps. Exact compiler
+self-reproduction passes at 37,063,326/36,474,670 steps under the original
+50-million-step/30-second budgets. Existing complete-output comparisons pass;
+the combined legacy entry uses 48,421,348 steps. All 223 sources build, 411
+package checks pass, and native compiler/backend artifacts reproduce exactly.
+Two refreshed 20-stage bootstraps and captured-input normal/sanitized checks pass.
+CLI units pass 197, serial integrations 113 with 13 existing ignores, and tooling
+853. Security passes 29 checks with zero warnings; six provider-free compiled
+requests complete without failures. The final release audit remains 21/29 and
+independently reproduces all 223 package artifacts. The same eight release
+inventory, runtime-boundary and install checks listed below remain failures.
+Local native compiler/backend/legacy-command executables and the entry C artifact
+are refreshed, with entry C matching the bootstrap hash and hello output matching
+the verified compiler. Their previous local copies are retained. This does not
+update installed copies or export an image.
+
+This is a verified optimization, not completion of the native entry migration.
+A private combined captured-input entry still refuses the unchanged VM and native
+instruction budgets; its failed attempts and profile are retained rather than
+promoted. The default Rust host remains. Release/runtime-boundary/install,
+Linux/resource, sustained-soak and clean-host/staging/model gates are still open.
+No install, image export, deployment or live-provider call is authorized by this
+checkpoint. Current scoped evidence is `build/verification/cursor-advance.json`
+and `build/verification/cursor-advance/`; the captured-compiler receipt below is
+historical for its recorded source hashes.
+
+### Captured Compiler Input (2026-10-29)
+
+The previously stopped captured-source integration now builds as one of all 223
+package sources. `oox-captured-compiler.oox` consumes admitted capture records for
+compiler tokens, imports and debug metadata, without reopening source files.
+The syntax checker publishes a separate, exact compiler projection only after
+whole-parent admission. Its decoded-value table retains import strings only;
+ordinary strings are still fully lexically validated. Projection bytes match
+the legacy lexer across the package and literal-boundary fixtures (229 inputs).
+
+Normal and ASan/UBSan native execution each pass nine complete-output checks,
+including actual compiler-source compilation with zero ordinary source grants.
+The ordinary package command passes 411 checks; CLI units pass 197 and serial
+integrations pass 113 with 13 existing ignores. Focused module tests pass 13,
+syntax tests five, field tests eleven, and tooling 853. Exact self-reproduction
+uses 38,116,187/37,469,020 instructions under unchanged limits. Existing complete
+output comparisons pass, including the combined entry at 49,632,177/50,000,000.
+The local package artifacts and generated compiler C reference were regenerated;
+the original C reference is retained with the scoped verification evidence.
+Two fresh 20-stage native bootstraps pass with exact regeneration. The standalone
+collector also retains all 50 normal/sanitized checks, and six provider-free
+compiled-app requests complete without failures. Security passes with zero
+warnings; benchmark and editor metadata are refreshed.
+
+Release audit remains 21/29 and independently reproduces all 223 package bytecode
+artifacts. Failures are `release_package_digest`, `release_sources`,
+`release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary` and `install_manifest`. No release
+or install manifest was rewritten to hide them. The source-bound receipt and
+retained passing/failed attempts are `build/verification/captured-compiler.json`
+and `build/verification/captured-compiler/`.
+
+The improvements conservatively filter field/argument scan rows, retain one
+exact-source/class-bound declaration position, and bypass an unnecessary compiler
+forwarder to preserve the existing shallow call-depth harness. Tests cover 13,122
+argument-boundary cases and 2,820 cases per field comparison, including malformed
+depth, line endings, source changes and reuse. No resource limit was raised.
+Earlier budget failures, a superseded historical microbenchmark interaction and
+the stale-C-reference bootstrap refusal are retained, not reported as acceptance.
+
+This closes the additive captured-input path, not production readiness. The
+default Rust host and existing native command/image still need migration, and
+current Linux/resource evidence, sustained soaks, clean-host/staging/model and
+release/install gates remain open. No installation, image export, deployment or
+live-provider calls occurred. The historical 1,749 missing job/progress entries
+have not been restored. Older checkpoints below describe their earlier states;
+see [Native Source Collection](native-source-imports.md) for the current contract.
+
+### Native Filesystem Collection
+
+`oox-source-collector.oox` now combines descriptor-bound immutable source
+capture with the existing language-owned import graph. The new `SourceSyntax`
+raw-source lexer/parser validates the entire parent before any import is followed;
+imports remain unpublished on malformed suffixes. This is full syntactic
+admission, not the compiler's partial syntax scan or a Rust parser fallback.
+Collection deduplicates exact resolved paths, emits dependency postorder and
+returns no partial source array on a later policy/syntax failure.
+
+Differential parser checks cover all 222 declared package sources, focused
+lexical/grammar cases, truncations, explicit limits, import publication and
+recovery. The C-seeded native pipeline passes 25 checks in each normal and
+ASan/UBSan build, including actual compiler-source capture/admission, exact-byte
+allowance, shared dependencies, malformed parent before missing child and failure
+after an earlier sibling. Sanitizer options control symbolization/UB reporting
+only; checks remain active and stderr must be empty. No resource caps increased.
+See [Native Source Collection](native-source-imports.md) for the exact contract
+and `build/verification/native-source-collector.json` for scoped evidence.
+
+Final verification passes: selected engine 319/zero failures/21 existing ignores,
+plus the separate ASCII-storage regression; package 411, CLI 197, serial
+integrations 107, tooling 853 and security 29/zero warnings. Both 20-stage native
+bootstraps and six provider-free local compiled-app requests pass. Exact compiler
+self-reproduction remains 38,335,840/37,690,565 under unchanged limits. Release
+audit reproduces all 222 bytecode artifacts but remains 21/29, with the same eight
+release metadata/runtime-boundary/install failures. An initial stale 220-source
+test expectation was corrected to 222 with explicit module-presence assertions;
+the full selected suite was then rerun successfully. Failed attempts are retained.
+
+This collector is not yet connected to compiler token assembly or debug metadata:
+those paths still reopen sources. Preserving both preorder metadata and postorder
+tokens while consuming only captured text is the next integration gate. The
+default Rust host, current Linux/resource evidence and broader production gates
+remain open. Historical checkpoints below describe their earlier source states.
+
+### Compiler Comparison Recovery
+
+The three previously failing complete-output comparisons now pass at their
+original 50-million-instruction/30-second limits. All eight paired compiler,
+combined-entry and HTTP outputs remain identical. Only call/message tail scans
+and a per-invocation lexer symbol-map alias changed: closing-depth checks run
+when depth changes, while punctuation reuses the same Json map within a call.
+EOF, opener, prior-error and mutable-map behavior remain covered.
+
+Exact compiler self-reproduction passes at 38,335,840/37,690,565 instructions.
+The current combined-entry comparison consumes 49,953,751/50,000,000, leaving
+46,249 instructions; its worst counterfactual consumes 49,972,280. The native
+combined-entry diagnostic completes at 79,476,464/80,000,000 (523,536 headroom).
+No limits were raised. These narrow margins are not scalability acceptance.
+The scoped evidence is `build/verification/compiler-tail-symbol.json`.
+
+Current verification: selected engine tests 316 passed/zero failed/21 existing
+ignores, plus the separately selected ASCII-storage regression; both new tests
+also pass after formatting. All 411 package checks, 197 CLI units, 107 serial
+integrations, 853 tooling tests and 29 security checks pass. Two current-source
+20-stage C-seeded native bootstraps pass, with independently retained matching
+entry C; the actual bounded-source read pipeline and six provider-free local
+compiled-app requests also pass. The local host/package artifacts and compiler
+C reference were rebuilt; the driver C remains unchanged.
+
+Release audit remains 21/29: `release_package_digest`, `release_sources`,
+`release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary` and `install_manifest` fail.
+The compiler gate independently reproduces all 220 package bytecode artifacts.
+No release/install record was rewritten to conceal these failures.
+
+The bounded-capture checkpoint below is historical, including its three failed
+comparison gates. Their recovery does not establish production readiness or
+zero-Rust acceptance. Native filesystem import collection and whole-parent
+parser admission, default Rust-host removal, current Linux/resource evidence,
+sustained soaks, clean-host/staging/model acceptance and release/install gates
+remain open. No live provider calls, installation or deployment are authorized
+by this local verification checkpoint; automation remains paused. The historical
+loss of 1,749 job/progress entries has not been restored.
+
+### Bounded Native Source Reads
+
+The additive native-only `Directory.captureSourceBounded(root, relative,
+maxBytes)` validates a zero-through-8-MiB byte allowance before per-call traversal,
+then takes the smaller of that allowance and the remaining shared source budget.
+Oversized regular files refuse before payload allocation or reads. Existing
+descriptor confinement, stability/UTF-8 checks, one-byte growth probe, immutable
+capture storage and the two-argument API remain intact. Source/VM paths refuse
+instead of falling back to Rust. This is a prerequisite, not automatic native
+filesystem import collection or whole-parent parser admission.
+
+Eight directory tests cover the existing provider plus three new regressions:
+32 normal/sanitized boundary executions, 12 instrumented executions and nine
+invalid-signature/type cases through both compilers. Oversize probes observe
+zero payload allocation/read; growth beyond a one-byte allowance reads at most
+two bytes and refuses without capture/byte-budget publication. Real shared-budget
+depletion, UTF-8 byte counts, path confinement and immutable repeated captures
+are exercised.
+
+The initial additive-source candidate exceeded the existing combined-entry
+budget. Safe static ASCII constants now cover short as well as long literals,
+with exact decoded carriage-return metadata; all GC root scans and marks remain.
+Paired execution checks 19 valid literals in both representations under normal
+and ASan/UBSan builds, real collection, owned fallback block liveness and exact
+malformed diagnostics. Static and genuinely arena-owned callback/buffer/arena
+fixtures remain separate so fault injection does not rely on obsolete constant
+ownership assumptions. Failed candidate and fixture-compilation logs are kept.
+
+Exact compiler reproduction passes at 38,365,518/37,720,668 instructions under
+the unchanged 50-million/30-second limits. The final combined-entry diagnostic
+completes at 79,509,058/80,000,000, leaving only 490,942 instructions. The new
+C representation intentionally differs from its seed, then reproduces exactly
+across generations two and three. The actual C-seeded native source-read pipeline
+also compiles and executes the bounded API at its exact 16-byte allowance.
+No limit increase or independent cold-bootstrap provenance is claimed.
+
+The selected engine suite is not green: 312 pass, three fail and 21 existing
+tests are ignored. The failures are counterfactual historical compiler variants
+compiling the current combined entry; they exceed their unchanged 50-million-
+instruction ceiling before completing the comparison matrix.
+The current compiler's combined-entry package-budget regression passes; that
+does not excuse the failed comparisons. Their complete failure/phase diagnostics
+are retained, and restoring them without increasing limits is the next compiler
+gate. The native runtime conformance fixture retains genuine owned-storage
+checks, without claiming a noncompacting arena can always allocate an aggregate
+capacity-sized pair after arbitrary growth/fragmentation.
+
+All 411 package checks, 197 CLI units, 107 serial integrations, 853 tooling tests
+and 29 security checks pass, with zero security warnings. Both current twenty-
+stage native bootstrap runs pass with matching fingerprints/stage outputs.
+Six provider-free compiled-host requests pass and the private server is reaped.
+Read-only release audit remains 21/29, including exact reproduction of all 220
+package bytecode artifacts; its eight release/install/runtime-boundary failures
+remain explicit and their acceptance records were not rewritten.
+
+Current acceptance and retained failures are recorded in
+`build/verification/bounded-source-capture.json`. Default Rust host/provider
+removal, automatic native imports, current Linux/physical-resource acceptance,
+sustained soaks, staging/clean-host and release/install gates remain open.
+Production and zero-Rust readiness remain false. No live-provider request,
+image export, installation or deployment occurred; automation remains paused.
+The process-gate checkpoint below is historical evidence for earlier sources.
+
+### Native Process Execution Gate
+
+The native process provider now holds each child on a private close-on-exec
+socket until the parent verifies its process group. Unknown group observations,
+including `EACCES`/`ESRCH` without a verified group, refuse. Cancellation and
+deadline checks use the original request budget. Cleanup kills both the group
+and its owned unreaped leader; signal handlers preserve errno. Unsupported
+SIGCHLD dispositions and automatic reaping refuse before pipes or fork.
+The token send is the release point, not a guarantee that later errors undo
+execution. Parent death after release and escaped descendants remain limitations.
+
+Three focused tests cover 32 real gate executions, 32 signal-handler evaluations
+and 12 paired reaper-admission evaluations across normal and ASan/UBSan builds.
+The first reaper baseline was invalid due to inherited signal configuration;
+it is retained but not counted. Corrected paired fixtures verify admission
+without creating unsafe children. The selected library suite passes 311 tests
+with zero failures and 21 existing ignores, including the real process stress
+fixture. The exact errno/cause of the historical 395-marker failure is still
+unknown; this change structurally removes the child-completion/group-check
+window rather than proving every possible startup race resolved.
+
+All 411 package checks, 197 CLI units, 107 serial integrations, 853 tooling
+tests and 29 security checks pass, with zero security warnings. Checkout
+compiler/VM support is covered by local TLS fixtures only; no live payment
+provider is exercised. A further module-assembly copy reduction preserves the
+72 paired scenarios. Exact compiler reproduction uses 38,347,616/37,703,055
+instructions under unchanged 50-million/30-second limits. The diagnostic
+combined entry uses 79,730,266/80,000,000 instructions, leaving only 269,734.
+No execution ceiling was raised.
+
+Both current twenty-stage native bootstrap runs pass with matching fingerprints
+and stage outputs. The private compiled service completes six provider-free
+requests with zero failures. Read-only release audit passes 21/29 checks,
+including exact reproduction of all 220 package bytecode artifacts. The eight
+failures concern stale package/source/asset/harness/artifact release records,
+runtime-boundary evidence and install records; none was rewritten as acceptance.
+Final evidence is recorded in `build/verification/process-exec-gate.json`.
+Default Rust host removal, native
+filesystem import collection, current Linux/physical-resource validation,
+sustained current-source soaks, staging/clean-host acceptance and the remaining
+release/install gates are not complete. Production and zero-Rust readiness
+remain false. No installation, image export, deployment or live-provider call
+occurred; automation remains paused.
+
+### Combined Native Bootstrap Restored Within Existing Limits
+
+The compiler now assembles small module metadata before joining the large
+constant/debug/body suffix. This avoids repeated large-suffix copies without
+changing fragment bytes, order or the 8 MiB `String.concat` ceiling. Three paired
+regressions cover 72 scenarios, including exact-limit admission and overflow
+errors. A keyword guard that did not fix native admission and a buffer candidate
+with different separator accounting were discarded, not published as fixes.
+
+Exact compiler self-reproduction passes at 38,348,203/37,703,642 instructions
+under unchanged 50-million/30-second limits. The real unmodified twenty-stage
+native bootstrap now passes twice with matching source/artifact/C hashes and
+stage output sizes. This supersedes the stage-13 budget failure in the initial
+source-capture checkpoint below. The diagnostic combined entry uses 79,900,142
+of 80,000,000 instructions: only 99,858 instructions of headroom remain. It is
+a narrow admission repair, not compiler scalability or production acceptance.
+The actual native compiler/backend source-directory capture pipeline also passes.
+A separate capture-lifetime regression retains both the Json snapshot and its
+extracted strings through 5,000 ordinary allocations. Normal and ASan/UBSan
+builds each observe four real collections before checking exact UTF-8/NUL/CRLF
+text, byte count and file identity. No collection is injected or pool reduced.
+
+All 411 package checks, 197 CLI units, 107 serial integrations and 853 tooling
+tests pass. Source and compiled integration fixtures retry only their child's
+exact OS bind-collision diagnostic, at most five fresh private attempts, and
+require private startup acknowledgement before probing the selected port.
+Deterministic tests cover stolen ports, bounded cleanup and non-bind failures;
+production listener behavior is unchanged. Security passes 29 checks with zero
+warnings, and six provider-free compiled-host requests pass with the server reaped.
+
+The selected engine suite is **not green**: 306 pass, one fails, and 21 existing
+tests are ignored. The normal process-group isolation stress fixture reports
+`process group setup failed` after 395 child marker writes. Its C provider is
+unchanged by this compiler fix. Ten separate diagnostic runs complete 10,000
+launches without reproducing the refusal; this does not resolve the original
+failure. Unknown process-group observations still refuse. The original failure,
+diagnostic source hashes and complete diagnostic logs are retained, not replaced
+by the passing bootstrap or nonreproducing stress observations.
+
+Local host/package/C references and verification reports were refreshed, not
+release/install records. The receipt is `build/verification/module-fragments.json`
+with logs in `build/verification/module-fragments/`. Default Rust host removal,
+automatic native filesystem import collection, process-group failure resolution,
+Linux/physical resources, sustained current-source soaks and staging/clean-host
+acceptance remain open. Production and zero-Rust readiness remain false. No image
+export, install, live-provider call or deployment occurred; automation stays paused.
+
+### Initial Native Source Capture Checkpoint
+
+The native backend now implements actual descriptor-bound
+`Directory.captureSource(root, relative)` using explicit `--source-directory`
+authority, pinned root descriptors, no-follow component traversal, regular-file
+UTF-8 captures and shared bounded source storage. The returned text, byte count
+and device/inode identity come from one descriptor. Source/VM paths explicitly
+refuse rather than silently using the Rust filesystem provider. Metadata-only
+directory grants remain metadata-only. See `docs/native-c-backend.md` for exact
+limits, root-locator behavior, failure semantics and concurrency limitations.
+
+Current-source verification passes 304 selected library tests (21 existing
+ignores), 197 CLI units, 101 serial integrations, all 411 package checks and 853
+tooling tests. The native source-read smoke uses native compiler/backend C seeds,
+exactly reproduces the compiler artifact (including the CLI transport framing)
+and compiler C reference, then compiles and executes an actual private source
+capture. Compiler self-reproduction passes at 38,352,101/37,707,624 instructions
+before authorized local executable/package artifact regeneration. Existing local
+checkout compiler/VM and TLS fixtures pass; no live-provider request was made.
+
+At this initial checkpoint, full native bootstrap verification failed at stage 13, compiling
+`oox-native.oox` through the first-generation combined entry, exceeds the existing
+instruction budget. Earlier passing native-bootstrap receipts are historical,
+not acceptance of the changed backend. The initial source-read smoke also
+failed because its comparison omitted the known single CLI transport newline;
+the corrected comparison passes without normalizing arbitrary whitespace.
+Failure logs are retained. No execution/resource ceiling was raised.
+
+Automatic native import collection and default Rust host/engine/provider/lifecycle
+removal remain open. The same release/install/runtime-boundary gates, Linux and
+physical resources, current sustained soaks, staging and clean-host acceptance
+are not complete. The follow-up above restores combined-entry bootstrap within
+its existing budget; native loading and the runtime stress gate remain open.
+Production and zero-Rust
+readiness remain false. Local-only work does not authorize image export,
+installation, promotion, deployment or live-provider calls; automation stays
+paused. Evidence is recorded in `build/verification/source-directory-capture.json`.
+
+### Ad Hoc Source Execution No Longer Performs Job Maintenance
+
+The source CLI now distinguishes ad hoc `run` from source `serve` startup.
+`run` no longer implicitly recovers running jobs or invokes registry/progress
+cleanup, even when an explicit harness carries service-startup settings.
+Source serving retains its existing recovery flag, retention rules, diagnostic
+framing and startup ordering. Explicit job APIs and model-startup behavior are
+unchanged; compiled-service startup is unchanged. This removes a destructive
+incidental command side effect, not registry metadata reads or a program's
+explicit I/O authority. It is a hardening milestone, not a Rust-host removal.
+
+The previous repository-root reproducer's reported removal of 1,749 entries
+remains a historical loss: no backup or restoration was performed. The new
+lifecycle fixtures operate only in private scratch directories. No repository-
+root source CLI repro is used for this verification. See `docs/async-jobs.md`
+for the exact source-command/service boundary; shared-registry recovery
+ownership and backup/restore acceptance remain separate open concerns.
+
+Seven real lifecycle tests cover direct commands, explicit startup flags,
+failure preservation, malformed records, symlinks/FIFOs, explicit job creation,
+and both source-service entry forms. An exact private copy of the repository
+wrapper also preserves its private package registry after changing directories.
+Final verification passes 197 CLI units, 101 serial integration tests, all 411
+package checks and 852 tooling tests. The first parallel integration attempt
+hit an `Address already in use` listener collision; its failure log is retained.
+Serial reruns pass without relaxing assertions or changing production binding.
+The listener-allocation race itself is not fixed by this milestone.
+
+Exact compiler self-reproduction passes again under unchanged budgets.
+All 220 bytecodes reproduce exactly in read-only release admission, which
+remains 21/29 with the same eight release/install/runtime-boundary failures.
+Security passes 29 checks with zero warnings; formatting/diff checks pass, and
+six provider-free compiled-host requests pass with the server reaped. The prior
+298-test library regression and native bootstrap reports are retained evidence,
+not rerun; the recorded compiler/runtime/policy fingerprints match. No published
+package artifact regeneration was needed for this Rust CLI-only change.
+
+The receipt is `build/verification/source-run-lifecycle.json`; verification logs
+are under `build/verification/source-run-lifecycle/`. Only the local executable
+was rebuilt. No release/install record was rewritten, and no image export,
+installation, live-provider call or deployment occurred. Remaining symbol
+policies, default Rust host/lifecycle, native filesystem loading, Linux/physical
+resources, sustained soaks, staging/clean-host and full production/zero-Rust
+acceptance remain open.
+
+### Core And Symbol Collection Admission Moved Into The Language
+
+The production core-source and symbol-inventory loops now follow
+`NativePackageAnalysis` in `runtime/package-analysis.oox`. Declaration-order
+requests, library/compiler role selection for core reads, and cumulative
+file/byte/symbol admission are language-owned. The former flat collectors and
+`HostAnalysisSourceBudget` are test-only oracles without a fallback. Repeated
+declarations remain repeated reads; skipped roles are not opened or charged.
+The separate 1,024-file/8 MiB-per-file/32 MiB-total/4,096-symbol ceilings and
+cumulative 50-million-instruction/30-second active-policy budgets are unchanged.
+
+Rust retains bounded regular-file UTF-8 reads, parsing, capped AST count
+observations, symbol extraction, duplicate validation and serialization. The
+native policy fixtures observe byte metadata, not physical native filesystem
+I/O or resource acceptance. No default executable/engine/provider or full
+package-lifecycle removal is claimed. See `docs/package-system.md` for the
+adapter and state-machine boundaries.
+
+Verification passes the 768-case independent role/order/error matrix, all 197
+CLI units, 298 selected engine tests (21 existing compiler ignores), 94 selected
+integration tests and 852 tooling tests. Twelve source/VM/ASan/UBSan native
+policy scenarios cover file/symbol/byte boundaries, skipped-role admission,
+invalid observations and reconfiguration. Existing host tests exercise actual
+32 MiB reads and overflow, 1,024/1,025 source admission, 4,096/4,097 symbols,
+unsafe-file/UTF-8 refusals, output preservation and recovery. Generated native
+byte counters are not physical filesystem/resource evidence.
+
+Exact self-reproduction passes at 38,343,402/37,699,074 instructions under the
+unchanged 50-million/30-second limits before local host/artifact regeneration.
+The final build covers 220 sources/four models; all 411 package checks pass.
+Core validation reports 229 symbols with no duplicates, and the regenerated
+inventory contains 1,984 symbols. Security passes 29 checks with zero warnings;
+all 220 sources are benchmarked and formatting/editor/symbol/diff checks pass.
+Six provider-free requests pass against the final compiled host in private
+scratch; its listener is reaped.
+
+Read-only release admission reproduces all 220 bytecodes exactly but remains
+21/29. The same eight checks fail: `release_package_digest`, `release_sources`,
+`release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary` and `install_manifest`.
+The receipt is `build/verification/package-analysis-policy.json`, with logs in
+`build/verification/package-analysis/`. The previous two native bootstrap reports
+are retained, not rerun for this migration; compiler/backend/driver source and
+C fingerprints match those reports. No release/install record was rewritten,
+and no image export, installation, repository-root source CLI run, live-provider
+call or deployment occurred. Default Rust host/engines/providers/lifecycle,
+native filesystem loading, Linux/physical-resource and sustained current-source
+soaks, staging/clean-host and full production/zero-Rust gates remain open.
+
+### Built-In Selector Prefix Collision Fixed
+
+An unrelated custom `reset:second:third:fourth:` declaration no longer changes
+the arity of `TokenBuffer.reset`. Global message validation now uses a known
+built-in signature before a custom prefix-only match. Exact custom signatures
+still win, unknown selectors retain prefix diagnostics, and receiver-scoped
+`self` validation still refuses omitted arguments. Fourteen nullary cursor,
+buffer, JSON and request selectors have explicit built-in arities. Selector
+framing rejects embedded line delimiters, and publication/cache invalidation
+behavior is preserved.
+
+Three focused regressions cover lookup/cache framing, exact custom precedence,
+compiler reuse and `self` diagnostics, plus actual source, compiler/VM and
+ASan/UBSan native execution. All 295 selected engine tests pass (21 existing
+ignores), along with 196 CLI units and 852 tooling tests. Exact current-source
+self-reproduction uses 38,343,402 seed and 37,699,074 reproduction instructions
+under unchanged 50-million-instruction/30-second limits, before authorized
+local executable/artifact regeneration. Full production and zero-Rust acceptance
+remain open; this compiler repair is not a deployment or provider acceptance.
+
+Final local regeneration covers 219 sources/four models and all 411 package
+checks pass. All 94 selected integration tests pass, including the explicitly
+enabled compiled-app/report cases. The strengthened final fixture separately
+passes all three focused tests without an exact custom `reset` masking the
+original prefix collision. Two fresh native bootstrap runs pass all 20 stages
+with exact compiler/driver/entry regeneration; an initial attempt correctly
+refused stale local references before bytecode/C regeneration. Six provider-free
+compiled-host requests pass in private scratch, and the listener is reaped.
+Security passes 29 checks with zero warnings; all 219 sources are benchmarked;
+formatting/editor/symbol/diff checks pass.
+
+Read-only release admission reproduces all 219 bytecodes exactly but stays
+21/29: `release_package_digest`, `release_sources`, `release_assets`,
+`release_harnesses`, `release_ir_artifacts`, `release_bytecode_artifacts`,
+`runtime_boundary` and `install_manifest` fail. No release/install record was
+rewritten. Scoped evidence is `build/verification/selector-arity-policy.json`,
+with logs and both bootstrap reports under `build/verification/selector-arity/`.
+No source CLI repro ran from the repository root; the previous cleanup loss
+below remains unrestored. No image export, installation, live-provider call or
+deployment occurred. Native filesystem loading, default Rust host/lifecycle,
+Linux/physical-resource and sustained current-source soaks, staging/clean-host
+and full production/zero-Rust acceptance remain open.
+
+### Declared Package Import Forests Moved Into The Language
+
+The real declared-boundary collector now follows `NativeImportGraph` forest
+requests for package entry analysis, linked source sets and bounded script
+loading. Root sequencing, boundary admission, visitation, cycles, dependency-first
+emission and aggregate counters are language-owned. The former package DFS is
+test-only, without a fallback. Rust registers canonical declaration identities,
+resolves requested locators, performs bounded regular-file UTF-8 reads, parses
+imports and frames diagnostics. Core/symbol collectors and AST handling remain
+separate Rust adapters. The language compiler's own import expansion is unchanged.
+
+Forest state spans all roots; repeated roots and dependencies do not replenish
+file/byte budgets. Unused declarations do not consume visited-file slots. Roots
+are resolved lazily, preserving earlier parse failures over later missing roots.
+The separate analysis profile remains 128 active sources, 1,024 visited files,
+8 MiB per file and 32 MiB aggregate, with the existing 8 MiB observation transport
+and cumulative 50-million-instruction/30-second active-policy budget. No engine
+or native profile was increased. See `docs/package-system.md` for the boundary.
+
+The former DFS independently matches 384 multi-root/declaration cases. Actual
+file, depth, 32 MiB aggregate and one-byte-overflow cases pass. All 27 standalone/
+forest compiler/VM/ASan/UBSan native policy scenarios pass, including sparse
+declared IDs, unknown grants, cycles, 1,024 files, 1,025-file refusal and 2,048
+repeated roots. Generated native byte observations remain metadata, not physical
+filesystem or resource acceptance. All 292 selected engine tests pass (21 existing
+compiler ignores), as do 196 CLI units, four real import CLI tests, nine artifact,
+three controller, 12 server, three explicitly enabled compiled-app and all 63
+report tests. Tooling passes 852 tests. Exact self-reproduction precedes authorized
+local regeneration of 219 sources/four models; all 411 package checks pass.
+Security passes 29 checks with zero warnings, benchmarking covers 219 sources,
+and formatting/editor/symbol/diff checks pass. Six provider-free requests pass
+against the pinned final compiled host in private scratch; its server is reaped.
+
+Read-only release admission exactly reproduces all 219 bytecode artifacts and
+remains 21/29 with the same eight release/install/runtime-boundary failures.
+The scoped receipt and audit are `build/verification/package-import-forest-policy.json`
+and `build/verification/package-import-forest-release-audit.json`. No release or
+install record was rewritten, and no image export, installation, live-provider
+call or deployment was performed. Default Rust executable/engines/providers,
+native filesystem loading, Linux/physical-resource, sustained current-source
+soaks, staging, clean-host and full production/zero-Rust gates remain open.
+
+Two additional observations from that checkpoint remain explicit. An unused custom four-argument
+`reset` message makes bootstrap compilation incorrectly reject the unrelated
+zero-argument `TokenBuffer.reset`; source execution accepts it. This compiler gap
+was not fixed by naming the controller's internal helper `clearGraph`; the later
+selector repair above closes it. A minimal
+reproducer is recorded in `docs/zero-rust-plan.md`.
+That repository-root source repro also invoked the CLI's existing unconditional
+registry cleanup, which reported 1,749 job/progress entries removed under
+`build/runtime/jobs` and `build/runtime/progress`. This task did not back up or
+restore those entries. No further repository-root source repro was run; subsequent
+application/CLI fixtures used private directories. The cleanup behavior itself
+was not changed by this migration and warrants a separate operational review.
+
+### Source Import Traversal Moved Into The Language
+
+Real source/legacy-harness and unrestricted CLI loading now follows
+`runtime/import-graph.oox`. The language chooses resolve/load/dependency-first
+emission, deduplication, active-cycle refusal and depth/source/byte accounting.
+The former Rust DFS is test-only, without a fallback. Rust retains canonical
+filesystem authority, bounded regular-file UTF-8 reads, parsing and AST storage.
+Opaque dense identities avoid lossy filesystem-path round trips. The merger
+uses verified root-last order instead of recanonicalizing the entry or comparing
+display paths. The Linux-only lossy-display collision regression is not executed
+by this Darwin run. See `docs/package-system.md` for the precise boundary.
+
+Default ceilings remain 128 active/4,096 distinct sources, 4 MiB per source and
+64 MiB total. Graph-wide policy work preserves cumulative 50-million-instruction
+and 30-second active-evaluation budgets across evaluator resets; host I/O is
+excluded. Observation buffers retain the existing 8 MiB limit. Parent/queue
+slots are reused by depth, and invalid transport/results poison the session.
+
+An independent former-DFS matrix passes 128 cases. Actual source loading accepts
+4,096 sources and refuses the next source; error ordering, symlink aliases, raw
+newline/Unicode paths, one-byte overflow probes and recovery are covered. Fifteen
+language-compiler/VM/ASan/UBSan native policy scenarios include exact depth/count
+and byte-accounting boundaries under unchanged profiles. Byte observations in
+generated native cases are metadata, not physical filesystem/resource acceptance.
+
+The expanded engine group passes 291 tests (21 existing compiler ignores).
+After isolated canonical formatting, all 52 affected import/package/harness
+tests pass again, including native parity. Exact compiler self-reproduction
+passes before authorized local host/artifact regeneration. The final 219-source,
+four-model build passes all 411 package checks, 194 CLI units, two new real import
+CLI checks, nine artifact, three harness-controller, 12 script-server, all three
+explicitly enabled compiled-app and all 63 report tests. Tooling passes 852 tests.
+Security passes 29 checks with zero warnings; benchmarking covers 219 sources.
+Formatting, editor metadata, symbol and diff checks pass. Actual compiled-app
+smoke passes six provider-free requests on the pinned final host; it is reaped.
+
+Read-only release admission exactly reproduces all 219 bytecode artifacts and
+remains 21/29. The same eight release/install/runtime-boundary failures remain;
+no historical release/install record was rewritten. The checkpoint and audit are
+`build/verification/import-graph-policy.json` and
+`build/verification/import-graph-release-audit.json`.
+The declared-package allowlist collector, parser/engines, AST merging, package
+lifecycle, server/providers and default executable remain Rust-backed. Native
+filesystem import execution, Linux/physical resources, current-source sustained
+soaks, staging, clean-host and full production/zero-Rust acceptance remain open.
+No bootstrap-pair rerun, image export, installation, live-provider call or
+deployment was performed in this checkpoint.
+
+### Checkout VM Local Verification Follow-Up
+
+The approved compiler/bootstrap-VM checkout implementation remains locally
+verified. Its TLS matrix now exercises 16 scenarios for each of the host and
+language bytecode emitters, adding non-object/missing-string URL results, nested
+escaped duplicate keys, trailing JSON, origin lookalikes and truncated bodies.
+Public-only provider credentials also refuse before connection and permit
+subsequent VM recovery. The commerce guide no longer incorrectly describes this
+implementation as awaiting approval or unsupported by the bootstrap VM.
+
+Optimized verification passes all 28 checkout tests and 214 compiler tests
+(21 compiler tests ignored). Package conformance passes all 411 checks. An initial
+unoptimized compiler attempt overflowed a test-thread stack; with the larger test
+stack it passed 209 checks but five hit the unchanged 30-second deadline during
+overlapping verification. Its isolated debug rerun was stopped, not counted as a
+pass. The subsequent optimized suite passes all five without deadline increases.
+Only test fixtures and documentation changed in this follow-up; no production
+executable or package rebuild was necessary.
+
+Read-only release admission remains 21/29, with exact compiler self-reproduction
+and all 218 package bytecode artifacts reproduced exactly. The same eight
+release/install/runtime-boundary failures remain. The scoped receipt and audit
+are `build/verification/checkout-vm-followup.json` and
+`build/verification/checkout-vm-followup-release-audit.json`. No live provider,
+installation, image export, release publication or deployment was performed.
+Scalar/native checkout, Linux/physical-resource, clean-host, staging and complete
+production/zero-Rust acceptance remain open; 21/29 is not a readiness percentage.
+
+### Harness Execution Control And Verdicts Moved Into The Language
+
+Default harness execution now follows `runtime/harness-controller.oox` requests.
+The language owns stage sequencing, early refusal, exact/prefix output matching,
+raw source/bytecode conformance and expected-error/resource verdicts. Rust now
+dispatches the requested engines and supplies typed observations; the former
+Rust output matcher is test-only. Source setup failures and structurally invalid
+bootstrap artifacts cannot satisfy expected runtime-error checks. Missing
+required expectations fail before engines start, and mismatch diagnostics omit
+expected/actual payloads. Host artifact admission checks version/main declarations
+and the existing structural validator, not full instruction semantics.
+
+Typed raw token buffers replace JSON-string observation transport. The original
+flattened-source versus raw-bytecode output contracts remain distinct, including
+empty chunks, CRLF, Unicode and NUL. Source bridge work is cumulatively limited
+to the original 50 million instructions and 30 seconds of active policy work;
+top-level runtime counter resets do not replenish it. Adapter waiting is excluded,
+and engine/native execution profiles are unchanged. Scope and remaining adapters
+are documented in `docs/package-system.md`.
+
+All 27 focused harness tests pass. An independent matrix covers 351 output cases;
+22 compiler/VM/ASan/UBSan native scenarios cover transitions, failure/replay,
+reconfiguration, 5 MiB chunks and a same-length 3 MiB distant-byte mismatch.
+Host coverage also verifies 100,000 empty chunks, cumulative budgets and poisoned
+sessions. Three real CLI tests exercise all nine check kinds, pre-engine refusal,
+diagnostic privacy, five malformed/header/entry artifacts and subsequent recovery.
+
+Exact self-reproduction passes before the authorized 218-source/four-model local
+rebuild. All 411 package checks pass on the final host. Compiler regressions pass
+214 tests (21 ignored), CLI units pass 194 tests, tooling passes 852 tests and
+local checkout passes 28 tests. Final integrations pass nine artifact, 12 server,
+three compiled-app and all 63 release-report checks, including both previously
+ignored artifact-dependent diagnostics. Two loopback report fixtures now put
+accepted sockets in explicit blocking mode after observed `WouldBlock` failures;
+their read/write and production deadlines were not relaxed.
+
+Security passes 29 checks with zero warnings; benchmarking covers 218 sources.
+Formatting, editor and diff checks pass. Actual root compiled-app smoke passes
+six requests with zero failures, empty credentials and skipped hydration, pinning
+the final executable. Both twenty-stage native bootstrap runs pass with no Rust
+launcher and unchanged profiles; their prior pair is archived as
+`build/verification/native-bootstrap-before-harness-controller{,-repeat}.json`.
+
+This is executable language-owned control in a Rust embedding, not native check
+engines or removal of the default Rust executable. Engine/structural-admission
+adapters, filesystem authority, contract minimum checks, suite accounting,
+providers and package lifecycle remain Rust-backed. No install, image export,
+generic release, live-provider call or deployment was performed. Linux, sustained
+current-source service soaks, physical-resource, clean-host, staging and complete
+production/zero-Rust acceptance remain open.
+
+Read-only release admission reproduces all 218 bytecode artifacts exactly and
+remains 21/29. The eight failures are release package digest, source/asset/harness
+and IR/bytecode counts, runtime boundary and install manifest. No historical
+release/install record was rewritten. The ownership/budget/verification receipt
+and audit are `build/verification/harness-controller-policy.json` and
+`build/verification/harness-controller-release-audit.json`.
+
+### Harness Admission Moved Into The Language
+
+Default harness loading now executes `runtime/harness-admission.oox` with fresh
+state. Directive parsing, decoded values, duplicate identity/settings, check
+kinds and expectation placement/cardinality are language-owned. The former
+Rust directive/check parsers and quoted-value decoder are test-only oracles,
+not production fallbacks. Rust retains bounded file reads, typed decoding,
+path conversion, contract minimum-check enforcement and execution adapters.
+
+All 258 declared repository harnesses match the independent former parser.
+The 21 focused harness tests pass, including nine compiler/VM/ASan/UBSan native
+parity cases with all check kinds, quoted Unicode/control data, malformed input,
+the 1,024-path typecheck boundary, exact 8 MiB comment input and reused-instance
+recovery. Instruction/time/allocation profiles are unchanged. Rejection reports
+expose no partial context/check plan; unknown tokens are no longer echoed.
+
+Exact compiler self-reproduction passes under the original 50-million-work and
+30-second budgets before the authorized 217-source/four-model local rebuild.
+Package conformance passes 411 checks. All 194 CLI units, 214 compiler tests
+(21 ignored), 852 tooling tests, 28 local checkout tests and seven package-policy
+regressions pass. Artifact/script-server/release-report checks pass 9/12/61 tests
+(two report diagnostics ignored). Security passes 29 checks with zero warnings;
+benchmarking covers all 217 sources. Formatting, editor and diff checks pass.
+
+The first compiled-app run exposed a timestamp collision between parallel
+private test directories. Random 128-bit fixture identities replace timestamp
+identities while retaining exclusive creation and 0700 permissions. Both
+subsequent three-test parallel runs pass. Actual root compiled-app smoke also
+passes six requests with zero failures, empty credentials and skipped hydration.
+
+Both twenty-stage native bootstrap runs pass with no Rust launcher or profile
+changes. Receipts remain `build/verification/native-bootstrap{,-repeat}.json`;
+the prior pair is archived as
+`native-bootstrap-before-harness-admission{,-repeat}.json`. This is admission
+ownership in a Rust embedding, not native harness execution, default host removal,
+physical-resource acceptance or production readiness. No installation, image
+export, generic release, live-provider call or deployment was performed.
+
+Read-only release admission reproduces all 217 bytecode artifacts exactly and
+remains 21/29. The eight failures are release package digest, source/asset/harness
+and IR/bytecode counts, runtime boundary and install manifest. No release/install
+record was rewritten. The source/ownership/test checkpoint and audit are
+`build/verification/harness-admission-policy.json` and
+`build/verification/harness-admission-release-audit.json`. Current-source service
+soaks, Linux, physical-resource, clean-host, staging, provider/AI and complete
+zero-Rust acceptance remain open.
+
+### Effective Package Configuration Moved Into The Language
+
+Default package configuration now runs `runtime/package-configuration.oox`.
+The Rust overlay implementation is removed. The policy receives only binding
+keys/kinds, scope ordinals, snapshot indices and profile names; setting values,
+environment-reference names and resolved credentials are not forwarded to this
+selection policy. Manifest admission still reads declared values/reference names;
+resolved credentials remain host-only. The
+fixed-version index plan is completely checked against the host snapshot before
+any environment lookup. There is no Rust-overlay fallback.
+
+Precedence, duplicate last-wins behavior, missing selected secrets, inactive
+profiles, Unicode/control-character keys and unknown-profile privacy have
+focused coverage. Three policy tests cover an independent overlay matrix,
+bounds/refusal/recovery and compiler/VM/sanitized-native parity. Seven native
+parity cases include 4,096 base bindings and 4,095 selected bindings plus their
+profile declaration; three malformed cases refuse without canary leakage.
+All use the unchanged default execution profile. Dense snapshot indices and a
+single typed projection avoid repeated membership checks and JSON parsing.
+
+Exact compiler self-reproduction passes under the original 50-million-work and
+30-second budgets before local regeneration. The rebuilt host passes 194 CLI
+tests; all 216 sources/four models build, 411 package checks pass, and compiler
+regressions pass 214 tests with 21 ignored. All 852 tooling tests and 28 local
+checkout tests pass. Artifact/script-server/release-report integrations pass
+9/12/61 tests (two existing report diagnostics ignored); three compiled-app
+tests and six real operational requests pass with zero request failures.
+Security passes 29 checks with zero warnings; benchmarking covers 216 sources.
+Formatting, editor metadata and diff checks pass.
+
+Both twenty-stage native bootstrap runs pass without a Rust launcher or changed
+profiles. Current receipts remain `native-bootstrap{,-repeat}.json`; the prior
+pair is archived as `native-bootstrap-before-package-configuration{,-repeat}.json`
+under `build/verification`. These runs do not accept physical resources or Linux.
+
+Read-only release admission reproduces all 216 bytecode artifacts exactly and
+passes 21/29 checks. The eight remaining failures are release package digest,
+source/asset/harness and IR/bytecode counts, runtime boundary and install manifest.
+No release/install record was rewritten. The result and ownership/budget/test
+checkpoint are `build/verification/package-configuration-release-audit.json` and
+`build/verification/package-configuration-policy.json`.
+
+Rust still owns environment access/private storage, harness overlays, package
+lifecycle, server/providers and the default executable. Current-source service
+soaks, Linux/physical-resource, clean-host, staging and wider provider/AI gates
+remain open. Docker's configured local socket remains unreachable; no daemon
+startup, image export, installation, generic release, live-provider call or
+deployment was performed. This is a local policy migration, not production
+readiness or complete zero-Rust acceptance. See `docs/package-system.md`.
+
+### Real Package Admission Moved Into The Language
+
+Default package loading now executes `NativePackageManifest` through a cached,
+checked `.oox` program with fresh runtime state. The Rust manifest tokenizer,
+directive dispatcher, duplicate/configuration validator and asset-admission
+implementation are removed. Rust still provides bounded UTF-8/non-NUL file
+transport, typed fixed-version graph decoding, secret resolution and the
+remaining package/command lifecycle. No Rust-parser fallback is retained.
+
+The host's exact 1 MiB envelope is preserved, while the normal native parser's
+262,144-character limit remains unchanged. A safe byte-count fast path avoids
+unnecessary scalar counting without reinterpreting Unicode character limits as
+byte limits. Host admission now applies existing language token/directive,
+profile/set and strict quoting/metadata/profile rules; some formerly tolerated
+inputs refuse earlier. Unknown directive text and private values are not echoed.
+Mapping fields decode canonically; ordered source/profile/set arrays are retained.
+
+Three focused policy tests cover real repository admission, boundaries, full
+directive/profile/set capacities, privacy and fresh-state recovery. Language
+compiler, VM and ASan/UBSan native execution agree, under unchanged native
+defaults, on maximum host input, Unicode native boundaries and full capacities.
+All 192 CLI unit tests and 411 package checks pass. Compiler regressions pass
+214 tests with 21 ignored. Exact compiler self-reproduction passes under the
+original 50-million-work/30-second budgets before local artifact regeneration.
+The local build covers 215 sources/four models. See `docs/package-system.md`.
+
+All 852 tooling tests, nine artifact checks, 12 script-server checks and 61
+release-report checks pass (two report diagnostics remain ignored). Three actual
+compiled-app integration tests pass. The root application passes six operational
+requests with empty credentials and skipped model hydration; the receipt pins
+the current host executable and source digest. Both current twenty-stage native
+bootstrap runs pass with unchanged profiles and no Rust launcher. Current
+receipts remain `build/verification/native-bootstrap{,-repeat}.json`; the previous
+pair is archived as `native-bootstrap-before-package-admission{,-repeat}.json`.
+
+The first audit exposed stale benchmark/editor metadata (19/29). Normal producer
+commands refreshed those source-bound outputs, after which read-only admission
+returns to 21/29 with all 215 bytecode artifacts reproduced exactly. The same
+eight failures remain: release package digest, source/asset/harness and IR/bytecode
+counts, runtime boundary and install manifest. No release/install record is
+rewritten to bypass them. The earlier audit is retained as
+`build/verification/package-admission-audit-before-metadata-refresh.json`.
+Security passes 29 checks with zero warnings; benchmarking covers 215 sources,
+and formatting/editor/diff checks pass. The ownership/budget/test receipt is
+`build/verification/package-admission-policy.json`.
+
+This migrates real declaration decisions, not default host removal or the full
+native package CLI. Filesystem authority, package execution/build/install,
+providers, physical-resource, Linux/staging and wider production gates remain
+open. No installation, image export, generic release or live-provider call is
+performed. Verification-image and Docker startup authorizations remain pending.
+
+### CPU Policy Forwarded Through The Linux Gate Runner
+
+`scripts/linux-native-check.sh` now accepts optional canonical CPU limits from
+1 through 190 seconds, with strict pre-tool/pre-write admission and arbitrary
+option ordering. Both required resource-probed soaks receive the same limit.
+Architecture and build settings remain separate; CPU flags never leak into
+preflight, bootstrap, process or completion commands. Defaults, original
+compiler profiles, exclusive evidence-directory ownership and failure journaling
+remain unchanged. Host-side simulated-tool tests cover all 120 option orders,
+boundaries, exact forwarding, the Linux-only guard and stopped gate sequences.
+All 44 focused runner tests, 852 tooling tests and 411 package checks pass.
+Read-only release admission remains 21/29, including exact reproduction of all
+215 bytecode artifacts; the same eight release/install/runtime-boundary checks
+remain failed. Security passes 29 checks with zero warnings; formatting, shell
+syntax and diff whitespace checks pass. The scoped receipt is
+`build/verification/linux-runner-cpu-policy.json`.
+
+This prepares the real target runner; it does not establish Linux execution or
+production resource acceptance. No current-source compiler image was exported,
+Docker was not started, and installation/deployment remain excluded. The pending
+local-image authorization and unavailable Linux target still prevent sustained
+current-source CPU soak evidence. Existing source-match checks are retained.
+Docker info was checked again: exit code zero accompanied server errors for
+the unreachable configured socket, not a usable Linux environment.
+
+### CPU Policy Wired Into Service Diagnostics
+
+The service soak now accepts optional `--cpu-seconds=1..190`, requires the
+resource probe, validates API/CLI limits before image access and composes with
+the existing workload, descriptor and Linux address-space settings. The actual
+launch orders the probe options before its PID channel. Reports include the
+requested CPU limit, never-raise-inherited policy and platform-specific adapter.
+Defaults and all existing response/resource/latency checks remain unchanged.
+
+Linux completion accepts optional CPU metadata only as a complete matching
+triple across concurrent and queued-shutdown reports, with exact Linux adapter
+identity and a supported integer limit. Partial/mixed or Darwin metadata refuses
+completion; exact report hashes bind the fields. Older unconfigured reports
+retain compatibility, without upgrading any acceptance flag.
+
+The 98 service/evidence tests, all 841 tooling tests and 411 package checks pass.
+The read-only release audit remains 21/29 with all 215 bytecode artifacts exactly
+reproduced; the same eight release/install/runtime-boundary failures remain.
+Security passes 29 checks with zero warnings; formatting and diff whitespace
+checks pass. `build/verification/service-cpu-policy.json` binds source hashes
+and these scoped results and explicitly records the unverified sustained run.
+Sustained service
+verification remains pending: none of 98 local images matches all four current
+compiler inputs. Permission to generate a new local verification image was
+requested; no image was exported and source-match admission was not bypassed.
+The previously verified native self-compile and two twenty-stage bootstrap
+receipts remain applicable to unchanged compiler/backend/probe sources.
+This is not production CPU policy or Linux target verification. Physical-resource
+acceptance, release/install consistency, remaining Rust paths and the wider
+production gates remain open. No installation or deployment occurred.
+
+### Opt-In Child CPU Enforcement
+
+The diagnostic resource probe now accepts a canonical `--cpu-seconds 1..190`
+ceiling, lowers and reads back the child's soft/hard CPU limits without raising
+inherited limits, and retains default behavior when unconfigured. On Darwin,
+equal kernel soft/hard limits alone did not stop a signal-ignoring worker;
+the supervisor now also observes its unreaped direct child's CPU counter,
+converts Mach time units and kills the owned group at the effective ceiling.
+Initial accounting failures refuse execution. Later accounting/regression,
+wait, interval and termination failures clean up and refuse measurement.
+
+All 37 focused probe tests and 837 tooling tests pass on Darwin arm64. A real
+native compiler self-compile under three CPU seconds and 32 descriptors reproduces
+the current compiler artifact exactly, including the native output newline.
+`build/verification/native-cpu-self-compile.json` records requested limits,
+source hashes and measurements. Package conformance passes 411/411; the current
+twenty-stage native bootstrap passes twice with unchanged work/arena/time profiles
+and no Rust launcher. Current receipts remain `build/verification/native-bootstrap{,-repeat}.json`;
+the preceding pair is archived as `native-bootstrap-before-cpu{,-repeat}.json`.
+
+This closes only the opt-in raw-probe milestone. It is not wired into the
+service-soak CLI or production launcher and is not an aggregate process-tree,
+strict real-time or physical-RSS bound. Sampling can overshoot. Linux CPU
+enforcement has not been verified in this checkpoint. Physical-resource and
+production acceptance remain false. See `docs/native-service-soak.md`.
+
+Read-only release admission remains 21/29, with exact reproduction of all 215
+package bytecode artifacts. The same eight failures remain:
+`release_package_digest`, `release_sources`, `release_assets`,
+`release_harnesses`, `release_ir_artifacts`, `release_bytecode_artifacts`,
+`runtime_boundary`, `install_manifest`. Current release/install records are not
+rewritten to bypass them. The source-bound security audit passes 29 checks with
+zero warnings; benchmarking covers 215 sources, and formatting, editor metadata
+and diff whitespace checks pass. The ASan/UBSan supervisor also terminates the
+signal-ignoring worker near one CPU second without hitting its wall deadline.
+Rust removal and
+the broader production gates remain incomplete. No installation, image export,
+generic release command, live-provider call or deployment was performed.
+
+### Language-Owned Job List Selection And Compiled Route Parity
+
+Job-list filtering, stable ordering and limit selection now live in
+`runtime/job-list.oox`; the Rust sorting/filtering/clamping implementation is
+removed. The host supplies only canonical ID/timestamp/status metadata from a
+bounded snapshot, validates returned indices and retains serialization of
+selected public records. IDs remain exact through unsigned-64-bit maximum;
+signed timestamp extremes do not overflow. The policy caps input at 4,096
+records/208,895 UTF-8 bytes and preserves old zero/large-limit and tie behavior.
+
+The first indexed merge failed the original native work limit. An explicitly
+diagnostic run completed with exact output at 208,823,978 ticks; it was not
+accepted. Sequential bounded-run merging now passes both maximum-size tie and
+shuffled full-width-ID cases under the unchanged 50-million default limit and
+original arena, with ASan/UBSan. No new host sorting primitive or quota is added.
+
+The language compiler now emits `Job.list`/`Job.listStatus` calls with correct
+arity, String argument/result validation and recovery after rejected programs.
+Their VM dispatch shares the real selection policy and settings. A new end-to-end
+test exposed missing automatic `/jobs` support in compiled serving; it now uses
+the source server's shared HTTP adapter. Exact/parameter routes have structural
+precedence. Handler errors cannot activate fallback by imitating missing-route
+text. The compiled actual application preserves filter/limit rules and full IDs,
+returns redacted 503 for corrupt storage, keeps health available and recovers
+after repair. Separate override fixtures prove handler-failure containment.
+
+Six focused tests pass, including 120 independent reference/filter/limit cases,
+maximum records and invalid-input recovery. All three opt-in compiled-app tests
+pass. Four existing bytecode routing regressions pass; 12 script-server, nine
+artifact-CLI and 60 release-report-limit checks pass (two others stay ignored).
+The compiler shard passes 214 tests with 21 ignored; exact in-memory compiler
+self-reproduction is explicitly enabled and passes under original work/time
+budgets before local artifact regeneration. The package build covers 215
+sources/four models and package conformance passes 411/411.
+
+The current real twenty-stage native bootstrap passes twice on Darwin arm64
+under unchanged profiles, with matching source/artifact hashes and output sizes.
+The two current receipts remain `build/verification/native-bootstrap{,-repeat}.json`;
+the preceding pair is archived as `native-bootstrap-before-job-list{,-repeat}.json`.
+Compiler source SHA-256 is
+`95beb524b4e0817e706b2f0eaca344ca34fe6fc20008161b344471fc5f27ddd9`;
+selection policy SHA-256 is
+`c09e6432c28c18ed7ca6c0ed3bf2d9ae4deb0be99a42188584979e6bd06b25f2`.
+The policy receipt is `build/verification/job-list-policy.json`. Operational-load
+receipts pin the actually exercised local host executable and full source digest.
+Detailed logs are `/private/tmp/oxide-job-list-*`.
+
+All 832 tooling checks and 29 security checks pass with no security warnings.
+Source-bound benchmarking covers 215 sources; formatting, editor metadata and
+diff whitespace checks pass. Read-only release admission remains 21/29,
+including exact reproduction of all 215 bytecode artifacts. Eight failures
+remain: `release_package_digest`, `release_sources`, `release_assets`,
+`release_harnesses`, `release_ir_artifacts`, `release_bytecode_artifacts`,
+`runtime_boundary`, `install_manifest`. The preserved report is
+`build/verification/release-audit.json`; no release record is rewritten to bypass
+these checks. Physical-resource acceptance stays false and Linux is unverified.
+
+Storage, policy evaluation, HTTP query admission and serialization still have
+Rust bootstrap paths, and direct native `Job.list` providers are not implemented
+by these tests. Production and actual zero-Rust remain incomplete. No installation,
+generic release command, image export, live-provider call or deployment is performed.
+
+### Language-Owned Operational Job Summary
+
+`Job.summary()` no longer counts statuses or formats its response in Rust.
+`runtime/job-summary.oox` owns those decisions for both source and bytecode
+calls and the automatic job-summary handler. The bridge retains bounded job
+loading/decoding and passes only status labels into a cached, typechecked
+policy with fresh runtime state for each request. It does not pass private job
+fields or introduce a new privileged provider. The former response order and
+bytes are preserved. This embedding still requires a local host rebuild after
+policy changes; it is not native persisted jobs or overall Rust removal.
+
+Three focused tests pass: independent count/byte oracles at seven sizes through
+4,096 jobs, refusal/privacy/recovery, language-compiler/VM/sanitized-native parity,
+and existing source/VM operational response parity. The policy rejects more than
+4,096 entries or 36,863 UTF-8 bytes and unknown/empty/NUL-bearing status records
+with fixed non-echoing diagnostics. The package includes a library, conformance
+driver and paired source/bootstrap-VM harness. Twelve script-server tests,
+the opt-in actual compiled-app storage failure/recovery test, nine artifact CLI
+tests and 60 release-report-limit tests pass (two other tests remain ignored).
+The actual app's six health/job-summary requests succeed without credentials
+or model hydration. The local host executable is checked unchanged around that
+run and its SHA-256 is captured with the operational receipt.
+
+Final package checks pass 409/409; the local build and source-bound benchmark
+cover 213 sources/four models. All 832 tooling tests and 29 security checks pass
+with zero security warnings. Formatting, editor metadata and diff whitespace
+checks pass. Read-only release admission remains 21/29, including exact
+reproduction of all 213 package bytecode artifacts. The eight failures remain
+`release_package_digest`, `release_sources`, `release_assets`,
+`release_harnesses`, `release_ir_artifacts`, `release_bytecode_artifacts`,
+`runtime_boundary`, `install_manifest`. No release records are rewritten to
+bypass these gates.
+
+The real twenty-stage native bootstrap passes under unchanged ceilings;
+`build/verification/native-bootstrap-job-summary.json` retains that run.
+The policy source SHA-256 is
+`f099d0f5ded7597134571d70fbde4126a9e1dd1d61a9d14bed2f55cfd2c331ef`.
+The scoped policy receipt is `build/verification/job-summary-policy.json`, and
+the source-bound operational receipts remain `operational-load.{csv,json}` in
+that directory. Both receipts pin the actually exercised host executable
+SHA-256 `b7f2608944464f6e28d2acb111010f2a1c1a3ff30926f0dee674ebf524e90a72`.
+Logs are `/private/tmp/oxide-job-summary-*`.
+
+This is policy migration on a real host-served route plus independent native
+policy conformance, not native job-store/server/worker/AI acceptance. The overall
+production and zero-Rust objective remains incomplete; no installation, generic
+release command, image export, live-provider call or deployment is performed.
+
+### Parent Process Group Verification
+
+The previously failing native process stress gate is green after adding an
+immediate parent-side process-group postcondition check. Existing `EACCES` and
+`ESRCH` setup handling is retained; other setup failures proceed only when the
+owned child's observed group equals its PID. Different or unavailable group
+observations still fail closed. Child checks, cancellation and cleanup/reaping
+are not weakened. This adds no host ABI or resource-budget exception.
+
+The original sporadic failure did not capture errno. A temporary diagnostic
+run completes 9,205 launches before the existing deadline without reproducing
+it, and is not treated as passing stress evidence. A deterministic baseline
+does reproduce rejection of a verified child group after forced `EPERM`.
+The repaired language-emitted ASan/UBSan fixture covers 1,000 normal launches,
+64 verified child recoveries, 64 child refusals, 64 verified parent recoveries,
+and parent refusals for wrong/unavailable observations. Successful children
+check group identity, empty environment, granted cwd and closed descriptors;
+refused payloads never write a marker. The full compiler shard passes 211
+tests with 21 ignored, superseding the open failure in the checkpoint below.
+
+Both full compiler runs pass 211/211 tests (21 ignored), all 407 package checks
+and 832 tooling tests pass, and nine artifact-CLI checks pass. The two focused
+process typing/admission checks and the compiled-app storage-failure/recovery
+test also pass. The actual compiled app completes all six configured operational
+requests with no failures, credentials or model hydration. Local regeneration
+covers 211 sources/four models. All 29 security checks pass with zero warnings;
+source-bound benchmarking covers 211 sources. Formatting, editor metadata and
+diff whitespace checks pass.
+
+The actual twenty-stage native bootstrap passes twice on Darwin arm64, with
+matching source/artifact hashes and stage output sizes, exact regeneration,
+nested-import execution and no Rust launcher in the loop. Production ceilings
+remain unchanged. Backend source SHA-256 is
+`6cfcffe2d07c3c5d46fa616dc478920300c2cfc594d4d9f6274dd4f58822a015`.
+Current receipts `build/verification/native-bootstrap{,-repeat}.json` have
+SHA-256 `bbab73bcfc116a94d4dd390250e323f9234a1c69325631f1b1f87f724ff9b527`
+and `c39a056fde0b96799bf40e561bbec3508b3241ec4f0e453031bcfd41a2c4a517`.
+The preceding ASCII checkpoint is retained as `native-bootstrap-ascii{,-repeat}.json`.
+
+Read-only release admission remains 21/29 and proves exact reproduction of all
+211 package bytecode artifacts. Eight failures remain: `release_package_digest`,
+`release_sources`, `release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary`, `install_manifest`. Final
+admission is `build/verification/release-audit.json`; refreshed operational-load
+receipts remain under `build/verification/operational-load.{csv,json}`. Detailed
+logs are `/private/tmp/oxide-parent-group-*`.
+
+This is local process-supervision hardening, not production or cross-platform
+acceptance. Physical-resource acceptance remains false; Linux remains unverified
+and seed/default Rust paths remain. No installation, generic release command,
+image export, provider call or deployment is performed. The overall objective
+remains incomplete.
+
+### Early ASCII Admission And Open Stress Failure
+
+The language-owned backend avoids constructing a numeric codepoint list before
+emitting its existing safe long-ASCII literal representation. All 22 paired
+literal cases and three frozen full compiler/driver/entry inputs preserve exact
+C output; valid literals execute under ASan/UBSan. The long-ASCII fixture falls
+from 3,369,107 to 2,492,301 VM steps (26%). Compiler-only emission costs slightly
+more, so no universal speedup is claimed. No host primitive, output policy or
+production resource ceiling changes. See `docs/native-c-backend.md` for guards
+and the saturating cursor count.
+
+The current real twenty-stage native bootstrap passes twice on Darwin arm64;
+source/artifact hashes and stage output sizes agree. Exact compiler self
+reproduction, compiler/driver/entry regeneration and nested-import execution
+pass. Current receipts are `build/verification/native-bootstrap.json` and its
+`-repeat` counterpart. The prior process-group checkpoint receipts are retained
+under `native-bootstrap-process-group{,-repeat}.json`. Physical-resource
+acceptance stays false, and seed preparation still uses the host VM.
+
+The broader compiler shard is NOT green: 210 tests pass, one fails and 21 are
+ignored. `native_c_compiler_process_group_race_preserves_child_isolation`
+reports `normal: native-error: process group setup failed` on the parent side.
+This failure is not suppressed, converted to acceptance or closed by the two
+successful bootstrap runs. It requires separate process-supervision hardening.
+All 832 tooling tests, nine persisted-artifact CLI tests and the opt-in actual
+compiled-app failure/recovery test pass. The actual compiled app's six configured
+health/job-summary requests also pass with private fixture state, no provider
+credentials and model hydration skipped. Its refreshed source-bound receipts
+remain in `build/verification/operational-load.{csv,json}`.
+
+Final package checks pass 407/407, the local build covers 211 sources/four
+models, and every package bytecode artifact reproduces exactly. All 29 security
+checks pass with zero warnings; fresh source-bound benchmarking covers 211
+sources. Formatting, editor metadata and diff whitespace checks pass. Final
+read-only release admission remains 21/29. Eight failures remain:
+`release_package_digest`, `release_sources`, `release_assets`,
+`release_harnesses`, `release_ir_artifacts`, `release_bytecode_artifacts`,
+`runtime_boundary`, `install_manifest`. The independent stress failure above
+also remains open; release-audit counts are not overall readiness percentages.
+
+The backend source SHA-256 is
+`911532d90268d71d6dba422fd003a706fc87d87392f24b7f804646e7e2efe683`.
+The two bootstrap receipts have SHA-256
+`e1659da94af97244ebddbed7c6db32afe9244744c66bfe27e3a80564db442209`
+and `66d0f65552a66223588aaa697e3eb3952e0b210f504c07be47945994fbad1ae9`.
+Logs are `/private/tmp/oxide-ascii-literal-*`; final admission is retained in
+`build/verification/release-audit.json`. Installation, generic release execution,
+image export, live-provider calls and deployment remain excluded. Overall
+production readiness and the zero-Rust objective are still incomplete.
+
+### Actual Compiled Application Operational Load
+
+The current `examples/local-llm.oox` application compiles and serves its real
+`/health` and `/jobs/summary` routes through the Rust-hosted bytecode VM. An
+isolated run uses an unchanged package manifest, serving harness, application
+sources and compiler snapshot in a private working directory, with only PATH
+provided in the launch environment and `--skip-model-hydration` explicitly set.
+Its configured six loopback requests all return 200: three 43-byte health bodies
+and three 72-byte empty-job summaries. Existing repository job state and private
+provider credentials are not used. The owned server is stopped and reaped.
+
+The normal `bin/oox load-test` command writes the current source-bound report;
+no rows were fabricated or rewritten to change admission. The preserved CSV is
+`build/verification/operational-load.csv`, SHA-256
+`43a76ff27c26037f4b4e56897dd290279bdbe1578b31041b75454dfa057bd1ac`.
+Its scoped receipt is `build/verification/operational-load.json`, SHA-256
+`a23c4e20589afe598f1c87fd63117d0ec1cc836409235d75006e359dca62b81c`.
+The receipt explicitly refuses native/full-route/production acceptance claims.
+This is operational-route evidence, not inference, provider, sustained-load,
+physical-resource or native-server acceptance.
+
+The new opt-in `compiled_app_load` integration test copies the actual app and
+operational routes into a private fixture and runs the current verified compiler.
+It admits the fixture manifest before startup and waits for its own child to
+announce a successful loopback bind before sending requests. Every report is
+checked against the fixture's exact source digest and full six-request schedule.
+After malformed private job state is introduced, job summaries return 500 and
+the load CLI exits 1 with exactly three failed requests; health remains 200.
+Removing the bad state restores summaries and a clean report. Canary contents
+must not appear in responses, CLI output or server diagnostics. Every path
+kills/reaps the owned child and removes the fixture.
+
+The opt-in test passes when explicitly enabled; it remains ignored by default
+because it requires a current self-reproducing built compiler artifact. All 12
+existing script-server tests, 60 release-report-limit tests (two other tests
+remain ignored), 832 tooling tests and 407 package checks pass. New test
+formatting and diff whitespace pass. No production compiler/runtime behavior
+or package artifacts were changed/regenerated in this checkpoint.
+
+Fresh read-only release admission advances from 20/29 to 21/29: `load_report`
+now passes. Eight failures remain: `release_package_digest`, `release_sources`,
+`release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `runtime_boundary`, `install_manifest`. An old
+release status string is not current admission. Linux remains unverified: the
+local Docker CLI exists but its configured daemon is unreachable; no engine
+startup, image pull, installation, image export or deployment was performed.
+Docker startup permission was requested separately. Overall readiness and the
+zero-Rust objective remain incomplete. Logs: `/private/tmp/oxide-operational-*`
+and `/private/tmp/oxide-compiled-app-load-test-final.log`.
+
+### Concurrent Native Child Group Setup
+
+The previously observed child setup exit 126 is reproducible on Darwin when
+parent and child both call `setpgid` for the same child. A baseline stress probe
+records three failures in 3,000 launches. Identity instrumentation captures
+`EPERM` even though the child's process group already equals its own PID.
+The child now accepts a failed setup call only after verifying that exact
+isolation postcondition; otherwise it still exits 126. No errno is blindly
+ignored, and signal, working-directory, descriptor and executable checks remain
+unchanged. This addresses the demonstrated race, not every possible setup error.
+
+The same standalone stress workload completes 3,000 launches with zero failures
+after the change. The actual language compiler/native backend sanitizer test
+executes 1,000 normal launches, 64 forced `EPERM` launches with verified isolation,
+and 64 forced failures without verified isolation. Successful children verify
+their own group, an empty environment, the distinct granted working directory
+and no inherited nonstandard descriptors. Refused children never execute the
+marker-writing fixture. Test-only signal reset supplies known default handlers;
+production's unsupported-signal-handler refusal was not relaxed.
+
+All 210 compiler tests pass (20 ignored by default), including this deterministic
+ASan/UBSan regression. All 832 tooling tests and nine persisted-artifact CLI
+gates pass. The current compiler reproduces its persisted artifact exactly, and
+local regeneration succeeds for all 211 sources/four models. The rebuilt runtime
+also passes the complete real twenty-stage native bootstrap twice on Darwin arm64,
+with exact compiler/driver/entry regeneration and no Rust launcher in the loop.
+Profile ceilings remain unchanged. Seed preparation still uses the host VM;
+physical resource acceptance and Linux/image-backed execution remain open.
+Both current runs agree on every source/artifact hash and stage output size;
+the repeat report is `build/verification/native-bootstrap-repeat.json`.
+Final package checks pass 407/407; all 29 security checks pass without warnings,
+and source-bound benchmarking covers 211 sources. Formatting, editor metadata
+and diff whitespace checks pass. Fresh read-only release admission remains
+20/29, including exact reproduction of all 211 package bytecode artifacts.
+The nine failures remain `release_package_digest`, `release_sources`,
+`release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `load_report`, `runtime_boundary`, `install_manifest`.
+No release records were manually rewritten to bypass those gates.
+
+Current report: `build/verification/native-bootstrap.json`, SHA-256
+`db4faa5882ab2ec3208692810aa5012ad547d219a90d1be71c07af588a2d0f2f`.
+Backend source: `4d3306ba428fb10ad058f86f7e184d8ccf9dd2050a741847663c6de178dd34d4`.
+Compiler C remains `5d7992540f5b851ef6d2d47808199539a7605026e68e7d5927215daec6ce5f9b`.
+Driver C: `d292cd979b858c4695a2f5ab30e009011e627a13f38738e88889f393cf0a7f0d`.
+Entry artifact: `bd8127ab40046c3386978801e708644e48c93ba541af88d65d32be23dc559e22`.
+Entry C: `35f842ab7d4ba0738c6ca788c488e6585d4385a9380babc4db85aa94994df73a`.
+Logs: `/private/tmp/oxide-process-group-*` and
+`/private/tmp/oxide-child-setup-*`. No image export, installation, live-provider
+call, promotion or deployment occurred. Overall production readiness and the
+zero-Rust objective remain incomplete.
+
+### Executable Native Bootstrap Accepted On Darwin Arm64
+
+The real twenty-stage language-owned bootstrap now passes twice on Darwin arm64 with
+`-std=c11 -O2`, isolated working directories, empty child environments and
+fingerprinted source snapshots. Every stage exits zero without a signal or
+timeout. The accepted report proves exact native compiler/driver regeneration,
+combined entry regeneration across generations, source compilation/lowering,
+nested-import execution through both paths, and unsupported-mode rejection.
+The native loop invokes no Rust launcher; local seed preparation still uses the
+existing host VM. This closes the local executable-contract milestone, not the
+overall zero-Rust or production-readiness objective.
+
+Evidence is preserved at `build/verification/native-bootstrap-source-adjacency.json`, SHA-256
+`ac9ff1b1551ef540ab386c0c11f9f0358c4ce952529ff9bcf16b9f8c736e0be7`.
+It explicitly sets `physicalResourceAcceptance:false`: measured RSS/time is not
+physical resource admission. Linux execution, image-backed bootstrap, image
+export/installation and production promotion are not established by this run.
+The independent repeat report is `build/verification/native-bootstrap-source-adjacency-repeat.json`;
+all source/artifact hashes and all twenty stage output sizes/profiles agree.
+
+Two changes close the previously exposed gates. Native adjacent-source lookup
+now starts at its last successful grant index, rechecking current pointer/length
+bounds on every probe and wrapping through the complete table on a miss. Warm
+hits remain charged; no pointer is cached or authority added. A paired frozen
+combined-compiler diagnostic preserves exact output while reducing work from
+80,110,035 to 79,654,410 ticks. Expanded counting is diagnostic only; the complete
+real contract separately passes its production profiles.
+
+Stage 17 was incorrectly classified as application execution even though it
+emits C. Its actual 66,026-byte output exceeds the 65,536-byte application cap.
+The `.oox` contract now selects the existing compiler profile (80 million ticks,
+2-MiB output) for compile-and-lower, and report verification shares that same
+classifier. Profile definitions were not enlarged. Execution/rejection stages
+remain on the default profile. The language conformance fixture independently
+checks all twenty expected profiles, refuses the opposite profile for each,
+and inspects structured records 17/18. Its nested JSON checks use the existing
+256-frame compiler/native depth through fixture settings.
+
+The native adjacency ASan/UBSan test passes all 65,536 hint/target rotations,
+slice/cross-grant bounds, changed/shrinking tables, overflow and charged hits.
+All 209 compiler tests pass (20 ignored by default), explicit exact compiler
+self-reproduction passes, all 832 tooling checks pass and all nine persisted
+artifact CLI gates pass. The 211-source/four-model local build succeeds.
+The new policy fixture passes both source and bootstrap-VM conformance.
+Final package conformance passes 407/407. Source-bound benchmark evidence covers
+all 211 current sources, all 29 security checks pass without warnings, and
+formatting/editor metadata and diff whitespace checks pass. Fresh read-only
+release admission remains 20/29, including exact reproduction of all 211 package
+bytecode artifacts. Nine failures remain: `release_package_digest`,
+`release_sources`, `release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `load_report`, `runtime_boundary`, `install_manifest`.
+The release record was not manually rewritten to bypass these failures.
+
+One intervening full-run attempt stopped at stage 2 with native child setup
+exit 126, before compiler execution. The confirmed-terminal run was retried;
+the complete successful report above is a distinct run. The setup failure is
+retained in `/private/tmp/oxide-source-adjacency-bootstrap-final.err` and remains
+a process-start reliability observation to investigate, not a compiler success
+or a reason to weaken admission. No image was exported or installed, and no
+live-provider call, promotion or deployment occurred.
+
+Native backend source: `cf9d671fee15282452d1bd3c59cbb714a86594dc7011a624d6cd03a305bc2a4e`.
+Native compiler C: `5d7992540f5b851ef6d2d47808199539a7605026e68e7d5927215daec6ce5f9b`.
+Native driver C: `9a1aa6cc7be41155894425f147b8766d218283a09a85352de9e426c48d8ac577`.
+Entry artifact: `41296ec1e2786562c3da556a000ec7fe1a9fa73fa4375055772abae2364fc783`.
+Entry C: `25ad5e5f8fdb9023b13d67d1830b1424a3a372eb4503e80d4454073f5d760ac4`.
+Contract policy source: `2caf74817576e13be34fee9c2f035a8e4b4d3571882cfa6c2de0f036562f7cee`.
+Compiler source/bytecode hashes remain unchanged from the checkpoints below.
+Run logs: `/private/tmp/oxide-source-adjacency-*`.
+
+### Medium String Placement And Stage-13 Budget
+
+This checkpoint supersedes the stage-12 fragmentation failure below. The shared
+16-MiB native arena now treats allocations below 16 KiB as front-placed, rather
+than tail-placing every allocation at least 4 KiB. Retained medium output
+fragments no longer pin holes between discarded bulk temporaries in the measured
+lowering workload. This is a placement heuristic, not moving collection or a
+general guarantee against fragmentation. No capacity, descriptor, byte,
+instruction or deadline limit changed; large allocations retain their shared
+arena fallback and exact-fit behavior.
+
+The emitted-C allocator regression passes under the existing native sanitizer
+test. It covers boundary sizes 16,383/16,384/16,385, rooted interior views,
+descriptor exhaustion, two simultaneous 8-MiB exact fits, empty allocations,
+coalescing, free/large hint repair, and 96 retained fragments of each of
+4,096/8,192/16,383 bytes interleaved with discarded 1-MiB temporaries followed by
+a 2-MiB allocation. Every retained byte and the physical arena partition are
+checked. All 208 compiler tests pass (20 ignored by default); explicit exact
+self-reproduction passes at 38,284,631 seed / 37,641,176 reproduction host ticks.
+Local package regeneration succeeds for 211 sources/four models, and all 832
+tooling checks pass. The full compiler shard includes actual combined host
+admission under its unchanged package limits.
+
+On identical current inputs, native compiler work is 79,899,880 ticks with the
+old placement versus 79,892,161 with the retained placement. Both emit exactly
+902,527 bytes matching the built artifact plus its print newline (SHA-256
+`59ad72700a1853de720009b8365c6bd135eb17629308c014f7eec5f9b05e5189`).
+Uninstrumented native lowering now exits successfully with empty stderr under
+the original 80-million/16-MiB limits. Its 1,810,385-byte output exactly matches
+an independent host-VM reference, SHA-256
+`fd5b0b738ac825315094046955852d73f7d3faa2df848faafaafcf3c7d90f3a3`.
+The host reference needed expanded diagnostic instructions; it is output
+equivalence evidence, not host production-budget acceptance.
+
+The real bootstrap publishes stage-12 lowering/build output and reaches stage
+13, `compile:oox-native.oox`, where the rebuilt combined native executable
+exceeds its unchanged instruction limit. A separate temporary expanded-counting
+probe completes with exact bytecode output in 80,130,187 ticks, 130,187 above
+the production ceiling. Lexing and statement/validation scans lead its attributed
+work. Expanded counting does not admit the executable. The twenty-stage contract
+is still unaccepted; output publication alone is not stage acceptance. Next:
+reduce that actual combined-executable workload and rerun the entire contract.
+
+Final package checks pass 407/407. Source-bound benchmarking covers all 211
+sources; formatting, editor metadata, diff whitespace and all 29 security checks
+pass (zero security warnings). Fresh read-only release admission remains 20/29,
+including exact compiler self-reproduction and exact reproduction of all 211
+package bytecode artifacts. The same nine gates fail: `release_package_digest`,
+`release_sources`, `release_assets`, `release_harnesses`, `release_ir_artifacts`,
+`release_bytecode_artifacts`, `load_report`, `runtime_boundary`, `install_manifest`.
+They were not bypassed or manually marked successful.
+
+Native backend source SHA-256: `20812a5c61a6a3a1d27c53c599d7e539f6e03613896ad45b50a54cf307113a18`.
+Native compiler C: `25af6e205e232452b944e1fa839a36956175fefeff302db5615e12dffc70f09c`.
+Native driver C: `0ec92d49059825bd6e8b8a25168b09c98ab9cf052cfae2d3212d48dba580d8b7`.
+Compiler source/bytecode hashes are unchanged from the checkpoint below.
+Evidence: `/private/tmp/oxide-medium-*` and
+`/private/tmp/oxide-arena-placement-probe.log`. No installation, image export,
+live-provider call, promotion or deployment occurred. Neither production
+readiness nor actual zero-Rust completion is established.
+
+### Native Substring Cache And Next Bootstrap Gate
+
+This checkpoint supersedes the stage-11 budget failure below. The native runtime
+now caches short substring results in 64 four-way buckets (256 entries, about
+14 KiB on the measured 64-bit host, bounded by a 16-KiB regression assertion).
+Keys include haystack identity, length and owner plus copied needle bytes and
+length; neither input is pinned. Collection clears the cache before reclaiming
+storage. Each probed way charges one instruction, including hits. Empty and
+single-byte needles, haystacks over 256 bytes and needles over 16 bytes retain
+the existing paths. Identity-only and large-haystack variants were rejected
+after complete workload measurements.
+
+On identical frozen inputs, complete native compiler work falls from 87,047,068
+to 79,910,111 ticks, saving 7,136,957. Both emit exactly 902,525 stdout bytes with
+SHA-256 `33e57d3c99006eebb01805399b86dcd3ef5be15fe5bbc50cde6adf76c044b6a0`.
+Expanded counting was diagnostic only: the unmodified candidate separately
+exits successfully under the original 80-million limit with identical output
+and empty stderr. Only 89,889 ticks of headroom remain for this workload.
+
+The real bootstrap now publishes stage-11 compilation output and reaches stage
+12, `lower:entry.ooxbc`, which fails with `string arena exhausted`. Publication
+is diagnostic progress, not stage acceptance; the full twenty-stage executable
+contract remains unaccepted. A separate same-limit probe attributes the failure
+to `NativeC::msg::lower:` at 76,822,163/80,000,000 ticks. The allocation requests
+1,810,380 bytes: the unchanged 16,777,216-byte arena has 1,767,536 live bytes and
+15,009,680 free bytes, but its largest contiguous span is only 1,495,336 bytes.
+This identifies fragmentation at failure, not a proven allocator repair. The
+next gate is lowering under the existing memory/instruction/deadline limits.
+
+The frame profiler now masks quoted C templates and comments while preserving
+offsets/newlines, preventing embedded data from spoofing runtime anchors or
+instruction locations. All 19 profiler tests and all 832 tooling tests pass.
+The native substring sanitizer/reference test covers over 68,000 byte cases,
+value-equivalent needles, collisions, eviction, charged hits and exact address
+and descriptor reuse after collection. The compiler shard passes 208 tests
+(20 ignored by default), package checks pass 407/407 and persisted-artifact CLI
+checks pass 9/9. Exact self-reproduction passes at 38,284,631 seed / 37,641,176
+reproduction host instructions; combined host admission passes at 49,598,233.
+Local regeneration succeeds for 211 sources and four models; regenerated native
+compiler C exactly matches the measured candidate. Fresh benchmark, formatting,
+LSP and 29 security checks also pass without security warnings.
+
+Fresh read-only release admission remains 20/29, including exact reproduction
+of all 211 package bytecode artifacts. The nine failures are
+`release_package_digest`, `release_sources`, `release_assets`, `release_harnesses`,
+`release_ir_artifacts`, `release_bytecode_artifacts`, `load_report`,
+`runtime_boundary` and `install_manifest`. Existing release status text is not
+current admission. These gates were not bypassed or manually marked successful;
+no broader release/install command was run.
+
+Compiler source/bytecode hashes remain `fc92620a45b880b7652dc857f3efa1c1279933167a1602f6842d509091bf6787`
+and `dc700fef61875ece51d9f87ec2dc9041c599461efa461ce9f62fe5e394341c48`.
+Native compiler C: `40a097bee3450f1e7bce804a767680d841ab44897d11725143981a5aab01f035`.
+Native driver C: `7e763b39e2583ce0a41f34b625b8ac937d3b4f0370b66c34da16f663a2fbbd92`.
+Evidence logs: `/private/tmp/oxide-assoc-cache-*`. No installation, image export,
+live-provider call, promotion or deployment occurred. Production readiness and
+actual zero-Rust completion remain unproven.
+
+### Library Scope Scanning
+
+The `.oox` compiler skips retained balanced scopes during library-main removal,
+while preserving top-level main stripping, malformed/negative-depth behavior,
+normalization and first-error state. All 902 immediate-baseline differential
+observations and complete frozen compiler/combined outputs match. The actual
+combined compiler admits 901,706 bytes in 49,573,186 host instructions under the
+unchanged 50-million/30-second limits; exact compiler self-reproduction passes.
+No grammar operation was moved to a host provider.
+
+The retained implementation reduces complete native combined work from
+87,359,653 to 86,533,285 ticks with identical physical source-grant paths.
+Temporary diagnostic counting is not acceptance: the real 80-million native
+compiler budget is unchanged and still approximately 6.53 million short.
+Earlier variants that lowered host work but increased native work were rejected.
+See `docs/compiler-budget-optimization.md` for separate own-source/frozen/native
+measurements. No installation, image export, provider call, promotion or
+deployment was performed.
+
+Final verification passes 407 package checks, 208 compiler tests and 828 tooling
+tests. The full compiler shard leaves 20 tests ignored by default; paired
+complete-output, exact self-reproduction and the native sanitizer/segment-quota
+probe were run explicitly. The latter retains its 16,385-segment inputs and now
+also checks balanced/unclosed retained scopes and prior diagnostics. All nine
+persisted-compiler CLI checks pass. Typechecking validates 211 sources/207 core
+symbols without duplicates; all 29 security checks pass without warnings.
+Formatting and diff whitespace pass, and the fresh benchmark covers 211 sources.
+
+The regenerated native C is byte-for-byte identical to the measured final
+candidate. The real bootstrap rerun still fails stage 11 with `instruction budget
+exceeded`; temporary expanded counting did not admit it. Read-only release
+admission remains 20/29 with exact compiler self-reproduction and reproduction
+of all 211 package artifacts. The same nine release-record/load/boundary/install
+gates fail. Production readiness and actual zero-Rust completion remain unproven.
+
+Compiler source SHA-256:
+`fc92620a45b880b7652dc857f3efa1c1279933167a1602f6842d509091bf6787`.
+Compiler bytecode SHA-256:
+`dc700fef61875ece51d9f87ec2dc9041c599461efa461ce9f62fe5e394341c48`.
+Native compiler C SHA-256:
+`eb7770dfc373c26651c6b4fde6a4518908665fdf4bad6741c1cfc4d76e2d68d1`.
+Logs: `/private/tmp/oxide-library-scope-*`.
+
+### Exact Scope Dispatch Optimization
+
+The `.oox` compiler now admits scope-entry keywords through exact comparisons,
+avoiding temporary record construction and searching. All 182 differential
+scope/cursor/cache observations match the immediate previous implementation.
+Paired language-emitted compilers preserve complete frozen compiler/combined
+output, and actual combined/HTTP admission and exact self-reproduction pass
+under unchanged production limits. All 207 compiler tests pass (19 other tests
+remain ignored); the paired whole-output test and exact self-reproduction were
+run explicitly. The local package build succeeds for all 211 sources/4 models.
+
+Complete diagnostic native work improves from 87,372,862 to 87,359,667 ticks.
+The temporary diagnostic ceiling is not production acceptance: the unchanged
+80-million native compiler budget is still exceeded by 7,359,667 ticks.
+Own-source self-reproduction is slightly more expensive despite fixed-input
+savings; see `docs/compiler-budget-optimization.md` for the separate measurements.
+No installation, image export, promotion, provider call or deployment was done.
+
+Final verification passes all 407 package checks, 828 tooling tests and nine
+persisted-compiler CLI checks. Typechecking validates 211 sources/207 symbols
+without duplicates; all 29 security checks pass with zero warnings. Formatting
+and diff whitespace pass. The current source-bound benchmark covers 211 sources.
+Read-only release admission remains 20/29 with exact compiler self-reproduction
+and all 211 package artifacts reproduced. The same nine release-record/load/
+boundary/install gates fail. A real native bootstrap rerun still refuses stage
+11 with `instruction budget exceeded`; diagnostic counting did not admit it.
+
+Current compiler source SHA-256:
+`3137038f2c002f5e78801ceb160f21111e035918fe5ba9b2a38c12ee22b268d2`.
+Compiler bytecode SHA-256:
+`90dedb97fd4ca672f032243fde6f97ecffdaca0a2fc5299b6a3142346c958b42`.
+Generated native compiler C SHA-256:
+`0436d7fa3363c475f87c261a6733016bed065bacdf9ee929db11fcff555a8ceb`.
+Logs: `/private/tmp/oxide-scope-exact-*`. Production readiness and the full
+zero-Rust objective remain incomplete.
+
+### Current Native Bootstrap Failure
+
+The two local native C seeds were regenerated through the current persisted
+`.oox` backend (`vm-artifact runtime/native-driver.oox` with the compiler/driver
+emission harnesses). Both runs succeeded. A fresh, real
+`node scripts/native-bootstrap-verify.mjs` run, without image export, then failed
+at stage 11 (`compile:oox-native.oox`) with `instruction budget exceeded`.
+Outputs for stages 0 through 10 were present, including regenerated compiler/
+backend C and nested-import execution. File publication is diagnostic only:
+the loop did not finish and stage acceptance was not established. No successful
+bootstrap report or compiler image was published.
+
+A separate instrumented native run of that exact combined-entry compilation
+reaches 80,000,001 ticks against the unchanged 80,000,000 compiler limit.
+Leading attributed costs are `lexCursor:buffer:` (6,179,153),
+`validationScopeTokenAt:cursor:` (5,387,615),
+`bytecodeValidateStaticCalls:source:` (4,858,878),
+`bytecodeNextBlockStatement:buffer:` (4,493,016),
+`bytecodeWithoutLibraryMain:` (4,214,535) and
+`bytecodeValidateFunctionCalls:source:previous:` (4,137,384).
+These are partial diagnostic costs, not complete-workload totals. The final
+sample is in `bytecodeStatements:` during buffer creation; it does not establish
+a completed compiler phase. Native combined-entry cost must be reduced and the
+full bootstrap rerun; passing host-VM reproduction is not a substitute.
+
+Generated compiler C SHA-256:
+`e9ab90713b0b0b50f9368d33ab6bf6db50499bb297fb93fd1212325c54e6345d`.
+Generated backend C SHA-256:
+`50b0bc30dd8bd863f7dd48414f0c26776d84d4e782d7e59a45983f7b39cbb8e0`.
+Logs: `/private/tmp/oxide-current-native-bootstrap.{json,err}` and
+`/private/tmp/oxide-current-native-frame.{json,err}`. Instrumentation stayed in
+temporary files; no production limit, compiler source or persisted compiler
+bytecode was changed. Nothing was installed, promoted or deployed.
+
+All 828 tooling tests pass against the refreshed C seeds. Fresh read-only release
+admission remains 20/29, including exact current compiler self-reproduction and
+reproduction of all 211 package artifacts. The same nine release-record/load/
+runtime-boundary/installation failures remain. Those host admission results do
+not override the independently observed native stage-11 failure. Diff whitespace
+checks pass.
+
+### Bounded Published Native Manifest
+
+The native compiler-image publisher now uses the shared bounded, identity-checked
+file reader for published manifest recapture. The existing 16 KiB maximum and
+private permission policy are unchanged; hardlinks, replacement, mutation and
+growth are refused without unbounded allocation. Cleanup remains scoped to the
+owned export. Five new fixture tests cover exact-limit byte preservation, growth,
+replacement, hardlinks and changed permissions. All 91 focused image tests and
+828 tooling tests pass. This hardens artifact publication, not native compiler
+execution, resource acceptance or production readiness. No installation, provider
+call, promotion or deployment was performed.
+
+Fresh package verification passes all 407 checks. Typechecking passes 211 sources
+and 207 core symbols without duplicates; all 29 security checks pass with zero
+warnings. Formatting and diff whitespace checks pass. Read-only release admission
+still exits 1 with 20/29 gates passing, including exact compiler self-reproduction
+and exact reproduction of all 211 package artifacts. The same nine failures remain:
+six stale release-record fields, load evidence, runtime boundary and installation
+metadata. Compiler source and bytecode hashes did not change in this milestone.
+
+### Authorized Checkout Compiler/VM Support
+
+Explicit user approval now authorizes checkout compiler/VM implementation and
+local fixture testing only. It does not authorize live-provider calls,
+installation, release promotion or deployment. The bootstrap compiler admits
+`Payment.createCheckout` with its existing four typed arguments, borrowed strings and
+configuration/server effect metadata. The VM returns the checked 303 response
+through the same shared checkout routine used by source execution.
+
+Private provider credentials, endpoint/origin precedence and unavailable-policy
+refusal are unchanged. HTTPS certificate checks, no-follow redirects, bounded
+UTF-8/unique-key JSON responses, admitted checkout origin and the whole-request
+deadline are shared rather than bypassed. The only fixture trust override is
+thread-local and compiled under `cfg(test)`; production builds retain platform
+certificate verification. Scalar/native checkout providers remain unsupported.
+
+Owned TLS tests cover host- and language-compiler bytecode, exact escaped request
+payloads, private policy over public shadows, borrowed-string reuse, successful
+303 responses, bad HTTP status, provider redirects, foreign origins, duplicate
+JSON, invalid UTF-8, untrusted certificates and recovery. Invalid arity, types,
+private bindings and checkout payloads refuse before a connection. The commerce
+harness now checks successful emission without executing the application or
+starting its listener; its obsolete unsupported-call expectation is removed.
+The regression driver is a declared package asset, so fingerprints and local
+installation bundles include the exact tested fixture.
+
+Exact current-source self-reproduction passes under unchanged 50-million/
+30-second limits: 38,197,950 seed and 37,556,352 reproduction instructions.
+The existing combined-entry budget check passes without increasing limits.
+The local release host and all package build artifacts were regenerated after
+exact self-reproduction. Final verification passes 407 package checks, 823 Node
+tooling tests, 207 compiler tests, 15 payment tests, 192 host unit tests and 90
+focused CLI tests (including the CLI tests normally ignored by default). The
+compiler shard leaves 19 other tests ignored; its production-budget reproduction
+test was run explicitly. Typechecking passes 211 sources/207 core symbols with
+zero duplicates. All 29 security checks pass without warnings; formatting and
+diff whitespace checks pass. The fresh benchmark covers all 211 current sources,
+and editor metadata was refreshed after declaring the regression asset.
+
+Release admission confirms exact reproduction of all 211 package bytecode
+artifacts. This closes the prior unsupported-checkout package emission failure;
+the benchmark is current source-bound local evidence, not a provider/staging
+load test. No installation, live-provider request, release promotion or
+deployment was performed. Local installation remains separately approval-gated;
+genuine load/staging, operational and platform acceptance remain required.
+Final read-only release admission exits 1 with 20 of 29 gates passing. Nine
+failures remain: `release_package_digest`, `release_sources`, `release_assets`,
+`release_harnesses`, `release_ir_artifacts`, `release_bytecode_artifacts`,
+`load_report`, `runtime_boundary` and `install_manifest`. The first six describe
+the old release record, not failed reproduction of the regenerated package.
+No release record was rewritten to manufacture acceptance. Gate counts are not
+completion percentages; this implementation alone is not production readiness.
+
+### Silent Slow-Peer Capture (2026-10-19)
+
+Single and queued slow-client soak rounds no longer retain server response
+chunks. Their existing zero-response policy is enforced on the first nonempty
+chunk by destroying the socket with a static error; the existing completion
+promises propagate that failure before a round can be recorded. Empty chunks
+remain harmless, the data listener is removed on refusal/close, and successful
+rounds retain the existing `responseBytes: 0` evidence shape. Watchdogs, elapsed
+time measurements and workload/acceptance thresholds are unchanged.
+
+Four new tests cover silent/empty streams and listener cleanup, immediate
+single-/large-chunk refusal without EOF, invalid capture types, recovery and
+real owned loopback sockets. All 43 focused soak tests and 823 Node tooling
+tests pass. This closes the slow-peer response-buffering concern noted in the
+earlier batch-response milestone, not child-output/image capture concerns or
+genuine service/resource/platform acceptance. Checkout implementation remains
+approval-blocked. No provider capability, compiler/package regeneration,
+installation or deployment was performed; production readiness is not claimed.
+
+Fresh package verification passes all 407 checks. Typechecking passes 211
+sources/207 core symbols without duplicates; all 29 security checks pass without
+warnings, and formatting, JavaScript syntax and diff whitespace pass. Compiler
+source/bytecode hashes remain unchanged. Read-only JSON release admission exits
+1 with 18 of 29 gates passing and eleven failures. Compiler self-reproduction
+passes; package reproduction still stops at unsupported `Payment.createCheckout`
+emission in `examples/commerce-webhook.oox`. Other failures remain package digest,
+stale source/asset/harness/IR/bytecode inventories, benchmark/load evidence,
+runtime boundary and install manifest. Gate counts are not completion percentages.
+
+### Bounded Soak Batch Responses (2026-10-18)
+
+Ordinary native service soak requests now capture responses only up to the exact
+expected wire byte length (with a 64 KiB helper ceiling). An excess chunk is
+refused immediately without awaiting EOF, retained chunks are owned copies,
+empty chunks are not retained, and failures close the socket. Timeout, error,
+premature-close and successful-EOF paths settle once and remove capture listeners;
+the ten-second request timeout and subsequent exact wire comparison are unchanged.
+
+Five new tests cover exact/zero boundaries, multi-chunk ownership, oversized and
+invalid output without EOF, error/close/timeout/recovery, invalid budgets and real
+owned loopback sockets. All 819 Node tooling tests pass. This change applies only
+to ordinary batch responses: slow-peer buffers, child-output capture, image
+recapture and broader service/resource acceptance remain separate concerns.
+No genuine production soak, provider call, compiler/package regeneration,
+installation or deployment was performed; production readiness is not claimed.
+
+Final verification passes all 39 focused soak tests, 819 tooling tests and 407
+package checks. Typechecking passes 211 sources/207 core symbols without
+duplicates; all 29 security checks pass without warnings, and formatting,
+JavaScript syntax and diff whitespace checks pass. Compiler source/bytecode
+hashes remain unchanged. Fresh read-only JSON release admission exits 1: 18 of
+29 gates pass, with eleven failures. Compiler self-reproduction passes; package
+reproduction still fails at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest, stale
+source/asset/harness/IR/bytecode inventories, benchmark/load evidence, runtime
+boundary and install manifest. Gate counts are not completion percentages;
+provider authorization/implementation and genuine external acceptance remain open.
+
+### Bounded Inventory Hashing (2026-10-18)
+
+Native package inventory hashing now streams canonical JSON into SHA-256 with a
+2 MiB canonical UTF-8 ceiling, at most 65,536 value/container nodes, and nesting
+depth at most 64 (root depth zero). Strings and object keys are size-checked
+before JSON serialization. Existing UTF-8 key ordering and valid inventory
+digests are unchanged. Oversized/deep/cyclic inventories fail with bounded,
+static limit diagnostics instead of recursively constructing a complete JSON
+string or exhausting the JavaScript call stack. This does not authenticate
+reports or establish native compiler/typecheck/production acceptance.
+
+All 114 focused entry-result/classifier tests and 814 Node tooling tests pass.
+Four new tests cover exact canonical byte/node/depth boundaries, escaped and
+aggregate byte overflow, oversized keys, cycles, 12,000-level metadata, shared
+subobjects, recovery and upstream admission verification. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and formatting, JavaScript syntax and diff whitespace pass.
+Compiler source/bytecode hashes are unchanged. No compiler/provider capability
+was added and no compiler/package artifacts were regenerated or deployed.
+
+Verification completed after interruption: all 407 package checks pass. Fresh
+read-only JSON release admission exits 1, with 18 of 29 gates passing and eleven
+failing. Exact compiler self-reproduction passes; package reproduction still
+fails on unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest, stale
+source/asset/harness/IR/bytecode inventories, benchmark/load evidence, runtime
+boundary and install manifest. Nothing was installed, released, promoted or
+deployed. Provider authorization/implementation and genuine external acceptance
+remain open; production readiness is not claimed and gate counts are not
+completion percentages.
+
+### Bound Bootstrap Cost Preflight (2026-10-18)
+
+The bootstrap-cost diagnostic now recaptures its verification report with the
+checked reader, bounded by the admitted manifest record, then compares exact
+length and SHA-256 before fatal UTF-8/unique-key JSON parsing. A report changed
+after image capture cannot silently redirect the diagnostic C digests. All three
+C digests must be lowercase SHA-256, and C inputs use checked nonempty regular
+file captures with the profiler's existing 16 MiB per-input ceiling. The later
+comparison against actual profiler source digests remains required and unchanged.
+
+All 23 focused cost tests and 810 Node tooling tests pass. Ten new tests cover
+matching/mismatched inputs and recovery, unsafe external C files, and report
+replacement after verification capture (same-size content changes, oversized files
+and FIFOs). This is diagnostic integrity only, not image authenticity, a
+transactional multi-file snapshot, native acceptance or genuine performance
+evidence. The earlier diagnostic profiler milestone's separate preflight gap is
+now addressed. No compiler/provider capability was added and no compiler/package
+artifacts were regenerated, installed or deployed.
+
+Fresh package verification passes all 407 checks. Typechecking passes 211
+sources/207 core symbols without duplicates, all 29 security checks pass without
+warnings, and formatting, JavaScript syntax and diff whitespace checks pass.
+Read-only JSON release admission exits 1: 18 of 29 gates pass and eleven fail.
+Exact compiler self-reproduction passes; package reproduction still stops at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Other failures remain package digest, stale source/asset/harness/IR/bytecode
+inventories, benchmark/load evidence, runtime boundary and install manifest.
+Compiler source/bytecode hashes are unchanged. Production readiness is not claimed
+and gate counts are not completion percentages.
+
+### Bounded Diagnostic C Inputs (2026-10-18)
+
+The native build profiler now captures each C input through the shared checked
+file reader. The existing 16 MiB per-source ceiling is enforced before allocation;
+empty files, symlinks, multiply-linked files, set-ID files, directories and FIFOs
+are refused before compiler execution. Descriptor/path identity and metadata are
+checked around capture, and compilation still consumes the captured scratch copy.
+This is not an atomic snapshot across inputs or protection against hostile parent
+directory replacement. The separate bootstrap-cost preflight reader is unchanged.
+
+All 36 focused profiler tests and all 800 Node tooling tests pass. New fixtures
+cover unsafe source types, the exact ceiling and source replacement after capture.
+These tests do not establish compiler authenticity, native bootstrap acceptance
+or genuine resource/performance acceptance. No provider capability was added and
+no compiler/package artifacts were regenerated, installed or deployed.
+
+Fresh package verification passes all 407 checks; typechecking passes 211
+sources/207 core symbols with zero duplicates. All 29 security checks pass with
+zero warnings; formatting, JavaScript syntax and diff whitespace checks pass.
+Read-only JSON release admission exits 1 with 18 of 29 gates passing and eleven
+failing. Exact compiler self-reproduction passes, but package reproduction still
+fails at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Remaining failures are package digest, stale
+source/asset/harness/IR/bytecode inventories, benchmark/load evidence, runtime
+boundary and install manifest. Compiler source/bytecode hashes are unchanged.
+Production readiness is not claimed; gate counts are not completion percentages.
+
+### Strict Kernel Resource Reports (2026-10-18)
+
+The shared native-resource report reader now requires a nonempty Buffer/string
+capture at most 4 KiB, fatal UTF-8 for bytes, lossless Unicode for strings, and
+unique decoded JSON object keys. BOM, framing, field/type/range and measurement
+checks remain fail-closed. Existing Buffer/string callers and resource thresholds
+are unchanged. Shadowed exit, signal, timeout, RSS or lifetime fields cannot
+become successful soak evidence through last-key-wins parsing.
+
+All 793 Node tooling tests pass, including every resource field with literal/
+escaped duplicate names, unchanged input/recovery, invalid encodings, exact
+capture ceiling and the actual soak admission helper's shadowed failure cases.
+This validates captured report metadata; it does not authenticate kernel
+measurements, establish Linux/resource acceptance or execute a genuine production
+soak.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting, JavaScript syntax and whitespace
+checks pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed
+and eleven failed. Compiler self-reproduction passes; package reproduction
+still stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation and genuine staging/platform/resource/
+performance/installed acceptance remain open. Production readiness is not claimed.
+
+### Selector Startup Cancellation (2026-10-18)
+
+Repository native selection now records cancellation while the verifier PID is
+not yet registered. Cancellation recorded at the pre-spawn check exits without
+starting work; a
+signal in the spawn/register gap is forwarded after registration and the child
+is waited for before exit. The original pending signal/status is retained.
+Registered-child handling, exact cancellation statuses, trust checks, unselected
+Rust dispatch and the native no-fallback policy are otherwise unchanged. No
+provider/compiler capability or installed behavior was changed.
+
+A copied-launcher fault-injection fixture deterministically delivered TERM
+after verifier readiness but before PID assignment. Before the fix the selector
+exited 143 without forwarding cancellation; after the fix forwarding/reaping
+and no fallback pass. Existing HUP/INT/TERM tests now delay graceful shutdown
+to strengthen wait coverage. All 30 focused launcher tests pass. This fixes the
+reproduced startup gap, not a proven explanation or complete resolution of the
+earlier intermittent parallel SIGINT assertion.
+
+All 788 Node tooling tests and 407 package checks pass. Typechecking passes 211
+sources/207 core symbols without duplicates; all 29 security checks pass without
+warnings, and package formatting, shell/JavaScript syntax and whitespace checks
+pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed and
+eleven failed. Compiler self-reproduction passes; package reproduction still
+stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation and genuine staging/platform/resource/
+performance/installed acceptance remain open. Production readiness is not claimed.
+
+### Strict Bootstrap JSON Captures (2026-10-18)
+
+Bootstrap loop receipts and final emitted reports now use bounded Buffer,
+fatal UTF-8 and unique decoded-key JSON admission before metadata is interpreted.
+The 16 MiB capture ceiling is unchanged. BOM and malformed/trailing documents
+remain refused; bootstrap programs keep their existing stronger canonical JSON
+requirement. Stage/resource policy and compiler/provider capabilities are
+unchanged. Tests cover shadowed resource fields, invalid UTF-8 inside strings,
+exact byte ceiling, unchanged captures and valid recovery; isolated fake seed
+programs prove duplicate receipts refuse before stage acceptance/export.
+
+All 787 Node tooling tests pass serially. An initial parallel run passed 786 and
+failed the existing repository-selector SIGINT reaping assertion; no signal test
+or launcher behavior was changed. A fresh parallel repeat also passes all 787;
+the initial failure is retained as an observed timing risk, not a resolved
+launcher defect. These tests do not establish native production acceptance or
+authenticated provenance.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting, JavaScript syntax and whitespace
+checks pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed
+and eleven failed. Compiler self-reproduction passes; package reproduction
+still stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation and genuine staging/platform/resource/
+performance/installed acceptance remain open. Production readiness is not claimed.
+
+### Unique-Key Live Entry Reports (2026-10-18)
+
+The native entry-attempt classifier now applies shared unique-key JSON
+admission before interpreting validity, compiler rejection or inventory fields.
+Nested/escaped-equivalent duplicates classify as `invalid-output` with the
+existing static malformed-report diagnostic, not accepted inventory or a trusted
+compiler diagnostic. Existing capture bounds, UTF-8/single-report validation,
+schema/digest checks and conservative flags are unchanged.
+
+The full Node tooling suite exposed a missing transitive fixture dependency from
+the image-reader update: isolated bootstrap rejection fixtures copied the image
+module without `unique-json.mjs`. The copy list is repaired without weakening
+assertions. All 782 tooling tests now pass, including the seven intended bootstrap
+refusal paths, shadowed accepted/rejected report fields, unchanged captures and
+valid recovery. This is offline evidence admission, not fresh repository native
+acceptance or authenticated provenance.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting, JavaScript syntax and whitespace
+checks pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed
+and eleven failed. Compiler self-reproduction passes; package reproduction
+still stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation and genuine staging/platform/resource/
+performance/installed acceptance remain open. Production readiness is not claimed.
+
+### Bounded Archive Output Admission (2026-10-18)
+
+Native image archives now receive a checked output capture before publication,
+with a 16 MiB ceiling and a nonempty requirement. The existing checked-file
+reader refuses non-regular, linked, set-ID, oversized or changing files and
+checks opened-descriptor/path identity, actual bytes and post-read metadata.
+The receipt byte count comes from that captured buffer rather than a separate
+size-only stat. Existing private-mode/no-overwrite publication, child isolation
+and owned-stage cleanup remain unchanged.
+
+All 309 focused Node tests pass, including sparse oversized output, unsafe file
+kinds, exact-ceiling real padded-tar extraction, same-inode mutation refusal,
+unchanged external/source fixtures and clean recovery. Outputs are fixture-only
+and retain `productionAccepted=false`. This bounds output capture, not tar
+content authenticity, deterministic bytes, power-loss durability or races after
+capture/before pathname publication. Native/platform/production acceptance is
+not claimed.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting, JavaScript syntax and whitespace
+checks pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed
+and eleven failed. Compiler self-reproduction passes; package reproduction
+still stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated or archived outside test fixtures, and no workspace staging
+evidence was created. Nothing was installed, released, promoted or deployed;
+no live provider was contacted. Provider authorization/implementation and
+genuine staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Isolated Archive Child Admission (2026-10-18)
+
+Native image archiving now runs the fixed `/usr/bin/tar` child with an empty
+environment and a working directory pinned to its owned snapshot. Existing
+timeout, output capture bound, no-shell invocation and validated snapshot
+membership remain unchanged. The shared subprocess-result validator requires
+success, no signal/spawn error, Buffer stdout/stderr and empty stderr; archive
+publication additionally requires empty stdout. A zero-exit warning or incomplete
+result is not success. The recaptured manifest uses fatal UTF-8/unique-key JSON
+admission as well. Failures retain existing owned-stage cleanup and no-overwrite
+publication behavior.
+
+All 306 focused Node tests pass, including actual fixture tar round trips,
+parent `TAR_OPTIONS` isolation, noisy/missing child result refusal, unchanged
+source manifests, staging cleanup and recovery with `productionAccepted=false`.
+These tests archive fake image payloads, not production compiler artifacts.
+This does not establish deterministic archive bytes, artifact authenticity,
+native/platform execution or production acceptance.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting, JavaScript syntax and whitespace
+checks pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed
+and eleven failed. Compiler self-reproduction passes; package reproduction
+still stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated or archived outside test fixtures. No workspace staging
+evidence was created. Nothing was installed, released, promoted or deployed;
+no live provider was contacted. Provider authorization/implementation and
+genuine staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Unique-Key Compiler Image Metadata (2026-10-18)
+
+Compiler-image verification and manifest adapters now use the shared unique-key
+JSON reader for manifests and embedded bootstrap reports. Nested and
+escaped-equivalent duplicate keys refuse even when ordinary JSON parsing would
+produce the expected manifest or the report has self-consistent file hashes.
+Adapter bytes also receive fatal UTF-8 decoding before semantic comparison.
+Existing image schemas, file bounds, hash/permission checks and conservative
+acceptance flags remain unchanged. Static duplicate diagnostics do not echo keys
+or values. These changes add no compiler/provider capability.
+
+All 304 focused Node tests pass, including image CLI refusal without success
+output, unchanged verification inputs, self-consistently rehashed shadowed
+resource reports, owned adapter-export cleanup and valid-byte recovery. The
+existing hardlink/set-ID refusal test failed in the sandboxed run and passed on
+the permission-aware rerun; no assertion was weakened. Tests use fake image
+payloads and do not establish native execution acceptance.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting, JavaScript syntax and whitespace
+checks pass. Fresh read-only JSON release admission exits 1: 29 gates, 18 passed
+and eleven failed. Compiler self-reproduction passes; package reproduction
+still stops at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation and genuine native/staging/platform/
+resource/performance/installed acceptance remain open. Production readiness and
+artifact authenticity are not claimed.
+
+### Unique-Key Native Evidence JSON (2026-10-18)
+
+Native sweep baseline reads and Linux receipt snapshot admission now reject
+duplicate decoded JSON object keys, including nested and escaped-equivalent
+names. A shared helper retains the standard JSON parser for grammar/value
+validation and walks already-valid string/structure tokens only to check key
+uniqueness per object scope. Existing bounded regular-file/UTF-8 admission,
+raw-byte receipt hashes, schemas and conservative acceptance flags are unchanged.
+Duplicate refusal uses a static diagnostic without echoing keys or values.
+
+All 223 focused Node tests pass, including shared-parser cases, every Linux
+receipt report, and sweep CLI refusal before native image inspection. Inputs
+remain unchanged and corrected fixtures recover; receipt recovery still reports
+`productionAccepted=false`. These are offline fixture tests, not fresh native
+execution, authenticated provenance or Linux/hosted-runner acceptance.
+
+All 407 package checks pass using the unchanged local host. Typechecking passes
+211 sources/207 core symbols without duplicates; all 29 security checks pass
+without warnings, and package formatting/whitespace checks pass. Text release
+output matches the escaped JSON projection; admission still refuses: 29 gates,
+18 passed and eleven failed. Standalone compiler-artifact verification exits 1
+with the same package diagnostic as the release gate. Compiler
+self-reproduction passes; package reproduction stops at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`. Other
+failures remain package digest, source/asset/harness/IR/bytecode counts,
+benchmark/load evidence, runtime boundary and install manifest. These counts
+are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated; no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed, and no live provider was contacted.
+Provider authorization/implementation and genuine staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+
+### Recovery Evidence Chronology (2026-10-18)
+
+Recovery staging evidence now requires a Gregorian-valid canonical UTC
+`restarted_at` no later than `captured_at`. Capture still must not exceed the
+single audit clock snapshot. Missing, malformed, impossible-calendar and
+post-capture restart values refuse with static `invalid_recovery_timeline`;
+values are not echoed. Unit fixtures isolate recovery refusal from the other
+four gates and test unchanged inputs/recovery. CLI fixtures remain incomplete
+and publish only failed summaries, even after chronology recovery. This is
+metadata consistency only, not a real restart/cancellation test, authenticated
+evidence or freshness policy. No maximum evidence age is introduced; schema and
+gate inventories are unchanged.
+
+All 192 host unit, 90 focused CLI and 407 package tests pass against the authorized
+rebuilt local host. Typechecking passes 211 sources/207 core symbols without
+duplicates, all 29 security checks pass without warnings, and package/focused CLI
+Rust formatting and whitespace checks pass. Text release output matches the
+escaped JSON projection; admission still refuses: 29 release gates, 18 passed
+and eleven failed. Standalone compiler-artifact verification exits 1 with the
+same package diagnostic as the release gate. Compiler self-reproduction passes;
+package reproduction still stops at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No package/compiler artifacts or
+workspace staging evidence were regenerated. Nothing was installed, released,
+promoted or deployed; no live provider was contacted. Provider authorization/
+implementation and genuine staging/platform/resource/performance/installed
+acceptance remain open. Production readiness is not claimed.
+
+### Effective Serving Budget Overrides (2026-10-18)
+
+Security audit now checks explicit effective `runtime.max_instruction_steps`
+and `runtime.max_call_depth` overrides, including serving-harness overlays.
+Ordinary serving overrides must fit conservative ceilings of 50,000,000 steps
+and 16 frames. Missing settings retain existing per-runtime defaults; source
+and VM default call depths remain different. Zero, malformed, overflowed and
+oversized values refuse. Tests cover boundaries, unchanged inputs, redaction,
+harness refusal, fresh security-report release refusal and recovery. No runtime
+behavior, compiler budget or provider capability is changed. Two security check
+IDs are added; this is audit admission, not stack/memory safety or native/staging
+resource acceptance.
+
+All 191 host unit, 89 focused CLI and 407 package tests pass against the authorized
+rebuilt local host. Typechecking passes 211 sources/207 core symbols without
+duplicates, all 29 security checks pass without warnings, and package/focused CLI
+Rust formatting and whitespace checks pass. Text release output matches the
+escaped JSON projection; admission still refuses: 29 release gates, 18 passed
+and eleven failed. Standalone compiler-artifact verification exits 1 with the
+same package diagnostic as the release gate. Compiler self-reproduction passes,
+but package reproduction still stops at unsupported `Payment.createCheckout`
+emission in `examples/commerce-webhook.oox`. Other failures remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No package/compiler artifacts were
+regenerated and nothing was installed, released, promoted or deployed. No live
+provider was contacted. Provider authorization/implementation and genuine
+staging/platform/resource/performance/installed acceptance remain open;
+production readiness is not claimed.
+
+### Parse-Only Package Bytecode Admission (2026-10-18)
+
+Package bytecode entry validation now also uses the VM's existing structure
+parser without executing instructions. An entry marker without a parsed `main`,
+invalid module metadata and unterminated function/class declarations refuse,
+even if emitted bytes reproduce exactly. Non-main library entries retain their
+exemption but must pass parsing. Executable VM entry requirements are unchanged.
+Tests exercise each source role, library refusal/recovery, metadata and declaration
+errors, and a deliberately unsupported instruction that parses but fails when
+executed. No provider capability is added. This is bounded-input structural
+admission, not complete opcode/control-flow verification, capability enforcement,
+artifact authentication or native/staging acceptance. Existing permissive legacy
+and top-level parsing behavior is unchanged.
+
+All 190 host unit, 89 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates, all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Text release output
+matches the escaped JSON projection and still refuses: 29 checks, 18 passed
+and eleven failed. Standalone compiler-artifact verification exits 1 with the
+exact same package-refusal diagnostic as the release gate. Compiler self-reproduction
+passes; package reproduction still stops at unsupported `Payment.createCheckout`
+emission in `examples/commerce-webhook.oox`. The other failures remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest. These counts are not readiness percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts were
+regenerated. Nothing was installed, released, promoted or deployed; no live
+provider was contacted. Provider authorization/implementation and genuine
+staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Explicit Compiler Package Release Gate (2026-10-18)
+
+Release audit now includes `compiler_package_artifacts`, using the same read-only
+package verifier as `verify-compiler-artifact`. Self-reproduction and package
+verification share one validated compiler snapshot. A failed self-check refuses
+the package gate without attempting it; package plan, emission, artifact reads,
+entry checks and exact-byte mismatches refuse independently. No artifact is
+regenerated. The additional check retains JSON format version 1 and increases
+audit work to package-verification compilation cost. Unit and CLI tests cover
+empty/error results, plan refusal and prerequisite refusal without rewrites.
+The existing real-compiler fixture also proves gate success for exact bytes,
+mismatch refusal without rewriting, and recovery, while its overall release
+remains refused. This is release admission, not compiler capability expansion,
+authenticated provenance or platform/staging acceptance.
+
+All 188 host unit, 86 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates; all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Release text matches
+the escaped JSON projection: 29 checks, 18 passed, eleven failed, overall refused.
+The additional failed `compiler_package_artifacts` gate exposes the existing
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`;
+compiler self-reproduction still passes. Standalone compiler-artifact verification
+exits 1 with exactly the same package-refusal diagnostic. The prior ten failures
+remain package digest, source/asset/harness/IR/bytecode counts, benchmark/load
+evidence, runtime boundary and install manifest. These counts are not readiness
+percentages.
+
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated. Nothing was installed, released, promoted or deployed; no live
+provider was contacted. Provider authorization/implementation and authentic
+staging/platform/resource/performance/installed acceptance remain open;
+production readiness is not claimed.
+
+### Payment Evidence Redirect Origin (2026-10-18)
+
+Payment sandbox evidence now requires a valid credential-free HTTPS
+`checkout_redirect_origin` rather than accepting any nonempty text. Queries,
+fragments and non-root paths refuse with a static `invalid_payment_origin`
+marker; values are not echoed. Existing gate/schema inventories and bounded
+reads are unchanged. Unit and failed-summary CLI fixtures cover malformed,
+plaintext and credential-shaped values, valid origins, unchanged inputs and
+recovery. No redirect/provider request is executed; this is metadata consistency,
+not provider ownership, authenticity or genuine staging acceptance.
+
+All 186 host unit, 85 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates; all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Release text matches
+the escaped JSON projection: 28 checks, 18 passed, ten failed, overall refused.
+Package digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence,
+runtime boundary and install manifest gates remain open; these are not readiness
+percentages. Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+
+### Private Payment Policy Audit (2026-10-18)
+
+Payment audit now reads endpoint/origin/name values with the existing runtime's
+private-first precedence. Unresolved private endpoint/origin bindings fail as
+configured-but-incomplete rather than passing as disabled, and public harness
+shadows cannot bypass missing private values. Invalid private values are not
+echoed. Runtime checkout, credential lookup and provider capabilities are
+unchanged. Unit and offline CLI tests cover private values, missing markers,
+shadows and recovery without executing referenced programs or contacting
+providers.
+
+All 185 host unit, 84 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates; all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Release text matches
+the escaped JSON projection: 28 checks, 18 passed, ten failed, overall refused.
+Package digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence,
+runtime boundary and install manifest gates remain open; these are not readiness
+percentages. Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated. Nothing was installed, released, promoted or deployed; no live
+provider was contacted. Provider authorization/implementation and authentic
+staging/platform/resource/performance/installed acceptance remain open;
+production readiness is not claimed.
+
+### Effective Payment Binding Audit (2026-10-18)
+
+Payment configuration audit now requires an effective private credential binding,
+not a declaration found in any profile. Inactive-only declarations and active
+plain-setting overrides of base private bindings fail. Base/active private
+bindings with missing environment values remain declaration-valid; the pass
+message explicitly disclaims value availability. Runtime checkout behavior and
+credential lookup are unchanged, and no provider call is made. Unit and CLI
+tests cover these cases, redacted diagnostics and recovery.
+
+All 183 host unit, 83 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates; all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Release text matches
+the escaped JSON projection: 28 checks, 18 passed, ten failed, overall refused.
+Package digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence,
+runtime boundary and install manifest gates remain open; these are not readiness
+percentages. Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated. Nothing was installed, released, promoted or deployed; no live
+provider was contacted. Provider authorization/implementation and authentic
+staging/platform/resource/performance/installed acceptance remain open;
+production readiness is not claimed.
+
+### Single-Origin Staging Evidence (2026-10-18)
+
+Staging audit now requires the five captured evidence targets to agree on one
+HTTPS origin (ASCII-case-folded host text and numeric port, default 443). Paths
+and queries may differ; conflicting origins fail all five checks with a static
+marker that does not echo target values. Existing bounded reads, gate order,
+schemas and individual requirements are unchanged. There are no rereads, DNS
+lookups or provider calls; DNS aliases/trailing-dot names/alternate textual IP
+spellings are not coalesced. Unit tests cover complete synthetic records and
+each outlier position; CLI fixtures only produce failed summaries and exercise
+refusal/recovery without claiming authentic staging acceptance.
+
+All 182 host unit, 82 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates; all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Release text matches
+the escaped JSON projection: 28 checks, 18 passed, ten failed, overall refused.
+Package digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence,
+runtime boundary and install manifest gates remain open; these are not readiness
+percentages. Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package artifacts
+were regenerated and no workspace staging evidence was created. Nothing was
+installed, released, promoted or deployed; no live provider was contacted.
+Provider authorization/implementation
+and authentic staging/platform/resource/performance/installed acceptance remain
+open; production readiness is not claimed.
+
+### Secret Reference Diagnostic Redaction (2026-10-18)
+
+Invalid environment-backed secret references now report only a rejected-reference
+count, preventing pasted literals from being echoed into security text/CSV
+evidence. The grammar, package/all-profile scope (including inactive profiles),
+valid counts, no-reference warning and lookup policy are unchanged. Unit
+and CLI coverage exercises credential-shaped values, forged lines/controls,
+fresh failure evidence, unchanged inputs and recovery. This does not certify
+credential presence/validity, provider authorization or evidence authenticity.
+All 180 host unit, 81 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+without duplicates; all 27 security checks pass without warnings, and package/
+focused CLI Rust formatting and whitespace checks pass. Release text matches
+the escaped JSON projection: 28 checks, 18 passed, ten failed, overall refused.
+Package digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence,
+runtime boundary and install manifest gates remain open; these are not readiness
+percentages. Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Existing logs/archived reports are not scrubbed. Provider authorization/
+implementation and authentic staging/platform/resource/performance/installed
+acceptance remain open; production readiness is not claimed.
+
+### Parsed ABI Contract Admission (2026-10-18)
+
+Host ABI admission now requires every referenced contract harness to pass the
+existing bounded regular-file/UTF-8 reader and complete parser and contain at
+least one check. Empty, malformed and ambiguous definitions refuse instead of
+passing merely because their paths exist. Context-only serving harnesses remain
+allowed. Admission executes no checks and opens no referenced programs; it is
+not execution/coverage evidence, authenticity, physical containment or aggregate
+resource certification. Tests cover syntax, bounds, nonregular inputs, symlinks,
+unchanged inputs and recovery.
+
+All 179 host unit, 15 harness library, 80 focused CLI and 407 package checks pass
+against the authorized rebuilt local host. The repository ABI report passes.
+Typechecking passes 211 sources/207 core symbols with no duplicates, all 27
+security checks pass without warnings, and package/focused harness and CLI Rust
+formatting/whitespace checks pass. Release text matches the escaped JSON
+projection exactly: 28 checks, 18 passed, ten failed, overall refused. Failed
+gates remain package digest, source/asset/harness/IR/bytecode counts, benchmark/
+load evidence, runtime boundary and install manifest; these are not readiness
+percentages.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. Production readiness is not claimed.
+
+### Effective Declared Model Audit (2026-10-18)
+
+Model scheme and digest checks now use the effective runtime binding for each
+declared alias, including serving-harness overrides. Missing/unsupported bindings
+fail with values redacted; production Ollama/embedding aliases require valid pins
+even when their manifest declaration names a diffusion model. Diffusion and
+undeclared aliases cannot acquire valid pin evidence. Invalid keys are sorted and
+deduplicated. Tests cover override/refusal/recovery without provider calls.
+Runtime defaults, serving precedence and provider capabilities are unchanged.
+This is declared-alias audit alignment, not dynamic-model/provider acceptance.
+
+All 179 host unit, 79 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass without warnings. Package and
+focused CLI Rust formatting/whitespace checks pass. Release text matches the
+escaped JSON projection exactly: 28 checks, 18 passed, ten failed, overall
+refused. Failed gates remain package digest, source/asset/harness/IR/bytecode
+counts, benchmark/load evidence, runtime boundary and install manifest; these
+counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. Production readiness is not claimed.
+
+### Contained and Redacted Security Diagnostics (2026-10-18)
+
+Invalid outbound-host diagnostics now report only a rejected-entry count, not
+raw values. Security text and CSV detail fields share control/separator and
+backslash escaping, retaining one line/three CSV columns per check. Release
+security validation uses the same canonical row encoder. Host grammar,
+status/count/exit semantics and report schemas are unchanged. Unit and CLI tests
+cover credential-shaped values, forged lines, terminal controls, Unicode
+separators, canonical failure evidence, unchanged inputs and recovery. This is
+diagnostic hardening, not report authentication or production acceptance.
+
+All 177 host unit, 14 harness library, 13 import library, 79 focused CLI and
+407 package checks pass against the authorized rebuilt local host. Typechecking
+passes 211 sources/207 core symbols with no duplicates; all 27 security checks
+pass without warnings. Package/focused Rust formatting and whitespace checks
+pass. Release text matches the escaped JSON projection exactly: 28 checks,
+18 passed, ten failed, overall refused. Failed gates remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest; these counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No acceptance gate is waived and
+production readiness is not claimed.
+
+### Security Audit of Effective Serving Options (2026-10-18)
+
+Security audit and release security validation now share the serving-options
+resolver used by `serve`, including its existing harness overlay and private
+bindings. Invalid harness contexts fail configuration resolution; existing
+option-based checks see actual merged values, and plaintext-key checks include
+effective settings. Plaintext-key and context-refusal diagnostics do not echo
+values. Serving merge precedence
+is unchanged; context loading executes no harness checks/app code. Unit and CLI
+tests cover unsafe overrides, invalid contexts, fresh failure-report refusal and
+recovery. This is audit alignment, not provider capability expansion or native/
+staging/platform/resource acceptance.
+
+All 175 host unit, 14 harness library, 13 import library, 78 focused CLI and
+407 package checks pass against the authorized rebuilt local host. Typechecking
+passes 211 sources/207 core symbols with no duplicates; all 27 security checks
+pass without warnings against the effective served configuration. Package/
+focused Rust formatting and whitespace checks pass. Release text matches the
+escaped JSON projection exactly: 28 checks, 18 passed, ten failed, overall
+refused. Failed gates remain package digest, source/asset/harness/IR/bytecode
+counts, benchmark/load evidence, runtime boundary and install manifest; these
+counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No acceptance gate is waived and
+production readiness is not claimed.
+
+### Unambiguous Harness Configuration (2026-10-18)
+
+Rust harness parsing now rejects repeated names, repeated trimmed setting keys
+(including identical values) and empty setting keys. It no longer silently
+overwrites an earlier declaration. Case-sensitive matching, JSON value decoding,
+repeated checks and normal default overlays remain supported. Refusal precedes
+check/app execution and does not echo keys or values. Unit and CLI tests cover
+identical/conflicting/trimmed duplicates, empty keys, unchanged inputs and
+recovery through execution/context loading. No declared repository harness
+contains duplicate name/setting declarations. This is configuration admission,
+not provider authorization or native/staging/platform acceptance.
+
+All 173 host unit, 14 harness library, 13 import library, 77 focused CLI and
+407 package checks pass against the authorized rebuilt local host. Typechecking
+passes 211 sources/207 core symbols with no duplicates; all 27 security checks
+pass without warnings. Package/focused Rust formatting and whitespace checks
+pass. Release text matches the escaped JSON projection exactly: 28 checks,
+18 passed, ten failed, overall refused. Failed gates remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest; these counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No acceptance gate is waived and
+production readiness is not claimed.
+
+### Descriptor-Bound Shared Import Reads (2026-10-18)
+
+The shared Rust import loader now validates the opened descriptor instead of
+checking path metadata before a separate open. Unix opens are nonblocking and
+actual reads use the remaining graph allowance plus one overflow probe under
+the existing per-source cap. Existing limits, alias deduplication, postorder,
+cycle/depth/count checks and imported-main filtering remain unchanged. Unit and
+CLI tests cover descriptor/path replacement, remaining-byte probes, unsafe
+entry/import inputs, exact limits and regular-symlink recovery. This is not
+coherent snapshots, containment, total memory/CPU/deadline certification or
+compiler/provider capability expansion. Non-Unix platforms retain the early
+path-type precheck as well as descriptor validation; nonblocking guarantees
+apply only to Unix, not unverified platform acceptance.
+
+All 173 host unit, 13 import library, 12 harness library, 76 focused CLI and
+407 package checks pass against the authorized rebuilt local host. Typechecking
+passes 211 sources/207 core symbols with no duplicates; all 27 security checks
+pass without warnings. Package/focused Rust formatting and whitespace checks
+pass. Release text matches the escaped JSON projection exactly: 28 checks,
+18 passed, ten failed, overall refused. Failed gates remain package digest,
+source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime boundary
+and install manifest; these counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No acceptance gate is waived and
+production readiness is not claimed.
+
+### Aggregate Harness Typecheck Input Budget (2026-10-18)
+
+Each Rust harness linked typecheck now admits at most 1,024 source entries and
+32 MiB of aggregate UTF-8 source input. Count admission precedes path collection
+and source opens; reads use remaining allowance under the 8 MiB per-file cap.
+Duplicate occurrences retain order and consume budget separately; empty files
+consume entries. Unit and CLI tests cover exact limits, overflow and recovery.
+This bounds retained input, not total AST/process memory, all checks combined,
+CPU/output, physical-I/O deadlines or compiler/provider capabilities.
+
+All 173 host unit, 12 harness library, 74 focused CLI and 407 package checks
+pass against the authorized rebuilt local host. Typechecking passes 211 sources/
+207 core symbols with no duplicates; all 27 security checks pass without
+warnings. Package/focused Rust formatting and whitespace checks pass. Release
+text matches the escaped JSON projection exactly: 28 checks, 18 passed, ten
+failed, overall refused. Failed gates remain package digest, source/asset/
+harness/IR/bytecode counts, benchmark/load evidence, runtime boundary and install
+manifest; these counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No acceptance gate is waived and
+production readiness is not claimed.
+
+### Bounded Harness Input Admission (2026-10-18)
+
+Rust harness definitions/context loading and direct parse/VM/typecheck/compiler
+source reads now admit only regular UTF-8 files up to 8 MiB. Metadata and actual
+reads are bounded; Unix FIFO opens refuse without a writer and regular-file
+symlinks remain supported. Focused tests cover exact/overflow reads, invalid
+UTF-8, nonregular inputs and recovery without rewriting fixtures. This is
+per-input admission, not aggregate memory, CPU/output, physical-I/O deadlines,
+compiler-internal reads or provider authorization. Existing exit codes remain:
+`harness` input failures exit 1, invalid `run --harness` contexts exit 2.
+
+All 173 host unit, ten harness library, 72 focused CLI and 407 package checks
+pass against the authorized rebuilt local host. Typechecking passes 211 sources/
+207 core symbols with no duplicates; all 27 security checks pass without
+warnings. Package/focused Rust formatting and whitespace checks pass. Release
+text matches the escaped JSON projection exactly: 28 checks, 18 passed, ten
+failed, overall refused. Failed gates remain package digest, source/asset/
+harness/IR/bytecode counts, benchmark/load evidence, runtime boundary and install
+manifest; these counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No acceptance gate is waived and
+production readiness is not claimed.
+
+### Single-Line Release Audit Diagnostics (2026-10-17)
+
+Release text diagnostics now use the existing record-value escaping policy:
+controls and Unicode line/paragraph separators become `\u{hex}` and literal
+backslashes are doubled. JSON retains the original diagnostic values. Unit tests
+cover every control character and separator; a CLI fixture compiler returns a
+forged passing audit line and terminal escapes, checking single-line containment,
+JSON fidelity, unchanged failure status and read-only artifact preservation.
+This hardens reporting only, not compiler/provider execution or acceptance.
+
+All 173 host unit, 69 focused CLI and 407 package checks pass against the
+authorized rebuilt local host. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass without warnings. Package and
+focused Rust formatting and whitespace checks pass. Release text matches the
+escaped JSON projection exactly: 28 checks, 18 passed, ten failed, overall
+refused. Failed gates remain package digest, source/asset/harness/IR/bytecode
+counts, benchmark/load evidence, runtime boundary and install manifest. These
+counts are not a readiness percentage.
+
+Independent compiler-artifact verification, run after the suites, exits 1 at
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open. No gate is waived and production
+readiness is not claimed.
+
+### Regular-File Release Reference Admission (2026-10-17)
+
+All seven release reference gates now require an opened regular-file descriptor
+after exact path binding, replacing existence-only acceptance. Unix FIFOs refuse
+without waiting for a writer; directories/missing/dangling inputs fail and
+regular-file symlinks remain supported. Details expose regular-file admission.
+Unit and CLI tests cover every reference gate, unchanged records/inodes and
+recovery while overall fixture acceptance remains false. This is reference
+admission, not content/digest acceptance, authenticity, containment, coherent
+snapshots or physical-I/O deadlines. Compiler/provider capabilities are unchanged.
+All 172 host unit and 68 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed;
+no remaining acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Reference checks remain
+read-only and do not rewrite report or installed-package contents.
+Independent compiler-artifact verification, run separately after the suites,
+exits 1 at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Provider authorization/implementation and authentic
+staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Atomic Release and Install Manifest Publication (2026-10-17)
+
+Release/install manifest writers now reuse the shared staged atomic publisher
+instead of truncating destination records. Release rendering is separated from
+publication for focused schema tests. Unix unit tests feed generated release/
+install records to the same publisher with temporary paths, checking writer
+counts/metadata, symlink/hardlink/directory/FIFO refusal, preserved sentinel/inode,
+private mode, complete replacement, old-reader bytes, cleanup and recovery.
+Neither command is invoked. Record contents and acceptance semantics are
+unchanged. This is per-record publication, not a transactional install/release,
+directory-fsync/power-loss/parent-containment/order/deadline guarantee. Compiler/
+provider capabilities are unchanged.
+
+All 171 host unit and 67 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed;
+no remaining acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Repository release/install
+records remain byte-identical; generated-record tests published only temporary
+files, and neither release nor install was invoked.
+Independent compiler-artifact verification, run separately after the suites,
+exits 1 at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Provider authorization/implementation and authentic
+staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Atomic Runtime-Boundary Publication (2026-10-17)
+
+The runtime-boundary writer now reuses the shared exclusive-staging/sync/rename
+publisher instead of truncating its destination. A testable publication function
+preserves production behavior while tests use owned temporary paths only. Unix
+unit coverage checks symlink/hardlink/directory/FIFO refusal, preserved sentinel/
+inode, private single-link replacements, complete records, old-reader visibility,
+parent creation, cleanup and recovery. Record contents and acceptance checks are
+unchanged. This is per-file publication, not install/release execution, multi-file
+atomicity, directory-fsync/power-loss durability, hostile-parent containment,
+writer ordering or I/O deadlines. Compiler/provider capabilities are unchanged.
+All 170 host unit and 67 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, release, promotion, deployment or live-provider call was performed;
+no remaining acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. The repository runtime-
+boundary record remains byte-identical (SHA-256
+`21d8852fc5547429da6d45d72591d2b0fe9bb5570ada29d742e7670f1e6f7a86`).
+Publication tests wrote only temporary records; no installed image was created.
+Independent compiler-artifact verification, run separately after the suites,
+exits 1 at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Provider authorization/implementation and authentic
+staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Fail-Closed LSP Metadata Fingerprinting (2026-10-17)
+
+LSP metadata generation now requires a successful package fingerprint before
+creating output directories/staging bytes. It no longer reports success with an
+`unavailable` package digest after source/evidence read failure. CLI tests cover
+missing/directory/FIFO/dangling inputs across sources/assets/harnesses/root ABI,
+both absent and existing output, no false success, preserved metadata, binary
+asset compatibility and byte-identical recovery. This is fingerprint admission,
+not digest authentication, a coherent source snapshot or syntax/type/runtime
+acceptance. Compiler/provider capabilities are unchanged.
+
+All 169 host unit and 67 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. The first independent
+compiler-artifact verification exits 1 on the unchanged 30-second execution
+deadline while compiling `oox-native.oox`; this run did not reach the previous
+checkout-emission blocker. A separate serial retry uses the same limits and
+exits 1 at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Neither run passes; the initial deadline result
+is retained. Provider authorization/implementation and authentic staging/platform/
+resource/performance/installed acceptance remain open. Production readiness is
+not claimed.
+
+### Validated Single-Collection Symbol Indexes (2026-10-17)
+
+All symbol-index writers now validate and serialize the same collected records.
+The symbols command no longer validates one read then publishes another; test/
+compile/build index writers and release expected-index construction also require
+core duplicate validation. Tests cover captured-record behavior after file
+mutation, writer refusal/preserved output before test/compile execution, a forged
+duplicate index and recovery. Existing example/application duplicate rules and
+JSON schema remain unchanged. This is validation/emission consistency, not a
+coherent multi-file/manifest snapshot, source authentication or production
+acceptance. Compiler/provider capabilities are unchanged.
+
+All 169 host unit and 66 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Bounded Symbol-Index Serialization (2026-10-17)
+
+Package symbol-index generation now matches its reader's 8 MiB encoded-byte
+allowance. Structured symbol serialization writes incrementally through a capped
+buffer rather than collecting/joining encoded records. It preserves JSON field
+order/schema/escaping and refuses overflow before atomic publication. Tests cover
+exact size, one extra byte, control/Unicode encoding, failed-write buffer bounds,
+old report preservation, no staging residue and CLI recovery. This bounds output
+payload, not parser/AST/symbol/string allocations or allocator capacity, and does
+not impose editor response or runtime deadline guarantees. Compiler/provider
+capabilities are unchanged.
+
+All 169 host unit and 65 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Atomic Editor Metadata Publication (2026-10-17)
+
+Symbol-index and LSP metadata writers now reuse the existing staged atomic report
+publisher instead of truncating destination files. Complete bytes are written,
+synced and closed in an exclusive same-parent staging file, destination leaves
+are revalidated, then rename publishes the new file. Nonregular/symlink leaves
+and Unix multilink files refuse. CLI tests cover both writers, unsafe leaves,
+sentinel/inode preservation, Unix private mode, valid complete JSON, old-reader
+visibility, cleanup and recovery. This is per-file publication, not multi-file
+transactions, directory-fsync/power-loss guarantees, hostile-parent containment,
+writer ordering or I/O deadlines. Compiler/provider capabilities are unchanged.
+All 168 host unit and 64 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Bounded Package Symbol Count (2026-10-17)
+
+Package symbol collection now caps emitted records at 4,096 per invocation.
+An AST-only count checks each file against remaining capacity before symbol
+record construction and repeated location scans. The count matches existing
+function/protocol/class/message emission while ignoring imports. The shared
+collector also protects package validation and release expected-index generation.
+Tests cover count/emission parity, exact/overflow and cross-file limits, old
+index preservation and recovery. This is record-count admission, not parser/AST
+memory, individual string size, serialized-byte limits or CPU/time certification.
+Editor symbol paths and compiler/provider capabilities are unchanged.
+All 168 host unit and 63 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Aggregate Package Core and Symbol Source Budgets (2026-10-17)
+
+Package-core and package-symbol collection now independently reuse the host
+analysis 1,024-source/32 MiB input budgets with remaining-allowance reads. Core
+collection charges only library/compiler sources; symbols charge all sources,
+including release expected-symbol metadata. Each invocation starts fresh. Unit
+and CLI tests cover exact file/byte limits, overflow, role filtering, old symbol
+output preservation and successful recovery. This bounds collected/scanned
+source payload, not AST/symbol/path/output/allocator memory, package-wide repeated
+work or CPU/I/O deadlines. Compiler/VM/native implementations and provider
+capabilities are unchanged.
+
+All 167 host unit and 62 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Aggregate Host Import Source Budgets (2026-10-17)
+
+Host import collection now caps distinct collected sources at 1,024 and aggregate
+UTF-8 source payload at 32 MiB, shared across active ancestors and completed
+sources in one collection. Reads use the remaining graph allowance, retaining
+the separate 8 MiB per-file and 128-active-depth limits. Completed/shared imports
+are charged once; empty files use a file slot, separate entries share budgets,
+and a new collection starts fresh. Unit/CLI tests cover exact byte/file bounds,
+overflow, repeated entries, unchanged inputs and recovery. This bounds retained
+source payload, not AST/parser/path/allocator memory, repeated package collections,
+CPU/I/O deadlines or separate core/symbol/compiler/VM/native collectors. Provider
+capabilities and compiler artifacts are unchanged.
+
+All 166 host unit and 61 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Bounded Host Import Traversal Depth (2026-10-17)
+
+Host import graph collection now admits at most 128 simultaneously active source
+files, including the entry. A deeper edge refuses before opening/parsing its
+child, avoiding unbounded host traversal recursion. Completed sources remain
+deduplicated, separate entries do not consume cumulative depth and cycles retain
+their diagnostic even at the boundary. Unit and package-typecheck CLI tests cover
+129-file refusal, exact 128-file admission, postorder, repeated/separate entries,
+cycles, preserved files and recovery. This is traversal depth, not total graph
+bytes/file count, AST/parser recursion, total process memory or CPU/I/O deadlines.
+Compiler/VM/native import implementations and provider capabilities are unchanged.
+All 165 host unit and 60 focused CLI tests pass; only the authorized local host
+was rebuilt. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Failed gates remain package
+digest, source/asset/harness/IR/bytecode counts, benchmark/load evidence, runtime
+boundary and install manifest; these counts are not a readiness percentage.
+Compiler source/bytecode hashes are unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed; no remaining
+acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Complete Release-Manifest Count Validation (2026-10-17)
+
+Release audit now checks every count written by the release-manifest writer:
+sources, harnesses, assets, linked typecheck sets, models, profiles, IR artifacts
+and bytecode artifacts. The five newly checked fields have named gates; the
+audit now has 28 checks. All counts require the writer's canonical decimal
+spelling and exact current package values. Missing, forged, overflowing or
+noncanonical values refuse without record rewriting. Unit and CLI regressions
+cover all eight gates, text/JSON parity and recovery while overall fixture
+acceptance remains false. Artifact counts are record-consistency claims, not
+proof of artifact existence, exact reproduction or execution. Compiler/provider
+capabilities remain unchanged.
+
+All 164 host unit and 59 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+28 checks, 18 passed, ten failed, overall refused. Newly exposed failures are
+stale harness, IR-artifact and bytecode-artifact counts. Existing failures remain
+package digest, source/asset counts, benchmark/load evidence, runtime boundary
+and install manifest. This expands coverage, not acceptance; check counts are
+not a readiness percentage. Compiler source/bytecode hashes are unchanged.
+No compiler/package regeneration, install, promotion, deployment or live-provider
+call was performed; no remaining acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed.
+
+### Complete Install-Record Metadata Validation (2026-10-17)
+
+Install acceptance now checks all writer identity/count/reference metadata:
+name, version, command version, installed status, canonical source/harness/asset/
+model counts and expected runtime-boundary/release/security/bench/load references.
+Previously several could be missing or forged despite passing artifact checks.
+Diagnostics include metadata validity and trusted failed field names without
+supplied-value echo. Layout remains the first artifact-admission gate; integrity,
+active-host and package-content checks remain required. Writer-parity unit and
+CLI tests cover missing/forged/noncanonical fields, unchanged records and recovery
+without installing anything. This is record consistency, not authenticated
+evidence, installed runtime execution or production acceptance. Compiler/provider
+capabilities remain unchanged.
+
+All 163 host unit and 58 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON agree exactly:
+23 checks, 16 passed, seven failed, overall refused. Install details now also
+identify stale source/harness/asset counts; active-host/bundle-content checks
+still fail. Other failed gates remain package digest, source/asset counts,
+benchmark/load evidence and runtime boundary. These counts are not a readiness
+percentage. Compiler source/bytecode hashes are unchanged. No compiler/package
+regeneration, install, promotion, deployment or live-provider call was performed.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed and no gate is waived.
+
+### Bounded Expected Package Bytecode (2026-10-17)
+
+Independent compiler-artifact verification now reads expected package bytecode
+through the bounded regular UTF-8 reader with an 8 MiB per-file allowance,
+replacing unbounded reads. Compiler self-reproduction/package-plan ordering and
+exact equality requirements remain unchanged. Tests cover exact-limit reads,
+overflow, invalid UTF-8, directories, unopened Unix FIFOs, preserved inputs and
+real persisted-compiler reproduction after regular-symlink recovery. This bounds
+expected inputs, not generated bytecode, aggregate VM/package memory, physical
+I/O deadlines, containment or coherent snapshots. Compiler/provider capabilities
+are unchanged.
+
+All 162 host unit and 57 focused CLI tests pass, including real persisted-
+compiler refusal/recovery with exact fixture bytecode reproduction. Only the
+authorized local host was rebuilt. Typechecking passes 211 sources/207 core
+symbols with no duplicates; security audit passes without warnings. Package
+formatter, focused Rust test formatting and whitespace checks pass. Release
+text/JSON agree exactly: 23 checks, 16 passed, seven failed, overall refused.
+Failed gates remain package digest, source/asset counts, benchmark/load evidence,
+runtime boundary and install manifest; these counts are not a readiness
+percentage. Compiler source/bytecode hashes are unchanged. No compiler/package
+regeneration, install, promotion, deployment or live-provider call was performed.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain open.
+Production readiness is not claimed and no gate is waived.
+
+### Complete Runtime-Boundary Metadata Validation (2026-10-17)
+
+The shared doctor/release runtime-boundary check now validates package name,
+active profile and source/harness/asset/model counts, in addition to its existing
+version/digest/path/producer checks. Counts must use the writer's canonical
+decimal spelling. Previously these fields could be absent or forged while the
+record passed. Failure details now identify mismatched/invalid field names,
+without echoing supplied values. CLI parity tests cover absent, forged and
+noncanonical fields, unchanged evidence and recovery. This is record consistency,
+not authenticated evidence, semantic compiler or staging/installed acceptance.
+Compiler/provider capabilities remain unchanged.
+
+All 161 host unit and 56 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Doctor exits 1 for the stale boundary.
+Release text/JSON agree exactly: 23 checks, 16 passed, seven failed, overall
+refused. Boundary details identify source/harness/asset count, compiler/ABI
+digest and package digest mismatches. The other failed gates remain release
+package digest, source/asset counts, benchmark/load evidence and install manifest.
+These counts are not a readiness percentage. Compiler source/bytecode hashes
+are unchanged. No compiler/package regeneration, install, promotion, deployment
+or live-provider call was performed; no remaining acceptance gate is waived.
+
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain
+open; production readiness is not claimed.
+
+### Doctor Runtime-Boundary Validation Parity (2026-10-17)
+
+Doctor now shares release audit's bounded strict runtime-boundary validation,
+replacing an unbounded read and version-substring acceptance. Existing records
+must bind current package/command versions and package/compiler/ABI digests and
+expected paths/producer; malformed/nonregular inputs refuse. Only an absent
+record remains a development warning; dangling symlinks fail. Owned-fixture CLI
+tests compare doctor and release checks for valid, forged, duplicate, oversized,
+invalid UTF-8, directory, FIFO and dangling-symlink cases, artifact mutation and
+regular-symlink recovery. This is diagnostic consistency, not semantic compiler,
+installed/staging acceptance or filesystem containment certification. Provider
+and compiler capabilities are unchanged.
+
+All 161 host unit and 56 focused CLI tests pass. Only the authorized local host
+was rebuilt. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter, focused Rust test
+formatting and whitespace checks pass. Doctor exits 1 for the current stale
+runtime boundary, now agreeing with release audit. Release text/JSON agree
+exactly: 23 checks, 16 passed, seven failed, overall refused. Failed gates remain
+package digest, source/asset counts, benchmark/load evidence, runtime boundary
+and install manifest; these counts are not a readiness percentage.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source/bytecode hashes remain unchanged. No compiler/package
+regeneration, install, promotion, deployment or live-provider call was performed.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+
+All 407 package checks pass against the rebuilt host. No remaining gate is waived.
+
+### Bounded Package Formatter Inputs (2026-10-17)
+
+Both package formatter modes now use bounded regular UTF-8 reads: 1 MiB for
+the manifest and 8 MiB per source/harness. Unix FIFOs refuse before parser work.
+CLI regressions cover oversized/invalid/nonregular inputs in both modes,
+unchanged refused inputs, exact-limit admission, regular-file symlink behavior
+and recovery. Formatting remains sequential and write-through for symlinks;
+this is not package-wide atomicity, containment, aggregate memory or CPU bounds.
+Compiler/provider capabilities are unchanged.
+
+All 161 host unit and 55 focused CLI tests pass against the authorized rebuilt
+local host. Typechecking passes 211 sources/207 core symbols with no duplicates;
+security audit passes without warnings. Package formatter check, focused Rust
+test formatting and whitespace checks pass. Release text/JSON have exact ordered
+parity: 23 checks, 16 passed, seven failed, overall refused. Failed gates remain
+package digest, source/asset counts, benchmark/load evidence, runtime boundary
+and install manifest. These counts are not a readiness percentage. Compiler
+source/bytecode hashes remain unchanged. No compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed.
+All 407 package checks pass against the rebuilt host. Independent compiler-
+artifact verification exits 1 at unsupported `Payment.createCheckout` emission
+in `examples/commerce-webhook.oox`. Provider authorization/implementation and
+authentic staging/platform/resource/performance/installed acceptance remain
+open. Production readiness is not claimed and no gate is waived.
+
+### Per-File Host Analysis Source Limits (2026-10-17)
+
+Benchmark lex/parse reads and the shared import/core/symbol collectors now use
+the existing bounded regular UTF-8 reader with an 8 MiB per-file allowance.
+This removes their unbounded `read_to_string` allocations and refuses unopened
+Unix FIFOs before parser work. It also bounds current-source reads used to
+construct expected symbol-index release metadata. Exact-limit valid fixtures
+still succeed; refusal does not truncate input or overwrite existing output.
+Tests cover exact input size, one extra byte, invalid UTF-8, directories and
+FIFOs, followed by successful typecheck/symbol recovery. The persisted compiler
+benchmark regression preserves its old comma-path CSV on oversized-source
+refusal and succeeds after restoring the original source. These are per-file
+read limits, not aggregate graph/recursion/CPU/output limits, coherent file
+snapshot or hostile-parent certification. Other runtime/formatter/native
+readers and editor limits remain separate. Provider/compiler capabilities and
+compiler artifacts are unchanged.
+
+All 161 host unit and 54 focused CLI tests pass. Only the authorized local
+release host was rebuilt. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass without warnings. Release
+text/JSON agree exactly: 23 checks, 16 passed, seven failed, overall refused.
+Failing gates remain package digest, source/asset counts, benchmark/load
+evidence, runtime boundary and install manifest. These counts are not a
+readiness percentage and no gate is waived. Compiler source/bytecode hashes
+are unchanged. No compiler/package artifact regeneration, install, promotion,
+deployment or live-provider call was performed.
+
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust test formatting and whitespace checks pass. No gate is waived.
+
+### Load Evidence Producer-Policy Parity (2026-10-17)
+
+Release load validation now refuses successful rows that the producer cannot
+legitimately emit: response bytes above the inclusive 8 MiB ceiling or recorded
+request times at/above five seconds. Generation and validation share constants.
+The producer also rechecks the entire interval used for CSV timing against the
+granted request budget, rather than accepting a timely inner transport result
+whose caller/return overhead makes its recorded interval late. Phase expiry
+still uses the same completion clock and preserves incomplete-run semantics.
+Tests cover exact byte/time boundaries, overflow-sized fields, leading zeros,
+multi-request totals above five seconds and producer nanosecond boundaries.
+A CLI regression refuses impossible source-bound rows without rewriting them,
+then accepts corrected rows individually while the temporary package remains
+unaccepted overall. This is necessary policy consistency, not authenticated
+measurements, hard OS deadlines, genuine staging/performance acceptance or a
+waiver of the existing release/provider/compiler gates.
+
+All 160 host unit and 53 focused CLI tests pass, including owned-loopback
+successful body counts and stalled-body phase-expiry regressions. Only the
+authorized local release host was rebuilt. Typechecking passes 211 sources/
+207 core symbols with no duplicates; all 27 security checks pass without
+warnings. Text/JSON release audits agree exactly: 23 checks, 16 passed, seven
+failed, overall refused. Failing gates remain package digest, source/asset
+counts, benchmark/load evidence, runtime boundary and install manifest. This
+is not a readiness percentage; compiler source/bytecode hashes are unchanged.
+No compiler/package artifact regeneration, install, promotion, deployment or
+live-provider call was performed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust test formatting and whitespace checks pass. No gate is waived.
+
+### Bounded Editor Path Keys (2026-10-17)
+
+Editor paths now share a 4096-byte decoded UTF-8 limit at request admission,
+document storage, source-query lookup and workspace scan preflight. This closes
+the unaccounted long-key gap beside the existing source-text/count budgets.
+Oversized keys refuse before storage/source I/O without supplied-path echo;
+existing documents remain intact and oversized package paths fail the scan.
+Tests cover exact ASCII/multibyte boundaries, escaped JSON spellings, storage
+and snapshot guards, and live open/change/close/query refusal and recovery.
+Exact-limit virtual keys are supported without claiming native filesystem
+path validity. Stored/snapshot key payloads each admit at most 1 MiB under the
+existing 256-document cap. This is not total allocator/process memory, path
+normalization/authorization, hostile-filesystem containment or deadline
+certification. Compiler/provider capabilities and compiler artifacts are unchanged.
+
+All 159 host unit and 52 focused CLI tests pass. Only the authorized local
+release host was rebuilt. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass without warnings. Release
+text/JSON agree exactly: 23 checks, 16 passed, seven failed, overall refused.
+The failed gates remain package digest, source/asset counts, benchmark/load
+evidence, runtime boundary and install manifest. This is not a readiness
+percentage and no gate is waived. Compiler source/bytecode hashes remain
+unchanged. No compiler/package artifact regeneration, install, promotion,
+deployment or live-provider call was performed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust formatting and whitespace checks pass. No remaining gate is waived.
+
+### Structured Editor Request Boundary (2026-10-17)
+
+The editor dispatcher now parses each request once through the existing
+unique-key JSON parser and reads typed top-level fields. Substring extraction
+and its permissive handwritten string/numeric-prefix decoders were removed.
+Malformed/trailing JSON, non-object roots, duplicate keys (including escaped
+aliases and nested duplicates), invalid known-field types and nonpositive/
+noninteger/out-of-platform-range positions refuse before dispatch. Nested
+extension fields cannot select methods or mutate documents; standard JSON
+Unicode/surrogate and control escapes decode correctly. Schema/parse refusals
+use static messages and null IDs without supplied-value echo. Existing string
+IDs and absent-field defaults remain; numeric IDs/full JSON-RPC are not added.
+Tests cover grammar/depth/type/position boundaries and a live stdio session
+that refuses malformed/ambiguous updates, verifies unchanged state after each,
+then applies and formats a Unicode-escaped update without restarting.
+This is request admission, not total JSON/process memory, CPU/deadline, path
+authorization, semantic or full language-server certification. Provider and
+compiler capabilities/artifacts are unchanged.
+Editor response strings now use the JSON serializer rather than the source
+string formatter. Tests round-trip all JSON control characters, quotes, slashes
+and Unicode through error/ID/diagnostic/formatting responses and the live pipe.
+The source-language formatter itself is unchanged.
+
+All 156 host unit and 52 focused CLI tests pass. Only the authorized local
+release host was rebuilt. Typechecking passes 211 sources/207 core symbols
+with zero duplicates; all 27 security checks pass without warnings. Release
+text/JSON agree exactly: 23 checks, 16 passed, seven failed, overall refused.
+The failed gates remain package digest, source/asset counts, benchmark/load
+evidence, runtime boundary and install manifest. No readiness percentage or
+gate waiver is inferred. Compiler source/bytecode hashes remain unchanged;
+no compiler/package artifact regeneration, installation, promotion, deployment
+or live-provider call was performed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; production readiness is not claimed.
+All 407 package checks pass against the final JSON-safe host. Package formatting,
+focused Rust formatting and whitespace checks pass. No remaining gate is waived.
+
+### Bounded Fail-Closed Editor Workspaces (2026-10-17)
+
+Open-document storage and workspace scan snapshots independently admit at most
+256 documents and 32 MiB of decoded source bytes. Replacements exclude the old
+version; refused updates preserve state and closing releases allowance. Scans
+deduplicate/sort package and open paths, preserve open-text precedence and use
+bounded regular UTF-8 disk reads. Unreadable/invalid manifests and sources or
+budget overflow return errors instead of silently producing partial successful
+workspace diagnostics/symbol/definition results. Missing manifests still permit
+standalone editor sessions; empty-word definition requests retain their shortcut.
+Tests cover exact count/multibyte byte limits, replacement/close recovery,
+combined disk/open budgets, duplicate paths and open-over-disk precedence.
+A live stdio session refuses FIFO, missing/oversized/invalid UTF-8 source and
+invalid-manifest scans, then recovers to successful queries without restarting.
+These are source-payload budgets, not total process memory, path-key/output/
+compiler allocation bounds, import containment, deadlines or full semantic
+completeness. Provider capabilities and compiler artifacts are unchanged.
+
+All 152 host unit and 51 focused CLI tests pass. Only the authorized local
+release host was rebuilt. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass with zero warnings. Release
+text/JSON agree exactly on 23 checks: 16 passed, seven failed, overall refused.
+The failing gates remain package digest, source/asset counts, benchmark/load
+evidence, runtime boundary and install manifest. This is not a readiness
+percentage; no release gate is waived. Compiler source/bytecode hashes remain
+unchanged. No compiler/package artifact regeneration, installation, promotion,
+deployment or live-provider call was performed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; no production readiness is claimed.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust formatting and whitespace checks pass.
+
+### Bounded Single-Document Editor Sources (2026-10-17)
+
+Single-document editor queries now apply the existing 2 MiB stored-document
+limit to explicit inline sources and bounded regular UTF-8 disk reads. Unix
+nonblocking open refuses source FIFOs without waiting for a writer. Incremental
+edits check the resulting byte size before constructing a replacement. Invalid
+queries/updates do not replace an open document; later valid requests recover.
+Unit tests cover exact multibyte UTF-8 boundaries, every source-query method,
+unsafe/invalid disk input, supported regular-file symlinks, incremental growth
+and shrinking, and stored-state preservation. A real stdio subprocess refuses
+oversized inline/disk sources, invalid UTF-8 and a FIFO, then serves both the
+unchanged open document and a valid disk source within bounded test waits.
+This does not certify workspace scans, compiler/import processing, aggregate
+memory, path authorization, hostile filesystem containment or OS I/O deadlines.
+
+All 149 host unit and 50 focused CLI tests pass. Only the authorized local
+release host was rebuilt. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass with zero warnings. Release
+text/JSON have exact parity: 23 checks, 16 passed, seven failed, overall refused.
+Failing gates remain package digest, source/asset counts, benchmark/load
+evidence, runtime boundary and install manifest. These counts are not a
+readiness percentage. Compiler source/bytecode hashes are unchanged; no
+compiler/package artifact regeneration, install, promotion, deployment or
+live-provider call was performed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Provider authorization/implementation and authentic staging/platform/resource/
+performance/installed acceptance remain open; no release gate is waived.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust formatting and whitespace checks pass.
+
+### Interactive Bounded Editor Transport (2026-10-17)
+
+The Rust newline-JSON editor server no longer buffers all stdin or waits for
+EOF to respond. It processes and flushes one frame at a time with a 16 MiB raw
+frame limit. Oversized input is drained and refused once, invalid UTF-8 refuses
+only its frame, and later requests preserve workspace state. CRLF, blank frames
+and final unterminated EOF frames retain their behavior. Input/output errors
+terminate nonzero; a partial frame is not dispatched after a read error.
+This is transport framing, not a total workspace/source/response memory cap,
+CPU/idle deadline, full LSP protocol certification or production acceptance.
+Compiler/provider capabilities and compiler artifacts are unchanged.
+
+All 146 host unit and 49 focused CLI tests pass. The subprocess regression
+receives a response with stdin still open, drains a real oversized frame,
+refuses invalid UTF-8, then handles a final EOF request using the same open
+document. Unit tests cover exact byte limits across small read buffers,
+CRLF/blank/EOF behavior, interrupted reads, read failure before dispatch and
+output failure before handling the next request. Only the authorized local
+release host was rebuilt. Typechecking passes 211 sources/207 core symbols
+with no duplicates; all 27 security checks pass with zero warnings. Release
+text/JSON agree exactly: 23 checks, 16 passed, seven failed, overall refused.
+The failed gates remain package digest, source/asset counts, benchmark/load
+evidence, runtime boundary and install manifest. No readiness percentage or
+gate waiver is inferred, and nothing was installed, promoted or deployed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`. Compiler
+source and bytecode hashes are unchanged; provider authorization/implementation
+and authentic staging/platform/performance/installed acceptance remain open.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust formatting and whitespace checks pass. No compiler/package
+artifacts were regenerated and no live-provider calls were made.
+
+### Complete Report Publication (2026-10-17)
+
+Benchmark, load, security and staging reports now use one same-directory staged
+writer: exclusive temporary creation, complete write, file sync/close, then
+rename. It refuses symlink/nonregular output leaves and Unix multiple links,
+cleans staging on ordinary failures, and requests Unix mode 0600. Tests cover
+binary/short/empty replacements, old-reader snapshots, injected publication
+failure and recovery, plus CLI unsafe-leaf refusal/recovery. Trusted parent
+directories are required; no parent-race, crash/power-loss durability, metadata
+preservation or installed/platform acceptance is claimed.
+
+All 142 host unit tests and 48 focused CLI tests pass, including the persisted
+compiler comma-path benchmark and IPv4/IPv6 loopback load producers. Only the
+authorized local release host was rebuilt. Typechecking passes 211 sources,
+207 core symbols and zero duplicates; security passes all 27 checks without
+warnings. Release text/JSON have exact parity: 23 checks, 16 passed, seven failed,
+overall refused. The failing gates remain package digest, source/asset counts,
+benchmark/load evidence, runtime boundary and install manifest. These counts
+are not a readiness percentage. No install, deployment, live-provider call or
+compiler/package artifact regeneration was performed.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` bytecode emission in `examples/commerce-webhook.oox`.
+Compiler source and existing bytecode hashes remain unchanged. Checkout/provider
+authorization and implementation, authentic performance evidence and remaining
+platform/staging/installed acceptance are still open; no gate is waived.
+All 407 package checks pass against the rebuilt host. Package formatting,
+focused Rust formatting and whitespace checks pass.
+
+### Load Request-Phase Allowance (2026-10-17)
+
+Load generation/audit now share strict `load.timeout_ms` validation (1..300000,
+default 60000 ms). Each request receives at most five seconds or the remaining
+phase allowance, and no later request is scheduled once it is exhausted. One
+completion-clock snapshot determines both timing and late-success refusal.
+Expired runs exit 1 and publish incomplete CSV containing only attempted rows
+and actual-attempt totals. Audit also refuses complete-looking successful
+evidence whose recorded request-time sum exhausts the configured allowance.
+Timing CSV is not an authenticated phase-clock attestation, and setup/publication
+are excluded. SDK/OS/DNS/physical-I/O interruption and hard whole-command latency
+are not certified by these checks.
+
+All 139 host unit and 47 focused CLI tests pass, including exact clock/config/
+recorded-time boundaries, zero-network/output preflight refusal, recovery and
+existing persisted compiler/security cases. A controlled loopback stalled-body
+run with a 150 ms allowance stops after one of three scheduled requests and
+publishes incomplete evidence that audit refuses without rewriting it. Successful
+IPv4/IPv6 loopback runs with explicit budgets still produce individually accepted
+load evidence while their temporary packages remain unaccepted overall.
+Only the authorized local Rust host was rebuilt; no compiler/package artifact
+regeneration, install, promotion, deployment or live-provider call was performed.
+Typechecking passes 211 sources/207 core symbols with no duplicates; all 27
+security checks pass without warnings. Release text/JSON audits agree on 23
+checks: 16 passed, seven failed, overall refused. Independent compiler-artifact
+verification exits 1 at unsupported `Payment.createCheckout` emission in
+`examples/commerce-webhook.oox`. Compiler source/bytecode hashes remain unchanged;
+the remaining provider/release/performance/installed gates are not waived.
+All 407 package checks pass against the final phase-budget host. Package
+formatting, focused Rust test formatting and whitespace checks pass.
+
+### Structured Load Target Preflight (2026-10-17)
+
+Load generation and release audit now share structured HTTP-origin validation
+with explicit positive ports, no userinfo/path/query/fragment and no target value
+in refusal diagnostics. Existing bare host:port/default behavior is retained;
+bracketed IPv6 is validated, unwrapped and formatted once by the same host
+formatter used for requests. Invalid targets fail before report directories,
+fingerprinting or requests. This is syntax agreement and diagnostic redaction,
+not DNS/address authorization, TLS support or native/platform certification.
+
+All 138 host unit and 45 focused CLI checks pass. Real IPv4 and IPv6 loopback
+load commands on this host produce audit-valid individual load evidence while
+their temporary packages still refuse overall release. The portable test reports
+IPv6 unavailability rather than assuming it passed. Negative CLI tests prove no
+reports/connections and no private-value canary in errors or complete audit
+output; existing evidence is preserved and corrected configuration recovers.
+Persisted compiler and security checks remain explicitly enabled. Only the
+authorized local Rust host was rebuilt; no compiler/package regeneration,
+install, promotion, deployment or live-provider call was performed.
+Typechecking passes 211 sources/207 core symbols without duplicates; all 27
+security checks pass without warnings. Release text/JSON audits agree on 23
+checks: 16 passed, seven failed, overall refused. Compiler source/bytecode hashes
+are unchanged; remaining provider, release, performance and installed gates
+are not waived by target syntax/redaction checks.
+All 407 package checks pass. Independent compiler-artifact verification exits 1
+at unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`;
+its authorization/implementation remain open. Package formatting, focused Rust
+test formatting and whitespace checks pass.
+
+### Streaming Load Response Counts (2026-10-17)
+
+The Rust load client now counts bytes through a fixed 64 KiB buffer rather than
+retaining complete response bodies. Existing SDK framing, body allowance plus
+one probe, request deadline and status checks remain required. Short/interrupted
+reads recover and exact-limit bodies still require valid EOF. The counter refuses
+the first extra counted byte without draining the remainder; SDK limit refusal
+may occur earlier.
+This bounds the counter buffer, not SDK allocations/socket prefetch, all-process
+memory, a whole-job deadline or measured production performance.
+
+All 137 host unit and 44 focused CLI checks pass, including generated multichunk
+binary bodies, 8 MiB exact boundaries, read errors after exact-limit data and
+proof of one-byte overflow consumption. Existing loopback HTTP framing/truncation/
+redirect checks remain passing. A real loopback load command measures fixed-length
+and chunked binary responses and produces audit-valid individual load evidence;
+the temporary fixture still refuses overall release acceptance. Persisted compiler
+and security tests remain explicitly enabled. Only the authorized local Rust
+host was rebuilt; no compiler/package artifact regeneration, install, promotion,
+deployment or live-provider call was performed.
+Typechecking passes 211 sources/207 core symbols without duplicates; all 27
+security checks pass without warnings. Release text/JSON audits agree on 23
+checks: 16 passed, seven failed, overall refused. Compiler source/bytecode hashes
+are unchanged; remaining release/provider/performance/installed gates stay open.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission in `examples/commerce-webhook.oox`. Package
+formatting, focused Rust test formatting and whitespace checks pass.
+All 407 package checks pass against the rebuilt streaming-count host.
+
+### Bounded Load Schedule Preflight (2026-10-17)
+
+The Rust load-test command and release validator now share fallible schedule
+validation: at most 128 paths, 4096 UTF-8 bytes per normalized path and 10000
+total requests. Explicit request counts must be unsigned ASCII decimal in
+`1..=10000`; invalid values no longer silently become ten requests. Missing
+counts and omitted/all-empty path lists retain their defaults. Path order,
+duplicates, trimming and missing-slash normalization remain unchanged. The
+request helper shares the same path syntax/length guard.
+Checked report estimation also refuses schedules whose path bytes plus reserved
+numeric/header overhead exceed the existing 8 MiB CSV allowance. Long paths can
+therefore lower the effective request limit; accepted jobs do not produce a
+report larger than their validator's byte budget.
+
+Preflight refuses before report directories, fingerprinting or HTTP requests.
+All 135 host unit and 43 focused CLI tests pass, including exact boundaries,
+UTF-8 byte counts, explicit malformed values, recovery and an idle loopback
+listener proving refused schedules emit no connections. Invalid evidence stays
+unchanged; corrected source-bound fixture evidence recovers only its individual
+gate, not overall release acceptance. Existing persisted compiler/security tests
+remain explicitly enabled. These are work limits, not a whole-job deadline,
+target authorization or performance certification. Only the authorized local
+Rust host was rebuilt; no install, promotion or deployment was performed.
+Typechecking passes 211 sources/207 core symbols with no duplicates; all 27
+security checks pass without warnings. Release text/JSON audits agree: 23 checks,
+16 passed, seven failed, overall refused. Compiler source/bytecode hashes are
+unchanged. Runtime, release contents/digest, measured benchmark/load and installed
+acceptance remain open; these work limits do not waive them.
+Independent compiler-artifact verification also exits 1 at unsupported
+`Payment.createCheckout` in `examples/commerce-webhook.oox`. Formatting,
+focused test formatting and whitespace checks pass.
+All 407 package checks pass again against the final rebuilt host with the
+report-size estimate enabled. No compiler/package artifact regeneration was
+needed for these Rust-host-only changes.
+
+### Benchmark CSV Comma Paths (2026-10-17)
+
+Benchmark generation now canonically quotes admitted source paths containing
+commas. Validation matches that exact encoded declared path before splitting
+only its five numeric cells. Ordinary-path output is unchanged; unquoted comma
+paths, malformed/extra quoting, path aliases, quoted/signed numeric cells,
+missing/extra columns and wrong totals remain refused. Fixed-width borrowed
+numeric fields and bounded report reading remain in effect. Load/security CSV
+syntax and package path admission are unchanged.
+
+The real persisted-compiler benchmark command and release validator pass an
+isolated comma-path package test. The temporary package remains unaccepted
+overall; these local measurements do not certify production performance.
+Refusal/recovery tests preserve report bytes, including a comma flood. Only the
+authorized local Rust host was rebuilt; no compiler source/package artifacts,
+installation, promotion, deployment or live-provider calls were changed here.
+All 134 host unit and 42 focused CLI checks pass, with the persisted producer
+test explicitly enabled. Typechecking passes 211 sources/207 core symbols with
+no duplicates; all 27 security checks pass without warnings. Release text/JSON
+audits agree on 23 checks: 16 passed, seven failed, overall refused. Real package
+benchmark/load evidence, release contents/digest, runtime boundary and installed
+acceptance remain open. Formatting and whitespace checks pass.
+Independent compiler-artifact verification exits 1 at unsupported
+`Payment.createCheckout` emission for `examples/commerce-webhook.oox`; this
+report-format fix does not implement or authorize that capability.
+All 407 package checks pass against the rebuilt local host.
+
+### Native Package Path Components (2026-10-17)
+
+The source-language native manifest parser now applies its safe output-label
+predicate to every slash-separated package path component, covering source,
+library, compiler, application, example, main, harness, serve harness, assets
+and typecheck-set members. Existing relative/traversal, extension, asset-location
+and declaration rules remain required. Shared runtime `SourcePath` behavior and
+compiler-side package readers are unchanged. This closes lexical component
+policy divergence, not input-budget/default equivalence, filesystem containment,
+race protection, provider parity or production acceptance.
+
+Focused conformance/bootstrap-VM checks and 828 optimized/ASan/UBSan native smoke
+cases pass, including every path directive, malformed components, graph refusal,
+recovery and exact preservation of accepted Unicode/hidden/internal-space paths.
+Typechecking passes 211 sources and 207 core symbols with no duplicates; exact
+compiler self-reproduction passes before authorized local artifact regeneration.
+All 133 host unit and 40 focused CLI tests pass, including persisted-artifact
+and security-provider checks; the refreshed 27-check security audit has no
+warnings. Release text/JSON audits agree: 23 checks, 16 passed, seven failed,
+overall refused. Release digest/contents, benchmark/load evidence, runtime
+boundary and installed-package acceptance remain open.
+Authorized local regeneration rebuilt 210/211 sources, stopping at the known
+unsupported `Payment.createCheckout` emission in `examples/commerce-webhook.oox`.
+Compiler source, persisted compiler bytecode and Rust host hashes are unchanged.
+All 407 package checks pass, and all 40 focused CLI checks pass again after
+regeneration. Formatting and whitespace checks pass.
+Independent compiler-artifact verification exits 1 at the same unsupported
+checkout call; the partially regenerated package is not accepted.
+No install, promotion, deployment or live-provider call was performed.
+
+### Native Package Identity Policy (2026-10-17)
+
+The source-language native manifest parser now refuses unsafe `name`/`version`
+output components before publishing a graph. Its label predicate matches the
+Rust command host: empty/dot components, reserved punctuation, all C0/C1
+controls, Unicode line separators, boundary whitespace and trailing dots are
+rejected. Ordinary Unicode, internal whitespace, hidden names and build metadata
+remain accepted without normalization. Existing duplicate metadata refusal,
+other declaration keys, path rules and input budgets remain unchanged.
+
+Focused conformance/bootstrap-VM checks pass, as do 518 optimized/sanitized
+native smoke cases covering refusal, accepted values, identical duplicates and
+recovery. The host regression suite passes 133 unit and 40 focused CLI checks;
+typechecking passes 211 sources/207 core symbols with no duplicates. Exact
+compiler self-reproduction passes before authorized local artifact regeneration.
+All 407 package checks pass. Refreshed release text/JSON audits agree on 23
+checks: 16 passed, seven failed, overall refused. Current editor metadata does
+not waive the release contents/digest, benchmark/load, boundary or install gates.
+The authorized local build regenerated 210 of 211 sources before refusing
+`examples/commerce-webhook.oox` at unsupported `Payment.createCheckout` emission;
+all 40 focused CLI checks pass again afterward. Compiler source, persisted
+compiler bytecode and the local Rust host hashes remain unchanged.
+Independent compiler-artifact verification also exits 1 at that same unsupported
+checkout call, rather than accepting the partially regenerated package.
+This is identity-policy convergence, not full manifest parser equivalence,
+filesystem containment, compiler checkout support or production acceptance.
+No install, release promotion, deployment or live-provider call was performed.
+
+### Guarded Descriptor-Based Bundle Copies
+
+Bundle copying now opens and validates a regular source before destination
+parent creation, streams bytes through `io::copy` and preserves source permission
+bits. Destination symlink leaves and same canonical source/destination paths
+are refused. Unix destination opens use `O_NOFOLLOW | O_NONBLOCK`; the opened
+leaf must be regular and single-link, and source/destination inode identity
+is rejected before truncation. Source regular-file symlinks remain supported.
+Shorter replacements truncate old tails only after leaf checks succeed.
+
+All 133 host-command unit and 40 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. New copy tests cover
+multichunk binary bytes, executable permission bits, zero/short replacements,
+source symlinks, missing/directory sources, directory/symlink/hardlink destination
+refusal, same-file preservation and recovery. Unix source/destination FIFO cases
+run in a child test process with a five-second kill/reap deadline; the parent
+also verifies the child actually ran its single test. Existing migration and
+runtime-support bundle-copy/attestation tests remain passing. These are isolated
+temporary file-copy tests, not an actual install or staging certification.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`2c4e464323c4717d868a1cb9c7bfc20eb41f4c650bdd3f08b1749f2d3ff24b69`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+Parent directories are not pinned and not all replacement/link races are
+prevented. Other install copies are unchanged. ACL/xattr preservation, fsync,
+atomic promotion/rollback, total copy byte/time bounds and non-Unix FIFO/race
+certification are not provided. Failed copies can leave a partial bundle.
+
+### Package-Relative File Paths And Bundle Preflight
+
+Command-host package file declarations now require canonical package-relative
+component spellings across all source roles, main, harnesses, serve harness,
+assets and typecheck members. Absolute/drive paths, parent/dot segments,
+backslashes, repeated/trailing separators and unsafe components are refused.
+Nested paths, hidden-name components, ordinary Unicode and internal spaces
+remain supported. Existing extension, asset-location and main-declaration checks
+still apply. Bundle writing independently validates its entire planned path list
+before any directory creation or copy, including programmatic manifests that
+bypass the loader.
+
+All 130 host-command unit and 40 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Unit matrices cover
+every declaration role and valid nested spellings. Direct bundle tests inject
+unsafe source/harness/serve/typecheck/asset paths and verify refusal before any
+output directory or copy, preserving an outside-source sentinel within the
+temporary test root. Required-package CLI commands reject traversal/alias paths,
+preserve manifest bytes and create no report directory; restored declarations
+recover the ordinary failed release-audit schema. No actual installation or
+workspace staging certification is produced.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`e6631d7ad9a391032042d17a1ffa458542f7e4ac5b029815f7ff6d0f2f1ef565`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This prevents lexical traversal/alias paths, not symlink/canonical filesystem
+escape or replacement races. It adds no copy-I/O resource bound, rollback
+transaction, filesystem-length/case-collision certification or native/compiler
+manifest parity.
+
+### Safe Unambiguous Package Output Labels
+
+Command-host package names and versions now reject path separators, colon,
+control/Unicode line/paragraph separators, reserved filename punctuation,
+leading/trailing whitespace, trailing dots, empty text and dot/parent labels.
+Duplicate name/version declarations fail even when identical instead of silently
+replacing identity. Values are not normalized; ordinary Unicode, internal spaces
+and version build metadata remain supported. Omitted labels keep existing
+defaults. This blocks label-selected generated paths from introducing additional
+path components or record lines.
+
+All 128 host-command unit and 39 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Unit matrices cover
+unsafe components, record controls, duplicate identity and safe Unicode/build
+labels. Isolated CLI cases exercise required-package typecheck, security,
+release JSON and staging paths, refusing unsafe/duplicate identity before any
+build/report directory exists. Manifest bytes remain unchanged; restoring the
+ordinary identity recovers the failed release-audit schema without certifying
+release or producing workspace staging evidence.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`33ab4190a668b407a6d88de03ec6308a178953a14c3b93515cfbc4339aa53e39`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This is component validation, not required semantic versioning, label/output
+length or uniqueness certification, canonical/symlink containment, protection
+against filesystem replacement or native/compiler-side manifest parity.
+
+### Metadata-Only Benchmark Source Counts
+
+Benchmark validation now obtains source byte counts from opened regular-file
+metadata instead of allocating a full byte buffer per source. Counts are
+checked against the existing host `usize` range, declaration order is preserved
+and read/type/size errors fail with the source path. Unix nonblocking opens
+refuse source FIFOs without a writer. Exact package fingerprint binding remains
+a separate streamed requirement; metadata alone cannot authorize a benchmark.
+
+All 127 host-command unit and 38 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Unit cases cover raw
+binary byte lengths, a sparse 64 MiB-plus-one source, order/repeated entries,
+regular symlinks, missing/directory refusal, byte preservation and recovery.
+The deadline-controlled source-bound CLI benchmark fixture now refuses a source
+FIFO and directory with path diagnostics, preserves the report/source trap and
+recovers its individual check after ordinary bytes are restored. Fixture
+measurements are fabricated validator inputs only; overall release acceptance
+remains failed and no workspace benchmark or staging certification is produced.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`ca9d408cff7458fd107acf214c90a1b1b12793abca199be5acdb19a8fb1e8dce`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This removes whole-source buffers from byte counting, not source parsing,
+fingerprint I/O or overall audit resources. It establishes no atomic size/content
+snapshot, containment, physical-I/O deadline or non-Unix FIFO-latency guarantee.
+
+### Fixed-Width Release CSV Rows
+
+Benchmark/load data and TOTAL rows now use fixed arrays of borrowed fields
+instead of collecting every comma-separated segment into a vector. Six columns
+are required for benchmarks and five for load reports; missing/extra columns
+fail without column metadata growing with attacker-controlled comma count.
+Fields are neither copied nor normalized. Existing numeric, path, schedule,
+total, CRLF and optional-final-newline validation remains unchanged; this is
+the same unquoted CSV format, not new quoting support.
+
+All 126 host-command unit and 38 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. New unit cases verify
+borrowed field pointers, empty/Unicode slices, missing/trailing columns and an
+8 MiB comma flood. Source-bound CLI fixtures reject 2 MiB-wide data and TOTAL
+rows in both report types, preserve rejected bytes and recover after valid
+rows are restored. Their measurements are fabricated parser fixtures only;
+overall release acceptance remains failed and no workspace measurement or
+staging certification is generated.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`807552f54e74ab1bd6a2bc07f770a9448b6129b836bf79de4487cd63bcadd65f`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This bounds per-row column metadata, not report buffers, total package/audit
+memory or latency. It does not authenticate evidence or certify performance.
+
+### Unsigned Release Measurement Syntax
+
+Benchmark/load numeric evidence fields now require nonempty ASCII decimal digits
+within their existing unsigned integer ranges. Signed text such as `+1`,
+whitespace, fractions/scientific notation and non-ASCII digits are refused.
+Leading zeros remain supported for parsed numeric fields; the load TOTAL row's
+two fixed zero literals still require exactly `0`. Source byte counts, request
+order, successful HTTP statuses, checked totals and overflow refusal remain
+unchanged. Security CSV and capture-time rules are unchanged.
+
+All 125 host-command unit and 38 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Unit matrices mutate
+every benchmark/load numeric cell and verify malformed-text refusal, integer
+width limits, leading-zero compatibility and recovery. Isolated CLI fixtures
+start with source-bound reports that pass their individual checks, replace
+benchmark byte counts/load timings with signed text, observe refusal without
+evidence rewriting, and restore the original checks. These fabricated fixture
+measurements are validator tests only; overall release acceptance stays failed
+and only a failed temporary staging summary is used to obtain the fixture digest.
+No workspace measurement or staging certification is generated.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`6040200fdbff988d280c67f1bbf4c24edb9e2da93dbe06cc858b62e03c47e941`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This is numeric syntax/consistency validation, not authentication, evidence
+recency, measured performance or runtime/staging acceptance.
+
+### Bounded Command-Host Package Manifests
+
+The command-host `oox.pkg` loader now uses regular-file UTF-8 intake capped at
+1 MiB, with both opened-file metadata and independent actual-read bounds.
+Unix nonblocking opens refuse FIFOs without a writer. Exact-size manifests
+still require all existing directive, source, configuration and main-role
+validation. Regular-file symlinks, CRLF and optional final newlines remain
+compatible. Read refusal does not truncate or rewrite the manifest. Required-
+package commands fail before audit/success output; existing optional-manifest
+fallback behavior is unchanged.
+
+All 123 host-command unit and 37 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Unit tests cover exact/
+oversized limits, UTF-8, recovery, missing/directory inputs, symlinks, text-format
+compatibility and semantic refusal after read admission. Deadline-controlled
+CLI cases exercise typecheck, security, release JSON and staging commands with
+oversize, invalid UTF-8, directory and Unix FIFO manifests. An exact-size valid
+manifest produces the ordinary failed release-audit schema without claiming
+release acceptance. Inputs/FIFOs are preserved; no staging certification is
+written by refusal tests.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`b59aecd50e37359409294e0f8cfeeef4ba5a81d33605482b0cc75dffd4fde8dd`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This is current command-host policy, not a package setting or a change to
+native/compiler-side manifest readers. It does not cap raw fingerprint/copy
+reads, establish containment/atomic snapshots, bound physical-I/O latency or
+certify non-Unix FIFO latency or audit-wide resources.
+
+### Staging Capture-Time Consistency
+
+All five staging gates now require valid Gregorian UTC `captured_at` seconds
+at or before one host-clock snapshot taken at evidence-validation start.
+Future captures, invalid timestamps and unavailable/unrepresentable clocks
+fail with `invalid_capture_time`. Existing strict ISO shape/calendar checks,
+required fields, package binding, load metrics and exact-byte hashes remain
+unchanged. Equality with the clock second is accepted. No future-skew allowance
+or maximum-age policy is introduced; old/pre-Unix dates remain permitted by
+the time comparison. This is consistency, not evidence recency or authenticity.
+
+All 122 host-command unit and 35 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Fixed-clock tests cover
+Unix epoch, year 0001, 2000/2400 leap days, the nonleap 2100 century boundary,
+year 9999, invalid dates, exact/one-second-future boundaries and clock failure/
+overflow. Each complete gate independently refuses future capture while the
+others pass and recovers when restored. CLI fixtures report future refusal for
+all five gates; correcting capture dates removes that diagnostic but the
+incomplete fixture evidence still fails overall. Only failed temporary summaries
+are written; no workspace staging certification or live exercise is claimed.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`c1fe85c487dd7258d34e7a719dea4f464c1a0cf8a9e8759396c00b44d2f010ab`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+Host-clock trust, skew tolerance, attestation freshness/authentication and
+independent provider/database/recovery/load/operations acceptance remain outside
+this change.
+
+### Bounded Persisted Compiler Input
+
+The four persisted-compiler loading paths now share one regular-file UTF-8
+reader capped at 8 MiB: built-compiler execution, verified self-reproduction
+snapshots, compiler report execution and package-plan loading. Both opened-file
+size and independent actual-read limits apply. Unix nonblocking opens refuse
+FIFOs before worker execution. Exact-size input still has to pass bytecode
+validation and applicable self-reproduction checks; existing worker stack,
+instruction, time and call-depth limits are unchanged. Invalid input is not
+truncated, rewritten or regenerated. Missing-artifact guidance remains present.
+
+All 120 host-command unit and 34 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact checks. Deadline-controlled CLI
+cases cover bytecode, compile, compiler-artifact verification and release
+self-reproduction refusal for oversize, invalid UTF-8, directories and Unix
+FIFOs. Exact 8 MiB malformed input passes read admission but still fails semantic
+validation without compiler success output; smaller malformed input recovers
+past the size check. Test inputs and FIFOs are preserved. Current persisted
+compiler security-provider tests remain passing; no provider was newly admitted.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`794c00e8ede5f32f5df2a13ccb165b0e2b9d9767442425ac5cec17681de621be`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no compiler
+regeneration, install, release or deployment occurred.
+
+The 8 MiB cap is current host policy, not a package setting. It bounds persisted
+input reads, not worker/VM allocations, generated output, all package artifacts
+or physical-I/O latency. Regular-file symlinks remain compatible; containment,
+atomic snapshots and non-Unix FIFO-latency certification are not claimed.
+
+### Streamed Exact Bundle Comparisons
+
+Installed bytecode and conditional runtime-support comparisons now use two
+fixed 64 KiB buffers instead of loading both files in full. Opened descriptors
+must be regular files; Unix nonblocking opens refuse FIFOs on either side.
+Equality still requires exact bytes and EOF, not only matching digests or sizes.
+The reader fills each comparison chunk across short reads, retries interruptions
+and fails closed on I/O errors. Binary bytes and regular-file symlink targets
+remain compatible.
+
+All 120 host-command unit and 32 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. New tests cover empty,
+binary and chunk-boundary inputs, asymmetric short reads, interruptions, prefix/
+suffix/content mismatches, initial/late read errors, symlinks and nonfiles.
+Deadline-controlled Unix CLI fixtures verify source-side and installed-side
+bytecode FIFO refusal plus recovery. Those fixtures use matching arbitrary bytes
+to exercise equality only; the full install gate remains failed and no actual
+installation, bytecode-semantic acceptance or staging certification is claimed.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`ca720dff773722967bc4eafba31d4e0915d369e978fb0b904478656e5fd75870`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This bounds comparison buffers, not total bytes/time, other parsing/copy reads
+or audit-wide resources. It adds no containment, concurrent-write snapshot,
+physical-I/O deadline or non-Unix FIFO-latency certification.
+
+### Streamed V1 Package Fingerprints
+
+Package source fingerprinting now hashes each source, typecheck member, harness,
+asset, conditional runtime-support file, package manifest and raw host ABI input
+in 64 KiB chunks through the shared regular-file opener. Unix FIFO inputs fail
+without waiting for a writer. Original v1 path selection, ordering, delimiters,
+raw binary content and final digest computation are preserved; regular-file
+symlink targets remain supported. Fingerprinting no longer buffers whole files.
+
+All 118 command-host unit and 31 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact tests. Differential fixtures
+compare the streaming implementation with the previous whole-file algorithm
+across empty, binary and 64 KiB boundary/multichunk inputs and all digest input
+categories. Existing interrupted/short-read and I/O-error hashing tests continue
+to pass through the shared streaming helper. Missing/directory inputs fail;
+regular symlinks preserve digests. Deadline-controlled CLI tests reject media
+asset and root ABI FIFOs before any staging summary is written, preserve the
+FIFO and recover to failed-only temporary staging reports after ordinary files
+are restored. The first CLI fixture used an inadmissible top-level asset; it
+was corrected to `media/payload.bin` before the passing rerun.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`fc1bd60499382bdae89ec1afbb889c1b816336f03e02b1458252916c9f8e11cb`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This bounds the per-file read buffer in fingerprinting, not other source
+parsing/copy/comparison operations or total package metadata memory. It adds no
+file-size or hash-time bound, containment, concurrent-write snapshot, physical-I/O
+deadline or non-Unix FIFO-latency certification. No production acceptance is
+claimed.
+
+### Bounded Host ABI Parser Intake
+
+Root and bundled host ABI parser inputs now use the shared regular-file UTF-8
+reader with a 1 MiB allowance. Opened-file metadata and actual-read bounds both
+apply; Unix nonblocking opens refuse FIFOs before reading. Dotted-key parsing,
+the twelve-capability inventory and all required contract/harness checks remain
+unchanged. Exactly 1 MiB is not an exception to semantic validation. Errors
+refuse report generation or the relevant ABI validation without rewriting data.
+
+All 117 host-command unit and 30 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-artifact checks. Unit tests cover
+oversize, exact limits, UTF-8, CRLF, recovery and incomplete-contract refusal.
+Deadline-controlled CLI tests verify root ABI FIFO refusal and a complete
+exact-size manifest producing the original contract report. The installed-layout
+fixture now also keeps a bundled ABI FIFO alongside launcher/command traps;
+even correct paths refuse without waiting for writers and recover after ordinary
+files are restored. Temporary contract harness stubs test metadata admission,
+not capability execution, installed-package acceptance or staging certification.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`76cf536931cdfd1f4f11a514cb385b3d51ec4bd659eb78e82f39a85144622908`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete source-bound
+benchmark/load evidence, runtime boundary and installed-package acceptance
+remain failing. These counts are not a readiness percentage. Checkout
+authorization and real native/staging acceptance remain open; no provider
+admission, compiler regeneration, install, release or deployment occurred.
+
+This caps ABI parser intake, not raw package-fingerprint or bundle-copy reads,
+other package/source inputs or harness authentication. It is not containment,
+symlink refusal, a stable snapshot, a physical-I/O deadline, non-Unix FIFO-latency
+certification or audit-wide resource protection.
+
+### Regular Artifact Opens And Bounded Launcher Comparison
+
+Artifact hashing now shares the opened-descriptor regular-file admission used
+by evidence readers. Unix opens are nonblocking before type validation, so
+expected-path launcher/command FIFOs cannot wait for a writer during these
+checks. Regular artifacts retain streaming SHA-256 over exact raw bytes without
+a new binary-size limit; failures still yield the unavailable sentinel.
+Launcher comparison now reads at most the generated script length plus one
+overflow probe, rejects oversized or invalid UTF-8 data and requires exact
+generated-byte equality. Regular-file symlink targets remain compatible.
+
+All 116 host-command unit tests and 28 report/artifact/security CLI checks pass,
+including explicitly enabled persisted-artifact tests. Unit tests cover shorter,
+longer, invalid UTF-8 and sparse 1 GiB launcher inputs, exact recovery, unchanged
+raw-byte hashes and regular symlink acceptance. Deadline-controlled Unix CLI
+fixtures now restore all seven correct layout paths while launcher and command
+FIFO traps remain: verification returns a failed install check without waiting
+for writers, preserves the inputs and still recovers after ordinary files are
+restored. Detached-layout refusal tests remain passing. No actual install or
+staging certification is represented by these temporary fixtures.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Package formatting,
+focused test rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`dc0ff576ca94054d4df610a894a63e281f1a9a03300e18de5afd778c48187b6b`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Package digest, source/asset freshness, complete
+source-bound benchmark/load evidence, runtime boundary and installed-package
+acceptance remain failing. These counts are not a readiness percentage.
+Checkout authorization and real native/staging acceptance remain open;
+no provider admission, compiler regeneration, install, release or deployment
+occurred.
+
+This is not a bound on hashing time for large/growing regular files,
+containment, symlink refusal, concurrent-replacement protection, a physical-I/O
+deadline or non-Unix FIFO-latency certification. Other bundle/source/ABI reads
+remain outside this change; audit-wide resource guarantees are not claimed.
+
+### Install Layout Before Artifact Reads
+
+Installed-package verification now rejects a missing or mismatched layout
+before any installed artifact is opened. All seven manifest-selected paths must
+match the expected package layout before launcher/command/ABI reads or bundle
+checks run. Previously these paths could be read before a later layout failure,
+allowing a detached artifact such as a FIFO to block the audit. Rejection now
+returns an explicit `install_layout=false` diagnostic. Valid layouts retain
+all existing digest, contents, active-host, ABI and bundle requirements.
+
+All 115 command-host unit tests and 28 report/artifact/security CLI checks pass,
+including explicitly enabled persisted-artifact tests. Unit cases cover missing,
+detached and traversal-shaped values for every layout field. Deadline-controlled
+Unix CLI cases keep FIFO traps at both expected launcher/command paths and a
+detached path while each of the seven fields is omitted or redirected. All 21
+cases refuse before blocking, preserve the manifest and FIFOs, and recovery to
+ordinary files and correct paths resumes deeper verification without claiming
+install success. Fixtures are isolated temporary directories, not installations
+or staging certifications.
+
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+27 refreshed security checks pass without warnings. Package formatting,
+focused CLI rustfmt and diff whitespace checks pass. The authorized local host
+was rebuilt with SHA-256
+`070e940a2c308ca12882de942d3213859a03a448f96c7838a2a7331618775b3a`.
+Compiler source and persisted compiler artifact hashes are unchanged.
+Actual JSON/text release audits agree exactly: 23 checks, 16 passed, seven
+failed, passed=false, exit 1. Package digest, source/asset freshness, complete
+source-bound benchmark/load evidence, runtime boundary and installed-package
+acceptance remain failing; these counts are not a readiness percentage.
+Checkout authorization and real native/staging acceptance remain open.
+No provider admission, compiler regeneration, install, release or deployment
+occurred.
+
+This is validation ordering, not canonical containment, symlink refusal,
+concurrent-replacement protection or bounded I/O for artifacts at admitted paths.
+
+### Bounded Release Metadata Intake
+
+Release, runtime-boundary and install records now use the existing bounded
+regular-file UTF-8 reader with a 1 MiB allowance each. LSP and symbol-index JSON
+use the same reader with an 8 MiB allowance each. Opened-file size and independent
+actual-read limits both apply; Unix FIFO opens are nonblocking before file-type
+refusal. Relevant gates now retain read diagnostics, and `release_manifest`
+requires readable, parseable metadata instead of existence alone. Existing
+semantic requirements and release-audit JSON schema remain unchanged.
+
+All 114 command-host unit and 27 report/artifact/security CLI checks pass,
+including explicitly enabled persisted-artifact checks. Deadline-controlled
+temporary fixtures cover all five metadata paths for oversize, invalid UTF-8,
+exact limits, recovery, directory and Unix FIFO refusal without modifying the
+inputs. An exact-size parseable release record passes only the record-read gate;
+it does not authorize release. No staging certification was generated.
+All 407 package checks pass. Independent compiler-artifact acceptance exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+27 refreshed security checks pass with no warnings. Package formatting,
+focused test rustfmt and diff whitespace checks pass.
+
+The authorized local host was rebuilt with SHA-256
+`157f3f20ea8d93dc42e41d381853abdff23e715ba5612df446233dad0bb18b38`.
+Compiler source and persisted compiler artifact are unchanged. Actual JSON/text
+release audits agree exactly: 23 checks, 16 passed, seven failed, passed=false,
+exit 1. Package digest, source/asset freshness, complete source-bound benchmark/
+load data, runtime boundary and installed-package acceptance remain failing.
+These counts are not a readiness percentage. Checkout authorization and real
+native/staging acceptance remain open; no compiler regeneration, provider
+admission, install, release or deployment occurred.
+
+These caps cover five metadata inputs, not referenced artifacts, host ABI
+manifests, package sources or bundle contents. They do not provide authenticity,
+containment, an atomic snapshot, a physical-I/O deadline, non-Unix pipe-latency
+certification or audit-wide memory/time bounds.
+
+### Single-Line Staging Summaries
+
+Staging summary values now escape backslashes, all control characters and
+Unicode line/paragraph separators. Package labels, evidence-directory paths
+and diagnostic details cannot introduce additional physical record lines;
+per-check console details use the same encoding. Ordinary Unicode, spaces and
+equals signs remain unchanged. Input attestations and their exact-byte hashes
+are unchanged. This closes summary record injection, not evidence forgery or
+real staging acceptance.
+
+All 114 command-host unit tests and 25 report/artifact/security CLI checks pass,
+including explicitly enabled persisted-artifact checks. Isolated Unix CLI
+fixtures cover newline/CR field injection, terminal controls, Unicode separators,
+literal backslashes and ordinary Unicode paths. Every fixture still exits 1,
+contains exactly 17 unique summary fields with failed gate/overall statuses,
+and preserves its empty inputs. No workspace staging acceptance evidence was
+created. All 407 package checks pass. Typechecking validates 211 sources and 207 core symbols without
+duplicates; all 27 security checks pass without warnings. Package formatting,
+the focused CLI file's rustfmt check and diff whitespace checks pass.
+
+The authorized local release executable was rebuilt with SHA-256
+`03e4626a32c8d7345f107b954e57075ee0179fa69862679a253379876cc7e5ad`.
+Compiler source and persisted artifact hashes are unchanged. JSON/text release
+audits agree exactly: 23 checks, 16 passed, seven failed, passed=false, exit 1.
+Package digest, source/asset freshness, complete source-bound benchmark/load
+data, runtime boundary and installed-package acceptance remain failing. These
+counts are not a production-readiness percentage. VM checkout authorization and
+the remaining native/staging acceptance gates remain open; no provider admission,
+compiler regeneration, install, release or deployment occurred.
+Independent compiler-artifact verification exits 1 at
+`examples/commerce-webhook.oox`, reporting unsupported bootstrap bytecode static
+call emission for `Payment.createCheckout`; full artifact acceptance remains open.
+
+### Bounded Staging Attestation Intake
+
+The five staging evidence files now use the same bounded, regular-file UTF-8
+reader as release CSV reports, with a separate 1 MiB allowance per attestation.
+Opened-file metadata and actual-read limits are both enforced; Unix FIFO opens
+are nonblocking before type refusal. Empty, oversized, invalid UTF-8 or
+nonregular inputs fail the relevant staging gate. Existing schema, required
+fields, target/timestamp validation, metrics and package binding are unchanged.
+Accepted evidence hashes still cover the exact original UTF-8 bytes, including
+Unicode, CRLF and final-newline differences; the redundant byte-buffer clone
+was removed without normalizing content.
+
+All 113 host-command unit tests and 24 report/artifact/security CLI tests pass,
+including explicitly enabled persisted-compiler checks. All 407 package checks
+pass. Tests exercise all five
+staging gates at exact/oversized limits, invalid UTF-8, recovery and exact byte
+hashes. Deadline-controlled CLI fixtures refuse oversize and FIFO inputs for
+every staging gate, preserve inputs and record only failed summaries in isolated
+temporary directories. No synthetic staging acceptance report was written to
+the workspace, and no actual provider/database/load/recovery/operations exercise
+is claimed. Existing CSV bounds and refusal tests still pass.
+
+The local release executable was rebuilt under the existing authorization;
+its SHA-256 is
+`a391313adee10ac5f29d964f19ac9c2178237e2e7bd63fe02fc949726c2edaf1`.
+Compiler source and persisted compiler artifact hashes are unchanged; no
+compiler artifact regeneration or provider admission was performed.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 refreshed security checks pass without warnings. The focused CLI test
+file is rustfmt-clean; `bin/oox fmt --check` and `git diff --check` pass.
+Actual release audits still agree exactly between JSON/text: 23 checks,
+16 passed, seven failed, passed=false, exit 1. Those counts are not a readiness
+percentage. Package digest, source/asset freshness, complete source-bound
+benchmark/load data, runtime boundary and installed-package acceptance remain
+failing.
+
+This is not evidence authentication, containment, an atomic snapshot, a
+physical-I/O deadline, an audit-wide resource bound or non-Unix pipe-latency
+certification. Real staging acceptance and checkout implementation authorization
+remain open; no install, release or deployment occurred.
+Independent compiler-artifact verification still exits 1 at
+examples/commerce-webhook.oox with the named Payment.createCheckout refusal;
+full package artifact acceptance remains open.
+Logs: `/private/tmp/oxide-staging-limits-*`.
+
+### Bounded Release CSV Intake
+
+Benchmark, load and security release checks now read only regular-file reports
+of at most 8 MiB, with strict UTF-8 decoding. The opened file's size is checked
+first, then the actual read is independently limited to the allowance plus one
+overflow probe. Oversized or invalid data fails the gate with its real read
+diagnostic rather than being truncated or mislabeled as merely missing.
+Existing CSV semantics, digest binding and capture-time checks are unchanged.
+
+On Unix, O_NONBLOCK is applied before checking the opened file's type so a FIFO
+cannot wait for a writer. Deadline-controlled subprocess tests prove refusal for
+all three CSV gates, preserving the FIFO or oversized evidence file. Unit tests
+cover exact-limit UTF-8, multibyte boundaries, invalid UTF-8, an endless reader
+limited to nine bytes for an eight-byte allowance, limit overflow before reads,
+directory/missing-file refusal and recovery. Regular-file symlinks remain
+compatible; this is not containment, an atomic snapshot, a physical I/O deadline,
+an all-audit input bound or non-Unix pipe-latency certification.
+
+All 111 host-command unit tests and 22 report/artifact/security CLI checks pass,
+including explicitly enabled persisted compiler checks. All 407 package checks
+pass. The new CLI test file
+is rustfmt-clean. All 27 refreshed security checks pass without warnings.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+`bin/oox fmt --check` and `git diff --check` pass.
+The local release executable was rebuilt under the existing authorization;
+its SHA-256 is
+`b51ad10d669c66ded027a2bb5ff27abf6c5102fdbaeeffc8eae6f50f4135d052`.
+Compiler source and persisted compiler artifact hashes are unchanged; no
+compiler artifact regeneration, provider admission or credential path was added.
+
+Actual JSON and text audits still agree exactly: 23 checks, 16 passed, seven
+failed, passed=false, exit 1. Failures remain package digest, source/asset
+freshness, complete source-bound benchmark/load reports, runtime boundary and
+installed-package acceptance. Actual security evidence remains accepted under
+the new reader. These are audit counts, not a readiness percentage.
+Checkout implementation still requires explicit human authorization; production
+acceptance remains open. No install, release or deployment occurred.
+Independent compiler-artifact verification still exits 1 at
+examples/commerce-webhook.oox with the named Payment.createCheckout refusal;
+this CSV reader change does not close package artifact acceptance.
+Logs: `/private/tmp/oxide-csv-limits-*`.
+
+### Bounded Report Capture Times
+
+Benchmark, load and security report validators now share a capture-time check:
+the header must contain positive ASCII decimal Unix milliseconds fitting u128
+and no later than the auditing host's current wall clock. Positive leading-zero
+spellings remain accepted. Future values, signs, whitespace, Unicode digits,
+controls, zero, overflow and missing captures are refused. Missing/pre-epoch
+audit clocks fail closed; a clock rollback may invalidate an earlier capture.
+No future-skew allowance or maximum report-age policy was introduced.
+
+Fixed-clock tests cover the exact audit-time boundary, one millisecond ahead,
+unavailable/zero/rolled-back clocks and hostile number spellings. All three
+real report parsers reject altered capture headers and recover for valid reports,
+retaining CRLF and optional final-newline support. Source binding, complete rows,
+load success and total checks remain unchanged. This is structural validation,
+not author authentication or proof that the claimed measurements occurred.
+
+All 109 host-command unit tests and 20 artifact/security CLI checks pass,
+including explicitly enabled persisted-compiler checks. All 407 package checks
+pass. The local executable
+was rebuilt under the existing authorization; its SHA-256 is
+`b08b41af66e72e59160e27d5dae7a3826e4eba5ec625f337af88d0372e047934`.
+Compiler source and persisted compiler artifact hashes are unchanged; no
+compiler artifact regeneration or provider admission was performed.
+All 27 refreshed security checks pass without warnings, and the release audit
+accepts the freshly generated security capture.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+`bin/oox fmt --check` and `git diff --check` pass.
+
+Actual text and JSON audits still agree exactly: 23 checks, 16 passed, seven
+failed, passed=false, exit 1. Failures remain package digest, source/asset
+freshness, complete source-bound benchmark/load reports, runtime boundary and
+installed-package acceptance. No new benchmark/load/staging measurements were
+fabricated or certified. Checkout implementation still needs explicit human
+authorization; this change does not close that gate or establish production
+readiness. No install, release or deployment occurred.
+Independent compiler-artifact verification still exits 1 at
+examples/commerce-webhook.oox with the named Payment.createCheckout refusal;
+full package artifact acceptance remains open.
+Logs: `/private/tmp/oxide-capture-time-*`.
+
+### Structured Release Audit Results
+
+`release-audit --json` now returns one versioned JSON object with an audit-only
+pass flag, exact total/passed/failed counts and the ordered per-check IDs,
+booleans and details. Default text output and the evaluated gates are unchanged.
+Both modes exit 1 when a gate fails; only a nonempty unanimous audit passes.
+Unknown/repeated flags or extra operands exit 2 before loading the package.
+JSON details preserve escaped controls/Unicode without injecting output records.
+The report deliberately contains no production-readiness flag or completion
+percentage; a manifest's status=ready cannot override failed checks.
+
+All 107 host-command unit tests pass. Eight artifact/admission CLI tests pass,
+including stale/missing compiler refusal in both formats, exact text/JSON gate
+parity, strict arguments and preservation of existing release/compiler evidence.
+The local release executable was rebuilt under the existing authorization.
+Compiler source and persisted compiler artifact hashes are unchanged from the
+borrowed-static-receiver checkpoint; no compiler artifact regeneration was
+needed and no provider capability or credential path was added.
+The rebuilt local executable SHA-256 is
+`6a589d3585b3dda1ce3f4cc69f32c16e432e7c4440f3816673787a9f9109cf85`.
+All twelve existing security CLI checks pass with persisted-compiler checks
+explicitly enabled. Typechecking validates 211 sources and 207 core symbols
+without duplicates; all 27 security checks pass without warnings. All 407
+package checks pass. `bin/oox fmt --check` and `git diff --check` pass.
+
+Actual repository audits agree exactly: 23 checks, 16 passed, seven failed,
+passed=false, exit 1. Failures remain package digest, source/asset freshness,
+complete source-bound benchmark/load reports, runtime boundary and installed
+package acceptance. This is audit scope, not a production-readiness percentage
+or complete compiler/package certification. Checkout VM implementation still
+awaits explicit human authorization. No install, release or deployment occurred.
+Independent compiler-artifact verification still exits 1 at
+examples/commerce-webhook.oox with the named Payment.createCheckout refusal;
+the new audit format does not certify or bypass that package compilation gate.
+Logs: `/private/tmp/oxide-release-json-*`.
+
+### Borrowed Static Receiver
+
+Static-call emission now reads its existing borrowed receiver directly instead
+of copying it into a temporary string. Dispatch order, checked contracts,
+argument parsing, named refusal diagnostics and provider admission are unchanged.
+The reconstructed baseline matches the previous compiler source exactly.
+All 2,480 differential cases preserve emitted fragments, block/message errors,
+raw capabilities, argument arity/validity and receiver/tail reuse, including
+malformed calls, unknown/Unicode/NUL/newline receivers and preexisting errors.
+Helper work falls from 638,428 to 628,508 instructions.
+
+Both language-generated compiler versions emit identical frozen compiler,
+combined-entry and HTTP application outputs. On those fixed inputs the work
+falls from 37,557,977 to 37,543,089, 49,970,944 to 49,952,720 and 25,307,115 to
+25,301,631 instructions respectively. Actual combined admission improves by
+26,158 against the preceding source checkpoint, to 49,952,720 instructions /
+899,883 bytes. Headroom is 47,280 under the unchanged 50-million/30-second
+ceiling, still a narrow margin rather than a scalability claim.
+
+Exact self-reproduction passes at 38,182,069 seed / 37,540,710 reproduce
+instructions. Combined hello remains 11,711 / 364 and HTTP admission is
+25,301,631 / 242,298. Typechecking validates 211 sources and 207 core symbols
+without duplicates. The refreshed 27 security checks pass without warnings;
+formatting and whitespace checks pass.
+
+The compiler shard passes 205 checks with 19 normally ignored checks left
+ignored. All 407 package checks pass. The separately selected native
+compiler-output execution test also passes. All twelve security CLI checks
+pass after artifact regeneration, including explicitly enabled persisted
+compiler checks and checkout refusal/argument non-disclosure/recovery.
+
+Authorized local artifact regeneration still builds only 210 of 211 sources:
+examples/commerce-webhook.oox is refused at Payment.createCheckout. This is not
+a complete package build. The regenerated compiler artifact SHA-256 is
+`2047aa8a99371ed3569b84149e4f208567625a06294c0094ae858114c3c558f5`;
+the production executable hash is unchanged. The release audit remains 16/23
+with seven failures: package digest, source/asset freshness, complete
+source-bound benchmark/load reports, runtime boundary and installed-package
+acceptance. That ratio is not a readiness percentage.
+Independent compiler-artifact verification also exits 1 at
+examples/commerce-webhook.oox with the named Payment.createCheckout refusal;
+full artifact acceptance remains open.
+
+No provider capability or trust path was enabled. VM/compiler checkout creation
+still requires explicit human authorization; remaining native, staging and
+release acceptance gates remain open. No install, release or deployment was
+performed. Logs: `/private/tmp/oxide-static-receiver-*.log`.
+
+### Target-Specific Static Refusal
+
+Unsupported static-call emission now reports the namespace/member, for example
+`unsupported bootstrap bytecode static call emission: Payment.createCheckout`.
+It does not emit call arguments, partial call bytecode or new effect metadata,
+and it preserves an earlier diagnostic. Focused source/bytecode refusal checks
+and direct compiler-state/recovery checks pass. Commerce and native-entry
+refusal expectations now name the rejected target explicitly; the 108
+native-entry utility tests pass, but this is not a complete native entry sweep.
+
+Exact self-reproduction passes at 38,204,684 seed / 37,563,243 reproduce
+instructions. Combined admission passes at 49,978,878 instructions / 900,116
+bytes, leaving only 21,122 under the unchanged 50-million/30-second limit.
+Combined hello remains 11,711 / 364 and HTTP admission 25,307,115 / 242,298.
+The diagnostic costs 17,238 combined-admission instructions, not a performance
+improvement. Budget headroom remains thin. Typechecking validates 211 sources
+and 207 core symbols without duplicates; all 27 refreshed security checks pass
+without warnings. Formatting and JavaScript syntax checks pass.
+
+All 407 package checks and 203 compiler shard checks pass, with 19 normally
+ignored compiler checks left ignored. The separate native compiler-output check
+passes when explicitly selected. All twelve security CLI checks pass after
+local artifact regeneration, including the persisted-compiler checkout refusal
+assertion: the diagnostic names Payment.createCheckout, omits its order payload,
+prints no success output, then reaches the redirect policy check and recovers.
+The extended CLI test is rustfmt-clean.
+
+The authorized local build regenerated 210 of 211 sources before failing at
+examples/commerce-webhook.oox with the named Payment.createCheckout refusal.
+It is not a successful full package build. Persisted compiler artifact SHA-256
+is `c7faf96e9b8816a4c0a4d84472066584c64cd6fd0375a36472f423adfb7d4a0c`;
+the production executable hash is unchanged. Independent compiler-artifact
+verification also exits 1 at the same commerce source and now identifies
+Payment.createCheckout exactly; complete artifact acceptance is not claimed.
+The release audit remains 16/23
+with seven failures: package digest, source/asset freshness, complete
+source-bound benchmark/load reports, runtime boundary and installed-package
+acceptance. That ratio is not a readiness percentage.
+
+Checkout creation remains unsupported in the VM/compiler and still requires
+explicit human authorization before implementation. No provider capability,
+credential path, live-provider call, install, release or deployment was added.
+Logs: `/private/tmp/oxide-static-target-*.log`.
+
+### Capability Classifier Boundary Regression
+
+The retained change is independent effect-classification regression coverage,
+not a new provider or compiler optimization. It checks every effect family,
+exact Session/Payment allowlists, dotless and misleading names, empty/Unicode/
+NUL/newline boundaries, raw duplicate and prefilled append state, repeated calls,
+return values and target reuse. Canonical metadata preserves the existing order
+(process last) without changing raw state. Unsupported Payment.createCheckout
+still adds no compiler capability; VM admission remains separately closed.
+
+A dotless-target shortcut passed helper equivalence and reduced that helper
+workload from 448,000 to 68,000 instructions, but increased actual combined
+admission from 49,961,640 to 49,972,456 instructions (899,934 to 900,138 bytes).
+It was rejected. An earlier namespace-extraction candidate failed
+self-compilation with an unsupported intrinsic and was also rejected.
+The original compiler source was restored byte-for-byte; the executable and
+persisted compiler artifact hashes are unchanged. No performance improvement
+or additional production readiness is claimed from either experiment.
+
+All 407 package checks pass. The final compiler shard passes 202 checks with 19
+normally ignored checks left ignored. Exact self-reproduction passes at the
+unchanged 38,187,987 seed / 37,546,691 reproduce instructions under the fixed
+50-million/30-second limits. All twelve
+security CLI checks pass with persisted-compiler checks explicitly enabled.
+Typechecking validates 211 sources and 207 core symbols without duplicates; all
+27 refreshed security checks pass without warnings. Formatting and whitespace
+checks pass.
+
+Independent compiler-artifact verification still exits 1 on unsupported static
+call emission in examples/commerce-webhook.oox. The release audit still has
+seven failures out of 23 checks: package digest, source/asset freshness,
+complete source-bound benchmark/load reports, runtime boundary and installed
+package acceptance. This ratio is not a production-readiness percentage.
+Checkout VM implementation still requires explicit human authorization below.
+No compiler artifact regeneration, installation, release or deployment occurred.
+Logs: `/private/tmp/oxide-capability-boundaries-*.log`.
+
+### Checkout VM Admission Awaiting Approval
+
+Auto-review rejected enabling `Payment.createCheckout` in the direct VM because
+it would add private-provider-credential and order-payload egress from bytecode
+to a configured HTTPS endpoint. The proposed production change was not applied.
+Explicit human authorization for that capability is required before retrying;
+do not bypass the gate through a different entry point or trust path. Approval
+for implementation and loopback testing would not authorize live-provider calls,
+installation, release promotion or deployment.
+
+A new refusal-only regression passes with complete synthetic public and private
+provider policy: direct VM execution and the public host-options API still reject
+the unsupported call, make no connection to a nonblocking loopback listener,
+produce no success output or key leakage and recover on a harmless function.
+The existing source-only checkout transport remains unchanged. This is explicit
+closed-boundary evidence, not VM checkout admission or production readiness.
+
+Exact self-reproduction and the fixed compiler budget checks pass unchanged:
+38,187,987 seed / 37,546,691 reproduce instructions; combined admission
+49,961,640 instructions / 899,934 bytes, with 38,360 headroom under the unchanged
+50-million/30-second limit. Typechecking validates 211 sources and 207 core
+symbols without duplicates. All 27 refreshed security checks pass without
+warnings; formatting and whitespace checks pass.
+
+All 407 package checks pass. The compiler shard passes 201 checks with 19
+normally ignored checks left ignored. All twelve existing security CLI checks pass, including explicitly
+enabled persisted-compiler checks. Independent compiler-artifact verification
+still exits 1 at unsupported static emission in `examples/commerce-webhook.oox`;
+complete artifact acceptance is not claimed. The release audit remains 16/23
+with seven failures: release package digest, source/asset freshness, complete
+source-bound benchmark/load reports, runtime boundary and installed-package
+acceptance.
+
+Production executable, compiler source and persisted compiler artifact remain
+unchanged. No production capability was enabled, and no artifact regeneration,
+installation, release or deployment was performed.
+Logs: `/private/tmp/oxide-checkout-admission-closed-*.log`.
+Other unblocked milestones may proceed while this human approval is pending;
+checkout/compiler/native provider and remaining production acceptance gates
+remain open.
+
+### Shared Bounded Checkout Transport
+
+The private checkout request plan now owns the source host's shared POST,
+status/body/URL validation and final deadline check. Source execution subtracts
+preflight elapsed time before constructing the production agent, passes the
+precise remaining Duration without millisecond truncation and refuses expired
+budgets before connecting. Production still uses platform certificate roots,
+certificate verification and no-follow redirects. No root override, retry or
+VM/compiler/native checkout-creation admission was added.
+
+The focused checkout shard passes 13 checks. A new bounded loopback TLS matrix
+executes the shared POST path with a test-local CA, verifies the exact endpoint,
+single private Authorization header and structured JSON, accepts valid 200/201
+results and refuses 302/503, off-origin URL, duplicate JSON keys, missing URL,
+invalid UTF-8 and truncated bodies. The production-trust branch rejects the
+untrusted root before application bytes; the existing trusted TLS control also
+passes. New budget checks preserve sub-millisecond configuration precision,
+subtract already-spent time and prove zero/expired budgets make no connection.
+All 29 related payment checks and all three preflight checks pass. All twelve
+security CLI checks pass with persisted-compiler checks explicitly enabled.
+
+Exact self-reproduction passes at 38,187,987 seed and 37,546,691 reproduce
+instructions. Combined admission is unchanged at 49,961,640 instructions/899,934
+bytes, leaving 38,360 under the fixed 50-million/30-second gate. Combined hello
+is 11,711/364 and HTTP 25,307,115/242,298. Compiler source and persisted artifact
+are unchanged; no language build artifacts were regenerated. After reproduction
+passed, the authorized local executable was rebuilt:
+`40a993a1f478769e2c7c1c00a48edad30d9f164dbe34d93abf98a74b5051d1d7`.
+Logs: `/private/tmp/oxide-checkout-transport-*.log`.
+
+All 407 package checks pass. Typechecking validates 211 sources and 207 core
+symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Formatting, whitespace
+and dedicated Rust TLS-test formatting checks pass. The compiler shard passes
+201 checks with 19 normally ignored checks left ignored. Independent compiler-
+artifact verification still exits 1 at unsupported static emission in
+`examples/commerce-webhook.oox`; complete artifact acceptance is not claimed.
+The release audit remains 16/23 with seven failures: release package digest,
+source/asset freshness, complete source-bound benchmark/load reports, runtime
+boundary and installed-package acceptance.
+
+Failure after sending does not prove provider rollback; durable idempotency/
+reconciliation remains open.
+VM/compiler checkout creation, native security providers/grants, live-provider
+and complete compiled-commerce acceptance, resource/crash/sync-latency,
+independent Linux and staging acceptance remain open. This is bounded source
+transport evidence, not production readiness or Rust removal. The complete
+engine/CLI and all ignored/platform suites were not run. No release, install,
+promotion or deployment occurred.
+
+### Shared Checkout Request Preflight
+
+Source checkout creation now uses a private reusable request plan before
+transport construction. It resolves the normalized trusted provider endpoint and
+checkout origin, private-only single-line provider credential and bounded
+structured JSON payload. Existing validation order and acceptance rules are
+preserved. The authorization header is separate from the body; the plan owns its
+snapshot and does not expose a public serialization/debug interface. Platform
+TLS, no-follow redirects, status/framing/body limits and the whole-request
+deadline are unchanged. This does not enable VM/compiler checkout creation.
+
+Three focused tests pass private policy precedence/unavailability, refusal of
+public-only or invalid credentials, malformed endpoint/origin policy, exact
+integer/escaped JSON payloads, independent snapshot ownership and recovery.
+Source calls with invalid policy or payload are checked against a nonblocking
+loopback listener: they refuse before any connection, then a harmless source
+invocation succeeds. Valid preflight alone makes no connection. All 27 related
+payment tests pass, including platform TLS rejection, redirect, framing,
+deadline, webhook and redirect-provider checks. Eight private-authority checks
+pass with one normally ignored check left ignored. All twelve existing isolated
+security CLI checks pass with persisted-compiler checks explicitly enabled.
+
+Exact self-reproduction passes at 38,187,987 seed and 37,546,691 reproduce
+instructions. Combined admission is unchanged at 49,961,640 instructions/899,934
+bytes, leaving 38,360 under the fixed 50-million/30-second gate. Combined hello
+is 11,711/364 and HTTP 25,307,115/242,298. Compiler source and persisted artifact
+are unchanged; no language build artifacts were regenerated. After reproduction
+passed, the authorized local executable was rebuilt:
+`ef1453ce9a2a838f7b75252a7695c815dcf790c1201cd9c9985aebf57f89495f`.
+Logs: `/private/tmp/oxide-checkout-preflight-*.log`.
+
+All 407 package checks pass. Typechecking validates 211 sources and 207 core
+symbols without duplicates;
+all 27 refreshed security checks pass without warnings. Formatting and whitespace
+checks pass. The compiler shard passes 201 checks with 19 normally ignored checks
+left ignored. Independent compiler-artifact verification still exits 1 at
+unsupported static emission in `examples/commerce-webhook.oox`; complete artifact
+acceptance is not claimed. The release audit remains 16/23 with seven failures:
+release package digest, source/asset freshness, complete source-bound benchmark/
+load reports, runtime boundary and installed-package acceptance.
+
+Checkout creation VM/compiler/provider integration, native security
+providers/grants, complete compiled commerce, replay/idempotency,
+resource/crash/sync-latency, independent Linux and staging acceptance remain
+open. This is tested shared preflight, not complete checkout provider admission,
+production readiness or Rust removal. The complete engine/CLI and all ignored/
+platform suites were not run. No release, install, promotion or deployment occurred.
+
+### Checked Session Issuance Compiler Emission
+
+The language compiler now emits `Session.issue`, `Session.issueRole` and
+`Session.csrf` with their checked String contracts and deduplicated
+`configuration`/`time_random` metadata. Actual emitted code uses the existing
+private-key Rust host signer; no key is embedded and no linked `SessionAuthority`
+redirect or native grant is added. Signing does not authenticate callers or
+authorize roles. Checkout creation remains unsupported compiler emission.
+
+The focused test executes actual emitted helper/main functions and checks token
+signatures, claims, private TTL precedence, fresh 24-byte nonces, exact-session
+CSRF binding, borrowed input reuse, invalid-input refusal, argument diagnostics,
+same-VM/compiler recovery and public-only credential refusal. Native lowering
+of the actual emitted module still refuses a Session call. The expanded isolated
+CLI test passes source/direct-VM/bootstrap-compiler routes: unselected package
+or ambient keys do not authorize issuance, failure produces no success output
+or key leakage, and a harmless subsequent script succeeds. Successful compiled
+issuance uses trusted host options, not implicit CLI credentials.
+
+Exact self-reproduction passes at 38,187,987 seed and 37,546,691 reproduce
+instructions. Combined admission is 49,961,640 instructions/899,934 bytes,
+leaving only 38,360 under the unchanged 50-million/30-second gate. Combined hello
+is 11,711/364 and HTTP is 25,307,115/242,298. No limit was raised. Typechecking
+validates 211 sources and 207 core symbols without duplicates; all 27 refreshed
+security checks pass with zero warnings. Formatting, whitespace and standalone
+Rust CLI-test formatting checks pass.
+
+All 407 package checks pass. The compiler shard passes 201 checks with 19
+normally ignored checks left ignored. The separately enabled native compiler/backend sanitizer check passes
+(106.50 seconds), verifying the compiler rather than native Session issuance.
+All twelve isolated security CLI checks pass, including explicitly enabled fresh
+persisted-compiler issuance and verification checks. Authorized local artifact
+regeneration builds 210/211 sources and exits 1 at unsupported static emission
+in `examples/commerce-webhook.oox`; complete package artifacts are not accepted.
+The release audit remains 16/23 with seven failures: release package digest,
+source/asset freshness, complete source-bound benchmark/load reports, runtime
+boundary and installed-package acceptance.
+Independent `verify-compiler-artifact` also exits 1 at the commerce example's
+unsupported static emission; complete artifact acceptance is not claimed.
+
+Compiler source SHA-256:
+`45596ecfe6c76dc26d7d338f3f27db9055d9f075e001cc38f2523f13cc27d51c`.
+Regenerated persisted compiler SHA-256:
+`d385e069ddd509cbe4d6040c08b6456c3b109fa8fa178a5a1a2b0dd33404fc34`.
+The local executable remains unchanged:
+`72bc245e7112f9113f63236d28df5e49cefde1bf6378b6f8c06b77385f26df78`.
+Logs: `/private/tmp/oxide-session-issuance-emission-*.log`.
+Checkout creation/provider integration, native security providers/grants,
+complete compiled commerce, replay/idempotency, resource/crash/sync-latency,
+independent Linux and staging acceptance remain open. This is not production
+readiness or Rust removal. The complete engine/CLI and all ignored/platform
+suites were not run. No release, installation, promotion or deployment occurred.
+
+### Direct VM Session Issuance
+
+The direct host VM now implements `Session.issue`, `Session.issueRole` and
+`Session.csrf` with the existing source signing helpers. Arity and String types
+are checked before private-key lookup; a trusted private `session.secret` of at
+least 32 UTF-8 bytes is required. Public shadows and missing, declared-unavailable,
+empty or short private bindings refuse before a token is returned. Issuance uses
+the host wall clock, fresh 24-byte nonces and saturating expiry; CSRF issuance
+first verifies the exact session. No configurable clock override was added.
+
+Source and VM share positive-usize lifetime lookup, preserving private policy
+precedence, declared-unavailable shadowing, defaults and overflow/parsing behavior.
+Three focused tests pass signature/claim validation, private/public TTL precedence,
+defaults, full-u64 saturation on this host, nonce uniqueness, valid CSRF binding,
+invalid subjects/roles/sessions, key isolation, argument checks, borrowed-input
+reuse and recovery. Scalar/native issuance still refuses, and public compiler
+emission remains unsupported. This signs tokens; it does not authenticate callers
+or authorize roles. Applications must establish caller authority before issuance.
+
+The related Session shard passes 19 checks with two normally ignored checks left
+ignored; the private-policy shard passes eight with one opt-in check left ignored.
+Eleven isolated security CLI checks pass, including the new source/direct-VM
+issuance credential matrix and explicitly enabled existing persisted-compiler
+checks. Explicit scripts do not admit ambient/unselected package credentials,
+produce no success output or key leakage on refusal, and recover on a harmless
+subsequent script. Successful issuance is tested through trusted host options,
+not a new CLI credential path.
+
+Exact self-reproduction passes at 38,186,109 seed and 37,544,813 reproduce
+instructions. Combined admission is unchanged at 49,959,762 instructions/899,844
+bytes, leaving only 40,238 under the fixed 50-million/30-second gate. Combined
+hello remains 11,711/364 and HTTP 25,307,115/242,298. Compiler source and persisted
+artifact are unchanged; no language build artifacts were regenerated. After
+reproduction passed, the authorized local executable was rebuilt:
+`72bc245e7112f9113f63236d28df5e49cefde1bf6378b6f8c06b77385f26df78`.
+Logs: `/private/tmp/oxide-session-issuance-vm-*.log`.
+
+All 407 package checks pass. Typechecking validates 211 sources and 207 core symbols without duplicates; the
+refreshed security audit passes 27 checks without warnings. Formatting, whitespace
+and standalone Rust CLI-test formatting checks pass. Session issuance compiler
+emission remains refused by the compiler shard (200 passed, 19 normally ignored
+checks left ignored). Independent compiler-artifact verification still exits 1
+at unsupported static emission in `examples/commerce-webhook.oox`; complete
+artifact acceptance is not claimed. The release audit remains 16/23 with seven
+failures: release package digest, source/asset freshness, complete source-bound
+benchmark/load reports, runtime boundary and installed-package acceptance.
+Session issuance compiler emission, checkout creation/provider integration,
+native security providers/grants,
+complete compiled commerce, replay/idempotency, resource/crash/sync-latency,
+independent Linux and staging acceptance remain open. This is host parity, not
+production readiness or Rust removal. The complete engine/CLI and all ignored/
+platform suites were not run. No release, installation, promotion or deployment
+occurred.
+
+### Checked Hosted Redirect Compiler Emission
+
+The language compiler now emits `Payment.checkoutRedirect` with its checked
+one-String/Response contract and canonical `configuration` metadata once per
+module. Redirect emission does not add time or network effects. Actual emitted
+execution uses the existing host VM origin validator/redirect provider, not
+embedded policy, a new provider request or linked native code. Checkout creation
+and Session issuance remain unsupported compiler calls.
+
+The focused regression verifies direct and helper-function calls in an actual
+emitted module, typed 303 redirect Response values, unchanged borrowed targets,
+missing-origin and off-origin refusal, same-VM recovery, arity/type/result checks
+and same-compiler recovery. Native lowering of the actual emitted module still
+refuses with a `Payment.checkoutRedirect` diagnostic. The new isolated CLI test
+passes source/direct-VM/bootstrap-compiler routes: explicit scripts do not admit
+unselected manifest/environment origin policy, refuse before success output and
+recover on a harmless subsequent invocation. Successful emitted redirects are
+tested through trusted host options, not an implicit CLI policy path.
+
+Exact self-reproduction passes at 38,186,109 seed and 37,544,813 reproduce
+instructions. Combined admission is 49,959,762 instructions/899,844 bytes,
+leaving only 40,238 under the unchanged 50-million/30-second gate. Combined hello
+is 11,711/364 and HTTP is 25,307,115/242,298. No budget was raised. Typechecking
+validates 211 sources and 207 core symbols without duplicates; all 27 refreshed
+security checks pass without warnings. Formatting, whitespace and standalone
+Rust CLI-test formatting checks pass.
+
+All 407 package checks pass. The compiler shard passes 200 checks with 19
+normally ignored checks left ignored. The separately enabled native compiler/backend sanitizer check passes
+(107.93 seconds), verifying the compiler rather than native checkout providers.
+All five redirect provider checks pass again, including loopback HTTP recovery.
+Ten isolated CLI checks pass across redirect, audit, Session and webhook suites,
+including explicitly enabled fresh persisted-compiler checks. Authorized local
+artifact regeneration builds 210/211 sources and exits 1 at unsupported static
+emission in `examples/commerce-webhook.oox`; complete package artifacts are not
+accepted. The release audit remains 16/23 with seven failures: release package
+digest, source/asset freshness, complete source-bound benchmark/load reports,
+runtime boundary and installed-package acceptance.
+Independent `verify-compiler-artifact` also exits 1 at the commerce example's
+unsupported static emission; complete artifact acceptance is not claimed.
+
+Compiler source SHA-256:
+`e7334e1808daf1f99585ee0c0253f394c35f6bee1fb331d22c61ccb6d9638538`.
+Regenerated persisted compiler SHA-256:
+`4be3546681558b1481aa7c14b23db5e3dc6481f9694496994ea7d61a88f8d853`.
+The local executable is unchanged:
+`3d23ba32d242be49f3b2823c350026719c2a214dac0be3d3340496d914603b9f`.
+
+Logs: `/private/tmp/oxide-checkout-redirect-emission-*.log`.
+Checkout creation/provider integration, Session issuance, native security
+providers/grants, complete compiled commerce, replay/idempotency,
+resource/crash/sync-latency, independent Linux and staging acceptance remain
+open. This is not production readiness or Rust removal. The complete engine/CLI
+and all ignored/platform suites were not run. No release, installation, promotion
+or deployment occurred.
+
+### Direct VM Hosted Checkout Redirect
+
+The direct Rust host VM now implements `Payment.checkoutRedirect` using the
+source HTTPS origin and target validators. Arity and String arguments are checked
+before policy lookup. The protected `payment.checkout_origin` uses private policy
+precedence, including declared-unavailable shadowing; missing/malformed origins
+refuse. Accepted targets must use the exact configured origin. No provider
+request, checkout session creation, compiler lowering or native grant was added.
+
+Five focused checks pass: existing source response behavior; source/VM parity
+across public/private/unavailable/malformed origin policies and hostile targets;
+argument checks before policy access; borrowed-input reuse and recovery; continued
+scalar/native refusal; and bounded loopback HTTP serving. The wire test verifies
+303 Location output for a valid HTTPS destination, redacted 500 without Location
+or off-origin target disclosure on failure, and a subsequent valid request using
+the same VM. The internal redirect marker does not appear in HTTP output. This
+uses host summary bytecode, not public language-compiler checkout emission.
+
+All seven adjacent webhook checks and eight existing audit/Session/webhook CLI
+checks pass, including explicitly enabled persisted-compiler regressions. The
+local release host was rebuilt only after exact self-reproduction passed at
+38,170,302 seed and 37,529,245 reproduce instructions. Combined admission is
+unchanged at 49,943,587 instructions/899,510 bytes, leaving 56,413 under the fixed
+50-million/30-second gate. Combined hello remains 11,711/364 and HTTP
+25,307,115/242,298. No compiler source or persisted artifact changed and no
+language build artifacts were regenerated.
+
+All 407 package checks pass. The compiler shard passes 199 checks with 19 normally ignored checks left
+ignored. Typechecking validates 211 sources and 207 core symbols without
+duplicates. The refreshed security audit passes 27 checks with zero warnings;
+package formatting and whitespace checks pass. Independent compiler-artifact
+verification still exits 1 at unsupported static emission in
+`examples/commerce-webhook.oox`. Complete artifact acceptance is not claimed.
+The release audit remains 16/23: release package digest, source/asset freshness,
+complete source-bound benchmark/load reports, runtime boundary and installed-
+package acceptance are the seven failures.
+
+Local executable SHA-256:
+`3d23ba32d242be49f3b2823c350026719c2a214dac0be3d3340496d914603b9f`.
+Logs: `/private/tmp/oxide-checkout-redirect-vm-*.log`.
+Checkout compiler emission and provider creation, Session issuance, native
+security providers/grants, compiled commerce, replay/idempotency,
+resource/crash/sync-latency, independent Linux and staging acceptance remain
+open. This is host parity, not production readiness or Rust removal. The complete
+engine/CLI and all ignored/platform suites were not run. No release, install,
+promotion or deployment occurred.
+
+### Checked Webhook Verification Compiler Emission
+
+The language compiler now emits exactly `Payment.verifyWebhook` and
+`Payment.verifyWebhookAt`, enforcing their String/String/Number arguments and
+Bool results. Repeated calls declare canonical `configuration` and `time_random`
+metadata once each. Execution uses the existing private-key Rust host verifier;
+no credential is embedded and no linked `WebhookAuthority` redirect, native
+provider/grant, network request or replay store is added. Checkout creation/
+redirect and Session issuance remain unsupported compiler calls.
+
+The focused compiler regression passes actual emitted execution through trusted
+host options, changed-body and timestamp-signature substitution rejection,
+conditional Bool use, borrowed payload/signature reuse, effect deduplication,
+public-only credential refusal, wrong arities/types and same-compiler recovery.
+Native lowering of the actual emitted module still refuses with a
+`Payment.verifyWebhook` diagnostic. The expanded isolated CLI check passes
+source, direct VM and bootstrap-compiler routes: explicit scripts still refuse
+ambient/unselected package credentials before success output and recover on a
+subsequent harmless script. Successful verification uses trusted host options,
+not a new CLI credential path.
+
+Exact self-reproduction passes at 38,170,302 seed and 37,529,245 reproduce
+instructions. Combined admission passes at 49,943,587 instructions/899,510 bytes,
+leaving only 56,413 under the unchanged 50-million/30-second gate. Combined hello
+is 11,711/364 and HTTP is 25,307,115/242,298. No limit was raised. Typechecking
+validates 211 sources and 207 core symbols without duplicates; the refreshed
+security report passes all 27 checks with zero warnings. Formatting, whitespace
+and standalone Rust CLI-test formatting checks pass.
+
+All 407 package checks pass. The compiler shard passes 199 checks with 19
+normally ignored checks left ignored. The separately enabled native compiler/backend sanitizer check passes
+(106.35 seconds); it verifies the native compiler, not native webhook providers.
+Both webhook CLI checks pass, including explicitly enabled fresh persisted-
+compiler execution for both calls. Both Session CLI and all four audit CLI
+checks also pass with their persisted-compiler checks enabled. Authorized local
+artifact regeneration builds 210/211 sources and exits 1 at unsupported static
+emission in `examples/commerce-webhook.oox`; full package artifacts are not accepted.
+Independent `verify-compiler-artifact` also exits 1 on that example's unsupported
+static emission; complete artifact acceptance is not claimed.
+The release audit remains 16/23 with seven failures: release package digest,
+source/asset freshness, complete source-bound benchmark/load reports, runtime
+boundary and installed-package acceptance.
+
+Compiler source SHA-256:
+`cd0224cbf577674e9da0cacda72694956fe3e3ff396b651ae1b08dcf04b519a6`.
+Regenerated persisted compiler SHA-256:
+`2d1b7bd6315c34f8bf34397494ea0301373e68d106d86ecf13c56996013d4fde`.
+The local executable is unchanged:
+`d4ddb253ff9de3179601ae4c373c16facab5d67da794f6062489cfe55ba0a8c5`.
+Logs: `/private/tmp/oxide-webhook-emission-*.log`.
+Checkout compiler/provider integration, Session issuance, native security
+providers/grants, compiled commerce, replay/idempotency, resource/crash/sync-latency,
+independent Linux and staging acceptance remain open. This is not production
+readiness or Rust removal. The complete engine/CLI and all ignored/platform
+suites were not run. No release, installation, promotion or deployment occurred.
+
+### Direct Host VM Webhook Verification
+
+The direct host VM now supports `Payment.verifyWebhook` and
+`Payment.verifyWebhookAt`. Both reuse the source HMAC helpers; the timestamped
+operation verifies the exact signed timestamp/body envelope against the host wall
+clock. The source and VM share tolerance lookup, preserving private precedence,
+declared-unavailable shadowing, positive-usize defaults and negative signed-range
+refusal. A `clock.now` setting cannot replace the host clock. No source verifier
+acceptance rule, compiler lowering, native grant or network operation was added.
+
+Arity and String/String/Number arguments are checked before private-key lookup.
+Verification requires a trusted private `payment.webhook_secret` of at least 32
+UTF-8 bytes. Public key shadows and missing, declared-unavailable, empty or short
+keys refuse before returning Bool. With a valid authority, malformed/noncanonical
+signatures, wrong keys, changed bodies, stale/future/negative timestamps and
+unsigned timestamp substitution return false. Legacy body-only verification
+remains available but provides no freshness protection or fallback for timestamped
+verification. Neither operation prevents replay within the accepted window.
+
+Seven focused webhook checks pass, including new source/VM parity, protected
+policy precedence, exact raw UTF-8/newline/NUL arguments, host-options execution,
+borrowed input reuse, argument/type validation, credential isolation, recovery and
+continued scalar/native refusal. The isolated CLI check passes both source and
+direct VM routes with absent/empty/short/valid ambient keys: explicit scripts do
+not admit those credentials or unselected package secrets, produce no success
+output/key/signature leakage on refusal, and recover on a harmless invocation.
+Both existing Session CLI checks and all four audit CLI checks also pass,
+including their explicitly enabled persisted-compiler checks. The related Session
+unit shard passes 16 checks, leaving two normally ignored checks ignored.
+The broader webhook shard passes 13 checks with two opt-in native checks left
+ignored. The compiler shard passes 198 checks with 19 normally ignored checks
+left ignored, including continued unsupported public Payment emission.
+All 407 package harness checks pass. Package formatting, standalone Rust CLI-test
+formatting and whitespace checks pass.
+
+Exact compiler self-reproduction passes at 38,121,280 seed and 37,480,921 reproduce
+instructions. Combined admission is unchanged at 49,892,324 instructions/898,484
+bytes, leaving 107,676 under the fixed 50-million/30-second gate. Combined hello
+remains 11,711/364 and HTTP 25,305,790/242,298. Compiler source and persisted
+compiler artifact are unchanged; no language build artifacts were regenerated.
+Independent `verify-compiler-artifact` exits 1 at unsupported static emission in
+`examples/commerce-webhook.oox`; complete artifact acceptance is not claimed.
+After reproduction passed, the authorized local release executable was rebuilt:
+`d4ddb253ff9de3179601ae4c373c16facab5d67da794f6062489cfe55ba0a8c5`.
+Logs: `/private/tmp/oxide-webhook-vm-*.log`.
+
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+the refreshed security report passes all 27 checks without warnings. The release
+audit remains 16/23 with seven failures: release package digest, source/asset
+freshness, complete source-bound benchmark/load reports, runtime boundary and
+installed-package acceptance. Payment compiler lowering, checkout providers,
+Session issuance, native security providers/grants, compiled commerce,
+replay/idempotency, resource/crash/sync-latency, independent Linux and staging
+acceptance remain open. This is Rust host parity, not Rust removal or production
+readiness. The complete engine/CLI and all ignored/platform suites were not run.
+No release, installation, promotion or deployment occurred.
+
+### Checked Session Verification Compiler Emission
+
+The language compiler now emits exactly four public Session verification calls:
+`Session.subject`, `Session.role`, `Session.hasRole` and `Session.validateCsrf`.
+Existing signatures enforce String arguments and String/Bool results; emitted
+modules declare canonical `configuration` and `time_random` metadata once each.
+They use the existing host VM verifier and trusted private `session.secret`,
+not embedded credentials or a redirect to linked `SessionAuthority` methods.
+Session issuance and all four Payment static calls still refuse emission.
+
+The focused compiler regression passes all four calls through trusted host
+options, invalid-token predicate behavior, public-only credential refusal,
+borrowed session/CSRF reuse, signature errors and same-compiler recovery.
+Actual emitted modules still refuse native lowering with a `Session.subject`
+diagnostic. Both isolated Session CLI checks pass, including explicitly enabled
+fresh persisted-compiler execution: source, direct VM, bootstrap and persisted
+compiler routes do not admit manifest/environment credentials for explicit
+scripts. The persisted route reaches private-binding validation before refusing,
+with no success output, token/key leakage or loss of subsequent recovery.
+
+All 407 package checks pass. The compiler shard passes 198 checks with 19
+normally ignored checks left ignored; the full native compiler/backend test was
+separately enabled and passes under its sanitizer checks. This tests the native
+compiler, not a native Session provider. All four audit CLI regressions pass.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+the refreshed security audit passes 27 checks with zero warnings. Formatting,
+whitespace and standalone Rust CLI-test formatting checks pass.
+
+Exact self-reproduction passes at 38,121,280 seed and 37,480,921 reproduce
+instructions. Combined admission passes at 49,892,324 instructions and 898,484
+bytes, leaving 107,676 under the unchanged 50-million/30-second gate. Combined
+hello is 11,711/364 and HTTP is 25,305,790/242,298 (instructions/bytes).
+Authorized local artifact regeneration builds 210/211 sources, then exits 1 on
+unsupported static emission in `examples/commerce-webhook.oox`. The compiler
+artifact is refreshed; complete package artifact acceptance is not claimed.
+Independent `verify-compiler-artifact` also exits 1 on that commerce example's
+unsupported static emission; it does not establish complete artifact acceptance.
+
+Compiler source SHA-256:
+`1a25a496c812d3fd9f2a214072df10ada23a21dfe28f9287ec9c4f52e53912f6`.
+Persisted compiler SHA-256:
+`9999d4fd412978bd916f22b5b0aaeafdf10ee8dc5cf840b2a1fa59c8ebe5f270`.
+The local executable remains unchanged:
+`4d469b8ee238ca64520adb980cb14d7f1f47bf9720faf54d5aebd13a4dcaaabf`.
+Logs: `/private/tmp/oxide-session-emission-*.log`.
+
+The refreshed release audit remains 16/23: release package digest, source and
+asset freshness, complete source-bound benchmark/load reports, runtime boundary
+and installed-package acceptance fail. Native Session/Audit providers and grants,
+Session issuance, Payment lowering, compiled commerce, resource/crash/sync-latency,
+independent Linux and staging acceptance remain open. This is not production
+readiness or Rust removal. The complete engine/CLI and all ignored/platform
+suites were not run. No release, install, promotion or deployment occurred.
+
+### Direct VM Session Verification
+
+The current host VM now supports exactly `Session.subject`, `Session.role`,
+`Session.hasRole` and `Session.validateCsrf`. It shares the source runtime's
+existing private-key verifier, bounds, signature/claim checks and host wall clock.
+Arity and String types are checked before looking up the trusted private
+`session.secret` binding (minimum 32 UTF-8 bytes). Public shadows and absent,
+declared-unavailable, empty or short private bindings do not authorize verification.
+Invalid subject/role extraction errors; role/CSRF predicates return false for
+invalid tokens after a valid authority is supplied. No issuance operation,
+arbitrary named-authority function, new grant, native ABI or clock override is added.
+
+Four focused checks pass: source/VM result and failure parity; malformed, expired,
+wrong-key, duplicate-claim, UTF-8/signature and oversized-token rejection;
+wrong arity/types; private-binding isolation; recovery; public trusted-options API
+execution and borrowed-token reuse; and continued scalar/native refusal. The
+existing public Session/Payment language-compiler fail-closed/recovery test passes.
+An isolated CLI test confirms explicit source/direct-VM scripts do not load
+unselected manifest secrets or ambient credentials, refuse before success output
+and recover on a subsequent harmless invocation. Successful verification is
+tested through trusted host options, not an implicit CLI secret path.
+
+All 407 package checks pass across 256 harnesses. The related session shard passes
+15 checks with two normally ignored checks left ignored. All four existing audit
+CLI checks pass, including the explicitly enabled persisted-compiler check.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 security checks pass with zero warnings. Formatting, whitespace and the
+new CLI test's Rust formatting checks pass. Independent compiler-artifact
+verification still exits 1 at unsupported security-call emission in
+`examples/commerce-webhook.oox`; complete artifact acceptance is not claimed.
+
+The local release host was rebuilt after focused verification, with no install,
+release promotion or deployment. Compiler source and persisted compiler artifact
+are unchanged. Exact self-reproduction still passes at 38,071,426 seed and
+37,431,765 reproduce instructions. Combined admission remains 49,840,229/897,420,
+leaving 159,771 below the unchanged 50-million/30-second gate; HTTP remains
+25,304,465/242,298 and combined hello 11,711/364. Existing language compiler
+artifacts were not regenerated.
+
+Local executable SHA-256:
+`4d469b8ee238ca64520adb980cb14d7f1f47bf9720faf54d5aebd13a4dcaaabf`.
+Logs: `/private/tmp/oxide-session-vm-*.log`.
+The refreshed release audit remains 16/23 with the same seven package metadata,
+complete source-bound benchmark/load, runtime-boundary and installed-package
+failures. Public Session/Payment compiler linkage, native security providers,
+compiled commerce, resource/crash/sync-latency, independent Linux and staging
+acceptance remain open. Current-host VM verification is not compiled commerce,
+native acceptance, production readiness or Rust removal. The complete engine/CLI
+suite and all ignored/platform checks were not run or claimed.
+
+### Native Lexer Boundary Verification
+
+The optional generated-C lexer sanitizer check now covers eight interleaved
+full/projection/full inputs, adding pending import-terminator output and embedded
+NUL/Unicode cases. A direct projection scan also verifies borrowed nonempty
+initial text containing newline/NUL: independent expected values require the
+emitted initial text, unchanged caller value and cursor position 10 immediately
+after the closing quote. Current generated C matches all 9,183 VM output bytes
+under ASan/UBSan with no sanitizer output (18.51 seconds). The existing VM mode/
+state differential also passes all 1,776 observations. Both were explicitly run;
+the native test remains opt-in rather than making ordinary tests depend on `cc`.
+
+A discarded-string specialization was rejected: its helper benchmark improved,
+but the measured compiler workload did not use that path and combined admission
+regressed due to source growth. No production compiler change is retained and no
+headroom gain is claimed. Compiler source, persisted compiler and local executable
+remain byte-for-byte identical to the preceding checkpoint; no regeneration,
+release, installation, promotion or deployment of production artifacts occurred.
+
+All 407 package checks pass across 256 harnesses. Independent compiler-artifact
+verification exits 1 at the existing unsupported security-call emission in
+`examples/commerce-webhook.oox`. Formatting and whitespace checks pass.
+
+Compiler source SHA-256:
+`0f4c4e93559d44ab98cbbd566d202268697c7ffb4cd3ffb39f0ac4932497bb5d`.
+Persisted compiler SHA-256:
+`5a922197a35e0019b03ba1ef6b9fc5bc8a718237294358cdad2852e3c1174a87`.
+Local executable SHA-256:
+`7198a9cf0098efa16bef43d79658a0a690c2e342aaf8254a9645302521ddc7f9`.
+Final logs: `/private/tmp/oxide-lexer-boundary-*.log`.
+
+The refreshed release audit still has seven failures (16/23): package digest,
+release source/asset, complete source-bound benchmark/load, runtime-boundary and
+installed-package acceptance. Native audit providers/grants, trusted public
+Session/Payment linkage, compiled commerce, physical-resource/crash/sync-latency,
+independent Linux and staging acceptance remain open. This focused current-host
+lexer result does not establish those gates or production readiness. The complete
+engine/CLI suite and all ignored/platform checks were not run or claimed.
+
+### Cached Lexer Stop State
+
+The lexer snapshots its initial active state and returns after publishing the
+existing false flag at EOF or each of its three unexpected-character exits.
+Its scan helpers do not assign that flag. Other lexer flags remain live;
+whitespace/read order, token rules, ownership copies, chunk bounds and all
+instruction/time limits are unchanged. Initially inactive scans and full chunks
+still consume nothing. The classification-only baseline uses the same snapshot
+and exit behavior to keep its performance comparison focused.
+
+The new reconstructed-baseline matrix matches all 960 observations of return
+values, cursor contents/position, output tokens/byte counts and seven flags. It
+covers active/inactive, chunking/projection, pending state, buffers prefilled to
+0/16,383/16,384 tokens, whitespace-only/Unicode/NUL/malformed/escaped/import inputs
+and 17,000-token streams, reusing compiler objects. Aggregate work falls from
+25,357,146 to 25,067,586 instructions. Both language-generated compilers emit
+identical complete frozen compiler and combined-entry outputs. The rejected
+read-before-whitespace experiment increased work and is not retained.
+
+Actual combined admission passes at 49,840,229 instructions/897,420 bytes, saving
+76,088 against the preceding checkpoint and leaving 159,771 below the unchanged
+50-million/30-second ceiling. Exact reproduction passes at 38,071,426 seed and
+37,431,765 reproduce instructions. HTTP admission is 25,304,465/242,298; combined
+hello is 11,711/364. Paired generation diagnostics do not replace these production
+gates. Headroom remains limited; no scalability or production readiness is claimed.
+
+Both new focused checks pass, including the explicitly invoked ignored
+paired-generation diagnostic. The broad compiler shard passes 197 checks with
+19 normally ignored checks left ignored. The complete native compiler sanitizer
+harness passes in 106.87 seconds. All four audit CLI checks pass, including the
+explicitly enabled freshly persisted compiler artifact check.
+All 407 package checks pass across 256 harnesses.
+Typechecking validates 211 sources and 207 core symbols without duplicates;
+all 27 security checks pass with zero warnings. Formatting, whitespace and
+refreshed editor/symbol metadata checks pass.
+
+After exact self-reproduction, approved local regeneration builds 210/211
+sources and stops at the existing unsupported security-call emission in
+`examples/commerce-webhook.oox`. The refreshed release audit remains 16/23, with
+the same package digest, release source/asset, complete source-bound benchmark/
+load, runtime-boundary and installed-package failures. The Rust host, native
+backend and ABI are unchanged; the local release executable retains digest
+`7198a9cf0098efa16bef43d79658a0a690c2e342aaf8254a9645302521ddc7f9`.
+Independent compiler-artifact verification exits 1 at the same commerce emission
+failure; complete artifact acceptance is not claimed.
+
+Compiler source SHA-256:
+`0f4c4e93559d44ab98cbbd566d202268697c7ffb4cd3ffb39f0ac4932497bb5d`.
+Persisted compiler SHA-256:
+`5a922197a35e0019b03ba1ef6b9fc5bc8a718237294358cdad2852e3c1174a87`.
+Final logs: `/private/tmp/oxide-lexer-loop-*.log`.
+Native audit grants/providers, trusted public Session/Payment linkage, compiled
+commerce, complete release evidence, resource/crash/sync-latency, independent
+Linux, installed-image and staging acceptance remain open. No release, install,
+promotion or deployment occurred.
+The complete engine/CLI suite, all ignored checks and target-platform acceptance
+were not run or claimed.
+
+### Exact Scope-Entry Dispatch
+
+Local-scope entry recognition now uses the existing exact line-table helper for
+the fixed `fn`/`msg`/`init` set, rejecting multiline tokens before lookup.
+General name normalization remains in place for other callers. The differential
+matrix preserves all 182 observations of returned counts, cursor position and
+remaining tokens, scope text, initializer/type caches and reused compiler state,
+including partial, empty, CR, NUL, Unicode and multiline candidate names.
+Ordinary-token rejection work is 212,000 -> 112,000 instructions.
+
+Both compiler generations emit identical complete frozen compiler and combined
+outputs; the paired diagnostic is separate from production admission. The final
+combined admission is 49,916,317 instructions/897,331 bytes, leaving 83,683 below
+the unchanged 50-million/30-second limit. Net current-source savings are only
+2,303 instructions after accounting for source growth. Exact reproduction passes
+at 38,131,921 seed and 37,492,555 reproduce instructions. HTTP admission is
+25,330,837 instructions/242,298 bytes; combined hello is 11,727/364.
+
+A preliminary substring prefilter increased whole-input work and was discarded.
+Nested equalities preserved frozen outputs but regressed current-source admission
+after source growth and were discarded too. The compact final implementation
+has a measured but modest benefit. This does not close any production gate or
+provide adequate headroom for unrestricted backend growth.
+
+Both focused differential checks pass on the final implementation, including
+the explicitly invoked ignored paired-generation diagnostic. The broad compiler
+shard passes 196 checks with 18 normally ignored checks left ignored. The full
+native compiler sanitizer harness passes in 105.32 seconds. Typechecking validates
+211 sources and 207 core symbols without duplicates; all 27 security checks pass
+with zero warnings. Formatting, whitespace and refreshed editor/symbol metadata
+checks pass. These final results supersede the discarded experiment runs.
+All 407 package checks pass across 256 harnesses. All four audit CLI checks pass,
+including the explicitly enabled fresh persisted-compiler artifact check.
+
+After exact self-reproduction, approved local regeneration again builds 210/211
+sources and stops at unsupported security-call emission in
+`examples/commerce-webhook.oox`. The refreshed release audit remains 16/23, with
+the same package digest, release source/asset, complete source-bound benchmark/
+load, runtime-boundary and installed-package failures. No complete artifact or
+release acceptance is claimed. The Rust host, native backend and ABI are unchanged.
+Independent compiler-artifact verification exits 1 at the same commerce emission
+failure. The local release executable retains SHA-256
+`7198a9cf0098efa16bef43d79658a0a690c2e342aaf8254a9645302521ddc7f9`.
+The complete engine/CLI suite, all ignored checks and target-platform acceptance
+were not run or claimed.
+
+Compiler source SHA-256:
+`a779c4fec0ae4020446ef3201d194a5bee3bf6479f045a8f518a8e784ac77fa9`.
+Persisted compiler SHA-256:
+`a3d0338bb0129538c19f99086daab658b723319ad9090d6ff98e20b3418f9929`.
+Final verification logs: `/private/tmp/oxide-scope-table-*.log`.
+Native audit grants/providers, trusted public Session/Payment linkage, compiled
+commerce, complete release evidence, resource/crash/sync-latency, independent
+Linux, installed-image and staging acceptance remain open. No release, install,
+promotion or deployment is authorized or performed by this checkpoint.
+
+### Lexer Projection Headroom Recovery
+
+The shared lexer now snapshots import-projection mode once per scan, alongside
+the existing chunking snapshot. That mode is assigned only by lexer entry/exit
+setup; path/terminator, string/comment and lexing flags remain live. No token
+rules, ownership copies, chunk bounds or instruction/time limits changed.
+
+The new differential matrix passes all 64 observations across chunking and
+projection modes, pending import state, compiler reuse, long punctuation/arrow
+streams, Unicode, NUL and malformed input. It compares tokens, return values,
+cursor position/peek/exhaustion and seven state flags. Aggregate matrix work is
+31,885,880 -> 31,431,286 instructions. Paired language-generated compilers emit
+identical frozen compiler/combined outputs; that expanded diagnostic remains
+separate from production admission.
+
+Actual combined production admission passes at 49,918,620 instructions (897,161
+bytes), saving 43,318 against the preceding checkpoint and leaving 81,380 below
+the unchanged 50-million/30-second ceiling. Combined hello is 11,777 instructions
+and 364 bytes; HTTP admission is 25,335,287 instructions and 242,298 bytes. Exact
+self-reproduction passes at 38,133,050 seed and 37,493,803 reproduce instructions.
+This recovers limited headroom, not scalability or production acceptance.
+
+The broad compiler shard passes 195 checks, with 17 normally ignored checks left
+ignored. Both new differential checks were separately run explicitly, including
+the ignored paired-generation diagnostic. The complete generated native compiler
+sanitizer harness passes in 107.65 seconds. All four audit CLI checks pass with
+the normally ignored fresh-artifact check explicitly included. Typechecking
+validates 211 sources and 207 core symbols without duplicates; all 27 security
+checks pass with zero warnings. Formatting, whitespace and refreshed editor/symbol
+metadata checks pass.
+
+After exact reproduction, authorized local artifact regeneration again builds
+210/211 sources and refuses `examples/commerce-webhook.oox` at unsupported
+security-call emission. Independent compiler-artifact verification exits 1 at
+the same commerce emission refusal. All 407 package checks pass across 256
+harnesses. The refreshed release audit remains 16/23: package digest,
+release sources/assets, complete source-bound benchmark/load reports,
+runtime-boundary and installed-package acceptance still fail. No release, install,
+promotion or deployment occurred. The Rust host and native backend are unchanged.
+
+Compiler source SHA-256:
+`65e873011c73f68a8ce52e6cfb10348744ae2ffa64764c2f5404b5154df5911f`.
+Persisted compiler SHA-256:
+`d09fa9df46cb8a533f148aec2386d2bcaf4f5a99da7b569148c308ed134e4dbb`.
+Logs: `/private/tmp/oxide-projection-*.log`.
+
+Native audit grants/providers, trusted public Session/Payment linkage, compiled
+commerce, complete release evidence, physical-resource/crash/sync-latency,
+independent Linux, installed-image and staging acceptance remain open. The full
+engine/CLI suite and all ignored/platform checks were not run or claimed.
+
+### Checked Public Audit Bytecode Emission
+
+The language compiler now emits the existing `Audit.record` host call rather
+than refusing it. It retains the checked three-String/Unit signature and emits
+canonical filesystem/time capability metadata once per module, even for repeated
+calls. It calls the existing intrinsic directly, not an arbitrary named function
+or user-supplied authority class. No other public security-call lowering was
+enabled: Session/Payment calls remain fail-closed and retain recovery coverage.
+
+The focused compiler test checks actual emitted calls/effects, wrong counts and
+types (including inferred local types), compiler recovery, and continued native
+refusal of the actual emitted module. All 20 `audit_` unit checks pass. All four
+CLI checks pass with the normally ignored fresh-artifact test explicitly enabled:
+source, direct VM and `vm-bootstrap` matrices preserve storage/field/JSON/Unit/
+contention behavior, and a freshly copied persisted compiler artifact emits and
+executes an audit record in a private fixture. Default CLI tests do not depend
+on generated artifacts. This is current-host VM execution, not native audit.
+Caller strings remain reusable after the borrowed audit call in every CLI mode.
+The package linked-policy fixture was updated only for the newly supported
+Audit calls in functions, initializers and methods, with added wrong-count/type
+refusals. Its focused source/bootstrap harness passes both checks. Session and
+Payment expectations remain fail-closed; the initial full package run correctly
+caught the obsolete audit-refusal expectation before this fixture update.
+
+The broad compiler shard passes 194 checks with 16 normally ignored checks left
+ignored. The separate full native compiler sanitizer harness was explicitly run
+and passes in 105.17 seconds; this does not supply a native audit provider.
+Exact self-reproduction passes at 38,168,149 seed and 37,528,888
+reproduce instructions. Combined admission passes at 49,961,938 instructions
+(897,141 bytes), leaving only 38,062 under the unchanged 50-million/30-second
+ceiling. Combined hello remains 11,781 instructions/364 bytes; HTTP is 25,348,816
+instructions/242,298 bytes. This thin headroom is a real constraint, not permission
+to raise limits or skip frozen regression gates.
+
+After exact self-reproduction passed, approved local regeneration built 210/211
+artifacts and stopped at the existing unsupported security-call emission in
+`examples/commerce-webhook.oox`. This is not complete package-artifact acceptance.
+The release audit remains 16/23 with the same seven release metadata, complete
+benchmark/load, runtime-boundary and installed-package failures. Editor/symbol
+metadata was refreshed for changed compiler line positions. No release, install,
+promotion or deployment occurred. The local Rust host and ABI operations are
+unchanged; the compiler artifact changed.
+Independent compiler-artifact verification exits 1 at the same commerce emission
+failure. All 27 current source-bound security checks pass with zero warnings;
+typechecking validates 211 sources and 207 core symbols without duplicates.
+Formatting, whitespace and refreshed editor/symbol metadata checks pass.
+The final package rerun passes all 407 checks across 256 harnesses after the
+intentional linked-policy fixture update and local artifact regeneration. The
+updated policy driver also executes through the refreshed persisted compiler.
+
+Compiler source SHA-256:
+`c8587c3100b4f9f55231fc4e803f4577f034ec33d4d076410a19b7ddfe6bce79`.
+Persisted compiler SHA-256:
+`13dff21780c6d9578382a86c8340a69a6a70146c3d7c6ef50d288979720a0cfe`.
+Final linked-policy driver SHA-256:
+`b44e8932485db49ddcc91b6f2aeb3dca339450902ec60182c82386f304db29f1`.
+
+Native audit append grants/providers, trusted public Session/Payment linkage,
+compiled commerce, sync latency/crash/physical-resource acceptance, independent
+Linux, installed-image and staging acceptance remain gates. The complete engine/
+CLI suite and all ignored/platform checks were not run or claimed. Passing
+language-compiler audit execution is not production readiness or Rust removal.
+
+### Serialized Audit Append Acknowledgment
+
+Current-host source and direct-VM audit records now use one shared append
+operation. On Unix it takes an exclusive nonblocking advisory lock on the
+admitted log descriptor, holds it across the complete write and `sync_all`, and
+releases it through descriptor cleanup on success or failure. Contention refuses
+before writing record bytes; there is no automatic application retry or waiting
+for the lock. Success acknowledges OS file synchronization, not physical-media
+or crash-recovery acceptance. Non-Unix synchronizes the file but does not gain
+the Unix serialization contract.
+
+Concurrent descriptor-relative leaf opens exposed transient `ENOENT` locally,
+also reproduced with a standalone C probe using the same flags. Leaf-open retry
+is now capped at three attempts against the same pinned directory with unchanged
+flags. Other errors refuse immediately. A removed pinned-directory regression
+proves there is no fallback to a replacement pathname. Admission still checks
+owner/mode/type/link metadata before returning a file for append. All workers in
+the concurrency fixture are joined before cleanup, including failing workers.
+
+All 19 audit unit checks pass. Eight cooperating writers produce 128 unique,
+complete JSON lines; the focused concurrent test additionally passes five
+separate reruns. These are local integrity checks, not production load/latency
+acceptance. All three executable source/VM CLI matrices pass, including a
+separate-process held lock, bounded child cleanup, unchanged bytes and no success
+output on contention, then append recovery after lock release. Storage isolation,
+field bounds/escaping, Unit results and scalar/native refusal stay covered.
+Eight commerce tests pass; two explicit live-PostgreSQL checks remain ignored.
+
+Exact compiler reproduction passes at 38,133,281 seed and 37,494,503 reproduce
+instructions under unchanged production limits. The authorized local executable
+rebuild succeeds. Release audit remains 16/23 with the same seven release
+metadata, complete source-bound benchmark/load, runtime-boundary and installed-
+package failures. No install, release, promotion or deployment occurred.
+Typechecking validates 211 sources and 207 core symbols without duplicates; all
+27 current source-bound security checks pass with zero warnings. Formatting and
+whitespace checks pass. Independent compiler-artifact verification still exits 1
+at the known unsupported commerce security-call emission. Compiler/package
+language sources are unchanged, and no `bin/oox build` regeneration was performed.
+All 407 package checks across 256 harnesses pass using the rebuilt local host.
+
+Local executable SHA-256:
+`7198a9cf0098efa16bef43d79658a0a690c2e342aaf8254a9645302521ddc7f9`.
+Audit provider SHA-256:
+`79711a6c5c662752bb1f7d9cfc10cf380344fd63b9958e0cdf96d437558a7a76`.
+
+Advisory-lock bypass, external rotation, post-admission metadata/link changes,
+directory/ancestor persistence, physical drive caches, partial-tail repair,
+write/sync fault injection and per-record sync latency remain separate gates.
+Write/sync failure may leave bytes despite an error, and audit is still not
+transactionally coupled to business changes. Lock admission does not bound time
+in filesystem writes/sync. Native audit providers, compiled commerce, independent
+Linux, installed-image and staging acceptance remain open. Full engine/CLI, all
+ignored/platform checks and the full native compiler sanitizer harness were not
+newly run or claimed. Compiler/backend/package language sources and ABI
+operations are unchanged. This is not production readiness.
+
+### Direct Host VM Audit Parity
+
+Direct current-host bytecode execution now dispatches `Audit.record` to the same
+validated audit writer used by source execution. It requires exactly three
+Strings before provider access, preserves the nonempty/256-UTF-8-byte/no-CR-LF
+field policy, propagates storage failures and returns Unit on successful append.
+It uses the existing fixed audit root and the existing descriptor-admitted Unix
+storage policy; it does not add configurable roots or a second write path.
+
+This supersedes the previous checkpoint's unsupported direct-VM audit boundary.
+The current source/VM CLI matrix checks hard-linked outside canaries, unsafe
+root/leaf permissions, no success output on refusal and append after storage
+repair. A second matrix checks invalid fields in every position before log
+creation, exact UTF-8 byte boundaries, escaped quote/backslash/tab/NUL fields,
+independently parsed JSON records, repeat append and the Unit return value.
+Malformed bytecode calls also test wrong arity/types and same-VM recovery.
+
+All 16 audit unit checks and both CLI matrices pass. Eight commerce checks pass,
+with two explicit live-PostgreSQL tests left ignored. The compiler's security
+static-call refusal/recovery regression still passes. Exact self-reproduction
+passes at 38,133,281 seed and 37,494,503 reproduce instructions under unchanged
+production limits. Current-host rebuilding succeeds; typechecking validates 211
+sources and 207 core symbols without duplicates. All 27 source-bound security
+checks pass with zero warnings; formatting and whitespace checks pass. Release
+audit remains 16/23, retaining the same seven release metadata, complete
+benchmark/load, runtime-boundary and installed-package failures.
+All 407 package checks across 256 harnesses pass. Fresh combined admission is
+49,925,240 instructions (896,448 bytes), leaving 74,760 under the unchanged
+50-million/30-second limit; combined hello executes in 11,781 instructions and
+the HTTP application admits in 25,347,491 (242,298 bytes).
+Independent compiler-artifact verification exits 1 at the same unsupported
+`examples/commerce-webhook.oox` security-call emission. No `bin/oox build`
+regeneration was performed for this host-only change; compiler/package language
+sources are unchanged. This is not complete package-artifact acceptance.
+
+Local release executable SHA-256:
+`d7c6edd20a55932da957178a2b092ca19099f5dbc7e22db1889ee83438e735e4`.
+No install, release, promotion or deployment occurred. The full engine/CLI suite,
+all ignored/platform checks, full native compiler sanitizer harness, independent
+Linux, installed-image and staging acceptance were not newly run or claimed.
+
+The self-hosted compiler still rejects public audit/security calls. Scalar and
+native audit providers remain unsupported and have explicit refusal coverage.
+This is the existing current-host filesystem authority, not a new sandboxed
+native grant, trusted actor assertion or production-readiness claim. Callers must
+still authorize operations and supply trustworthy actor identities. Compiler/
+backend/package language sources and ABI operations are unchanged.
+
+### Unix Audit Storage Isolation
+
+The current Rust audit provider previously admitted any regular log file after
+symlink-safe opening, including a pre-existing hard link to another file or
+shared-writable storage. It now checks metadata on the pinned root descriptor
+before leaf creation and on the opened leaf before returning it for record
+writes. Both must belong to the effective user and have no group/other write or
+setuid/setgid/sticky mode bits. The leaf must have exactly one hard link. Safe
+existing modes such as 0640 remain unchanged; refusal does not chmod, unlink or
+rewrite existing storage. The compatibility and operator-provisioning contract
+is documented in E-commerce.
+
+All 14 audit tests pass, including three new descriptor checks and one new
+runtime integration check. Outside hard-link canaries stay unchanged, unsafe
+roots refuse before creating a log, unsafe leaf contents/modes stay unchanged,
+and append recovers after explicit fixture repair. Existing append flags,
+directory replacement, JSON-lines, symlink, socket and FIFO checks still pass.
+The pure policy matrix covers owner/foreign-owner identities and every unsafe
+mode bit independently of filesystem support. On this macOS filesystem, chmod
+normalized root 2750 to 0750 and leaf 2640 to 0640; those unsupported setgid
+fixtures are reported, not presented as observed setgid inode refusal. All
+retained unsafe bits are checked. Eight commerce regressions pass; two explicit
+live-PostgreSQL checks remain ignored.
+
+Two executable integration tests also pass in private temporary directories:
+source-host refusal emits no success output, preserves outside hard-link bytes,
+refuses unsafe root/leaf modes and recovers after fixture repair. Direct VM
+execution explicitly refuses its still-unsupported `Audit.record` provider
+without creating a log; bootstrap/compiler/native audit support is not implied.
+The authorized local release executable rebuilt successfully. Typechecking
+validates 211 sources and 207 core symbols without duplicates; all 27 source-bound
+security checks pass with zero warnings. Formatting and whitespace checks pass.
+All 407 package checks across 256 harnesses pass using the rebuilt local host.
+Independent compiler-artifact verification still exits 1 at the known unsupported
+commerce security-call emission. Release audit remains 16/23 with the same seven
+release metadata, complete benchmark/load, runtime-boundary and installed-package
+failures. No package/compiler source or ABI operation changed in this milestone.
+
+Local release executable SHA-256:
+`a1290738db4765c4889fbf627386560fa62a4a8adf6c402bff469e025885e067`.
+Audit provider SHA-256:
+`7ec2556a34428293c230e4a3406c816fd53ba409b826619deda66686c69cde92`.
+
+This is current-host isolation hardening, not native audit append support or
+compiled commerce acceptance. Inherited ACLs, trusted ancestors, metadata/link
+changes after admission, cross-process record serialization, crash recovery and
+fsync durability remain separate gates. Non-Unix regular-file-only behavior is
+unchanged. No installation, release, promotion or deployment is authorized by
+this milestone; the local executable rebuild is permitted separately.
+
+### Private Webhook Provider Adapter
+
+`runtime/webhook-authority.oox` now connects private `payment.webhook_secret`,
+one OS clock sample and protected optional `payment.webhook_tolerance_ms` policy
+to the existing language-owned timestamped HMAC verifier. The private key has a
+32-byte floor and no public fallback. Declared private tolerance snapshots
+override public settings; unavailable private policy refuses. Shared bounded
+unsigned normalization supplies the default 300,000 ms for missing/invalid/zero
+policy, while valid unsigned tolerances above signed `Number` maximum explicitly
+refuse. Exact bounds and intentional legacy differences are in E-commerce.
+
+All three new authority regressions pass: source/VM policy and failure recovery,
+actual `.oox` compiler emission executed as sanitizer-enabled native C with real
+private/time grants, and pure native tolerance boundary parity. They cover
+public credential shadows, short/missing/unavailable credentials, private policy
+precedence/refusal, changed bodies/signatures/timestamps, exact 8,192-byte policy
+text and signed maximum. Native admission still requires grants for unused
+provider methods; the pure fixture isolates policy without weakening admission.
+The existing three webhook-policy checks pass with normally ignored native and
+signed-frame-bound tests explicitly included. Nine private-provider/isolation/
+protected-mutation checks pass. The package passes all 407 checks across 256
+harnesses, including the expanded webhook driver. Typechecking validates 211
+sources and 207 core symbols without duplicates; all 27 source-bound security
+checks pass with zero warnings. Formatting and whitespace checks pass.
+
+Exact compiler self-reproduction passes at 38,133,281 seed and 37,494,503
+reproduce instructions. The broad compiler shard passes 193 checks, with 16
+normally ignored checks left ignored. Combined admission passes under the
+unchanged production instruction/time limits. Approved local regeneration builds
+210/211 artifacts,
+then refuses the known unsupported security-call emission in
+`examples/commerce-webhook.oox`. The persisted updated webhook assertion driver
+runs successfully. Independent compiler-artifact verification exits 1 at the
+same commerce emission failure, not an updated-driver mismatch. Final authority
+tests also use a correctly signed old timestamp to isolate stale-event rejection
+from signature failure. No production compiler/backend/host or ABI behavior changed.
+No release, install, promotion or deployment occurred. Full native compiler,
+full engine/CLI, all ignored checks, independent Linux, installed-image and
+staging acceptance were not newly run or claimed for this library-only change.
+
+The refreshed release audit remains 16/23. The seven failures are
+`release_package_digest`, `release_sources`, `release_assets`, complete
+source-bound `bench_report` and `load_report`, `runtime_boundary` and
+`install_manifest` (active host, bundled assets and package contents). Editor
+metadata and symbols were refreshed for the added class, not waived.
+
+Public Session/Payment security linkage, native audit append and checkout
+providers, compiled commerce and fresh release/deployment evidence remain gates.
+This stateless verifier does not consume replays or authorize fulfillment.
+Successful internal provider adaptation is not production readiness.
+
+Authority SHA-256:
+`e73ce041c9d58cab0006d73f4d7299ee9008171f3ffa8c3b29166daef5e9e347`.
+Updated webhook driver SHA-256:
+`5b994e99b5f00ef794e6dc11f55c24546b93ba73ab42f8256f8e775ecb5e26e9`.
+
+### Bounded Configured Session And CSRF Issuance
+
+Internal `SessionAuthority.issueConfigured:role:` and `csrfConfigured:` now read
+protected optional TTL settings, preferring declared private snapshots over public
+settings. Missing settings use the existing 24-hour/one-hour defaults. Available
+but invalid/zero/overflowing/oversized policy text also selects the default;
+declared-unavailable private policy snapshots refuse without using a public
+shadow or default. This intentionally differs from the host's legacy
+default-on-unavailable behavior. Fixed-default methods remain unchanged, and the
+session credential still comes only from the private binding with its byte floor.
+
+`SessionIssuancePolicy` normalizes at most 8,192 UTF-8 bytes of unsigned policy
+text, accepting ASCII digits, leading zeroes and one leading plus. Decimal
+addition saturates at u64 maximum without signed/floating narrowing. Fixed-schema
+payload encoding uses the existing JSON string codec and a validated canonical
+unsigned expiry number. CSRF still verifies and binds the complete exact session;
+each issuer samples OS time once and uses existing secure nonce generation.
+Contracts, grants and deliberate differences are documented in `docs/ecommerce.md`.
+
+All four new source/VM/native regressions pass. The pure policy oracle checks 240
+input/time combinations (480 duration/expiry values per engine) against current
+64-bit unsigned host parsing/addition, including exact and over-limit policy
+text, invalid syntax, signed maximum, full unsigned range and saturation. Source,
+ordinary VM and generated C under ASan/UBSan preserve canonical results and
+failure recovery. Configured credentials are independently host-verified for
+default/custom/invalid policy values, private overrides, maximum unsigned expiry,
+nonce shape and exact-session CSRF binding. Invalid and maximum UTF-8/control-byte
+subject/role cases also pass source/VM host verification. Missing private TTLs
+refuse in source/VM/native without token output or public fallback.
+
+The final `issuance_` shard passes seven checks, including existing fixed-default
+and host escaped-claim coverage. All nine private-binding/provider/policy mutation
+checks pass, including atomic harness refusal. Existing authority source/VM/native
+checks pass separately. Their no-public-fallback assertion remains enforced for
+key and verification methods; only configured policy resolution intentionally
+reads protected public settings. No public Session call emission was enabled.
+
+The broad compiler shard passes 192 checks, with 16 normally ignored checks left
+ignored. Exact self-reproduction was explicitly run and passes at 38,133,281 seed
+and 37,494,503 reproduce instructions. Combined admission remains 49,925,240
+instructions (896,448 bytes), with 74,760 headroom under the unchanged
+50-million/30-second ceiling; HTTP is 25,347,491 and combined hello is 11,781.
+Compiler/backend/host executable sources and provider/ABI contracts are unchanged.
+Typechecking validates 210 sources and 206 core symbols without duplicates. All
+27 current source-bound security checks pass with zero warnings; formatting,
+whitespace and editor metadata checks pass.
+
+Approved local regeneration builds 209/210 artifacts, then refuses the known
+unsupported commerce security-call emission. The persisted compiler runs the
+updated unsigned policy assertion driver. This does not establish complete
+package-artifact acceptance. No release, install, promotion or deployment occurred.
+The standalone native compiler's full sanitizer harness, full engine/CLI, all
+ignored/platform tests, Linux, installed-image and staging acceptance were not
+newly rerun or claimed for this library-only change. Native configured issuance
+and policy C fixtures were actually compiled and executed with sanitizers.
+
+Public Session/CSRF linkage, exact legacy parity beyond the documented policy
+bound/refusal rules, payment/audit providers, compiled commerce and fresh release/
+deployment evidence remain gates. Historical `status=ready` and successful
+internal issuance are not production readiness.
+
+Policy source SHA-256:
+`643ff1b687d2288d71c526184ef888b6f4f933ae5f078a2e21f7a20daa4fe06b`.
+Policy driver SHA-256:
+`9806530085488c0b509b89db1209b98e726167be616852a2218d6b54c75b709f`.
+Authority source SHA-256:
+`4e4ffaab0ba6c0eb9c8fb22c258c5edf2efa719e71f7ca9f964af2906f4e46ff`.
+
+The final formatted-source package rerun passes all 407 checks across 256
+harnesses. Independent compiler-artifact verification exits 1 at
+`examples/commerce-webhook.oox`: unsupported bootstrap bytecode static call
+emission. The final release audit remains 16/23, failing `release_package_digest`,
+`release_sources`, `release_assets`, complete source-bound `bench_report` and
+`load_report`, `runtime_boundary` and `install_manifest` (active host, bundled
+assets and package contents). These failures remain gates, not waived checks.
+
+### Guarded Optional Public Configuration
+
+`Config.has(key)` now returns Bool for public settings membership without
+coercion or ambient lookup. Empty values are present; absent public keys are
+false. Declared private keys (including unavailable/empty bindings and public
+shadows) and all four reserved credential names refuse instead of returning a
+presence boolean. Existing value lookup, credential access and protected policy
+mutation behavior remain separate and unchanged. Contracts and deliberate
+limits are documented in `docs/package-system.md` and `docs/native-c-backend.md`.
+
+All four focused regressions pass across source, ordinary VM, actual language
+compiler and generated C with ASan/UBSan. They exercise absent/empty/populated
+public values, optional lookup/default selection, mutable ordinary public state,
+reserved/private refusal, both grant orders, unavailable private bindings,
+wrong arity/type, exact member names, compiler/backend recovery and missing
+native configuration capability. The scalar child refuses the new call and
+recovers without reading host settings. The existing private-settings package
+driver checks presence while preserving its exact output contract.
+
+Initial straightforward additions exceeded compiler admission. Exact Config
+dispatch and the native privacy guard were consolidated. An existing expanded
+diagnostic measured remaining work at 50,006,579 instructions; it was not used as
+acceptance. Caching the loop-invariant lexer chunking mode, while retaining live
+mutable lexer state, brings ordinary combined admission to 49,925,240 instructions
+(896,448 bytes), leaving 74,760 under the unchanged 50-million/30-second gate.
+Combined hello uses 11,781 instructions; HTTP admission is 25,347,491
+(242,298 bytes). The 24-case lexer mode/state matrix covers normal/import and
+chunked/unchunked scans, malformed strings, Unicode and a 17,000-token boundary.
+It preserves output, cursor position/peek/EOF and mode flags while reducing work
+from 6,076,076 to 6,008,668 instructions. Initial fixture/API and protocol-syntax
+mistakes were corrected without relaxing runtime checks or production limits.
+
+Exact current self-reproduction passes at 38,133,281 seed and 37,494,503 reproduce
+instructions. The complete native compiler/backend sanitizer harness passes
+(109.07 seconds). All 407 package checks across 256 harnesses pass. Typechecking
+validates 210 sources and 205 core symbols without duplicates; all 27 current
+source-bound security checks pass with zero warnings. Formatting, whitespace
+and editor metadata checks pass.
+
+Approved local host/artifact regeneration was performed without release, install,
+promotion or deployment. Build regenerates 209/210 artifacts, then refuses the
+known commerce security-call emission. The persisted compiler runs the updated
+private configuration driver. Release audit remains 16/23: release package/source/
+asset metadata, complete source-bound benchmark/load reports, runtime-boundary
+evidence and installed host/assets/package integrity still fail. Full engine/CLI,
+all ignored/platform checks, Linux, installed-image and staging acceptance are
+not newly claimed.
+
+This closes guarded optional public presence lookup, not trusted configurable
+TTL parsing/expiry policy or public Session parity. Internal authority defaults
+remain fixed; no issuer was silently changed to consume public settings. Public
+security emission, payment/audit providers, compiled commerce and current release/
+deployment evidence remain gates. Thin compiler headroom and historical
+`status=ready` do not establish production readiness.
+
+Compiler source SHA-256:
+`583fe495f064ba927faed012749c694eeb67d2c8257e9639757937a417e66cf1`.
+Native backend SHA-256:
+`a7e2b8208d8400328ee676230aa3be7ddb5732d5022bc1004362f263d563648c`.
+Local host executable SHA-256:
+`b2a4de3d58d30e9ebaa0b240cf7e3d2d55257b510244133a919cf79d6811beb1`.
+Persisted compiler SHA-256:
+`fbc23fe8c9657e580582b015494988fbcfd152c1ee3b32fe8bcddef049fc3c86`.
+
+The final broad compiler shard passes 191 checks, with 16 normally ignored
+checks left ignored; exact self-reproduction and the full native harness were
+run separately as recorded above. Independent compiler-artifact verification
+exits 1 at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode
+static call emission. Complete package-artifact acceptance remains unpassed.
+
+### Nested Argument Scanner Headroom Recovery
+
+The compiler's message/static argument-skipping loops now retain local
+references to their existing shared lookup cursor. Cursor identity/advancement,
+published static depth, diagnostics, return values and ownership copies remain
+unchanged. No parsing rule, provider, compiler/native ceiling or deadline changed.
+The 592-observation differential state matrix passes for malformed/truncated,
+empty, mixed and deep nested inputs, including alias observations and subsequent
+reads across repeated calls. Aggregate matrix work falls from 1,325,243 to
+1,226,504 instructions. The initial test fixture incorrectly tried to construct
+the builtin cursor as a source class; the corrected fixture uses its existing
+factory. No production construction behavior was changed to accommodate it.
+
+Separate reconstructed-baseline/current language-emitted generations produce
+identical complete frozen compiler, combined-entry and HTTP application bytecode
+outputs under the production 50-million/30-second budgets. Their respective
+instruction counts are 37,569,412 -> 37,557,891; 49,988,309 -> 49,969,888; and
+23,354,712 -> 23,351,834. These are fixed-input differential measurements, not
+substitutes for current-source exact self-reproduction or package admission.
+
+Current exact self-reproduction passes at 38,194,254 seed and 37,555,512 reproduce
+instructions. Combined admission uses 49,969,888 instructions (895,693 bytes),
+saving 15,762 against the preceding source and leaving 30,112 under the unchanged
+limit. Combined hello remains executable at 11,790 instructions; HTTP admission
+is 25,373,758 instructions (242,298 bytes). Headroom remains thin, not scalability
+or production acceptance. Native backend and local host executable are unchanged.
+
+Typechecking passes for 210 sources and 205 core symbols without duplicates.
+All 27 current source-bound security checks pass with zero warnings. Formatting,
+whitespace and editor metadata checks pass. Detailed contracts and measurements
+are recorded in `docs/compiler-budget-optimization.md`.
+
+This is a compiler capacity improvement, not public Session/CSRF emission or
+trusted configurable TTL parity. Payment/audit providers, compiled commerce,
+complete source-bound benchmark/load/runtime-boundary evidence, current release
+metadata, installed-image integrity and Linux/staging/deployment acceptance
+remain open. No release, install, promotion or deployment occurred; historical
+`status=ready` is not acceptance.
+
+Compiler source SHA-256:
+`9fd607f012e860d4e966e76a65892f6e2dc751fe53d1e1e84bd02fe009e8c301`.
+
+The final broad compiler shard passes 189 checks, with 16 normally ignored checks
+left ignored; exact self-reproduction was explicitly run separately. The complete
+native compiler/backend sanitizer harness passes (106.79 seconds). All 407 package
+checks pass across 256 harnesses. Approved local regeneration builds 209 of 210
+artifacts, then refuses the known unsupported commerce security-call emission.
+The regenerated persisted compiler runs `compiler-return-scan-driver.oox`.
+Its SHA-256 is
+`b43456a8e3053365029044baaf71e8bf88d677f0f6192c63d3683d03f1f59185`.
+Complete package-artifact acceptance remains unpassed. Full engine/CLI, all
+ignored/platform checks, Linux, installed-image and staging acceptance are not
+newly claimed by these results.
+
+Independent compiler-artifact verification also exits 1 at
+`examples/commerce-webhook.oox`: unsupported bootstrap bytecode static call
+emission. The final release audit remains 16/23, failing `release_package_digest`,
+`release_sources`, `release_assets`, complete source-bound `bench_report` and
+`load_report`, `runtime_boundary` and `install_manifest` (active host, bundled
+assets and package contents). These failures were retained, not bypassed.
+
+### Internal Default-Policy Session Issuance
+
+`SessionAuthority.issueDefault:role:` and `csrfDefault:` now produce bounded
+signed credentials using the private session key, a single OS clock sample per
+call, structured JSON and fresh 256-bit nonces from the existing secure random
+provider. CSRF issuance first verifies the session and binds its complete exact
+token. Subject/role byte policy is shared with verification. Nonpositive time
+and signed-64-bit expiry overflow refuse without producing a token. Default
+lifetimes are explicitly fixed at 24 hours/one hour, not selected from mutable
+public settings. Contracts and intentional host-policy differences are documented
+in `docs/ecommerce.md`.
+
+Both new issuance regressions pass. They check source, bootstrap bytecode,
+actual language-compiler output and generated native C with ASan/UBSan. Host
+verification independently checks signatures, escaped/control/Unicode claims,
+expiry windows, nonce shape/uniqueness and exact-session CSRF binding. Boundary
+subjects/roles, invalid claims, expired/malformed sessions, recovery, arithmetic
+overflow and the exact signed-number boundary are covered. Native refusal checks
+assert specific diagnostics and empty output for invalid issuance and missing
+key/clock/randomness. Existing private-authority source/VM/native isolation checks
+also pass. The package driver exercises expiry arithmetic without credentials.
+
+Typechecking passes for 210 sources and 205 core symbols without duplicates.
+All 27 source-bound security checks pass with zero warnings; formatting, whitespace
+and editor metadata checks pass. Exact current compiler self-reproduction passes
+at 38,203,190 seed and 37,564,494 reproduce instructions. Combined admission stays
+49,985,650 instructions (895,673 bytes), with only 14,350 instructions of headroom
+under the unchanged 50-million/30-second gate. HTTP emission remains 25,377,094
+instructions; the combined artifact emits runnable hello in 11,790 instructions.
+Compiler/backend/host executable identities and resource ceilings are unchanged.
+
+This closes internal default-policy issuance, not public API parity or production
+readiness. Trusted configurable TTL delivery, public `Session.*` emission,
+payment/audit providers and compiled commerce remain open, as do current release
+metadata, complete source-bound benchmark/load/runtime-boundary evidence,
+installed-image integrity and Linux/staging/deployment acceptance. The opaque
+64-hex-character nonce is host-verifier compatible, but is not the host issuer's
+24-byte base64url representation. These methods do not authenticate users,
+authorize role assignment or consume CSRF tokens once. No release, install,
+promotion or deployment is authorized or performed. Historical `status=ready`
+does not establish acceptance.
+
+The broad compiler shard passes 187 checks, with 16 normally ignored checks left
+ignored; exact self-reproduction was explicitly run separately. The complete
+native compiler/backend sanitizer harness also passes (107.18 seconds).
+The initial package run exposed extra driver output against its exact-output
+harness. The driver now uses fail-on-mismatch assertions and preserves the
+original single success line; the focused conformance/bootstrap-VM harness passes.
+
+The final full package rerun passes all 407 checks across 256 harnesses. Approved
+local regeneration builds 209 of 210 artifacts, then refuses the unchanged
+unsupported commerce security-call emission. The regenerated persisted compiler
+runs the corrected authority driver. This is not complete package-artifact
+acceptance: independent verification after the final regeneration also exits 1
+at `examples/commerce-webhook.oox` with unsupported bootstrap bytecode static call
+emission. The final release audit remains 16/23, with seven failures:
+`release_package_digest`, `release_sources`, `release_assets`, complete
+source-bound `bench_report` and `load_report`, `runtime_boundary` and
+`install_manifest` (active host, bundled assets and package contents).
+Full engine/CLI, all normally ignored/platform tests, Linux,
+installed-image and staging acceptance are not newly claimed by these checks.
+
+Authority source SHA-256:
+`46269d936af5cd39eba61ee7733c5044a702d4d76cb1a568fe493271a5d74e86`.
+Authority driver SHA-256:
+`92904bd704c3576358ecab185c9bd91bce6232245aae964f5355be8c569e3fa6`.
+
+### Canonical Envelope Producer
+
+The existing `.oox` payload/envelope classes now encode canonical unpadded
+base64url and sign explicit nonempty byte payloads with explicit keys of at least
+32 bytes. The MAC covers the exact encoded payload. No host primitive, native
+provider, capability, ambient configuration/key/clock/randomness lookup or
+dependency was added. Output is bounded before return, reserving 44 bytes for
+the separator and tag. Failure never returns a partial encoding/token.
+
+Every signing attempt clears previously verified payload state, including on
+success; only subsequent successful verification publishes payload bytes.
+Previously saved immutable payloads remain valid. Encoding/decoding and signing
+clear prior diagnostics and recover after failure. Empty payloads, short keys,
+invalid policies and output overflow refuse. UTF-8 key policy counts bytes, not
+characters. Contracts and non-goals are documented in `docs/bytes.md`.
+
+All six envelope regression checks pass, with normally ignored native checks
+explicitly enabled. The new encoding corpus includes all 256 single-byte values,
+512 two/three-byte patterns and empty input, compared with the existing host
+encoder. Signed outputs match the host format; retained state, minimum/UTF-8 keys,
+malformed policies, recovery, exact 4,096/8,192-byte envelopes and next-raw-byte
+overflow are checked in source, VM and generated C under unchanged limits.
+The package envelope driver also checks a fixed known token and encoder recovery.
+
+All 407 package checks across 256 harnesses pass. The broad compiler shard passes
+186 checks, including native private session-authority integration; 16 normally
+ignored compiler cases remain ignored, with exact self-reproduction explicitly
+run separately. Typechecking validates 210 sources and 205 core symbols without
+duplicates. All 27 source-bound security checks pass with zero warnings; formatting,
+whitespace and editor metadata checks pass. The unchanged standalone combined
+compiler remains admitted at 49,985,650 instructions (895,673 bytes), leaving only
+14,350 under the unchanged 50-million/30-second gate. HTTP emission remains
+25,377,094 instructions; combined hello remains 11,790. This is still thin
+headroom, not scalability acceptance.
+
+Approved local regeneration builds 209 of 210 artifacts before the known
+unsupported commerce security-call emission. Independent compiler-artifact
+verification also exits 1 at that emission; complete package-artifact acceptance
+remains unpassed. The regenerated persisted compiler
+runs the envelope driver, including its fixed signing token check. The release
+audit remains 16/23: release package/source/asset metadata, complete source-bound
+benchmark/load reports, runtime-boundary evidence and installed host/package
+integrity still fail. Full engine/CLI, the standalone native compiler's full
+sanitizer harness, every ignored/platform test, Linux, installed-image and staging
+acceptance were not newly rerun or claimed for this library-only change.
+
+The compiler and native backend sources and local host executable are unchanged.
+Exact current compiler self-reproduction passes at 38,203,190 seed and 37,564,494
+reproduce instructions. This is a pure envelope producer, not public session
+issuance: trusted claim/role/expiry/nonce policy, public Session/CSRF emission,
+payment/audit providers, compiled commerce, deployment integration and fresh
+release/platform evidence remain gates. No release, install, promotion or
+deployment occurred. Historical `status=ready` is not current acceptance.
+
+Envelope source SHA-256:
+`4c2fa8cbf50880f1bde9575f815be78ce12f7540be7a5080a058140806e4bd48`.
+Envelope driver SHA-256:
+`5f1adc94770aa3b3886ed9a809ac56dd4579724b7ddb8ce953cd6a1c769dff74`.
+
+### Bounded Raw HMAC Signing
+
+`Bytes.hmacSha256(key, payload)` now returns exactly 32 owned tag bytes from two
+borrowed byte inputs. Source/VM execution uses the existing locked HMAC/SHA-256
+crates; native execution shares CommonCrypto/OpenSSL computation with the existing
+verifier. Verification retains its exact signature-length refusal, input bounds
+and platform constant-time comparison without allocating a returned tag. No new
+capability, ambient key/clock/randomness lookup or dependency was added.
+
+All seven focused HMAC checks pass, including the normally ignored native cases
+explicitly enabled: four fixed known tags, 24 additional empty/binary/block-boundary
+cases, exact byte output, input reuse and retained result ownership, wrong
+arity/type refusal and recovery, exact 8-MiB signing key/payload inputs and
+over-limit helper refusal. The minimal scalar child still refuses signing and
+recovers for subsequent allowed execution; no Rust crypto fallback was added.
+The existing package authentication driver now signs and checks a known tag.
+Contracts and deliberate non-goals are in `docs/bytes.md`.
+
+The compiler regression shard passes 186 checks (16 normally ignored cases remain
+ignored), and the separately run full native compiler/backend sanitizer harness
+passes. Exact current self-reproduction was explicitly run and passes at
+38,203,190 seed and 37,564,494 reproduce instructions. Combined admission uses
+49,985,650 instructions (895,673 bytes), leaving 14,350 under the unchanged
+50-million/30-second gate. HTTP emission is 25,377,094 instructions (242,298 bytes);
+combined hello remains 11,790. Headroom is still thin, not scalability acceptance.
+
+All 407 package checks across 256 harnesses pass. Typechecking validates 210
+sources and 205 core symbols without duplicates. All 27 current security checks
+pass with zero warnings; formatting, whitespace and editor metadata checks pass.
+Local regeneration builds 209 of 210 artifacts before the known unsupported
+commerce security-call emission. Independent compiler-artifact verification also
+exits 1 at that emission, so complete package-artifact acceptance remains unpassed.
+The regenerated persisted compiler runs the package authentication driver,
+including raw signing and the known-tag check. The release audit remains 16/23: release
+package/source/asset metadata, complete source-bound benchmark/load reports,
+runtime-boundary evidence and installed host/package integrity still fail.
+Historical `status=ready` is not current acceptance.
+
+The previously authorized local executable was rebuilt after focused verification,
+and local package artifact regeneration followed successful exact self-reproduction.
+Compiler source SHA-256:
+`6baa0b41d03276a69bcce1f31622154ea302bc65e3d1173f4457280c552a664e`.
+Persisted compiler SHA-256:
+`79b948688f6f71244f2e6aac8c513f278ba26cc3c76d83eeada4d65643cb0443`.
+Native backend SHA-256:
+`202aa3a99fc5b67d8ea8eb6f420bd055fbfd70ea5f9694d45607c48d301757f4`.
+Local executable SHA-256:
+`c6d9852857c60ca2c5c8a8f895a38a7c9135b0b6e91190a45f27908981342464`.
+
+This is a raw signing prerequisite, not session issuance or production readiness.
+Token encoding, trusted issuance/expiry/nonce policy, public Session/CSRF emission,
+payment/audit providers, compiled commerce, deployment integration and current
+release/platform evidence remain gates. Empty keys are valid for this general
+primitive, not the session authority's credential policy. Full engine/CLI, all
+ignored/platform cases, Linux, installed-image and staging acceptance were not
+newly run or claimed. Nothing was released, installed, promoted or deployed.
+
+### Argument Scanner Cursor Retention
+
+The call-arity scanner now retains its existing lookup cursor in a local binding,
+avoiding repeated field loads. Nested argument helpers still advance the exact
+same cursor stored on the compiler. No parsing, ownership copies, capability
+checks or instruction/deadline limits changed. A reconstructed-baseline matrix
+of 1,804 calls preserves arity, prior diagnostics, cursor position, remaining
+tokens and subsequent reads, including malformed/truncated and nested inputs.
+Its measured work drops from 803,815 to 782,947 instructions. Existing shared-tail
+and nested-argument tests retain their assertions; the source reconstruction uses
+the new local cursor spelling.
+
+Separate language-emitted baseline/current compiler generations produce identical
+complete outputs for frozen compiler and HTTP application sources. Final combined
+admission drops from 49,999,128 to 49,960,904 instructions (894,775 bytes), restoring
+headroom from 872 to 39,096 under the unchanged 50-million/30-second gate. The
+combined artifact still compiles runnable hello in 11,790 instructions. HTTP
+emission drops from 25,384,990 to 25,376,792 instructions (242,298 bytes). Exact
+self-reproduction passes at 38,202,783 seed and 37,564,090 reproduce instructions.
+Headroom remains thin; this is not scalability or production acceptance.
+
+Verification: 186 compiler regression checks pass, plus the separately run full
+native generated-C compiler/backend sanitizer harness (187 total). Sixteen
+normally ignored compiler checks remain ignored; current-source exact
+self-reproduction was explicitly run and passed separately. All 407 package
+checks across 256 harnesses pass. Typechecking validates 210 sources and 205 core
+symbols without duplicates. All 27 current security checks pass without warnings;
+formatting, whitespace and editor metadata checks pass. The source-aware release
+audit remains 16/23, with release package/source/asset metadata, complete
+source-bound benchmark/load reports, runtime-boundary evidence and installed
+host/package integrity still failing. Historical `status=ready` remains stale.
+Approved local regeneration builds 209 of 210 artifacts before refusing unsupported
+commerce security-call emission. Independent compiler-artifact verification also
+exits 1 at that commerce emission; the complete artifact gate remains unpassed.
+The regenerated persisted compiler runs the
+credential-free authority linkage driver; that driver is linkage-only evidence,
+not a replacement for the native private-key functional checks.
+
+Compiler source SHA-256:
+`9b1ab03efb7d7bf180c7849c857c9016ba3c34c3b3f13440e6a11d61e14ff641`.
+Regenerated persisted compiler SHA-256:
+`0c850bd3c15ca15f900f345f275aaa6d4d578b5cd719b92a56f126ebba978107`.
+Native backend and local host executable identities are unchanged. Full engine,
+CLI, every ignored diagnostic/platform case, Linux and installed-image acceptance
+were not newly run or claimed.
+Native credential delivery remains the internal provider accepted in the previous
+checkpoint; public Session/CSRF emission, issuance, payment/audit providers,
+compiled commerce, deployment integration and current release/platform evidence
+remain gates. Nothing was released, installed, promoted or deployed.
+
+### Explicit Native Private Credential Provider
+
+Generated C now supports direct `Secret.bound` and `Secret.require` through
+explicit `--secret KEY FILE` grants, separate from public configuration and
+source snapshots. `-` declares unavailable; empty files remain present values.
+Owner-only regular-file admission, final symlink/hard-link/FIFO refusal, UTF-8,
+256-binding and 64-KiB aggregate key/value bounds, duplicate refusal, metadata
+checks and immutable startup snapshots are implemented. All declared private
+keys, including custom unavailable bindings, are inaccessible to `Config.get`
+regardless of grant order. No environment, public config or source fallback was
+added. Secret function references remain explicitly unsupported.
+
+The language-emitted internal `SessionAuthority` adapter authenticates signed
+session claims and CSRF bindings in sanitizer-instrumented native C using a
+private key snapshot and OS clock. Missing/unavailable and short keys refuse.
+The prior native-provider refusal test now verifies actual local native execution;
+it still checks that public `Session.*`/`Config.get` fallbacks are absent.
+Full contracts and deployment limitations are in `docs/native-c-backend.md`.
+
+Initial admission correctly refused a 50,007,637-instruction combined emission.
+Sharing capability checks and platform timestamp comparison, plus compact stat
+snapshot names in generated C, removes duplicated source work. Combined emission
+now uses 49,999,128 instructions (894,964 bytes); the combined artifact compiles
+runnable hello in 11,790. HTTP emission remains 25,384,990. The 50-million and
+30-second admission limits were not raised. Only 872 instructions remain, so
+compiler scalability is still a gate and further backend growth needs additional
+measured headroom. Expanded diagnostic profiling is not production acceptance.
+
+Verification: all nine `private_secret_` checks, both `session_authority_` checks,
+the full generated-C backend/compiler sanitizer harness, final combined admission
+and explicit exact self-reproduction pass. All 407 package checks across 256
+harnesses pass; the four affected package harnesses were rerun against final source
+and pass all eight checks. Typechecking validates 210 sources and 205 core symbols
+without duplicates. All 27 refreshed security checks pass with zero warnings;
+formatting, whitespace and editor metadata checks pass. Local artifact regeneration
+builds 209 of 210 entries, then refuses the still-unsupported commerce security
+calls. Independent `verify-compiler-artifact` also exits 1 at that commerce
+static-call emission; complete artifact acceptance remains unpassed.
+The release audit remains 16/23: release package/source/asset metadata,
+complete source-bound benchmark/load reports, runtime-boundary evidence and
+installed host/package integrity fail. Historical `status=ready` is not acceptance.
+
+Native backend SHA-256:
+`eaf8fb6a8687766d6bbcd03df23a88b17188e59f32909afd0570ce4d30981f09`.
+Compiler source, persisted compiler and local release executable identities remain
+unchanged from the terminal-tail checkpoint below. This does not claim a fresh
+full engine/CLI, every ignored test, Linux or installed-image acceptance run.
+
+This is a local credential provider and internal auth integration, not public
+Session/CSRF emission or production readiness. Issuance, payment/audit providers,
+compiled commerce, provisioning/resource integration, Linux, installed-image,
+staging and fresh release evidence remain gates. No release, installation,
+promotion or deployment is authorized or performed by this checkpoint.
+
+### Compiler Terminal-Tail Work Reduction
+
+Argument-push scanning now defers unused suffix extraction until after the
+closing-parenthesis check, preserving every ownership copy. Combined emission
+drops from 49,930,223 to 49,916,624 instructions (891,682 bytes), leaving 83,376
+under the unchanged 50-million ceiling. HTTP emission uses 25,384,990
+instructions; the combined artifact still compiles runnable hello in 11,790.
+Exact current self-reproduction passes at 38,235,520 seed and 37,596,619 reproduce
+instructions. No instruction/time limit was raised. Headroom remains thin, not
+compiler scalability or native credential-provider acceptance.
+
+The 145-case reconstructed-baseline regression preserves emitted pushes, arity,
+validity, diagnostics and capability state while reducing work. Separate
+language-emitted baseline/current compiler generations produce identical complete
+outputs on frozen compiler and combined-entry inputs. An ownership-invalid
+copy-elision experiment was discarded, not accepted as an optimization.
+
+The initial broad compiler run exposed two stale regression assumptions, repaired
+without weakening gates: the lexer baseline now retains current chunking/import
+projection work and additional state checks, preserving the original 500,000-step
+savings threshold (actual savings 1,605,632); the native selector fixture now
+derives builtin usage before cleanup and still tests exact 512-entry acceptance
+and one-entry overflow refusal. Final compiler verification runs in two shards:
+184 checks pass, plus the separately run full native generated-C sanitizer
+harness. Sixteen tests remain ignored by the normal filter; current-source exact
+self-reproduction was explicitly run and passed separately. This is not a claim
+that every ignored diagnostic/platform test or the full engine suite passed.
+
+All 407 package checks across 256 harnesses pass. Typechecking validates 210
+sources and 205 core symbols without duplicates. All 27 security checks pass
+without warnings; formatting, whitespace and editor metadata checks pass.
+Approved local regeneration builds 209 of 210 artifacts, then refuses unsupported
+commerce security-call emission. The credential-free authority linkage driver
+executes through the regenerated persisted compiler. Native backend and local
+host identities are unchanged; compiler source/artifact identities are new.
+Independent artifact verification also exits 1 at unsupported commerce emission;
+the complete artifact gate remains unpassed.
+
+The source-aware release audit remains 16/23. Exact persisted-compiler
+self-reproduction passes; release digest/source/asset metadata, complete
+source-bound benchmark/load evidence, runtime-boundary evidence and installed
+host/package integrity still fail. Historical `status=ready` is not current
+acceptance. Native credentials, public Session/CSRF emission, issuance/randomness,
+complete provider/resource integration and compiled commerce remain gates. Full
+CLI, Linux, installed-image and staging acceptance were not rerun or claimed.
+Nothing was released, installed, promoted or deployed. The production/zero-Rust
+objective remains open. Compiler source SHA-256:
+`2d1e23fac9926f4b5c1c2b2cf38d0652710a5b9b8100a8a46ab979f981d3f4d5`.
+Persisted compiler SHA-256:
+`4c3993da8c8fac6834617fdd008417080dc247c7a1c6273c3473a0b9eee54fb1`.
+Logs: `/private/tmp/oxide-call-tail-*.log`.
+
+### Private-Provider Session Authority In Source And VM
+
+`SessionAuthority` now connects the language-owned session/CSRF verifiers to the
+fixed private `session.secret` binding and runtime `Clock.now`. Its subject,
+role, role-permission and CSRF operations accept no caller key/clock overrides,
+never read public configuration and create fresh verifier state per operation.
+Missing/declared-unavailable and empty/short private bindings fail closed across
+every operation; a public credential cannot replace them. UTF-8 byte-length
+minimums are preserved, including a 16-character/32-byte credential. Public clock
+settings do not turn an expired session into a valid one. No Rust production
+primitive, compiler/backend change, hidden host Session fallback or execution
+budget increase was added.
+
+Two focused tests pass in source/VM and actual `.oox` compiler output. Emitted
+bytecode uses `Secret.require` and `Clock.now`, not `Session.*` or `Config.get`.
+Tests cover real private authentication, forged public credentials, provider
+absence/short keys, exact byte minimums, safe profile changes, atomic hostile
+credential-replacement refusal and subsequent authentication recovery. Native
+lowering of the actual adapter explicitly refuses `unavailable native credential
+provider`; **this is not native provider acceptance**. All eight existing
+private-secret regressions pass, including native sanitizer guards, as does the
+incomplete public-security static-call refusal/recovery check. No claim is made
+that the new authority adapter executes natively.
+
+All 407 package checks across 256 harnesses pass. The two new package checks
+verify linkage only and never access credentials; functional private-provider
+evidence comes from the focused host-injected fixture tests. Typechecking
+validates 210 sources and 205 core symbols without duplicates. All 27 security
+checks pass without warnings; formatting, whitespace and current editor metadata
+checks pass. Exact current compiler self-reproduction passes. Approved local
+regeneration builds 209 of 210 artifacts, then refuses the existing unsupported
+commerce security-call emission. The persisted compiler runs the linkage driver
+with `session authority linkage passed`. Host/compiler artifact identities remain
+unchanged. The standalone native compiler entry still imports only the compiler
+and native backend, not this credential-dependent adapter.
+Independent artifact verification also exits 1 at unsupported commerce emission;
+the complete package artifact gate remains unpassed.
+
+Source-aware release audit remains 16/23, with release digest/source/asset metadata,
+complete source-bound benchmark/load evidence, runtime-boundary evidence and
+installed host/package integrity still failing. Its historical `status=ready`
+does not establish current readiness. Full engine/CLI suites were not rerun for
+this library/test-only milestone; prior results remain separate evidence.
+Native credential grants, public Session/CSRF emission, issuance/randomness,
+complete resource/provider integration and compiled commerce remain gates.
+Nothing was released, installed, promoted or deployed. The original production
+and zero-Rust objective remains open. Adapter SHA-256:
+`be96c6197c7753ed5b2a3aa507aac6882c131685bcd58f2f3b7ff15fb3e0619a`.
+Logs: `/private/tmp/oxide-session-authority-*.log`.
+
+### Internal Verified CSRF Session Binding
+
+`VerifiedCsrf` now owns session-first CSRF validation in `.oox`: authenticate and
+validate the source session, authenticate the CSRF envelope, decode strict UTF-8
+and unique-key finite-range JSON, require exact complete-session-token binding
+and future unsigned expiry. Equal subjects/roles are not enough when session
+nonces differ. Key and trusted clock are explicit inputs; all failures use a
+generic diagnostic that clears on the next successful attempt. No authorization
+decision is cached. The host's 4096-byte session/8192-byte CSRF token limits are
+preserved. Authentication JSON and numeric parsing gained explicit limits in
+`1..=8192`; default 4096-byte entry points are unchanged and reset per call.
+
+Both focused CSRF tests pass in source, bytecode and language-emitted native C
+with address/undefined-behavior sanitizers on macOS. Differential checks cover
+same-claims/different-token rebinding, expired or invalid source sessions,
+signature tampering, missing/wrong claim types, full unsigned expiry, recursive
+duplicates/nonfinite values, negative clocks, wrong/short keys and recovery.
+Fully signed exact 8192-byte CSRF tokens pass; signed 8194-byte tokens refuse
+(8193 is not a canonical signed-envelope length). A maximum 4096-byte source
+session is accepted and bound. Direct parser tests cover exact 8192/8193-byte
+inputs, invalid limits, unchanged defaults after larger parses and recovery.
+
+The initial aggregate test program exhausted the unchanged 50-million-instruction
+budget after many verification calls. Tests now use bounded independent runs,
+with large-token cases isolated; every run uses the original limits. No execution
+budget was raised, and individual boundary verification is not skipped. Existing
+authenticated-session and extended numeric source/VM/native sanitizer regressions
+pass, as do all four legacy JSON regressions and public-security static-call
+refusal/recovery. The default generic VM call-depth limit remains 16.
+
+All 405 package checks across 255 harnesses pass. Typechecking validates 208
+sources and 204 core symbols without duplicates. All 27 security checks pass
+without warnings; formatting, whitespace and current editor metadata checks
+pass. Exact current compiler self-reproduction passes. The source-aware release
+audit remains 16/23: release digest/source/asset metadata, complete source-bound
+benchmark/load evidence, runtime-boundary evidence and installed host/package
+integrity still fail. Historical `status=ready` is not current release acceptance.
+Compiler/native backend and Rust production code were unchanged; full engine/CLI
+suites were not rerun for this library/test-only milestone.
+
+Approved local regeneration builds 207 of 208 artifacts, then refuses the same
+unsupported commerce security-call emission. The new CSRF driver executes through
+the persisted compiler with `verified CSRF checks passed`. Local host/compiler
+artifact identities remain unchanged. This is not full artifact acceptance.
+Independent artifact verification also exits 1 at the same unsupported commerce
+emission; the complete artifact gate remains unpassed.
+
+This accepts an internal binding verifier, not public Session/CSRF emission,
+trusted secret/clock/randomness delivery, issuance, single-use replay protection,
+HTTP origin/transport policy or complete resource/provider integration. Compiled
+commerce and native credential delivery remain gates. The original production
+and zero-Rust objective remains open. Nothing was released, installed, promoted
+or deployed. Verifier SHA-256:
+`9b042dd4a59f7ed2dbc83f1fe4a4b1df2d55826bd9612a2220f2413ccc023d08`.
+Updated JSON/number policy SHA-256:
+`94b66d03d49b20c9d31e5f95767ad2608008cc0404b6e6ee346235cddb08896f`,
+`3339ac19afb0f3aab24e1ba571e1270de5c31a995f677f5d4f5220a3c8ae478f`.
+Logs: `/private/tmp/oxide-csrf-*.log`.
+
+### Authentication JSON Finite-Number Compatibility
+
+`AuthJsonNumber` now validates bounded numeric tokens in `.oox`, matching the
+locked host deserializer's finite-number acceptance without a floating-point
+primitive or Rust fallback. It models unsigned mantissa accumulation/truncation,
+fraction overflow, explicit exponents, zero and underflow. Twenty decimal ceiling
+strings cover the final overflow boundaries after the host's integer-to-float
+rounding. Tests derive every ceiling by binary-searching the actual locked host
+parser, so dependency/feature drift cannot silently reuse stale thresholds.
+`AuthJsonSyntax` applies this policy to every number, including nested unknown
+claims fields. The earlier unknown-`1e999` acceptance mismatch is closed.
+
+Both focused numeric tests and both authenticated-claims tests pass in source,
+bytecode and language-emitted native C with address/undefined-behavior sanitizers
+on macOS. Coverage includes all 20 ceilings and adjacent values, signs, long
+integer/fraction mantissas, deterministic generated numbers, enormous positive
+and negative exponents, zero, underflow, malformed lexemes and exact 4096/4097-byte
+limits. Signed nested-overflow rejection clears previously valid claims; finite
+near-limit, zero and underflow extensions still admit the host's valid cases.
+Generic VM call-depth, instruction and time budgets remain unchanged. All four
+legacy JSON parser regressions and the public-security static-call
+refusal/recovery regression pass.
+
+All 403 package checks across 254 harnesses pass. Typechecking validates 206
+sources and 203 core symbols without duplicates. All 27 security checks pass
+without warnings; formatting, whitespace and current editor metadata checks
+pass. Exact current compiler self-reproduction passes. The source-aware release
+audit remains 16/23: release digest/source/asset metadata, complete source-bound
+benchmark/load evidence, runtime-boundary evidence and installed host/package
+integrity still fail. Historical `status=ready` is not current release acceptance.
+Compiler/native backend and Rust production code were unchanged by this
+library/test-only milestone. Full engine/CLI suites were not rerun; earlier
+results remain separate evidence.
+
+Approved local regeneration builds 205 of 206 artifacts, then refuses the
+existing unsupported commerce security-call emission. Number-policy, iterative
+JSON and verified-claims drivers all execute successfully through the persisted
+compiler. Local host and compiler artifact identities are unchanged. This is
+local artifact regeneration only, not complete artifact or release acceptance.
+Independent artifact verification also terminates at that unsupported commerce
+emission with exit 1; the complete artifact gate remains unpassed.
+
+This implements internal bounded numeric acceptance, not the public Session API
+or production readiness. Trusted secret/clock/randomness delivery, public Session
+emission, issuance, CSRF binding, complete resource/provider integration,
+compiled commerce and native credential delivery remain gates. No release,
+installation, promotion or deployment occurred; the original production and
+zero-Rust objective remains open. Number policy SHA-256:
+`484eede25007582a187fdab3f05d2c25643146165d5aae9e6cefebd7039db344`.
+Updated authentication syntax SHA-256:
+`f3d7806e2052370a8d3aa3ce1fbd870cbd986fc836aaaf736633e7fac60ebd51`.
+Logs: `/private/tmp/oxide-auth-number-*.log`.
+
+### Iterative Authentication JSON At Host Nesting Limits
+
+`AuthJsonSyntax` now validates the internal authenticated claims document with
+an explicit frame stack, closing the earlier recursive-parser nesting mismatch.
+It accepts 127 nested containers and refuses the 128th, matching the host
+deserializer. Per-object canonical decoded-key inventories survive nested children
+without contaminating sibling scopes. Unknown claims fields are skipped
+iteratively only after successful full-document validation. No legacy JSON API,
+compiler source, native backend, Rust production primitive or public Session
+emission changed. No call-depth/instruction/time budget was raised.
+
+The two focused signed-claims tests pass in source, bytecode and language-emitted
+native C with address/undefined-behavior sanitizers on macOS. Deep bytecode
+fixtures now pass with the generic VM's default call-depth limit of 16, rather
+than requiring the compiled CLI's 256. Differential cases cover deep objects and
+arrays around the host boundary, malformed delimiters/separators, escaped and
+recursive duplicate keys, independent sibling scopes, 256-member objects and late
+duplicates, exact 4096/4097-byte input limits, state recovery and deep extension
+fields followed by known claims. Quoted delimiters and nested unknown values do
+not disrupt extraction. All four existing JSON syntax regressions pass unchanged.
+
+All 401 package checks across 253 harnesses pass. Typechecking validates 204
+sources and 202 core symbols without duplicates. All 27 security checks pass
+without warnings; incomplete public security static calls still refuse and
+recover. Current editor metadata, formatting and whitespace checks pass. Exact
+current compiler self-reproduction passes. The source-aware release audit remains
+16/23, with the same release digest/source/asset metadata, benchmark/load,
+runtime-boundary and installed host/package integrity failures. Its historical
+`status=ready` is not current release acceptance. Full engine/CLI suites were not
+rerun for this library/test-only milestone; earlier results remain separate.
+
+Approved local regeneration builds 203 of 204 artifacts, including the iterative
+parser, changed claims adapter and both drivers, then refuses unsupported
+commerce security-call emission. Both drivers execute through the persisted
+compiler with their expected success messages. Local host and compiler artifact
+identities remain unchanged; regeneration is not release or production admission.
+Independent artifact verification also terminates at the same unsupported
+commerce emission with exit 1; the complete artifact gate remains unpassed.
+
+Numeric representation parity is still explicitly incomplete: an unknown
+`1e999` value is accepted as JSON syntax here and rejected by the host. Full
+numeric/resource compatibility, trusted providers, public Session emission,
+issuance, CSRF binding, compiled commerce and native credential delivery remain
+gates. This closes nesting compatibility, not production readiness or the
+zero-Rust objective. Nothing was released, installed, promoted or deployed.
+Parser SHA-256:
+`f06e5839bfde1ad7dd40619ea24adcda5ad1bae973cc99955fa432753fc8e0d5`.
+Claims adapter SHA-256:
+`0e8dd1542d86d2d3ea95379e0c7b7ff6bf0bdebee84c5741997c074ea885eb21`.
+Logs: `/private/tmp/oxide-auth-json-iterative-*.log`.
+
+### Bounded Authenticated Session Claims Composition
+
+`VerifiedSessionClaims` now connects language-owned signed-envelope verification,
+canonical payload decoding, strict UTF-8, recursive unique-key JSON validation,
+typed schema extraction and unsigned session policy. It accepts an explicit key
+and trusted clock, authenticates before parsing, publishes fields only after
+success and clears subject/role/expiry on every attempt. Permission checks
+revalidate expiry at the supplied clock; no stale claims survive a failed
+verification. The 4096-byte token limit and complete unsigned expiry range are
+preserved. No new Rust primitive or hidden public Session fallback was added.
+
+Two focused tests pass in source, bytecode and language-emitted native C with
+address/undefined-behavior sanitizers on macOS. They cover signed wrong schemas,
+optional role types, escaped field names, recursive duplicate keys, invalid UTF-8,
+subject byte boundaries, exact expiry, signature tampering, wrong/short keys,
+negative clocks, failure clearing and recovery. Explicit compatibility-gap cases
+also pass: 64 container levels are accepted, 65 rejected despite host acceptance;
+unknown `1e999` is accepted as syntax despite host rejection. These are recorded
+gaps, **not full host parity or production authentication acceptance**. The deep
+bytecode fixtures use the existing compiled CLI call-depth limit of 256; no
+instruction/time budgets were raised. The ordinary package driver also passes
+through the persisted compiler with `verified session claims checks passed`.
+
+All 399 package checks across 252 harnesses pass. Typechecking validates 202
+sources and 201 core symbols without duplicates. All 27 security checks pass
+without warnings; public security static-call refusal/recovery, formatting,
+whitespace and current editor metadata checks pass. Exact compiler source
+self-reproduction passes. Approved local regeneration builds 201 of 202 artifacts,
+then refuses the existing unsupported commerce security-call emission. Independent
+artifact verification also exits unsuccessfully at that commerce emission; the
+full artifact gate is not passed. Compiler,
+native backend and local host identities are unchanged by this library/test-only
+milestone. Full engine/CLI suites were not rerun; earlier results are separate
+evidence. Adapter SHA-256:
+`6ecac4c6a65eec5fb385d1ac789e339b5863128a68539e91e0ee772b4678aaa4`.
+
+The source-aware release audit remains 16/23: release digest/source/asset metadata,
+complete source-bound benchmark/load evidence, runtime-boundary evidence and
+installed host/package integrity remain failing gates. Its legacy `status=ready`
+field is not current release acceptance. Full JSON depth/number/resource parity,
+trusted credential/clock/randomness providers, public Session emission, issuance,
+CSRF binding, compiled commerce and native credential delivery remain unfinished.
+Nothing was released, installed, promoted or deployed. The original production
+and zero-Rust objective remains open. Logs:
+`/private/tmp/oxide-verified-claims-*.log`.
+
+### Typed Session Fields And Full Unsigned Expiry
+
+`SessionClaimPolicy` now owns session subject/role checks, canonical full-`u64`
+expiry comparison and typed role permission checks in `.oox`. Decimal comparison
+avoids both signed overflow and floating-point loss above 2^53; expiries above
+`i64::MAX` remain valid when later than the supplied trusted clock. Matching role
+text cannot bypass subject validity or expiry. Subject byte lengths and optional
+role semantics match the existing host contract without trimming or extra
+printability restrictions. No Rust primitive, hidden Session fallback, implicit
+secret/clock provider, or production instruction/time budget increase was added.
+
+Two focused source/VM/native checks pass against an unsigned host reference,
+covering 866 decisions: exact time boundaries, `u64::MAX`/overflow, values around
+2^53 and `i64::MAX`, malformed numeric lexemes, ASCII role grammar, UTF-8 subject
+byte boundaries, empty roles, required-role grammar and authorization bypass
+refusal. The native path is emitted by `.oox` compiler code and executes with
+address/undefined-behavior sanitizers on macOS. All 397 package checks across
+251 harnesses and the subsequent compiler bootstrap pass. Typechecking validates
+200 sources and 200 core symbols without duplicates. Security audit, formatting,
+whitespace and editor metadata checks pass, as does the incomplete public security
+static-call refusal/recovery check. Local regeneration emits 199 of 200 artifacts,
+including the new policy and driver, then refuses the existing unsupported
+commerce security emission. The driver executes through `vm-artifact` with
+`session claim policy checks passed`. Independent artifact verification
+reproduces preceding artifacts, then refuses the same commerce emission; neither
+full artifact command succeeds. Release audit remains 16/23: exact compiler
+self-reproduction passes, while release digest/source/asset metadata, source-bound
+benchmark/load evidence, runtime-boundary evidence and installed host/package
+integrity still fail. Compiler and native backend source were unchanged by this
+library, and the local host/compiler artifact identities remain unchanged.
+
+This implements typed claim policy, not authenticated JSON field extraction or
+the full public Session API. Object shape/presence/types, strict numeric/depth
+deserializer parity, trusted provider integration, CSRF binding and issuance
+remain gates. Compiled commerce and native credential delivery remain incomplete.
+The original production/zero-Rust objective remains open. Nothing was installed
+or deployed. Policy SHA-256:
+`61f16595599865d9e1f7ae5b616a55c9266cbec7d74d7c15713bd09800b58c07`.
+Full engine/CLI suites were not rerun for this library/test-only change; earlier
+results remain separate evidence. Logs: `/private/tmp/oxide-session-claim-policy-*.log`.
+
+### Strict Authentication Text And Recursive Unique-Key Syntax
+
+`AuthText` now owns bounded strict UTF-8 decoding in `.oox`, and the existing
+JSON syntax parser has an explicit recursive `parseUnique:` mode. Quoted decoded
+keys prevent control-character inventory injection; mode is passed per call,
+so failure/recovery cannot silently change the legacy duplicate policy. Default
+syntax parsing and last-value-wins tree materialization remain unchanged.
+The packaged driver joins the existing signed-envelope verifier, strict text
+decoder and unique-key parser without a new Rust primitive or security fallback.
+
+Four focused checks pass, covering 534 UTF-8 cases, malformed encodings,
+exact 8192/8193-byte boundaries, recursive/escaped duplicate keys and recovery.
+The JSON matrix includes 256-member objects and a duplicate at the end; the
+complete signed-envelope-to-strict-text/JSON pipeline executes in generated C
+with address/undefined-behavior sanitizers. Native evidence is macOS only.
+The existing four JSON syntax grammar/resource/scalar-child regressions pass.
+All 395 package checks across 250 harnesses and the subsequent compiler bootstrap
+pass. Typechecking validates 198 sources and 199 core symbols without duplicates;
+security audit, formatting, whitespace and editor metadata checks pass. The
+incomplete public security static-call refusal/recovery test also passes.
+Local regeneration emits 197 of 198 artifacts, including the changed parser and
+new policy/driver, before refusing unsupported commerce security emission.
+The new driver runs through `vm-artifact` with `authentication text checks passed`.
+Independent artifact verification reproduced the preceding artifacts, then
+refused the same commerce emission. Neither full artifact command succeeded.
+Release audit remains 16/23; exact compiler self-reproduction passes, while
+release digest/source/asset metadata, source-bound benchmark/load evidence,
+runtime-boundary evidence and installed host/package integrity still fail.
+No installed image or historical `status=ready` field certifies this source state.
+
+This is a structural prerequisite, not completed Session policy. Object shape,
+subject/role checks, unsigned expiry, CSRF binding and issuance are not yet
+implemented in the language-owned public API. The syntax parser preserves
+arbitrary number lexemes and its 64-container ceiling, unlike the host claims
+deserializer's representation/depth policy. Full parity remains an explicit
+gate, not a narrowed definition of completion. Public compiled security calls
+continue to refuse. Native credential delivery and platform/release acceptance
+remain open; no install or deployment occurred.
+Policy source SHA-256:
+`b8b78a1000ca26b6ad88d0592c5a6c5fb616b4d7b31b64c878d8af1275035a0c`;
+syntax parser source SHA-256:
+`b1d34c6f89c76820afdc514831e8b7b6c61187785047960ea0dce1090ba3329a`.
+Full engine/CLI suites were not rerun for this library/test-only change; earlier
+results remain separate evidence. Logs: `/private/tmp/oxide-auth-text-*.log`.
+
+### Language-Owned Authentication Envelope Before Session Claims
+
+Tracing the remaining commerce emission failure identified session verification's
+bounded canonical payload decoding as a dependency. `runtime/auth-envelope.oox`
+now owns canonical unpadded URL-safe base64 payload decoding and signed-envelope
+verification. Limits are explicit and bounded to 8192 bytes; keys require at
+least 32 bytes. The exact encoded payload is authenticated before decoding.
+Every attempt clears previously verified state, failures publish no payload,
+and previously returned immutable bytes survive later failure unchanged.
+No new Rust primitive, compiler/static-call escape hatch, implicit secret lookup,
+clock, network access, privilege grant or budget expansion was introduced.
+
+Three focused checks pass, including 413 differential decoder cases, 38 signed
+envelope cases, payload/signature tampering, all single-byte values, unused-bit
+aliases, padding/alphabet errors, arbitrary binary payloads and exact 4096/8192
+byte envelopes. Actual `.oox` compiler emission and generated native C execute
+with address/undefined-behavior sanitizers. The incomplete security static-call
+refusal/recovery test also passes. Typechecking validates 196 sources and 198
+core symbols without duplicates; security, formatting, whitespace and editor
+metadata checks pass. All 393 package checks across 249 harnesses and the
+subsequent compiler bootstrap pass. Local regeneration builds 195 of 196
+artifacts, including the new policy and driver, then refuses the existing
+unsupported compiled commerce security emission. Release audit remains 16/23:
+release digest/source/asset metadata, current source-bound benchmark/load evidence,
+runtime-boundary evidence and installed host/package integrity still fail.
+The built compiler's exact current-source self-reproduction passes in that audit.
+Independent artifact verification reproduced preceding artifacts and refused
+the same commerce emission. The new driver also executes through `vm-artifact`
+with `authentication envelope checks passed`. Neither the full artifact build
+nor independent verifier returned success. Native sanitizer evidence is macOS
+only; no current Linux acceptance is claimed.
+The compiler/native backend source
+was not changed by this policy library; previous combined-entry budget results
+are unchanged-source evidence, not new runtime scalability acceptance.
+
+This is envelope policy, not session acceptance: UTF-8/strict JSON claims parsing,
+duplicate keys, subject/role/expiry policy, session-to-CSRF binding, issuance and
+native credential delivery remain open. Non-JSON signed binary payloads are
+intentionally valid envelopes and must not be treated as authenticated sessions.
+The public compiled Session/Audit/Payment operations remain fail-closed. Nothing
+was installed or deployed; the broader production/zero-Rust objective is active.
+The policy source SHA-256 is
+`42cabefbe98d2a6b648e7ca8af1ffb9893153700c9619e27b4d365f382cabcff`.
+See `bytes.md` and `/private/tmp/oxide-auth-envelope-*.log`. The full engine and
+CLI suites were not rerun for this library/test-only change; their earlier
+results remain separate evidence, not acceptance of the new policy.
+
+### Private Secret Snapshot And Explicit Application Access
+
+Resolved package secrets now use `RuntimeOptions.secrets`, separate from public
+settings. Direct `Config` access cannot read or overwrite private bindings or
+the four reserved credential keys. Session, payment and diagnostics consumers
+require trusted bindings; source configuration cannot redirect payment policy.
+`Harness.activate` preserves private bindings and authentication policy and
+rejects protected replacements atomically. Explicit `Secret.bound` and
+`Secret.require` provide read-only application access; returned strings are not
+taint-tracked or zeroized. The commerce database locator uses that API while
+retaining public development SQLite configuration.
+
+All eight private-boundary tests pass, including source/VM harness activation,
+actual language-compiler emission, private/missing database lookup, scalar parent
+isolation and language-emitted native Config guards under address/undefined-
+behavior sanitizers. All four HMAC regressions pass, including native sanitizer
+execution. Focused commerce verification passes eight checks with two explicit
+live PostgreSQL checks ignored. CLI/artifact/server verification passes 124
+checks (105 + 7 + 12). All 391 package checks across 248 harnesses and the
+subsequent compiler bootstrap pass. Typechecking validates 194 sources and 196
+core symbols without duplicates; the security audit passes all 27 checks.
+Formatting, whitespace, LSP metadata and symbol checks pass. The approved local
+host was rebuilt only, SHA-256
+`4c5fb04c0a821dbd6d80cbd9613eef1cc427562b4497402b3c13b991cfd513d8`.
+
+Exact current-source compiler self-reproduction passes at 38,246,638 seed and
+37,607,737 reproduction instructions. Combined compiler/backend admission passes
+at 49,930,223 instructions/891,682 bytes and compiles executable hello bytecode
+in 11,790 instructions. HTTP application emission uses 25,388,566 instructions.
+The unchanged limits are 50 million instructions and 30 seconds. Only 69,777
+instructions remain for combined admission; this is not scalability acceptance.
+Approved local artifact regeneration built 193 of 194 sources, then refused
+`examples/commerce-webhook.oox` with `unsupported bootstrap bytecode static call
+emission`. The persisted compiler artifact SHA-256 is
+`93cc89bd80d464aecea14058a14ced04c150ec0e0bad4a3ad64c3fae2efd23f1`.
+Release audit remains 16/23: release package digest/source count/asset metadata,
+source-bound benchmark and load evidence, runtime-boundary evidence, and
+installed host/package integrity fail. The old manifest's `status=ready` is not
+current-source acceptance. Independent artifact verification reproduced the
+preceding artifacts, then stopped at the same unsupported commerce emission.
+Complete artifact acceptance remains open; neither verifier returned success.
+This supersedes the mutable-settings
+storage limitation in the earlier checkpoint below, not its unresolved release
+gates. Native Secret access explicitly refuses until a native provider exists;
+scalar child VMs do not inherit the parent snapshot. No install, broader release
+command, image promotion or deployment occurred. Production readiness and the
+full zero-Rust objective are not established.
+
+Verification logs: `/private/tmp/oxide-private-secrets-*-current.log`,
+`/private/tmp/oxide-private-secrets-current-final.log` and
+`/private/tmp/oxide-private-secrets-admission.log`.
+
+### Prevent Missing Profile Secrets From Inheriting Base Credentials
+
+Tracing trusted secret delivery exposed a bootstrap-host fallback bug: an unset
+selected secret reference could retain a base setting or base credential. A new
+regression reproduced it before the fix. Runtime options now merge effective
+declarations before environment access, then clear inherited values for selected
+secrets. Missing references leave the key absent, including built-in defaults;
+non-UTF-8 values fail with a deterministic key-only error. Explicit profile `set`
+overrides retain their documented semantics and suppress the overridden reference.
+Unselected references are not read. Empty/raw UTF-8 values are not normalized.
+
+Four new resolution regressions pass, including a ten-case overlay matrix,
+redacted non-UTF-8 errors, validation-before-lookup and actual `Session.issue`
+refusal with no token output when the selected secret is absent. All 123 optimized
+CLI/integration checks pass (105 CLI, 7 artifact-gate, 11 server).
+All 389 package checks across 247 harnesses and the subsequent compiler bootstrap
+also pass through the rebuilt local host. Typechecking
+validates 193 sources/196 core symbols without duplicates; the 27-check security
+audit, formatting and whitespace checks pass. Exact compiler self-reproduction
+still passes at seed 38,134,983 instructions/4,820 ms and reproduction
+37,497,787/4,644 ms, under unchanged 50-million/30-second limits.
+
+The approved local release executable was rebuilt, not installed or deployed.
+Its SHA-256 is `8a9da99d643f196934b4e87e14ffc07d29c9ae8a67d5d4820579278adadd09ea`.
+Compiler source and package bytecode were not changed by this host fix; persisted
+compiler SHA-256 remains
+`0939e9d57a3b0bbec653c041db1fbf761ab198af872c21a2271e799781c0d186`.
+Release audit remains 16/23, with release metadata, benchmark/load evidence,
+runtime-boundary and installed host/package integrity still failing.
+Independent artifact verification through the rebuilt host reproduces preceding
+artifacts, then reaches the existing unsupported compiled security emission in
+`examples/commerce-webhook.oox`. Complete artifact acceptance remains open.
+
+This fixes environment-reference overlay semantics, not secret provenance or
+storage isolation: resolved values still enter the mutable settings map. Native
+secret delivery, immutable credential access, complete compiled commerce/security
+providers, durable replay protection, current platform/installed-image acceptance
+and release evidence remain open. This host-side policy must be represented in
+the language-owned/native implementation before actual Rust removal. No release,
+image promotion or deployment occurred; production readiness is not established.
+Logs: `/private/tmp/oxide-secret-overlay-*.log`.
+
+### Recover Compiler Headroom Without Changing Admission Limits
+
+Function-call validation now dispatches declarations only for non-identifier
+records. An `ident ` record cannot equal `fn`, `msg` or `init`. Sixty-eight
+matched validation-state snapshots preserve diagnostics, cursor suffixes,
+previous-token state, lazy scope capture and local inference caches across
+valid/malformed calls, forward declarations, methods/initializers, nested and
+sibling scopes, CRLF and long identifier-heavy input. Compared with the previous
+branch placement, stress validation work falls from 966,813 to 934,045 steps;
+the older unfiltered baseline takes 1,106,077. No semantics or budgets were relaxed.
+
+Actual language-emitted compiler generations produce byte-for-byte identical
+complete outputs for the same current-source inputs. Compiler generation work
+falls from 37,665,606 to 37,500,166 instructions; combined-entry generation falls
+from 49,967,927 to 49,766,805 (887,998 identical emitted bytes). These paired
+measurements use expanded diagnostic budgets. Independent production admission
+passes under unchanged 50-million/30-second limits at 49,766,805 instructions,
+then the resulting artifact executes to compile runnable hello bytecode in
+11,790 instructions. HTTP application emission takes 25,386,991 instructions.
+Compared with the preceding accepted source, net combined work falls by 197,428
+after source growth; headroom rises from 35,767 to 233,195 instructions.
+
+Exact self-reproduction passes: seed 38,134,983 instructions/4,815 ms,
+reproduction 37,497,787/4,615 ms. All 119 optimized CLI/integration checks,
+the inference-cache regression, three native/source/VM webhook policy tests,
+compiled-security refusal/recovery, the 27-check security audit, typechecking
+(193 sources, 196 symbols, no duplicates), formatting and whitespace checks pass.
+Whole-engine and current Linux/native compiler image acceptance are not claimed.
+
+Two micro-optimizations were rejected: faster local return scanning and direct
+parameter exhaustion increased full source admission cost. Both are absent from
+production compiler source. The return-scan candidate remains an in-memory
+experiment, verified over 513 cases, paired outputs and native sanitizers; it is
+not an accepted compiler-budget improvement. See `compiler-budget-optimization.md`.
+
+All 389 package checks across 247 harnesses and the subsequent compiler bootstrap
+pass. Authorized local artifact regeneration builds 192/193 sources, then refuses
+unsupported compiled security emission in `examples/commerce-webhook.oox`.
+Release audit remains 16/23: released digest/source/asset metadata, source-bound
+benchmark/load evidence, runtime-boundary and installed host/package integrity
+still fail. Refreshed editor and symbol metadata pass. Local compiler artifact
+SHA-256: `0939e9d57a3b0bbec653c041db1fbf761ab198af872c21a2271e799781c0d186`.
+Post-build independent artifact verification reproduces preceding package
+artifacts, then reaches the same commerce security-emission refusal. Complete
+package artifact acceptance remains open; no earlier mismatch was bypassed.
+
+Complete compiled commerce/security providers, trusted secret delivery, durable
+replay protection, current platform/installed-image acceptance and release
+evidence remain open. Production readiness and Rust removal are not established.
+No installation, release, image promotion or deployment occurred.
+Logs: `/private/tmp/oxide-declaration-branch-*.log`.
+
+### Resolve The Local Inference Cache Disagreement
+
+The failing `compiler_local_type_cache_matches_scans_resets_and_bounds_repeated_work`
+regression is fixed. The uncached scan now checks for duplicate local declarations
+before returning an initializer type, agreeing with the existing index/cache's
+unknown result for ambiguous names. Tests assert that result explicitly rather
+than merely comparing implementations. Coverage includes nested/sibling/same-type
+shadows, uncaptured fallback, distinct names, alias propagation, cache reset,
+cycles and repeated-lookup work bounds. This does not add use-site lexical type
+resolution; legal runtime shadowing behavior is unchanged.
+
+Six surrounding scope tests and checked-invocation inference pass. The existing
+initializer-prefix differential was failing before comparison because its exact
+source fixture predated scope-guard indentation; that fixture is repaired, and
+all 12 cases plus the cursor-work assertion pass (118 instructions saved).
+Three ignored scope diagnostics/native experiments were not run and are not
+counted as passing. All 119 optimized CLI/integration checks pass. Whole-engine
+and current Linux acceptance are not claimed.
+
+Compiler self-reproduction passes under unchanged 50-million/30-second budgets:
+seed 38,296,627 instructions/3,189 ms; reproduction 37,659,607/3,089 ms.
+Combined compiler emission passes at 49,964,233 instructions (887,963 bytes),
+then executes to compile runnable hello bytecode in 11,798 instructions. HTTP
+application emission remains 25,452,548 instructions. Combined-entry headroom is
+only 35,767 instructions; budget expansion was not used.
+
+All 389 package checks and the subsequent compiler bootstrap pass. Typechecking
+validates 193 sources and 196 core symbols without duplicates. All three webhook
+policy regressions pass with the changed compiler, including generated-C sanitizer
+execution and signed-frame bounds. The security-emission refusal/recovery test,
+27-check security audit, formatting and whitespace checks pass. Authorized local
+artifact regeneration builds 192/193 sources, then stops at the same unsupported
+compiled security emission in `examples/commerce-webhook.oox`.
+After refreshing stale local editor metadata, release audit remains 16/23.
+Released digest/source/asset metadata, source-bound benchmark/load evidence,
+runtime-boundary and installed host/package integrity still fail. The initial
+audit's eighth failure was the editor metadata mismatch, not a cleared production
+gate. The refreshed compiler artifact SHA-256 is
+`5d5d4afba721e6d3a3d2c517e3bfdb4f52dbe1b46698d7f2452f1ec848fa90e0`.
+Post-build independent verification reproduces preceding package artifacts, then
+reaches the same commerce security-emission refusal. Complete package-artifact
+verification remains unaccepted; no mismatched artifact was bypassed.
+
+Production readiness remains unproven. Complete compiled commerce/security
+providers, trusted secret delivery, durable replay protection, current platform
+and installed-image acceptance and release evidence are still required. No
+installation, release, image promotion or deployment occurred.
+Logs: `/private/tmp/oxide-shadow-*.log`.
+
+### Verify Language-Owned Timestamped Webhook Decisions
+
+`runtime/webhook-signature.oox` now owns the exact timestamp/body signing frame,
+32-byte minimum key admission and inclusive millisecond freshness decision.
+Keys and current time are explicit trusted caller inputs; the class neither
+retrieves credentials nor samples a clock. Existing HMAC providers and the
+language-owned canonical decoder are reused. No new host policy primitive,
+budget increase or compiled Session/Audit/Payment provider was introduced.
+
+All three focused regressions pass: 115 differential decisions across source,
+bootstrap VM and actual language-emitted native C under address/undefined-behavior
+sanitizers, plus exact 8 MiB signed-frame native/VM acceptance and oversized-frame
+source/VM errors. Cases cover inclusive endpoints, zero tolerance, signed-integer
+extremes, short and UTF-8 keys, raw Unicode/NUL bodies, timestamp/body mutations,
+body-only legacy tags and malformed/noncanonical signatures. Repeated valid
+packets remain valid: this is freshness, not durable replay deduplication.
+
+All 389 package checks across 247 harnesses pass. Typechecking validates 193
+sources and 196 core symbols without duplicates. All 119 optimized CLI/integration
+checks, four HMAC dependency tests, four existing payment-webhook tests and the
+compiled-security refusal/recovery test pass. Formatting, whitespace and the
+27-check security audit pass. Whole-engine and current Linux execution are not
+claimed green.
+
+Exact compiler reproduction remains admitted at unchanged 50-million/30-second
+budgets: seed 38,280,608 instructions/3,452 ms, reproduction 37,643,990/3,337 ms.
+The combined compiler still emits at 49,948,152 instructions (887,619 bytes),
+then actually executes to compile runnable hello bytecode in 11,798 instructions.
+HTTP application emission passes at 25,452,548 instructions. Only 51,848
+instructions of combined-entry headroom remain.
+
+The authorized local artifact refresh builds 192/193 sources, including the new
+policy library and driver, then refuses `examples/commerce-webhook.oox` with
+`unsupported bootstrap bytecode static call emission`. Release audit remains
+16/23: released digest/source/asset metadata, source-bound benchmark/load reports,
+runtime boundary and installed host/package integrity are still failing gates.
+Post-build independent artifact reproduction reaches the same commerce refusal,
+with no preceding package-artifact mismatch; complete artifact verification is
+therefore still not accepted.
+
+Secure native credential delivery, complete compiled commerce providers, replay
+storage, Linux verification, shadowed-local inference and current release/image
+evidence remain open. Production readiness and actual Rust removal are not
+established. No installation, release, image promotion or deployment occurred.
+Logs: `/private/tmp/oxide-webhook-policy-*.log`.
+
+### Verify Canonical Signatures Without Rust Security Policy
+
+The next compiled-security dependency is implemented: the general
+`Bytes.verifyHmacSha256` CPU primitive and language-owned
+`runtime/auth-signature.oox`. It verifies exact 32-byte raw tags and decodes only
+canonical 43-byte unpadded URL-safe signatures. Existing RustCrypto,
+CommonCrypto/OpenSSL providers perform HMAC and timing-safe tag comparison;
+the decoder and canonical-bit policy stay in `.oox`. No HMAC algorithm was
+hand-written, no configured secrets are read, and no filesystem/network authority
+or runtime budget was added. See `bytes.md` for limits and policy boundaries.
+
+Four focused tests pass: RFC 4231 cases 1/2/3/6, all tag-byte mutations, wrong
+widths/types/arities, compiler recovery, source/VM/generated-C decoder agreement
+over 319 signatures, repeated verification/collection pressure and exact/over-limit
+input checks. Native private C executes under address/undefined-behavior
+sanitizers, including exact 8 MiB key and message acceptance. The existing SHA-256
+regression passes. Source fixtures construct controls explicitly so source-literal
+and JSON-literal escape grammars do not silently change the tested inputs.
+
+The combined compiler still passes unchanged 50-million/30-second admission:
+49,948,152 instructions, 887,619 emitted bytes, only 51,848 instructions of
+headroom. Its emitted artifact executes to produce runnable hello bytecode in
+11,798 instructions. HTTP application emission passes at 25,452,548 instructions.
+Exact compiler reproduction passes: seed 38,280,608 instructions/3,212 ms;
+reproduction 37,643,990/3,085 ms. More compiler headroom remains important before
+expanding the security provider surface.
+
+All 387 declared package checks across 246 harnesses and subsequent bootstrap
+pass, as do all 119 optimized CLI/integration checks. Typing validates 191 sources
+and 195 core symbols with no duplicates. The authorized local artifact refresh
+builds 190/191 sources, including the new class-only signature module and its
+driver; commerce webhook compilation still refuses unsupported compiled security
+emission. Session/Audit/Payment provider semantics, secret delivery, token claims,
+expiry/CSRF/replay policies, audit persistence and checkout are not implemented
+by this dependency. Their fail-closed regression remains intact. The scalar
+child VM lacks Bytes; there is no child crypto fallback to an outer host.
+
+Formatting, whitespace, the 27-check security audit and guarded hello generation/
+execution pass. Post-build independent artifact reproduction stops at the same
+commerce security-emission refusal. Release audit remains 16/23: released
+digest/source/asset counts, source-bound benchmark/load evidence, runtime boundary
+and installed host/package integrity still fail. The whole engine suite and
+Linux crypto execution are not claimed green. The native fixture helper now
+honors generated crypto linkage on Linux; `linux-native-verification.md` records
+the required current-source run rather than treating macOS evidence as portable.
+
+Local host SHA-256:
+`800cdd9fd89f5c1733efc3e1c6ee0c54b916c2e2287572501d647be9c961eb4f`;
+persisted compiler SHA-256:
+`c5a9ecd2a6aa6e4f7114fb61c0bfe8f798edd16fdf990b1b7178be91b31b4201`.
+No installation, release, image promotion or deployment occurred. Linux/provider,
+installed-image, shadowed-local inference and release evidence gates remain open;
+production readiness and Rust removal are not established.
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib crypto_hmac -- --include-ignored --test-threads=1 --nocapture
+```
+
+Logs: `/private/tmp/oxide-hmac-*.log`.
+
+### Admit The Combined Compiler With Exact Import Gating
+
+The `.oox` import pass retains its cheap substring fast path, then requires an
+exact normalized `import` record through the existing `hasDeclaredName:records:`
+contract. Identifiers and string literals containing that substring no longer
+trigger a full token scan. Real imports retain recursive resolution, path safety,
+source/depth limits, cycle detection, library-main stripping and error order.
+No host parsing primitive, runtime budget or filesystem authority was added.
+
+Seventy-one matched import/state fixtures pass, including real temporary-file
+graphs, LF/CRLF, empty/truncated records, unsafe/missing imports and cycles.
+Explicit expectations check error classes, deduplicated source counts and stripped
+library mains. Long false-positive scanning falls from 262,166 to 57 instructions.
+Paired complete outputs are unchanged: compiler emission uses 38,713,848 versus
+37,621,403 instructions (661,381 identical bytes), and combined emission uses
+50,982,893 versus 49,890,542 (885,854 identical bytes). These paired measurements
+use diagnostic expanded limits; separate production-budget acceptance follows.
+
+The existing combined-entry regression now enforces both unchanged defaults,
+50 million instructions and 30 seconds, instead of its former expanded time
+allowance. It passes at 49,890,542 instructions, leaving only 109,458 headroom.
+The emitted combined artifact then actually executes to compile hello into 364
+bytes of runnable bytecode in 11,798 instructions; execution prints the expected
+greeting. HTTP application emission also passes at 25,452,338 instructions
+(242,298 bytes). Exact compiler self-reproduction passes: seed 38,255,213
+instructions/3,249 ms; reproduction 37,619,024/3,156 ms. This proves executable
+language-owned compiler behavior on the bootstrap host, not Rust removal or a
+current native installed image.
+
+Clearing the combined-entry ceiling exposed a packaging bug: build demanded
+`entry main` from explicitly declared class-only libraries. Build and independent
+artifact verification now share role-sensitive entry admission. Library artifacts
+remain unchanged, with no synthetic main; compiler/application/example entries,
+legacy application-role sources and configured package main still require it.
+A new CLI test proves direct VM execution still refuses an entryless library.
+All 119 optimized CLI/integration checks pass. See `package-system.md` for the
+library contract. Installation, release, image promotion and deployment remain
+unauthorized and were not performed.
+
+The authorized local build now refreshes 188 of 189 sources, including the
+combined entry and class-only package libraries. Its remaining failure is
+`examples/commerce-webhook.oox`: `unsupported bootstrap bytecode static call
+emission`. Session/Audit/Payment compiled security calls are intentionally
+fail-closed; no no-op provider, fake entry or skip was introduced to make that
+example pass. Implementing and verifying that security surface remains a real
+package-completion gate. The artifact tree is still partial.
+
+Independent artifact reproduction, rerun after the build terminated, reaches
+the same commerce security-emission failure. The targeted security refusal and
+recovery regression passes; the compiler does not silently omit those calls.
+Guarded hello generation/execution pass. Release audit remains 16/23, with
+released package digest/source/asset counts, source-bound benchmark/load evidence,
+runtime boundary and installed host/package integrity still failing.
+
+All 385 declared package checks and subsequent compiler bootstrap pass; typing,
+formatting, whitespace and the 27-check security audit pass. The local host
+SHA-256 is `c9e000e9e7b071a60b7982ab2faa6b67e9edc36e7ce3defb1d95339fb3d7b363`;
+persisted compiler SHA-256:
+`57e3b2e92cc632ab6790733f08c1fdae1881480797afd31144b822d7a92ca4fd`.
+
+The preexisting nested-shadowing local-inference mismatch described below remains
+open, as do native/platform/runtime and release evidence gates. Passing this
+compiler budget gate does not establish production readiness.
+
+Focused reproduction:
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib compiler_exact_import -- --include-ignored --test-threads=1 --nocapture
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib compiler_combined_entry_compiles_within_package_instruction_budget \
+  -- --test-threads=1 --nocapture
+```
+
+Logs: `/private/tmp/oxide-exact-import-*.log`.
+
+### Prefilter Scope Capture Dispatch
+
+Measured profiling identified scope capture as a leading compiler cost; the
+previous failure frame in message-arity indexing was not cost attribution.
+`validationScopeTokenAt:cursor:` now uses a shared substring prefilter for `let`,
+`lbrace` and `rbrace`, retaining the original exact checks. Partial, empty and
+brace-like records still pass through those exact checks without acquiring token
+semantics. Cursor advancement, scope publication, initializer invalidation and
+checked-invocation capture are unchanged and remain implemented in `.oox`.
+
+Three focused checks pass: 1,480 matched state snapshots, a generated-C sanitizer
+differential with 70 matching observations over ten file-backed scopes, and
+complete emitted-output equality. Long-scope work falls from 368,818 to 245,937
+instructions (33.3%). Matched compiler emission is 661,147 identical bytes at
+39,372,471 versus 38,704,731 instructions. Combined emission is 885,620 identical
+bytes at 51,800,249 versus 50,973,359 instructions: 826,890 saved, still 973,359
+above the unchanged production ceiling. Paired whole-output measurements use
+expanded diagnostic limits, not release acceptance.
+
+Exact self-reproduction passes under the unchanged 50-million/30-second limits:
+seed 39,338,362 instructions/3,313 ms; reproduce 38,702,352/3,206 ms. The approved
+local rebuild refreshed 56 sources, then the combined entry again exceeded the
+instruction ceiling, this time in `bytecodeCallPushes:` instruction 67. The tree
+remains partial; the new stop frame is not a cost diagnosis. No installation,
+release, native-image promotion or deployment occurred. Local host SHA-256 is
+unchanged at `2356423c7d3d391f5e3a60f3c251bb9194bf99570bee6e9b3e0bfab78c06cd8b`;
+the persisted compiler SHA-256 is
+`c40cc1d0e2793eb88aee00ae185fe265fb690d2a957625abff6c80bc634d8844`.
+Production readiness is not established.
+
+Scope, static-call, function-call, condition and cursor-position regression
+groups pass, as do all 117 optimized CLI/integration checks. A broader check,
+`compiler_local_type_cache_matches_scans_resets_and_bounds_repeated_work`, still
+fails its nested-shadowing comparison: the legacy uncached scan reports
+`Number` for `a`, while the cached lookup reports unknown. A differential replay
+with the unmodified scope scanner reproduces exactly the same observations
+(`a`: Number/unknown, `b`: unknown/unknown). This preexisting inference mismatch
+is not fixed by the dispatch optimization; the failing assertion was retained,
+and the whole engine suite is not claimed green. This is a separate correctness
+gate, not merely an instruction-budget issue.
+
+All 385 declared package checks across 245 harnesses and subsequent compiler
+bootstrap pass. Package typing (189 sources, 194 core symbols, no duplicates),
+formatting, whitespace and the 27-check security audit pass. Guarded hello
+bytecode generation/execution pass. Independent package-artifact verification
+fails at the same combined-entry ceiling; release audit remains 16/23, with
+released package digest/source/asset counts, source-bound benchmark/load evidence,
+runtime boundary and installed host/package integrity unresolved.
+
+Focused reproduction:
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib compiler_scope_dispatch -- --include-ignored --test-threads=1 --nocapture
+```
+
+Logs: `/private/tmp/oxide-scope-dispatch-*.log`; measured baseline profile:
+`/private/tmp/oxide-next-compiler-profile.log`.
+
+### Retain Library Segments With Cursor Prefixes
+
+TokenCursor now exposes `prefix:` across the interpreter, bytecode VM,
+language-owned scalar VM and native C. The query joins the first N normalized
+records of the cursor's original input without moving it. The `.oox` compiler
+uses retained segments to remove library entrypoints instead of appending and
+counting every retained token. Parsing and block diagnostics remain in `.oox`.
+
+Six library-filter tests pass, including 305 matched output/diagnostic snapshots,
+empty records across 16,384-record boundaries, malformed blocks, and generated-C
+address/undefined-behavior sanitizer execution with more than 16,384 retained
+segments. Three prefix contract tests, four position regressions and four block
+regressions pass. The native text snapshot validator now derives its no-CR flag
+during strict UTF-8 validation, enabling existing fast suffix views for CR-free
+files. Mixed CRLF and terminal lone-CR file input still normalizes correctly.
+Invalid UTF-8 snapshots still fail before user code executes. Budgets, cursor
+quotas and filesystem authority are unchanged.
+
+Long-stream library filtering falls from 680,309 to 460,289 instructions (32.3%).
+Matched whole compiler output remains 661,004 identical bytes at 39,357,319
+instructions on both versions. Combined output remains 885,477 identical bytes,
+falling from 52,609,056 to 51,784,837 instructions. This paired diagnostic uses
+expanded limits; it is still 1,784,837 above the production ceiling, not release
+acceptance. Exact two-generation self-reproduction passes unchanged limits:
+seed 39,990,351 instructions/3,443 ms, reproduce 39,354,940/3,233 ms.
+
+The authorized local host rebuild and artifact regeneration were performed,
+without installation, native-image promotion or deployment. The build refreshed
+56 sources then failed the combined entry at 50 million instructions in
+`bytecodeMessageArityBucket:` instruction 49. That stop frame is not cost
+attribution. The artifact tree remains partial. Current local host SHA-256:
+`2356423c7d3d391f5e3a60f3c251bb9194bf99570bee6e9b3e0bfab78c06cd8b`;
+persisted compiler SHA-256:
+`79afcdf29b65064a51999fe4fd1792e4cfd2b065483004ed2ac5018dd2056872`.
+Production readiness is not established. Historical checkpoints below do not
+certify the current source tree or close remaining release/native/platform gates.
+
+All 385 package checks across 245 harnesses and subsequent compiler bootstrap
+pass, as do all 117 optimized CLI/integration checks. Final package typing,
+formatting, whitespace and the 27-check security audit pass. Independent
+package-artifact verification fails at the combined entry's same instruction
+ceiling; guarded hello bytecode generation and execution pass. After refreshing
+editor metadata, release audit remains 16/23: released digest/source/asset counts,
+source-bound benchmark/load evidence, runtime boundary and installed host/package
+integrity fail. The native snapshot orchestration tests also pass; they do not
+certify a current installed native image or Linux acceptance.
+
+Focused reproduction:
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib compiler_library_main -- --include-ignored --test-threads=1 --nocapture
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib cursor_prefix -- --include-ignored --test-threads=1 --nocapture
+```
+
+Current logs: `/private/tmp/oxide-library-prefix-final.log` and
+`/private/tmp/oxide-prefix-*.log`. The whole engine suite is not claimed complete.
+
+### Read Cursor Positions At Declaration Boundaries
+
+`SourceCursor` and `TokenCursor` now expose a zero-argument, read-only Number
+query, `position`. It reports consumed Unicode scalars or normalized token
+records, not UTF-8/CRLF bytes. Empty records count, lookahead does not advance it,
+borrowed handles share it, and EOF reads saturate. The source interpreter,
+bytecode VM, language-owned scalar VM and generated C backend implement the same
+operation. Native C exposes bookkeeping it already maintained; cursor layout,
+resource limits and authority do not change. This is a general cursor primitive,
+not a Rust compiler parsing/validation shortcut. See `token-buffer.md` for the
+contract and the scalar/native runtime docs for implementation boundaries.
+
+The language-owned static-call, function-call and condition validation passes now
+read this position only after a declaration, instead of maintaining per-token
+Number counters. Forty historical state snapshots preserve diagnostics, scope
+capture, inferred types, initializer maps, previous-token publication and cursor
+tails. Long-stream validation work falls from 2,195,626 to 1,933,474 instructions
+(about 11.9%). Matched language-emitted compiler generations preserve complete
+output: compiler emission uses 40,150,391 versus 39,332,894 instructions (660,776
+identical bytes); combined emission uses 53,565,895 versus 52,567,135 (884,741
+identical bytes). The combined saving is 998,760 instructions, still 2,567,135
+above the production ceiling. The paired comparison uses diagnostic expanded
+limits, not release acceptance.
+
+Four new checks pass, including generated-C address/undefined-behavior sanitizer
+execution, AST/VM/scalar equivalence, Unicode/NUL traversal, empty source/token
+inputs, borrowed handles, nonadvancing lookahead, EOF saturation, ordinary object
+methods named `position`, and wrong arity for both cursor kinds. Seventeen
+affected scope/call/condition regressions and two existing scalar cursor
+alias/limit/reset/compiler-sized-input regressions pass. Two historical source
+rewrite anchors were updated to the equivalent declaration-position expression;
+their diagnostic/cost assertions were not weakened. The whole engine suite and
+unrelated compiler regressions are not claimed complete.
+
+The approved local optimized host was rebuilt; SHA-256 is
+`8546165267631ba82eba27690a1c7f11ded12d9666c5174b33c957a2d5272520`.
+Exact two-generation self-reproduction passes the unchanged 50-million/30-second
+limits: seed 39,965,189 instructions in 3,284 ms; reproduction 39,330,515 in
+3,353 ms. All 385 package checks across 245 harnesses and subsequent bootstrap
+pass. All 117 optimized CLI/integration tests pass serially with loopback access.
+Typing, formatting, whitespace and security checks pass.
+
+The approved local artifact refresh again builds 56 sources, then fails the
+combined entry at 50 million instructions. Its stop frame is now
+`bytecodeNextBlockStatement:buffer:` at instruction 26, not cost attribution.
+The artifact tree remains partial, and independent package-artifact verification
+fails the same ceiling. The persisted compiler reproduces exactly, guarded hello
+compilation/execution pass, and its SHA-256 is
+`4495c3fc81947365a0cae8b009600f82ca68ef52614f1ed4e2436c80766888e8`.
+The audit remains 16/23: released package digest/source/asset counts,
+benchmark/load evidence, runtime boundary and installed host/package integrity
+remain failed. No native-image promotion, installation or deployment occurred.
+Production readiness is not established.
+
+Reproduce the four new checks:
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib cursor_positions -- --include-ignored --test-threads=1 --nocapture
+```
+
+Logs: `/private/tmp/oxide-cursor-position-{final,regressions,scalar-regressions,release-host,self-reproduction,package,cli,typecheck,security,build,artifact-verify,release-audit,hello-run}.log`.
+
+### Specialize Full String Lexing
+
+The language-owned compiler now selects normal versus import-only string lexing
+once, before scanning characters. Normal lexing no longer tests the import
+capture/emit flags on every character. The existing projection implementation is
+retained as `lexImportStringCursor:`. Escapes, raw-newline/EOF diagnostics, cursor
+consumption and public lexer-state publication remain unchanged. No Rust compiler
+shortcut, new host intrinsic or production resource-limit change is involved.
+
+A historical differential test preserves 1,776 token/state snapshots across
+normal/import/normal mode switches, malformed strings, escaped newlines, Unicode,
+long strings and the current compiler/backend sources. Two normal passes over the
+long fixture fall from 1,573,506 to 1,376,884 instructions (about 12.5%). The earlier
+string-lexer regression also passes again, saving 163,828 instructions against its
+historical baseline. Both existing lexer boundary/large-buffer tests and five
+focused scope tests pass. The prior unpromoted scope-cache diagnostic also passes
+after the shared paired-generation test helper was extracted; it still exceeds
+53 million combined-entry instructions and remains unpromoted.
+
+The paired language-emitted compiler diagnostic preserves complete output for
+matched current inputs. Compiler emission uses 40,270,745 versus 40,177,671
+instructions (661,262 identical bytes); the combined entry uses 53,961,113 versus
+53,587,791 (885,065 identical bytes), saving 373,322 instructions. These comparison
+runs use diagnostic 200-million-instruction/180-second limits, not release
+acceptance. The actual two-generation exact-reproduction probe separately passes
+unchanged 50-million-instruction/30-second limits: seed 40,810,384 instructions in
+4,587 ms, reproduction 40,175,292 in 4,343 ms.
+
+A new generated-C test uses the actual `.oox` compiler to emit a lexer fixture,
+then the `.oox` native backend to lower it. Its executable runs under the normal
+native limits with AddressSanitizer and UndefinedBehaviorSanitizer enabled and
+matches all 8,737 VM-output bytes across six interleaved fixtures. Only the private
+fixture source is granted. The backend's VM lowering stage uses diagnostic
+limits; this is focused native execution evidence, not full native-compiler
+self-reproduction, native-image promotion, Linux or zero-Rust acceptance.
+
+The full `bin/oox test` exits 0 with 385 checks across 245 harnesses, followed by
+bootstrap. All 117 optimized CLI/integration tests pass serially with loopback
+access. Typing passes 189 sources and 194 symbols with zero duplicates; language
+formatting, whitespace and security checks pass. No full engine-suite or broader
+compiler-regression completion is claimed.
+
+After exact self-reproduction passed, the previously approved local artifact
+build refreshed 56 sources, including the compiler, then failed the combined
+entry at 50 million instructions. The new stop frame is `bytecodeAfterCall:` at
+instruction 24, not a whole-program cost attribution. The artifact tree remains
+partial. Independent package-artifact verification fails the same limit, while
+the persisted compiler reproduces exactly and guarded hello compilation/execution
+pass. Its SHA-256 is now
+`c7bb918843fba2d245f379a11aa070c54b9c172b7ebbe6b5ebd0d72085249bbc`.
+The optimized host remains
+`bd0ce8e53774d6d05342386477a8968ba3f8cda5388c1ebe799dce868983ad8a`.
+
+The refreshed release audit still passes 16/23 checks; old release package
+digest/source/asset counts, benchmark/load evidence, runtime boundary and installed
+host/package integrity remain failed. No release, installation or deployment ran.
+Production readiness is not established. Logs:
+`/private/tmp/oxide-full-string-{lexer,native,self-reproduction,historical,boundaries,scope,cache-diagnostic,package,cli,typecheck,security,build,artifact-verify,release-audit,hello-run}.log`.
+
+Reproduce the three new checks (including the private generated-C executable):
+
+```sh
+cargo test --release --offline --locked --manifest-path bootstrap/engine/Cargo.toml \
+  --lib compiler_full_string_lexer -- --include-ignored --test-threads=1 --nocapture
+```
+
+### Evaluate Scope Capture Reuse Without Promotion
+
+A test-only compiler variant caches lexical scope/initializer captures by exact
+source text, declaration kind and position. It resets per compilation and source
+change, restores copied initializer data, clears inferred types and leaves the
+secondary alignment cursor untouched on hits. Production `.oox` code, execution
+limits, launchers, executable and persisted compiler artifacts are unchanged.
+
+Two focused tests pass: 64 matched validation-state snapshots across eight
+valid/invalid/truncated/shadowed inputs and repeated passes, plus direct cursor,
+source-invalidation and restored-map isolation checks. Inferred type maps and
+names are deliberately poisoned before restore to verify both are cleared.
+The long focused fixture drops from 2,289,338 to 1,636,670 instructions.
+
+An opt-in paired diagnostic first creates both language-emitted compiler
+generations, then compares complete output for identical current inputs. The
+compiler input emits identical 658,956-byte artifacts at 40,139,326 versus
+38,816,765 instructions. The combined `oox-native.oox` input emits identical
+882,759-byte artifacts at 53,822,094 versus 53,399,694 instructions: only 422,400
+fewer (about 0.8%), still 3,399,694 above the production ceiling. The diagnostic
+uses 200 million instructions and 180 seconds for the comparison; these are not
+release-acceptance limits. Neither output is published. The cache is **not
+promoted**: focused savings do not close the package-build gate, and native
+copying/allocation behavior and performance have not been verified for it.
+
+Five focused scope tests pass, with the whole-input diagnostic separately passing.
+The full `bin/oox test` exits 0: 385 checks across 245 harnesses pass, followed by
+bootstrap. All 117 optimized CLI/integration tests pass serially with loopback
+access; the initial sandboxed run denied socket creation in two tests, not
+application assertions. Typing validates 189 sources and 194 symbols with zero
+duplicates. Language formatting, whitespace and security checks pass.
+
+`verify-compiler-artifact` still exits 1 on the combined entry at 50 million
+instructions; `release-audit` still reports 16 passing checks and seven failures
+(old package digest/source/asset counts, benchmark, load, runtime boundary and
+installed package/host integrity). The optimized executable and persisted compiler
+retain the hashes recorded below. No `build`, `release`, `install` or deployment
+command ran for this experiment. No production-readiness gate is closed. Logs:
+`/private/tmp/oxide-scope-cache-language-generations.log` and
+`/private/tmp/oxide-scope-cache-{scope-regressions,package,cli-unsandboxed,typecheck,security,artifact-verify,release-audit}.log`.
+
+### Verify The Rebuilt Local Release Bootstrap
+
+With explicit approval, the local optimized command host was rebuilt offline
+from the current worktree. Its SHA-256 is
+`bd0ce8e53774d6d05342386477a8968ba3f8cda5388c1ebe799dce868983ad8a`.
+The repository launcher selects that release executable and now accepts the
+current manifest, including migration assets. No new compiler optimization or
+runtime-budget change was made in this milestone; the prior debug-host deadline
+failures must not be confused with this optimized host's measured results.
+
+`vm-bootstrap compiler/ooxc.oox` passes through the actual source-AST compiler
+and subsequent VM execution. The optimized in-memory exact-reproduction test
+also passes under the unchanged 50-million-instruction/30,000-ms limits: seed
+emission uses 40,769,733 instructions in 4,376 ms, and language-candidate
+reproduction uses 40,136,947 instructions in 4,540 ms. Emitted candidate bytes
+reproduce exactly. These are local macOS ARM64 Rust-hosted bootstrap results,
+not standalone native-image, zero-Rust or Linux acceptance.
+
+The full repository `bin/oox test` command exits 0: all 385 checks across 245
+harnesses pass, followed by the compiler bootstrap stage. All 117 optimized CLI
+unit/integration tests pass serially. Fifty-eight focused optimized VM/compiler,
+deadline and budget-reset regressions pass; unrelated diagnostic tests remain
+ignored. Both opt-in PostgreSQL commerce/migration-concurrency tests pass under
+the optimized profile using private temporary Unix-socket clusters, without an
+existing database. Typing passes 189 sources and validates 194 symbols with zero
+duplicates; language formatting, whitespace and security audit (27 checks,
+zero warnings) pass. This does not close the previously observed broader compiler
+comparison/cost-test failures or substitute for the unrun full engine test suite.
+
+After exact in-memory reproduction passed, a separately approved local
+`bin/oox build` regenerated 56 source artifacts, including the compiler, then
+exited 1 on `oox-native.oox` at the unchanged 50-million-instruction ceiling.
+The active failure frame is `invalidateBytecodeTransientMessageArity:` during
+class-message emission; it is a stop location, not whole-program cost attribution.
+The supported build publishes incrementally, so the artifact tree is partially
+rebuilt, not a complete/current 189-source package. No build-complete claim is
+made. Independent `verify-compiler-artifact` passes the compiler self-check but
+fails the package check on the same combined entry and ceiling.
+
+The persisted compiler is now source-current and exactly self-reproducing;
+its SHA-256 changed from
+`697a92ac8534cb04aa6dbd56c3049933891591a198ef64f7e585495603a26533` to
+`7fe5c82afd1ba93bdc0905b7ad0f222b71a9f99bab6e671b66e2a4ff8d3b12d2`.
+Guarded `bytecode examples/hello.oox` and persisted-artifact hello execution
+pass. The final release audit passes compiler self-reproduction and reports
+seven failures, or 16 of 23 passing checks: release package digest, released
+source count (173 versus 189), released asset count (19 versus 21), source-bound
+benchmark/load evidence, runtime boundary and installed-host/package integrity
+remain failed. The build/package-verifier instruction failure remains an open
+gate even though the audit's narrower compiler-only self-check is green.
+
+Only local executable/build artifacts were authorized and regenerated. No
+`release`, `install` or deployment command ran. The installed manifest retains
+SHA-256 `6b815a8376ad81689e4d318084f96ea9b6e6a2ad878fcb76bbe37cc5546fa1e5`;
+the installed host/bundle remain old. Zero-Rust/native, complete package build,
+installed-only, provider, Linux, staging and deployment acceptance remain open.
+Production readiness is not established, and 16/23 is not overall completion.
+Logs: `/private/tmp/oxide-release-host-{rebuild,typing,bootstrap,self-reproduction,package,cli,regressions,postgres-live,format,security,artifact-build,artifact-verify,hello-bytecode,hello-run,release-audit}.log`.
+
+### Bound Declaration Dispatch In Validation
+
+A completed whole-seed profile now reports instruction attribution even if seed
+execution fails. Before this change, its expanded-time diagnostic seed used
+41,975,641 instructions, and the combined root used 55,301,077 instructions. The
+combined result exceeds the production 50-million ceiling; the diagnostic's
+200-million combined-stage allowance and 180-second deadline are not acceptance.
+Function-call, static-call and condition validation are major contributors, not
+just the debug-source frame where an earlier deadline happened to expire.
+
+Those three `.oox` validation loops now prefilter declaration candidates against
+the fixed `fn\nmsg\ninit` vocabulary. Exact comparisons still decide whether a
+token starts a declaration; empty strings, substrings, lookalikes and literal
+tokens do not become declarations. No host intrinsic, AST shortcut, production
+budget or default launcher changed. Diagnostic priority, scope capture/invalidation
+and end-of-input previous-token publication remain unchanged.
+
+A new historical differential test compares 36 validation-state snapshots,
+including diagnostics, local-type/initializer caches and cursor tails, across
+valid and invalid calls, initializers/messages, conditions, lookalikes and long
+nondeclaration streams. The long-stream work falls from 1,298,597 to 1,097,893
+instructions, with a required minimum 10% reduction. An ignored paired whole-seed
+test compiles the same test-owned frozen compiler input using both implementations:
+the emitted bytecode is identical and parses successfully. Work falls from
+41,975,648 to 40,740,078 instructions (1,235,570 fewer, about 2.9%). Both runs retain
+the 50-million instruction ceiling but use expanded diagnostic time. This proves
+matched-input instruction savings, not production-deadline success, native
+acceptance, candidate self-reproduction or hostile-writer snapshot safety.
+
+All 21 selected scope, validation, condition, debug and block regressions pass;
+the paired whole-seed diagnostic separately passes. Fourteen selected package
+harnesses pass 15 checks. All 100 CLI unit tests and six artifact-gate integrations
+pass. A server integration initially failed because its chosen loopback port was
+already occupied; all 11 server integrations pass when rerun serially. All 767
+tooling tests pass serially with unchanged per-test deadlines. Debug build, typing
+(189 sources), language formatting, whitespace and security audit (27 checks,
+zero warnings) pass. This is focused verification, not a full package-suite pass;
+the previously discovered broader compiler comparison/cost failures are not
+closed by these selections.
+
+The actual `vm-bootstrap compiler/ooxc.oox` path still fails in its source-AST
+compiler stage at the unchanged 30,000-ms deadline. The independent in-memory
+VM candidate probe also fails during seeding at 30,001 ms after 40,203,091
+instructions, before candidate reproduction. No compiler artifact, release host,
+installation or launcher was promoted. The full aggregate package command,
+zero-Rust/native, installed-only, Linux/provider, staging and deployment acceptance
+remain incomplete. Production readiness is not established.
+
+The first audit also detected stale source-line positions in the generated symbol
+index. Supported `symbols` and `lsp-info` commands through the updated debug host
+regenerated local source metadata, validating 194 symbols with zero duplicates.
+The final audit passes both exact editor-metadata checks and reports eight
+failures, or 15 of 23 passing checks. Remaining failures are package digest,
+compiler self-reproduction, released source/asset counts, benchmark/load evidence,
+runtime boundary and installed-host/package integrity. Regenerating local editor
+metadata does not update the released/installed host or prove zero-Rust editor
+operation. This check count is not overall project completion.
+Logs: `/private/tmp/oxide-seed-profile-before.log` and
+`/private/tmp/oxide-declaration-dispatch-{focused,whole,regressions,build,cli,serve-serial,package,tooling,typing,format,security,bootstrap,production-vm,release,symbols,lsp,release-final}.log`.
+
+### Reduce Language-Owned Block Extraction Work
+
+The `.oox` compiler's statement-block extractor now tests membership in the fixed
+`lbrace\nrbrace` vocabulary before its exact brace comparisons. This removes the
+per-token first-character extraction without introducing a Rust compiler shortcut
+or changing the host ABI. Membership is only a prefilter: empty strings, substrings,
+prefix/suffix lookalikes and brace-like string literals are never accepted as
+braces unless they equal an admitted token. Nesting, copied tokens, cursor tails
+and unterminated-block diagnostics retain their prior behavior.
+
+A historical differential regression covers 17 scanner inputs and four complete
+compiler emissions. Emitted bytecode remains identical and executes the expected
+conditional, nested loop, shadowed-local and brace-like literal results. Scanner
+work falls from 39,589 to 31,078 VM instructions on that corpus; the regression
+requires at least 15% savings. All four selected block tests pass, including the
+existing exhaustive token-boundary and diagnostic checks. The older long-block
+comparison also passes (426,077 versus 327,776 instructions against its earlier
+unfiltered baseline). These are local instruction counts, not whole-bootstrap
+wall-time or native performance acceptance.
+
+Fourteen selected control-flow, shadowing, statement-buffer and receiver package
+harnesses pass all 19 checks. All 100 CLI unit tests and 17 command integrations,
+debug build, typing (189 sources), language formatting, whitespace checks and the
+security audit (27 checks, zero warnings) pass. The aggregate package command was
+not rerun; the preceding milestone's 385 harness passes do not certify the changed
+compiler's entire package or its subsequent bootstrap stage.
+
+All 767 tooling tests pass with `node --test --test-concurrency=1 scripts/*.test.mjs`
+and unchanged per-test deadlines. A parallel run recorded 721 passes and 46
+failures involving subprocess startup/execution deadlines; it is not certified
+by the serial pass. A sandbox-restricted compiler-image permission failure also
+passes in a separate 78-case run with the required filesystem access.
+
+A broader 175-test compiler selection recorded 165 passes, six failures and three
+ignored cases before its remaining native test was deliberately stopped. One
+failure was the new fixture's initial test-only call-depth setup, corrected and
+separately verified using the established compiler-test stack/depth settings.
+The other failures remain unresolved: local-type-cache comparison, library-main
+prefilter cost, string-lexer cost, symbol-dispatch cost and current-source compiler
+seed execution exceeding 50 million instructions in the expanded-time diagnostic.
+No thresholds were weakened to hide them. A second production candidate for
+library-main stripping still missed its cost assertion and was discarded; that
+production path is unchanged. This broader selection is not a passing suite.
+
+The retained-source, non-publishing compiler self-reproduction probe still fails
+in its seed phase at the unchanged 30,000-ms deadline (30,009 ms observed,
+34,034,290 instructions). It does not reach candidate self-reproduction. No
+compiler artifact, release executable, default launcher or installation was
+promoted. Exact compiler freshness, native/zero-Rust acceptance, installed-only,
+provider, Linux, staging and deployment gates remain open. Production readiness
+is not established. The final release audit still passes 14 of 23 checks, with
+nine failures: package digest, compiler self-reproduction, released source/asset
+counts, benchmark/load evidence, runtime boundary, installed-host/package
+integrity and LSP metadata. In this final run, the persisted compiler's
+self-reproduction check also reaches its 30,000-ms deadline during debug-source
+metadata emission; the earlier milestone's completed-but-different result is not
+a stable deadline pass.
+Logs: `/private/tmp/oxide-block-scan-{before,after,fixtures,final-focused,compiler,package,cli-focused,build,typing,format,security-final,release-final,candidate-retained}.log`.
+Tooling logs: `/private/tmp/oxide-block-scan-tooling-final.log`,
+`/private/tmp/oxide-block-scan-tooling-serial.log` and
+`/private/tmp/oxide-block-scan-image-escalated.log`.
+
+### Share Immutable Bootstrap VM Function Tables
+
+Bootstrap bytecode function clones now share immutable instruction and label
+tables through reference-counted handles instead of deep-copying both tables
+on each call. Parameters and execution-frame state retain their existing
+ownership. Three regression tests cover shared table identity, independent
+receivers/recursive frames and repeated top-level execution, and test-only
+copy-on-write instrumentation. Existing compiler instrumentation remains covered.
+No instruction, call-depth or wall-clock limit was increased.
+
+An ignored debug microdiagnostic executes 10,000 two-instruction calls against a
+function with 512 labels. Its local elapsed time fell from 1,130 ms before the
+change to 23 ms in the final run, with the same charged instruction count. This
+measures metadata-copy overhead, not whole-compiler or native performance.
+An additional ignored, non-publishing compiler probe uses a Rust-emitted VM seed
+and the current compiler source with the production 50-million-instruction and
+30,000-ms budgets. Its final seed phase still fails at 30,001 ms after 40,790,429
+steps; candidate self-reproduction is not established. The probe runs in an
+isolated repository-cwd child and does not rewrite compiler artifacts.
+
+Locked offline verification passes all 32 selected bytecode VM tests, the three
+sharing regressions plus the explicitly enabled microdiagnostic, callback
+signature/checked/borrowed selections, execution deadline and budget-reset tests,
+and compiler allocation instrumentation. All 100 CLI unit tests and 17 command
+integrations pass. The full debug-host package harness phase passes 385 checks
+with zero harness failures, but the aggregate command exits 1 afterward because
+the source compiler bootstrap reaches its unchanged 30,000-ms deadline. Debug
+build, 767 tooling tests, typing (189 sources, 194 symbols), language formatting,
+whitespace checks and security audit (27 checks, zero warnings) pass. Tests that
+bind local mock-server listeners were rerun with loopback access after sandbox
+permission failures; those failures were not accepted as functional evidence.
+
+The release audit still passes 14 of 23 checks and fails nine: package digest,
+exact compiler self-reproduction, released-source and asset counts, source-bound
+benchmark/load reports, runtime boundary, installed active-host/package integrity
+and LSP metadata. With the updated debug VM the persisted compiler check completes
+but differs from current source, rather than timing out. This does not certify a
+fresh current-source compiler. No release executable or compiler artifact was
+rebuilt or promoted, and no native, installed-only, Linux, hosted TLS/provider,
+staging or deployment acceptance gate is closed by this milestone. Production
+readiness remains unestablished; 14/23 is a release-check count, not overall
+project completion.
+Logs: `/private/tmp/oxide-vm-metadata-final-{vm,shared,signatures,callbacks,borrowed,deadlines,budgets,instrumentation,cli,build,package,tooling,typing,format,security,release,diff}.log`,
+`/private/tmp/oxide-vm-metadata-profile-before.log`,
+`/private/tmp/oxide-vm-metadata-shared-final.log` and
+`/private/tmp/oxide-vm-metadata-candidate-final.log`.
+
+### Serialize PostgreSQL Migration Runners Before Ledger Setup
+
+A real PostgreSQL regression reproduced two overlapping first-run migrations:
+one succeeded and the other failed during CREATE TABLE IF NOT EXISTS ledger
+setup. Bootstrap migrations now acquire the transaction-scoped, database-local
+`OOX_MIGR` advisory lock before creating the ledger, reading applied IDs or
+executing application SQL. The internal function is qualified with `pg_catalog`.
+Migration transactions explicitly use READ COMMITTED so subsequent ledger reads
+see a predecessor's commit after waiting, even under stronger server defaults.
+Other database operations and SQLite behavior are unchanged.
+
+An opt-in local PostgreSQL 17.9 test uses independent connections and observed
+lock waits, not a timing-only race. Six scenarios cover absent/existing ledgers,
+same IDs applying once, distinct IDs retaining both applications, failed SQL
+rolling back before a queued retry, and REPEATABLE READ/SERIALIZABLE connection
+defaults. A seventh scenario holds the runtime lock, forces a server statement
+timeout, verifies no ledger was created, then retries successfully after release.
+The matrix passes and was repeated three additional times. Both this test and
+the prior fresh/upgrade commerce workflow pass together on private Unix-socket
+clusters; randomized exclusive fixture roots avoid parallel-test name collisions.
+All private clusters were stopped and removed, with no existing database URL used.
+
+Locked offline focused verification passes 35 PostgreSQL cases (two live cases
+ignored by default and separately passed), nine migration cases, nineteen database
+cases, seventeen transaction cases and eight commerce cases; selections overlap.
+All 100 CLI unit tests and 17 command integrations pass. The 13 database/commerce
+package harnesses pass all 14 checks through the updated debug host. Debug build,
+767 tooling tests, typing (189 sources, 194 symbols), language/Rust-module format,
+whitespace and debug security audit (27 checks, zero warnings) pass. The full
+aggregate package command was not rerun: its preceding milestone's 385 harness
+checks passed, but the subsequent compiler stage exceeded its unchanged
+30,000-ms deadline. That aggregate gate remains failed, not certified by this
+focused harness run.
+
+The release audit still reports nine failures: package digest, exact compiler
+self-reproduction deadline, released-source and asset counts, source-bound
+benchmark/load evidence, runtime boundary, installed active-host/package integrity
+and LSP metadata. No release executable was rebuilt or promoted. This is
+cooperative migration serialization, not automatic ordering by ID, SQL checksums,
+a lock-wait deadline or coordination with older runtimes/manual migrations.
+Operational ownership/order and server lock timeouts remain necessary. Hosted
+TLS/authentication, general concurrent reservation/payment behavior, other provider
+versions, Linux/native, installed-only startup and staging/deployment gates remain
+open; production readiness is not established.
+Logs: `/private/tmp/oxide-migration-concurrency-{before,live,postgres,migration,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`
+and `/private/tmp/oxide-migration-concurrency-repeat-{1,2,3}.log`.
+
+### Include Commerce SQL In Package Bundles And Integrity Checks
+
+A focused regression reproduced the package loader refusing the SQL files needed
+by commerce startup. Bootstrap and language-owned manifest admission now accept
+canonical lowercase `.sql` assets under `migrations/`, including nested directories.
+Migration paths reject absolute paths, empty/dot/parent components, backslashes,
+colons, ASCII controls and paths longer than 4,096 characters. Existing media
+admission is unchanged. Both commerce SQL files are declared in `oox.pkg`; 001's
+contents and migration history remain unchanged. The installer retains their
+paths and copies their bytes, without executing SQL or exposing public media routes.
+
+The installer copy path was factored into a fallible helper shared by production
+and isolated tests, retaining the existing source, harness, runtime-support,
+host-ABI and bytecode inventory. Four new CLI cases cover admission, unsafe paths,
+the repository's two required declarations, and actual copying of both SQL files.
+Each migration's bytes affect the package digest; changed/missing/tampered SQL
+fails bundle verification, and missing source SQL makes copying fail. These are
+private temporary bundle tests, not production installation or launcher promotion.
+Native admission policy fixtures cover acceptance and rejection in the source
+and bootstrap VM; the optimized/sanitized native smoke fixtures are updated but
+were not rerun against a trusted native image in this milestone.
+
+Locked offline verification passes 100 CLI unit tests and 17 command integrations,
+35 PostgreSQL cases (one live-provider case ignored), nine migration cases and
+eight commerce cases (plus the ignored live case); selections overlap. Debug
+build, tooling's 767 tests, typing (189 sources, 194 symbols), language formatting,
+smoke-script syntax, whitespace and debug security audit (27 checks, zero warnings)
+pass. The complete debug-host package harness phase passes all 385 cases, including
+the updated manifest policy in conformance and bootstrap-VM modes. However, the
+overall `test` command exits 1 afterward: its bootstrap compiler execution hits
+the unchanged 30,000-ms deadline. This is not a passing aggregate package command.
+
+The unchanged release host refuses the new manifest assets, as explicitly tested;
+use the debug executable for current repository checks, not an implicit fallback
+or removed asset declarations. No release executable was rebuilt or promoted.
+The debug release audit reports nine failures: package digest, compiler exact
+self-reproduction's unchanged 30-second deadline, released source count, released
+asset count (19 versus current 21), source-bound benchmark, source-bound load
+report, runtime boundary, installed active-host/package integrity and LSP metadata.
+Installed bundled assets are still absent in the old bundle. Source-level
+migration packaging is implemented, but a verified release rebuild/install and
+installed-only commerce startup remain open, along with TLS/provider concurrency,
+Linux/native, staging and deployment gates. Logical path admission is not hostile
+filesystem containment, atomic publication or crash-durability certification.
+Logs: `/private/tmp/oxide-migration-assets-{before,focused,cli,postgres,migration,commerce,build,legacy,package,tooling,typing,format,script-syntax,security,release,diff}.log`.
+
+### Verify PostgreSQL Commerce Integer Widths On A Real Server
+
+A new opt-in integration test reproduced a real PostgreSQL commerce failure:
+the unchanged 001 schema uses INT4 columns, while bootstrap Number bindings and
+required commerce integer readers use INT8. A product insert failed serializing
+its price parameter even before the millisecond timestamp could be stored.
+The additive `002-commerce-postgres-bigint` migration widens all 21 numeric
+commerce columns without rewriting 001 or reusing its applied migration ID.
+SQLite retains its original schema and signed 64-bit INTEGER storage. The webhook
+example applies 002 only for PostgreSQL locators, before starting its listener.
+
+The final test passes against local Homebrew PostgreSQL 17.9 on macOS ARM64.
+It provisions its own private mode-0700 temporary cluster, disables TCP, accepts
+no external database URL, and stops/removes the cluster afterward. Both fresh
+001+002 installation and upgrade of an existing INT4 database with data pass.
+Coverage includes all numeric column widths, retained values/defaults and selected
+CHECK/foreign-key constraints, migration idempotency, atomic rollback and retry
+after a deliberately failing upgrade, 64-bit prices and epoch-ms timestamps,
+cart creation, checkout snapshots/reservations, customer binding, insufficient
+stock rollback, and payment/refund replay. A default scanner regression also
+checks byte-preserving acceptance of the new SQL. The real-server test is ignored
+by default and must be explicitly run as documented in `docs/ecommerce.md`.
+
+Locked offline focused verification passes 35 PostgreSQL cases (one ignored live
+case separately passes), nine migration cases, seventeen transaction cases,
+nineteen database cases and eight commerce cases (plus the ignored live case).
+Selections overlap. Debug build, 96 CLI unit tests and 17 command integrations
+pass. The unchanged default release host separately passes all 385 package cases;
+this does not certify the changed Rust host. Tooling passes 767 tests; typing
+(189 sources, 194 symbols), language/Rust-module formatting and debug security
+audit (27 checks, zero warnings) pass. Initial example syntax/ownership failures
+were corrected and the complete package suite rerun successfully.
+
+The debug release audit now reports eight failures: package digest, unchanged
+30-second compiler self-reproduction deadline, released-source freshness,
+source-bound benchmark, source-bound load report, runtime boundary, installed
+active-host/package integrity and LSP metadata. Load/editor evidence is stale
+against the changed example; it was not relabeled or fabricated. No release
+build or promotion was performed. Production is not established: hosted TLS/auth,
+concurrent migrations/checkout, production-scale ALTER locks/rewrites, Linux/native
+and staging/deployment gates remain. The installer also does not yet bundle
+arbitrary `migrations/` files; deploy both SQL files explicitly until that packaging
+gate is implemented. Existing partial writes or customized schemas are not repaired.
+Logs: `/private/tmp/oxide-commerce-bigint-before.log`,
+`/private/tmp/oxide-commerce-bigint-final-{live,postgres,commerce,cli,build,package,typing,release}.log`
+and `/private/tmp/oxide-commerce-bigint-{migration,transaction,database,tooling,format,rustfmt,security,diff}.log`.
+
+### Preflight Raw PostgreSQL Migration Transaction Controls
+
+A regression reproduced PostgreSQL migrations reaching connection handling for
+COMMIT and controls after earlier schema statements. Migrations now preflight
+their entire script before connecting or consulting the applied-ID ledger. An
+explicit Migration mode reuses the managed statement-control policy but does not
+rewrite question marks or numbered bind-looking text. Bind and ManagedBind modes
+retain their previous behavior; the mode enum makes these contracts explicit.
+
+Three new cases cover preconnection refusal, complete scripts with later controls,
+byte preservation of raw JSONB question-mark operators/bind-looking text, quoted
+control words, Unicode and the repository commerce DDL, and fail-closed refusal
+of unsupported lexical forms. These are scanner/preconnection tests, not real
+PostgreSQL SQL execution, atomic rollback or commerce schema/codec certification.
+Fresh-install and upgrade schema compatibility still require provider tests.
+
+This deliberately tightens the former unrestricted migration path: dollar-quoted
+blocks, E-strings, literal backslashes, nested comments, unfinished quotes/comments
+and some compound/procedural forms are refused. Ordinary PREPARE remains
+conservatively refused with transaction controls. Such scripts need a separately
+reviewed migration process, not blind rewriting or a disabled guard. Even an
+already-applied ID does not bypass this preflight. Standalone execute/query and
+SQLite migration behavior are unchanged. It is not a full SQL grammar validator,
+SQL sandbox or resource limiter, and previous partial schema/ledger damage is
+not repaired. Real provider rollback, concurrency, TLS and deployment gates remain.
+
+Locked offline local verification passes thirty-four PostgreSQL cases and eight
+migration cases (three new), seventeen transaction cases, nineteen database cases
+and seven commerce cases; selections overlap. Debug build, 96 CLI unit tests
+and 17 command integrations pass. The unchanged default release host separately
+passes 385 package cases, not certification of these Rust changes. Tooling passes
+767 tests; typing (189 sources, 194 symbols), language formatting, whitespace and
+debug security audit (27 checks, zero warnings) pass. The debug release audit
+retains six failures: package digest, exact compiler self-reproduction's unchanged
+30-second deadline, released-source freshness, source-bound benchmark, runtime
+boundary and installed active-host/package integrity. No release was promoted;
+production readiness remains unestablished.
+Logs: `/private/tmp/oxide-postgres-migration-control-{before,focused,postgres,migration,transaction,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Preflight PostgreSQL Managed-Batch Transaction Controls
+
+A regression reproduced PostgreSQL managed batches reaching connection handling
+for a later COMMIT entry instead of refusing transaction controls. The existing
+supported-template scanner now has a managed-batch policy that rejects unquoted
+statement-leading ABORT, BEGIN, COMMIT, END, PREPARE, RELEASE, ROLLBACK, SAVEPOINT
+and START before connecting or executing any batch entry. Statement starts track
+ASCII whitespace, comments and unquoted semicolons using the same quote/comment
+states as bind rewriting and UTF-8 preservation, not a second SQL scanner.
+
+Three new cases cover later-entry refusal before an invalid local connection
+port, keyword/case/comment/semicolon boundaries, and compatible quoted strings,
+quoted identifiers, doubled quotes, Unicode, bind placeholders and CASE END.
+Existing unsupported lexical forms still fail closed. Standalone execute/query
+retain the prior scanner policy. Ordinary PREPARE is conservatively refused as
+well, and compound/procedural forms may be refused: this is a supported-subset
+policy, not a full SQL grammar validator.
+
+PostgreSQL documents [COMMIT semantics](https://www.postgresql.org/docs/current/sql-commit.html)
+and the effect of explicit controls in [query message flow](https://www.postgresql.org/docs/current/protocol-flow.html).
+The local tests prove scanner/preconnection ordering, not actual PostgreSQL
+commit/rollback, SQL execution, concurrency, TLS or provider interoperability.
+Raw PostgreSQL migration batches retain their existing behavior and remain an
+open transaction-boundary gate. Application SQL is trusted code, not sandboxed.
+Previously committed effects from suspect old batches are not repaired; review
+them before retrying non-idempotent operations.
+
+Locked offline local verification passes thirty-one PostgreSQL cases (three new),
+seventeen transaction cases, five migration cases, nineteen database cases and
+seven commerce cases; selections overlap. Debug build, 96 CLI unit tests and
+17 command integrations pass. The unchanged default release host separately
+passes 385 package cases, not certification of these Rust changes. Tooling passes
+767 tests; typing (189 sources, 194 symbols), language formatting, whitespace and
+debug security audit (27 checks, zero warnings) pass. The debug release audit
+retains six failures: package digest, exact compiler self-reproduction's unchanged
+30-second deadline, released-source freshness, source-bound benchmark, runtime
+boundary and installed active-host/package integrity. No release was promoted;
+production readiness remains unestablished.
+Logs: `/private/tmp/oxide-postgres-batch-control-{before,focused,postgres,transaction,migration,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Keep SQLite Migration SQL And Applied Markers In One Transaction
+
+Two regressions reproduced migration COMMIT escaping the driver transaction:
+one left partial schema after a later SQL error; another returned an error yet
+left the migration ID recorded as applied, causing a corrected retry to be
+skipped. SQLite migration application SQL now runs inside the existing native
+transaction-control authorizer guard. COMMIT/END, BEGIN/ROLLBACK and savepoint
+operations are refused without a separate SQL keyword scanner.
+
+The guard's application-SQL scope ends before ledger insertion and driver commit,
+and unwinds before driver rollback on SQL errors. Three new cases verify no
+partial schema or false applied marker remains, a corrected migration with the
+same ID can run after refusal, valid multi-statement schema/data/index scripts
+and quoted control words work, and ordinary idempotency remains intact. Existing
+guard cleanup tests continue to verify rollback on the same open connection.
+
+Initial migration-ledger table setup remains outside the application transaction.
+The callback does not preflight every statement before earlier SQL executes;
+earlier transactional work is rolled back if a later control is denied. This
+is not an untrusted-SQL sandbox or a guarantee about external side effects.
+Previously damaged schemas/data or false ledger markers are not repaired: review
+past failed migrations before retrying, without blindly deleting markers or
+rerunning non-idempotent scripts. PostgreSQL migration/batch transaction controls,
+real-provider concurrency and rollback remain open production gates.
+
+Locked offline local verification passes five migration-filter cases (three new),
+fourteen transaction cases, twenty-eight PostgreSQL cases, nineteen database
+cases and seven commerce cases; selections overlap. Debug build, 96 CLI unit
+tests and 17 command integrations pass. The unchanged default release host
+separately passes 385 package cases, not certification of these Rust changes.
+Tooling passes 767 tests; typing (189 sources, 194 symbols), language formatting,
+whitespace and debug security audit (27 checks, zero warnings) pass. The debug
+release audit retains six failures: package digest, exact compiler
+self-reproduction's unchanged 30-second deadline, released-source freshness,
+source-bound benchmark, runtime boundary and installed active-host/package
+integrity. No release was promoted; production readiness remains unestablished.
+Logs: `/private/tmp/oxide-migration-control-{before,migration,transaction,postgres,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Keep SQLite Batch SQL Inside Its Managed Transaction
+
+Two regressions reproduced an application COMMIT escaping the runtime's SQLite
+transaction and transaction controls lacking authorization refusal. The actual
+write regression left rows 7 and 8 committed after a later batch statement failed,
+despite the API returning an error. SQLite transaction batches now install a
+native authorizer after driver BEGIN and deny Transaction/Savepoint actions
+while preparing/executing application statements. This covers SQLite-parsed
+COMMIT/END aliases, comments/case variants, BEGIN/ROLLBACK and savepoint controls
+without implementing a separate SQL keyword scanner.
+
+The guard uses SQLite's documented [authorizer callback](https://www.sqlite.org/c3ref/set_authorizer.html)
+and [transaction/savepoint action codes](https://www.sqlite.org/c3ref/c_alter_table.html).
+A scoped guard on the private fresh connection clears the callback before driver
+commit or early-error rollback. A third new test keeps that same connection open
+after refusal and proves rollback restored autocommit, no row persisted, and a
+subsequent manual transaction still works. Public tests verify original rows
+remain unchanged after attempted early commit and all listed controls are denied.
+Existing valid batch commits continue to pass. The rusqlite hooks feature was
+enabled without changing dependency versions.
+
+This intentionally refuses previously accepted application savepoints in this
+API. Other native authorizer actions remain allowed: it is not an untrusted-SQL
+sandbox or resource limiter. PostgreSQL batch transaction controls and raw
+migration SQL remain uncovered, trusted-code boundaries and explicit production
+gates. No global atomicity, real-provider certification or release promotion is
+claimed; the database guide now scopes its managed-transaction language.
+
+Locked offline local verification passes all three new cases, fourteen transaction
+cases, nineteen database cases, twenty-eight PostgreSQL cases and seven commerce
+cases; selections overlap. Debug build, 96 CLI unit tests and 17 command
+integrations pass. The unchanged default release host separately passes 385
+package cases, not certification of these Rust changes. Tooling passes 767 tests;
+typing (189 sources, 194 symbols), language formatting, whitespace and debug
+security audit (27 checks, zero warnings) pass. The debug release audit retains
+six failures: package digest, exact compiler self-reproduction's unchanged
+30-second deadline, released-source freshness, source-bound benchmark, runtime
+boundary and installed active-host/package integrity. Production readiness remains
+unestablished. Logs:
+`/private/tmp/oxide-sqlite-control-{before,focused,public,transaction,postgres,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Bound Affected-Row Counts At The Language Boundary
+
+A synthetic PostgreSQL CommandComplete regression reproduced execute accepting
+an affected-row count above i64::MAX, which would wrap in the source/bytecode
+Number adapters. Execute results now must fit both host usize and signed i64.
+SQLite and PostgreSQL transaction totals use checked addition with that same
+language bound instead of unchecked accumulation; PostgreSQL statement counts
+are checked before converting from u64. Valid zero/positive counts are unchanged.
+
+Three new cases cover oversized provider counts through the real client/execute
+path, zero/positive/supported maximum command counts, and shared accumulator
+host/language overflow boundaries. The bounded test peer now supports NoData
+metadata and configurable CommandComplete tags while preserving existing row
+fixtures. This tests synthetic protocol/number conversion, not real SQL effects
+or deployment-provider rollback. Platform-bound expectations are conditional on
+host width, not 32-bit runtime certification.
+
+Batch count failures propagate before commit; real-provider rollback remains a
+separate gate. A standalone execute has already run its SQL before the count is
+checked, so its range error does not certify rollback and must not trigger blind
+retry of non-idempotent writes. Reservation SQL, provider concurrency and all
+other language number conversions are outside this change.
+
+Locked offline local verification passes the three new count cases, twenty-eight
+PostgreSQL cases, seventeen database cases, eleven transaction cases and seven
+commerce-filter cases; selections overlap. Debug build, 96 CLI unit tests and
+17 command integrations pass. The unchanged default release host separately
+passes 385 package cases, not certification of these Rust changes. Tooling passes
+767 tests; typing (189 sources, 194 symbols), language formatting, the touched
+test module's rustfmt check, whitespace and debug security audit (27 checks,
+zero warnings) pass. The debug release audit retains six failures: package digest,
+exact compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. No release was promoted; production readiness is unestablished.
+Logs: `/private/tmp/oxide-affected-count-{before,focused,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Check PostgreSQL Reservation Counts Before Use
+
+Follow-up inspection found chained unchecked Row::get calls in PostgreSQL
+reservation release, consume and expiry count queries. All three now use a
+fallible required-count reader. That reader decodes an i64 through the existing
+required-column guard and uses checked conversion to a non-negative host usize.
+Checkout item counts use the same guard instead of an unchecked signed cast.
+Invalid required count fields return errors; negative/host-out-of-range values
+cannot silently wrap into large counts. Zero counts retain the existing early
+return, and valid counts are returned without a later unchecked conversion.
+
+Three new synthetic protocol cases exercise NULL, wrong-type, malformed and
+missing-column refusal; negative values including i64::MIN; and zero, positive
+and i64::MAX boundaries against the host's usize conversion. The large-count
+expectation is conditional on host width, not certification of a 32-bit runtime.
+These directly exercise the count reader shared by the changed call sites, not
+complete real PostgreSQL reservation/checkout transactions.
+
+Reservation SQL, locking, payment finalization and SQLite behavior are unchanged.
+Real provider schema, concurrency and rollback verification remain open; this
+does not establish general panic freedom or query time/memory limits.
+
+Locked offline local verification passes twenty-five PostgreSQL cases (three new),
+ten reservation cases, fifteen checkout cases, sixteen database cases, eleven
+transaction cases and seven commerce-filter cases; selections overlap. Debug
+build, 96 CLI unit tests and 17 command integrations pass. The unchanged default
+release host separately passes 385 package cases, not certification of these Rust
+changes. Tooling passes 767 tests; typing (189 sources, 194 symbols), language
+formatting, the touched module's rustfmt check, whitespace and debug security
+audit (27 checks, zero warnings) pass. The debug release audit retains six failures:
+package digest, exact compiler self-reproduction's unchanged 30-second deadline,
+released-source freshness, source-bound benchmark, runtime boundary and installed
+active-host/package integrity. No release was promoted; production readiness is
+unestablished. Logs:
+`/private/tmp/oxide-reservation-counts-{focused,postgres,reservation,checkout,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Propagate Required PostgreSQL Commerce Column Errors
+
+The remaining unchecked Row::get reads identified in PostgreSQL cart-add and
+checkout-preparation paths now use a shared fallible required-column reader.
+Product price/currency, cart owner/status/currency, returned checkout currency,
+item count and all seven item snapshot fields propagate decode errors instead
+of panicking. Optional row maps are transposed into results, and item rows are
+collected as Result<Vec<_>> so a failed field cannot create a default/partial
+checkout item list. The existing payable-order lookup remains fallible too.
+
+Three new cases exercise the shared reader through real postgres Row decoding
+against the bounded synthetic protocol peer: required strings and integers
+refuse NULL, wrong types and malformed bytes; signed integer limits, valid/
+empty/Unicode strings retain their values; missing column indices return errors.
+These directly test the reader used by the changed call sites, not complete
+PostgreSQL cart/preparation transactions. Existing SQLite commerce flows and
+checkout protocol fixtures remain covered. No default/coercion policy, schema
+change or transaction ownership/price/reservation logic was introduced.
+
+Real PostgreSQL schema, transaction rollback, concurrency, TLS and payment-provider
+integration remain separate gates. Propagating these errors is not a general
+panic-free runtime or whole-query deadline/memory guarantee.
+
+Locked offline local verification passes twenty-two PostgreSQL cases (three new),
+fifteen checkout cases, one cart case, sixteen database cases, eleven transaction
+cases and seven commerce-filter cases; selections overlap. Debug build, 96 CLI
+unit tests and 17 command integrations pass. The unchanged default release host
+separately passes 385 package cases, not certification of these Rust changes.
+Tooling passes 767 tests; typing (189 sources, 194 symbols), language formatting,
+the touched test module's rustfmt check, whitespace and debug security audit
+(27 checks, zero warnings) pass. The debug release audit retains six failures:
+package digest, exact compiler self-reproduction's unchanged 30-second deadline,
+released-source freshness, source-bound benchmark, runtime boundary and installed
+active-host/package integrity. No release was promoted; production readiness is
+unestablished. Logs:
+`/private/tmp/oxide-commerce-rows-{focused,postgres,checkout,cart,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Return PostgreSQL Checkout Decode Errors Instead Of Panicking
+
+A protocol regression reproduced the payable-order lookup panicking on a NULL
+order-ID field through postgres Row::get. The lookup now uses fallible try_get
+for its required order ID and i64 amount and propagates a runtime column-read
+error through its optional-row result. Invalid data is not defaulted into a
+payable record. The existing ownership/status/reservation SQL and positive-amount
+check are unchanged.
+
+Three new cases cover NULL/wrong-type IDs, NULL/wrong-type/malformed amounts,
+valid positive amounts, JSON escaping and zero/negative amount refusal. The
+existing bounded protocol peer now accepts declared parameter types and a
+calling operation so the tests exercise the real checkout lookup/client/Row
+path with its two text parameters. Its test-only unwind guard joins the server
+thread before resuming a panic, making the original regression fail without
+leaking that thread. Other result/binding tests retain the same fixture wrapper.
+
+These are synthetic loopback decoding tests, not real SQL ownership/schema/TLS,
+payment provider or deployed PostgreSQL interoperability certification. Other
+unchecked cart/preparation PostgreSQL readers remain separate gates; no general
+panic-free commerce runtime guarantee or new query time/memory limit is claimed.
+
+Locked offline local verification passes nineteen PostgreSQL-filter cases and
+fifteen checkout-filter cases (three new), sixteen database cases, eleven
+transaction cases and four commerce cases; selections overlap. Debug build,
+96 CLI unit tests and 17 command integrations pass. The unchanged default release
+host separately passes 385 package cases, not certification of these Rust changes.
+Tooling passes 767 tests; typing (189 sources, 194 symbols), language formatting,
+the touched module's rustfmt check, whitespace and debug security audit (27 checks,
+zero warnings) pass. The debug release audit retains six failures: package digest,
+exact compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. No release was promoted; production readiness is unestablished.
+Logs: `/private/tmp/oxide-checkout-row-{before,postgres,checkout,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Refuse Ambiguous Transaction JSON Before Provider Access
+
+Three regressions reproduced duplicate transaction keys being accepted, SQLite
+returning success for a write batch with duplicate parameter fields, and a
+PostgreSQL connection configuration error occurring instead of duplicate-key
+refusal. Transaction batches now use the existing recursive unique-key JSON
+parser before extracting statements or accessing either provider. Repeated SQL/
+parameter fields and escaped-equivalent decoded keys are refused rather than
+silently selecting the last value, including duplicates in later entries or
+nested metadata. The existing parser error prefix is retained.
+
+Coverage checks SQL/parameter duplicates, escaped keys, nested duplicates and
+later entries; unique metadata, omitted parameters, supported scalar values and
+Unicode remain compatible. A real SQLite write case proves the preexisting row
+remains unchanged and no earlier/later batch rows appear after refusal. An invalid
+local PostgreSQL port proves duplicate refusal precedes provider access. The
+shared parser's duplicate/depth/trailing-input controls also pass.
+
+This intentionally tightens bootstrap transaction JSON only. General Json.parse,
+ordinary parameter-array parsing, raw migration SQL and unique unknown metadata
+behavior are unchanged. It is not authorization for untrusted SQL, a full SQL/
+schema validator or a new JSON byte/memory limit. Application SQL remains trusted
+code; provider execution and rollback behavior remain separate contracts.
+
+Locked offline local verification passes all three new cases and the shared
+parser case, sixteen PostgreSQL cases, sixteen database cases, eleven transaction
+cases and four commerce cases; selections overlap. Debug build, 96 CLI unit tests
+and 17 command integrations pass. The unchanged default release host separately
+passes 385 package cases, not certification of these Rust changes. Tooling passes
+767 tests; typing (189 sources, 194 symbols), language formatting, whitespace and
+debug security audit (27 checks, zero warnings) pass. The debug release audit
+retains six failures: package digest, exact compiler self-reproduction's unchanged
+30-second deadline, released-source freshness, source-bound benchmark, runtime
+boundary and installed active-host/package integrity. No release was promoted;
+production readiness remains unestablished.
+Logs: `/private/tmp/oxide-transaction-json-{before,focused,parser,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Preconvert All Database Parameters Before Provider Access
+
+Two regressions reproduced SQLite reopening/recreating a removed database before
+refusing an invalid parameter, and PostgreSQL transaction connection handling
+before rejecting invalid parameters in a later batch entry. SQLite execute/query
+now convert scalar parameters before opening the connection. Both providers
+preconvert every transaction entry before connecting or executing statements;
+PostgreSQL retains its supported-template preflight in the same pass. Execution
+uses these typed values directly, without a second conversion inside the batch.
+
+Coverage exercises object/array/out-of-range unsigned parameters across SQLite
+execute, query and a late transaction entry. Fixtures explicitly open and remove
+the database first, then prove invalid operations do not recreate it. PostgreSQL
+late-entry cases use an invalid local connection port to distinguish parameter
+refusal from connection configuration errors. Existing valid batch, integer,
+rollback, nullable binding, row fidelity and commerce cases continue to pass.
+
+`Database.open` still initializes SQLite files. Preflight is not full SQL/schema,
+provider type or placeholder-count validation; valid SQL may have side effects,
+and runtime/provider errors still need transaction rollback. The existing 128
+statement limit is unchanged; no new byte/memory/deadline bound or live PostgreSQL
+provider certification is claimed. Error priority for invalid batches now favors
+conversion refusal over provider access or earlier SQL execution errors.
+
+Locked offline local verification passes both new preflight cases, fifteen
+PostgreSQL cases, fourteen database cases, eight transaction cases and four
+commerce cases; selections overlap. Debug build, 96 CLI unit tests and 17 command
+integrations pass. The unchanged default release host separately passes 385
+package cases, not certification of these Rust changes. Tooling passes 767 tests;
+typing (189 sources, 194 symbols), language formatting, whitespace and debug
+security audit (27 checks, zero warnings) pass. The debug release audit retains
+six failures: package digest, exact compiler self-reproduction's unchanged
+30-second deadline, released-source freshness, source-bound benchmark, runtime
+boundary and installed active-host/package integrity. No release was promoted;
+production readiness remains unestablished.
+Logs: `/private/tmp/oxide-db-preflight-{before,focused,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Bind PostgreSQL NULL Without String-Only Type Checks
+
+A checked-serializer regression reproduced JSON null being refused for a
+server-declared boolean parameter: the old binder was `Option<String>::None`,
+whose native type acceptance remains string-only even when null. A dedicated
+private `PostgresNull` now accepts the server-supplied parameter type and returns
+the driver's NULL marker without writing any value bytes. Execute, query and
+transaction paths all retain the shared parameter converter. Non-null values
+keep their existing strict native encoders; this does not introduce coercion,
+arbitrary non-null type support or bypass server schema/domain constraints.
+
+Two new cases exercise the driver's actual `to_sql_checked` interface for
+fourteen server type identifiers, including scalar, binary, date, numeric, UUID,
+JSONB and array NULLs; a preexisting output prefix remains unchanged. Controls
+verify exact non-null boolean/integer/float/text bytes, wrong-type refusal without
+output, and continued rejection of array/object/out-of-range integer parameters.
+The already-locked `bytes` crate is declared directly to implement the public
+ToSql buffer interface; no dependency version was changed or fetched. This is
+checked-serializer coverage, not new wire/server/SQL/schema interoperability
+certification. Type inference still belongs to PostgreSQL; use explicit casts
+when SQL does not determine a parameter type.
+
+Locked offline local verification passes fourteen PostgreSQL-filter cases
+(two new), thirteen database cases, seven transaction cases and four commerce
+cases; selections overlap. Debug build, 96 CLI unit tests and 17 command
+integrations pass. The unchanged default release host separately passes 385
+package cases, not certification of these Rust changes. Tooling passes 767 tests;
+typing (189 sources, 194 symbols), language formatting, the touched module's
+rustfmt check, whitespace and debug security audit (27 checks, zero warnings)
+pass. The debug release audit retains six failures: package digest, exact
+compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. No release was promoted; production readiness is unestablished.
+Logs: `/private/tmp/oxide-postgres-bind-null-{before,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Refuse Non-Finite PostgreSQL Result Numbers
+
+A loopback protocol regression reproduced a non-null PostgreSQL NaN result
+silently becoming JSON null. FLOAT4 and FLOAT8 now pass through a finite-number
+conversion guard after the driver's native binary decoding. NaN and positive/
+negative infinity fail the query without returning partial JSON rows. Actual
+SQL NULL still becomes JSON null; finite FLOAT4 values retain their existing
+widening to f64. Malformed binary values still fail native decoding first.
+
+Three new cases cover all six non-finite type/value combinations after valid
+columns, finite extremes/subnormals/signed zero, actual NULL and malformed float
+payloads through the existing bounded loopback peer. Direct conversion checks
+also compare finite f64 bits. Emitted finite JSON is compared with the existing
+serializer contract, not reparsed for a bit-perfect claim: exploratory reparse
+checks exposed existing JSON parser rounding at some FLOAT4 extremes, which is
+outside this change. No arbitrary-precision or JSON-parser round-trip guarantee,
+real PostgreSQL server/TLS/provider certification, query resource bound or SQL
+side-effect rollback is claimed. Typed NULL parameter binding remains separate.
+
+Local verification passes twelve PostgreSQL-filter cases (three new), thirteen
+database cases, seven transaction cases and four commerce cases; selections
+overlap. Debug build, 96 CLI unit tests and 17 command integrations pass. The
+unchanged default release host separately passes 385 package cases, not
+certification of these Rust changes. Tooling passes 767 tests; typing (189 sources,
+194 symbols), language formatting, the touched test module's rustfmt check,
+whitespace and debug security audit (27 checks, zero warnings) pass. The debug
+release audit retains six failures: package digest, exact compiler
+self-reproduction's unchanged 30-second deadline, released-source freshness,
+source-bound benchmark, runtime boundary and installed active-host/package
+integrity. No release was promoted; production readiness remains unestablished.
+Logs: `/private/tmp/oxide-postgres-float-{before,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Preserve Supported PostgreSQL NULL Results
+
+Two loopback query regressions reproduced SQL NULL causing column-deserialization
+errors, including a nullable column after otherwise valid values. The bootstrap
+adapter now requests `Option<T>` from the postgres driver for each previously
+supported scalar, BYTEA and string-compatible result type. NULL becomes JSON null;
+non-null values keep their existing native typed decoding. Unsupported types are
+still refused even when NULL, and malformed non-null bytes remain errors.
+
+A new test-only bounded protocol peer exercises `database_query` through the
+real postgres client and Row decoder. It sends synthetic PostgreSQL startup,
+extended-query metadata and binary DataRow messages following the official
+[message formats](https://www.postgresql.org/docs/current/protocol-message-formats.html)
+and [extended-query flow](https://www.postgresql.org/docs/current/protocol-flow.html).
+Three cases cover eleven supported nullable type identifiers, a mixed typed row,
+Unicode and empty strings, binary/empty BYTEA, malformed integer/text payloads,
+unsupported-type NULL and duplicate-column refusal. The peer uses loopback only,
+an ephemeral port, bounded packet/message sizes, an accept deadline, socket
+timeouts and a joined server thread. Accepted sockets explicitly use blocking
+mode with timeouts for macOS compatibility.
+
+This certifies local synthetic protocol decoding, not a real PostgreSQL server,
+SQL execution, authentication/TLS or deployment/provider interoperability.
+Non-finite PostgreSQL floats, typed NULL parameter binding and query resource
+limits remain separate fidelity/operational gates. No release was promoted.
+
+Local verification passes nine PostgreSQL-filter cases (three new), thirteen
+database cases, seven transaction cases and four commerce cases; selections
+overlap. Debug build, 96 CLI unit tests and 17 command integrations pass. The
+unchanged default release host separately passes 385 package cases, not
+certification of these Rust changes. Tooling passes 767 tests; typing (189 sources,
+194 symbols), language formatting, the new module's rustfmt check, whitespace and
+debug security audit (27 checks, zero warnings) pass. The debug release audit
+still fails six gates: package digest, exact compiler self-reproduction's
+unchanged 30-second deadline, released-source freshness, source-bound benchmark,
+runtime boundary and installed active-host/package integrity. Production readiness
+remains unestablished. Logs:
+`/private/tmp/oxide-postgres-null-{before,focused,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,rustfmt,security,release,diff}.log`.
+
+### Preserve SQLite Result Type Fidelity Or Refuse
+
+Two regressions reproduced invalid SQLite TEXT being rewritten with Unicode
+replacement characters and infinite REAL results being silently encoded as
+JSON null. The bootstrap SQLite result decoder now returns an error for invalid
+UTF-8 or non-finite REAL values. Query conversion propagates that error rather
+than returning partial JSON rows. Actual SQL NULL remains JSON null; signed
+integers, valid text and the existing `base64:` BLOB convention are unchanged.
+
+Three new cases cover actual SQLite invalid/overlong/surrogate UTF-8, invalid
+later rows, positive/negative infinity and recovery with valid queries. Direct
+decoder checks cover NaN, finite floating-point extremes, signed zero, integer
+boundaries, embedded NUL, empty text/blob and binary bytes. This only checks
+values SQLite exposes: SQLite's own prior conversions (including NaN to NULL)
+are not undone. Refusal does not roll back side effects of query SQL. PostgreSQL
+conversion, nullable scalar handling and query resource limits remain separate;
+no live provider or installed-host certification is claimed.
+
+Local verification passes thirteen database-filter cases (three new), six
+PostgreSQL cases, seven transaction cases and four commerce cases; selections
+overlap. Debug build, 96 CLI unit tests and 17 command integrations pass.
+The unchanged default release host separately passes 385 package cases, not
+certification of these Rust guards. Tooling passes 767 tests; typing (189 sources,
+194 symbols), language formatting, whitespace and debug security audit (27 checks,
+zero warnings) pass. The debug release audit retains six failures: package digest,
+exact compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. No release was promoted; production readiness is unestablished.
+Logs: `/private/tmp/oxide-sqlite-fidelity-{before,database,postgres,transaction,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Refuse Silent SQL Result Column Overwrites
+
+A regression reproduced `SELECT 1 AS id, 2 AS id` returning a single JSON key,
+silently losing the first value. Both bootstrap SQLite and PostgreSQL row
+adapters now use a checked result-column insertion helper that refuses an
+existing exact key before changing its value. Applications must give repeated
+expressions and joined columns explicit distinct aliases. This is an intentional
+compatibility change for formerly ambiguous result objects, not a schema change.
+Names remain case-sensitive JSON keys; an empty result still returns `[]`.
+
+Three new cases exercise duplicate insertion without replacing an existing null,
+empty/Unicode names, real SQLite duplicate columns/joins/multiple rows, explicit
+aliases, case-distinct names, null values, empty results and successful follow-up
+queries. A query conversion failure returns no partial JSON result but does not
+roll back SQL side effects, including RETURNING queries. PostgreSQL uses the same
+tested helper, but no live PostgreSQL wire/provider execution was certified.
+Nullable PostgreSQL scalar decoding, SQLite text/float fidelity and query resource
+limits remain separate contracts, not certified by this milestone.
+
+Local verification passes ten database-filter cases (three new), six PostgreSQL
+cases, seven transaction cases and four commerce cases; selections overlap.
+Debug build, 96 CLI unit tests and 17 command integrations pass. The unchanged
+default release host separately passes 385 package cases, not certification of
+these Rust changes. Tooling passes 767 tests; typing (189 sources, 194 symbols),
+language formatting, whitespace and debug security audit (27 checks, zero warnings)
+pass. The debug release audit retains six failures: release package digest,
+exact compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. No release promotion or production readiness is claimed.
+Logs: `/private/tmp/oxide-row-columns-{before,database,postgres,transaction,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Refuse Lossy Integer Database Bindings
+
+Two new regressions reproduced the bootstrap SQLite adapter accepting unsigned
+JSON integers above the signed 64-bit range as floating-point parameters. Both
+SQLite and PostgreSQL adapters now permit the floating-point fallback only for
+JSON numbers already represented as floats, refusing represented unsigned
+integers above `9223372036854775807`. This prevents silent rounding of values
+such as `9223372036854775809`; it does not add arbitrary-precision JSON parsing.
+Decimal/exponent inputs and literals outside the parser's integer representation
+may already be floats, so exact large identifiers/decimal amounts need string
+bindings and an appropriate schema.
+
+Coverage checks signed integer boundaries, three out-of-range unsigned values,
+preserved float bindings and PostgreSQL execute/query refusal before connecting
+using an invalid local connection port. Actual SQLite operations prove exact
+minimum/maximum integer round trips, refused insert/query inputs, and rollback
+of a preceding valid insert when a later transaction parameter is refused.
+PostgreSQL transaction parameter conversion still occurs inside its transaction;
+there is no new whole-batch preflight or live PostgreSQL/provider certification.
+
+Local verification passes three integer-filter cases (two new), seven database
+cases, six PostgreSQL cases, seven transaction cases and four commerce cases;
+selections overlap. Debug build, 96 CLI unit tests and 17 command integrations
+pass. The unchanged default release host separately passes 385 package cases,
+which does not certify these Rust changes. Tooling passes 767 tests; typing
+(189 sources, 194 core symbols), language formatting, whitespace and debug
+security audit (27 checks, zero warnings) pass. The debug release audit still
+fails six gates: release package digest, exact compiler self-reproduction's
+unchanged 30-second deadline, released-source freshness, source-bound benchmark,
+runtime boundary and installed active-host/package integrity. No release host
+was promoted and production readiness remains unestablished. Logs:
+`/private/tmp/oxide-db-integer-{before,focused,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Refuse Unsupported PostgreSQL Templates Before Provider Access
+
+Three new regressions reproduced acceptance of unsupported dollar-quoted SQL,
+unfinished lexical regions and provider configuration handling before template
+validation. The bootstrap bind adapter now refuses dollar quotes at token
+boundaries (including Unicode tags), explicit E-strings, backslashes in ordinary
+single-quoted strings, nested block comments and unfinished quotes/block
+comments. This enforces a deliberate supported subset instead of silently
+rewriting placeholder-like text inside unsupported regions. Ordinary quoting,
+doubled delimiters, identifier dollar signs, native positional parameters and
+UTF-8 preservation remain supported. Line comments now stop at CR as well as LF.
+
+Execute/query SQL is preflighted before connecting, and all transaction SQL
+templates are preflighted before opening a connection or transaction. Tests use
+an intentionally invalid local connection port to distinguish lexical refusal
+from provider configuration errors, including a bad second transaction entry.
+Additional coverage checks safe delimiter-like text inside supported quotes/
+comments, completed line comments at EOF and CR/LF/CRLF boundaries. The policy
+is checked against [PostgreSQL lexical documentation](https://www.postgresql.org/docs/current/sql-syntax-lexical.html)
+and the official [scanner source](https://raw.githubusercontent.com/postgres/postgres/REL_18_STABLE/src/backend/parser/scan.l).
+
+Refusing ordinary literal backslashes is intentionally conservative across
+server escape modes; bound values remain the alternative. No full SQL grammar,
+question-mark operator support, server execution/TLS/provider certification,
+transaction side-effect isolation or query result/time/memory guarantee is
+claimed. Parameter validation and raw migration batches remain separate. This
+does not promote an installed host or establish production readiness.
+
+Local macOS verification passes six PostgreSQL adapter cases (three new), five
+database cases, seven transaction cases and four commerce cases; selections
+overlap. Debug build, 96 CLI unit tests and 17 command integrations pass.
+The unchanged default release host separately passes 385 package cases, not
+certification of these new Rust guards. Tooling passes 767; typing, language
+formatting, whitespace checks and debug security audit (27 checks, zero warnings)
+pass. The debug release audit retains six failures: package digest, exact
+compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. Logs are under
+`/private/tmp/oxide-postgres-lexical-{before,focused,postgres,database,transaction,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Preserve UTF-8 During PostgreSQL Bind Adaptation
+
+Two regressions reproduced non-ASCII SQL being changed byte-by-byte into
+different Unicode characters by the PostgreSQL `?N` adapter. The scanner now
+copies each non-ASCII Unicode scalar intact before its ASCII syntax-state
+logic, advancing by that scalar's UTF-8 byte width. Numbered bind rewriting,
+ordinary single/double quoting, doubled delimiters, line/nonnested-block comment
+handling and bare-question-mark refusal retain their previous behavior. The
+same adapter is used by PostgreSQL execute, query and transaction operations.
+
+Coverage compares exact mixed-script/emoji SQL across every existing scanner
+state and samples valid Unicode scalars across the Unicode range, including
+quoted placeholder-like text, outside binds and bare-question-mark refusal.
+The scalar corpus validates adapter byte preservation, not validity of every
+sample as executable SQL. Existing ASCII translation tests remain supported.
+No live PostgreSQL server or native deployment is certified by these local tests.
+
+This fix deliberately does not extend the adapter into a full PostgreSQL lexer.
+Dollar quotes, backslash-sensitive quote forms, nested block comments and
+question-mark operators remain outside its supported template subset, now
+explicitly documented in `docs/databases.md`. Those grammar/provider integration
+gates, result/resource bounds and live TLS/database operations remain open.
+No installed host is promoted and production readiness is not established.
+
+Local macOS verification passes three PostgreSQL adapter cases (two new), five
+database cases, four commerce cases, 96 CLI unit tests and 17 command
+integrations; selections overlap. Debug build, typing, language formatting,
+whitespace checks and debug security audit (27 checks, zero warnings) pass.
+The unchanged default release host separately passes 385 package cases, not
+certification of the new Rust adapter. Tooling passes 767. The debug release
+audit retains six failures: package digest, exact compiler self-reproduction's
+unchanged 30-second deadline, released-source freshness, source-bound benchmark,
+runtime boundary and installed active-host/package integrity. Logs are under
+`/private/tmp/oxide-postgres-utf8-{before,postgres,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Validate SQLite Restore Sources Before Opening The Live Database
+
+A real regression reproduced accepting a zero-byte snapshot for restore. The
+new refusal case checks that the existing live row and empty source file remain
+unchanged. Bootstrap restore now opens an existing read-only SQLite source with
+`SQLITE_OPEN_NOFOLLOW`, begins a read transaction, requires positive page count
+and exact `ok` from `PRAGMA quick_check(1)`, then opens the destination and copies
+from the same admitted source connection using SQLite's backup API. It no longer
+uses the convenience restore method that reopens its source with create flags.
+The three cumulative busy results/100-ms retry sleep and locked refusal mirror
+that method's prior stepping policy, without adding an overall deadline.
+
+Four new cases cover zero-byte refusal with live-data preservation; missing,
+corrupt and symlink source refusal before destination creation; source read-only
+behavior; a validated WAL read view that remains pinned across a later writer;
+and successful restore from a materialized empty-database backup. Existing real
+snapshot/restore round trips remain supported. Direct missing-path tests model
+a source disappearing after the earlier metadata check, not a scheduler race.
+Initial absolute temporary fixtures were refused because macOS `/var` aliases
+are symlinked; only the test roots were canonicalized. Production paths retain
+no-follow enforcement, so non-symlinked snapshot paths are required.
+
+Quick-check scanning adds I/O but is not application validation, provenance,
+authentication, encryption or exhaustive corruption certification. Directory
+writers and ancestors remain trusted; the earlier regular-file path precheck
+is not atomic descriptor admission and no FIFO-race/whole-filesystem deadline
+guarantee is claimed. SQLite sidecars, copy-phase failure/crash durability,
+restore drills and live Linux/native/provider deployment remain separate gates.
+No installed host is promoted; production readiness is not established. Current
+operational policy and compatibility restrictions are in `docs/databases.md`.
+
+Local macOS verification passes four new SQLite restore cases, nine
+restore-related cases, six backup cases, five database cases and four commerce
+cases; selections overlap. Debug build, 96 CLI unit tests and 17 command
+integrations pass. The unchanged default release host separately passes 385
+package cases, not certification of these new Rust restore semantics. Tooling
+passes 767; typing, language formatting, whitespace checks and debug security
+audit (27 checks, zero warnings) pass. The debug release audit retains six
+failures: package digest, exact compiler self-reproduction's unchanged 30-second
+deadline, released-source freshness, source-bound benchmark, runtime boundary
+and installed active-host/package integrity. Logs are under
+`/private/tmp/oxide-restore-admission-{before,focused,cases,restore,backup,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Reject Ambiguous Authenticated Claims
+
+Three regressions reproduced acceptance of correctly signed duplicate session
+claims, duplicate CSRF claims and an out-of-policy session subject. Bootstrap
+session/CSRF payload parsing now reuses the existing unique-key JSON parser after
+successful HMAC verification. Payloads must be UTF-8 objects; duplicate decoded
+keys are refused recursively, including escaped-equivalent keys and duplicates
+inside unknown metadata. Canonical encoding, byte/signature bounds and HMAC
+algorithms remain unchanged. This is rejection of ambiguous signed data, not a
+signature-forgery finding.
+
+Session subject, role and role-membership APIs now validate the same complete
+claims: nonempty subject up to 256 UTF-8 bytes, optional empty or valid
+at-most-64-byte ASCII role, and unsigned future expiry. Present malformed roles
+are no longer silently treated as absent. Missing/empty roles, optional nonce
+absence and unknown unique claims remain compatible. Role lookup authenticates
+and parses once instead of reparsing the payload after subject verification.
+CSRF keeps exact session binding and expiry checks with unique-key parsing.
+
+The new cases cover duplicate subject/role/expiry/session fields, escaped keys,
+nested duplicate metadata, subject/role limits and types, malformed/expired
+expiry, and legacy/unknown-field success. Existing maximum-escaped issuance and
+exact token-size boundary regressions continue to pass. External issuers relying
+on ambiguous or out-of-policy signed claims must correct them. General JSON
+parsing, nonce/replay policy, native authentication and installed release hosts
+are unchanged; production readiness is not established.
+
+Local macOS verification passes nine authentication cases (three new), nine
+session-related cases, four CSRF cases, six webhook cases, four commerce cases
+and the unique-key parser case; selections overlap. Debug build, 96 CLI unit
+tests and 17 command integrations pass. The unchanged default release host
+separately passes 385 package cases, not certification of these new Rust verifier
+semantics. Tooling passes 767; typing, language formatting, whitespace checks
+and debug security audit (27 checks, zero warnings) pass. The debug release
+audit retains six failures: package digest, exact compiler self-reproduction's
+unchanged 30-second deadline, released-source freshness, source-bound benchmark,
+runtime boundary and installed active-host/package integrity. Logs are under
+`/private/tmp/oxide-auth-claims-{before,focused,auth,sessions,csrf,webhook,commerce,json,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Publish SQLite Backups Without Replacing Existing Entries
+
+A real corrupt-source regression reproduced failed SQLite backups leaving an
+owned temporary snapshot behind. A second real backup replaced an existing
+dangling destination symlink, because `Path::exists` followed the missing target
+and the final rename replaced the link. Bootstrap backup publication now first
+reserves an exclusive random sibling staging file, requesting mode 0600 on Unix,
+then invokes SQLite's online backup and publishes the completed inode with a
+no-replace hard link. The earlier existence check is only an optimization; the
+publication operation itself refuses every existing destination. Unsupported
+hard-link filesystems fail closed without a copy/overwrite fallback.
+
+A staging guard removes only its reserved temporary path on normal success/error
+unwinding, best effort. Tests cover corrupt-source cleanup with lock release and
+an unrelated temporary file preserved, dangling-link preservation, a controlled
+late destination appearing during the writer, modeled partial-write failure,
+absence of the final name before completion, successful publication with no
+remaining staging file, mode bits, duplicate-name byte preservation, and a real
+SQLite snapshot/restore round trip. The late-destination race is a controlled
+publisher-boundary test, not a scheduler-dependent race reproduction.
+
+Backup parents/writers remain trusted; symlinked ancestors, hardlinks/ownership
+provenance, inherited ACLs and mount topology are not attested. No fsync/crash
+durability, guaranteed sidecar cleanup, stale-lock recovery, quota/rotation or
+whole-operation deadline is added. Restore path admission and PostgreSQL's
+provider snapshot requirement are unchanged. No release host is promoted and
+production gates remain open. Operational requirements are in `docs/databases.md`.
+
+Local macOS verification passes five backup-related cases (three new), four
+database cases and four commerce cases, plus 96 CLI unit tests and 17 command
+integrations; selections overlap. Debug build, typing, language formatting,
+whitespace checks and debug security audit (27 checks, zero warnings) pass.
+The unchanged default release host separately passes 385 package cases; tooling
+passes 767. Those package results do not certify the new Rust backup writer in
+the installed host. The debug release audit retains six failures: package digest,
+exact compiler self-reproduction's unchanged 30-second deadline, released-source
+freshness, source-bound benchmark, runtime boundary and installed active-host/
+package integrity. Logs are under
+`/private/tmp/oxide-backup-publication-{before,link-before,focused,backup,database,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Admit Audit Log Files Without Following Links Or Waiting On FIFOs
+
+Two regressions reproduced bootstrap `Audit.record` appending through a leaf
+symlink to an outside canary and waiting for a FIFO reader. Unix audit logging
+now opens the final audit directory with no-follow/nonblocking directory flags,
+then opens `events.ndjson` relative to that live descriptor using
+`O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`. Descriptor metadata
+must identify a regular file before any event bytes are written. Stable root,
+leaf and dangling symlinks, directories, sockets and FIFOs are refused. New log
+files request mode 0600 subject to umask; existing modes and bytes are retained.
+Field validation and JSON-line serialization are unchanged; errors propagate.
+
+Coverage checks outside bytes/no dangling-target creation, bounded FIFO refusal
+with regression-worker cleanup, recovery to a regular log, private creation,
+append/close-on-exec/nonblocking flags, preservation of existing permissions,
+directory/socket refusal, FIFO refusal even with a reader, and a controlled root
+path replacement after descriptor admission. The admitted descriptor continues
+writing to its original directory, not a replacement path. The first socket
+fixture hit macOS's Unix socket path-length limit; a short private `/tmp` fixture
+corrected the test setup without changing production policy.
+
+The audit root's ancestors and directory writers remain trusted. Directory
+creation still uses the existing path-based helper; root ancestors, hardlinks,
+mount topology, ownership/provenance, inherited ACLs and continuous ancestry are
+not attested.
+Unix directory opening requires read/search access. Non-Unix hosts retain
+ordinary path opening followed by a regular-file check, not Unix link/FIFO
+guarantees. No whole-filesystem deadline, concurrent-record atomicity, tamper
+resistance, rotation/quota, fsync durability, transactional database/audit coupling
+or production readiness is established. The installed release is not promoted.
+
+Local macOS verification passes ten audit-related cases (six new), four commerce
+cases and six authentication cases, plus 96 CLI unit tests and 17 command
+integrations. Selections overlap. Debug build, new-module Rust formatting,
+language formatting, typing, whitespace checks and debug security audit (27
+checks, zero warnings) pass. The unchanged release host separately passes 385
+package cases; tooling passes 767. This does not certify the new Rust fix in the
+installed host. The debug release audit still fails six gates: package digest,
+exact self-reproduction's unchanged 30-second deadline, released-source freshness,
+source-bound benchmarks, runtime boundary and installed active-host/package
+integrity. Logs are under
+`/private/tmp/oxide-audit-admission-{before,focused,audit,commerce,auth,cli,build,package,tooling,typing,format,rust-format,security,release,diff}.log`.
+
+### Authenticate Webhook Freshness Timestamps
+
+A regression reproduced `Payment.verifyWebhookAt` accepting a body-only MAC
+with an independently supplied fresh timestamp. Because that timestamp was not
+authenticated, changing it could refresh an old body signature. Bootstrap source
+verification now authenticates `decimal_timestamp_ms + "." + exact_body` using
+incremental HMAC-SHA256 updates, without allocating a second body-sized string.
+It requires the existing canonical 43-byte signature and fixed 32-byte decode.
+Negative timestamps/tolerances are refused; the inclusive freshness check now
+uses unsigned absolute difference without casting the current clock to `i64`.
+
+Two new unit cases cover rejection of body-only signatures, timestamp/body/secret
+tampering, a timestamp-bound vector independently generated with Node's crypto
+HMAC, inclusive past/future boundaries, zero/negative tolerance and an extreme
+unsigned clock. The commerce source-route test now rejects a stale signature
+with a refreshed timestamp before changing an awaiting-payment order, then
+accepts a correctly signed request and preserves durable duplicate handling.
+
+This is an intentional webhook signing-protocol compatibility change, documented
+in `docs/ecommerce.md`. There is no body-only fallback for `verifyWebhookAt`.
+The separate `verifyWebhook` body-only API remains unchanged and does not
+establish freshness. Providers/trusted adapters must sign the new envelope;
+other provider protocols require their own verified translation, not header
+renaming or re-signing unverified requests. Replay within the allowed window
+still requires durable idempotency. No live provider/native certification or
+release-host promotion is claimed; production gates remain open.
+
+Local macOS verification passes six webhook cases, six authentication cases,
+four commerce cases (overlapping selections), 96 CLI unit tests and 17 command
+integrations, plus debug build. The unchanged default release host passes 385
+package cases, not certification of these new Rust verifier semantics. Tooling
+passes 767; typing (189 sources/194 symbols), language formatting, whitespace
+checks and debug security audit (27 checks, zero warnings) pass. The debug
+release audit retains six failures: package digest, exact self-reproduction's
+unchanged 30-second deadline, released-source freshness, source-bound benchmark,
+runtime boundary and installed active-host/package integrity. Logs are under
+`/private/tmp/oxide-webhook-binding-{before,focused,webhook,auth,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Bound Authentication Token Admission
+
+Bootstrap source session/role-session verification now caps the complete token
+at 4,096 bytes and CSRF verification caps its token at 8,192 bytes, inclusively.
+The length check precedes delimiter scanning, token HMAC work and payload
+decoding/JSON parsing. CSRF's prerequisite session verification is separately
+bounded. These limits also cover role lookup and sessions passed to CSRF issuance.
+Session, CSRF and payment-webhook signatures must be exactly 43 encoded bytes
+and decode canonically into a fixed 32-byte HMAC-SHA256 buffer. Wrong-width
+signatures are refused before decoding or hashing their associated payload.
+
+Two regressions reproduced acceptance of correctly signed oversized session
+and CSRF tokens before the change. Tests retain valid signed JSON at exactly
+4,096/8,192 total bytes, reject the next larger canonically encodable payload,
+and check limit-plus-one refusal before structural parsing. Additional coverage
+checks signature widths and malformed/large signatures, maximum JSON-escaped
+256-byte subjects with 64-byte roles, and CSRF issuance from a boundary-size
+session. Locally issued session and CSRF formats remain unchanged and fit the
+limits. Larger externally minted signed tokens are intentionally incompatible.
+
+These are verification input/work bounds, not HTTP body limits, prevention of
+upstream argument allocation/cloning, total process memory limits or scheduling
+deadlines. Valid webhook payload size is governed separately by its transport;
+only webhook signature admission is bounded here. No native authentication
+certification, release promotion or production-readiness claim is added.
+
+Local macOS verification passes six authentication cases (four new), session
+(7), CSRF (3), webhook (4) and commerce (4) selections. Selections overlap.
+Debug build, 96 CLI unit tests and 17 command integrations pass. The unchanged
+default release host passes 385 package cases, separately from the debug Rust
+fixes; tooling passes 767. Typing, language formatting, whitespace checks and
+debug security audit (27 checks, zero warnings) pass. The debug release audit
+retains six failures: package digest, exact compiler self-reproduction's
+unchanged 30-second deadline, released-source freshness, source-bound benchmark,
+runtime boundary and installed active-host/package integrity. Logs are under
+`/private/tmp/oxide-auth-bounds-{before,focused,auth,sessions,csrf,webhook,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Require Canonical Authentication Token Encoding
+
+Bootstrap session, role-session, CSRF and payment-webhook verification now use
+the cached `base64` library's strict `URL_SAFE_NO_PAD` decoder instead of the
+legacy media decoder. Only canonical unpadded URL-safe encoding is admitted:
+incomplete one-symbol blocks, nonzero unused trailing bits, padding, whitespace,
+standard-only alphabet symbols and delimiters are refused. Issuance already
+emits this format, so newly and previously issued canonical tokens retain their
+format and HMAC behavior. Upload normalization and native decoding are separate.
+
+Two focused regressions first failed against the old decoder: it accepted `A`
+as empty bytes and accepted an alternate final signature character with nonzero
+unused bits as the same valid session MAC. Coverage now checks canonical
+round-trips for lengths 0 through 256 and rejects malformed encodings, session/
+role signature aliases, CSRF signature aliases and webhook signature aliases,
+while their canonical counterparts still verify. This removes encoding aliases;
+it is not evidence of a signature forgery or a previous ability to sign new
+payloads. External clients sending noncanonical signatures must correct them.
+No new token-size, memory or execution-deadline guarantee is claimed. The legacy
+decoder remains for generated PNG fixtures. No release host is promoted, and
+the remaining production gates are still open.
+
+Local macOS verification passes both new authentication cases and the session
+(6), CSRF (2), webhook (4) and commerce (4) selections; these selections overlap.
+Debug build, 96 CLI unit tests and 17 command integrations pass. The unchanged
+default release host passes 385 package cases; that does not certify this Rust
+change. Tooling passes 767 cases, typing and language formatting pass, and the
+debug security audit reports 27 checks with zero warnings. The debug release
+audit still fails six gates: stale package digest, exact self-reproduction's
+unchanged 30-second deadline, source freshness, source-bound benchmarks, runtime
+boundary and installed active-host/package integrity. Evidence is recorded in
+`/private/tmp/oxide-auth-{before,auth,sessions,csrf,webhook,commerce,cli,build,package,tooling,typing,format,security,release,diff}.log`.
+
+### Bound And Validate Decoded Upload Input Before Publication
+
+Source decoded uploads now use the existing cached `base64` 0.22.1 library
+through a private bounded adapter, rather than the legacy decoder that stopped
+at the first padding character and ignored the remainder. A private HTTP
+regression reproduced `Zg==ignored` replacing an existing file with `f`. It now
+checks malformed/trailing/padding-bit input and over-limit data leave the old
+file unchanged and never create the publication staging directory, followed by
+successful canonical padded/unpadded/whitespace/data-URL uploads and health.
+
+For decoded limit `L`, checked arithmetic sets an encoded-symbol ceiling of
+`4 * ceil(L / 3)` and a total raw-input ceiling of that amount plus 64 KiB for
+headers/ASCII whitespace. The raw ceiling runs before MIME-header inspection;
+symbol counting runs before the normalized input buffer or library decoding.
+The rounded encoded block admits at most `L + 2` decoded bytes before the exact
+decoded limit is enforced, all before filesystem publication. Overflowing limit
+arithmetic is refused. This bounds input scanning/decoded data by policy, not
+total process RSS, allocator overhead or a hard scheduling deadline.
+
+Canonical complete padding or valid unpadded input is accepted; incomplete/
+misplaced/excess padding, nonzero unused trailing bits and data after padding
+are refused. ASCII whitespace and standard/URL-safe alphabet spellings (including
+legacy mixed spellings) remain supported through normalization. Exactly one
+recognized `data:...;base64,` prefix is removed; extra commas remain invalid.
+Existing MIME allowlisting remains separate. The 64-KiB raw-overhead ceiling and
+strict malformed-input refusal are intentional compatibility restrictions.
+Transport request/header/body limits remain independent and may refuse input
+before the upload helper runs; this is not full-size HTTP upload certification.
+
+Five adapter cases cover canonical forms/all octets, malformed encodings,
+exact/over-limit sizes across block boundaries, exact/overhead-plus-one raw
+input and overflow arithmetic. Legacy session/CSRF base64 helpers and generated
+PNG fixture decoding are unchanged; no authentication or native-decoder changes
+are claimed. MIME labels are not payload-format attestation or malware scanning.
+Delegate ordering is unchanged, so a started notification can precede refusal.
+No release or installed host is promoted; production readiness is not established.
+
+Local macOS verification passes twenty-five media-related unit tests (including
+five new adapter cases), twenty file-related tests, 96 CLI unit tests and
+seventeen command integrations, including four private media HTTP cases. Unit
+selections overlap and are not unique totals. Default release-host package
+verification passes 385 cases; tooling passes 767. Debug build, security audit
+(27 checks, zero warnings), typing (189 sources/194 symbols), language formatting,
+focused Rust formatting and diff checks pass. Cargo used the already cached/
+locked base64 version offline; existing unrelated lockfile edits were preserved.
+The fix is verified in the debug host; default/installed release hosts remain
+unchanged. Debug release audit retains six failures: release digest, exact
+compiler self-reproduction at the unchanged 30000-ms deadline, released source
+count, source-bound benchmark evidence, runtime boundary and installed host/
+package integrity. Evidence:
+`/private/tmp/oxide-media-decode-{before,focused,http-focused,media,files,cli,build,package,tooling,typecheck,format,rust-format,security,release}.log`.
+
+### Publish Decoded Unix Uploads Without Following Destination Links
+
+Source `Media.saveBase64` and `Media.saveBase64WithDelegate` now share Unix
+descriptor-relative publication. The real `media` root and each admitted parent
+directory refuse symlinks; missing parents are created with `mkdirat` and then
+opened without following links. A fresh exclusive, no-follow staging file under
+`build/runtime/media-publication/` (outside public `media/`) is written completely,
+closed and renamed between admitted staging/target directory descriptors.
+Staging and destination must share a filesystem; cross-filesystem rename errors
+fail closed without a non-atomic copy fallback.
+Existing leaf symlinks, directories and FIFOs are refused before staging. No
+existing payload inode is truncated: replacing a regular hardlinked destination
+does not modify its other names. A leaf changed after admission is replaced by
+name without following it; this is not a compare-and-swap transaction.
+
+A private real HTTP regression reproduced an upload overwriting an outside
+canary through a leaf symlink. It now covers leaf/parent/root refusal, unchanged
+outside bytes, redacted errors, missing-root/nested-directory creation, readable
+published results and continued health. Seven module cases cover complete fresh
+replacement, hardlink preservation, stable special-file refusal, invalid paths,
+modeled partial-write failure, controlled post-admission leaf replacement and
+failed rename cleanup, private staging root/parent link refusal and isolation
+from public media, unrelated staging preservation, and admitted-parent
+anchoring after root-path replacement. These are local fixtures, not disk-fault
+or crash durability certification.
+
+The case-insensitive `.oox-upload-` component prefix is reserved in public media
+paths, including source/compiled file responses and default serving, as an
+additional direct-request guard. Staging is not placed beneath the served tree.
+Explicit/default HTTP refusal remains
+generic; namespace refusal on a default media route is 403. The HTTP fixture
+checks both lowercase and uppercase staging requests without exposing a canary.
+Ordinary `File.read`/`File.readBytes` are separate trusted-program inputs, not a
+sandbox against application code deliberately reading the filesystem.
+
+New Unix upload payloads use mode 0600 (subject to umask), with fresh inode
+ownership/permissions rather than preserving destination ACLs/mode; directory
+ACL inheritance is not attested. Directories
+use 0777 subject to umask and must be readable/searchable by the host. Existing
+payload/MIME checks and delegate ordering stay unchanged. Failed operations can
+leave created parents; owned staging cleanup is best-effort. There is no fsync,
+power-loss guarantee, overall I/O deadline, quota or callback acknowledgement.
+
+Both public and private publisher directory ownership, root ancestors and mount
+topology must be trusted. There is no continuous ancestry validation across renames or isolation
+from hostile directory writers; concurrent successful publishers are last-rename
+wins. Non-Unix publication retains ordinary path writes and does not gain Unix
+link/atomicity protection. Generated-image backend writes and native publication
+remain separate gates. No release or installed host is promoted; not ready.
+
+Local macOS verification passes twenty media-related unit tests, including the
+seven new publication cases, twenty file-related tests, 96 CLI unit tests and
+sixteen command integrations, including three private media HTTP cases. Unit
+selections overlap and are not unique totals. Default release-host package
+verification passes 385 cases; tooling passes 767. Debug build, security audit
+(27 checks, zero warnings), typing (189 sources/194 symbols), language formatting,
+focused Rust formatting and diff checks pass. The new publication protection is
+verified in the debug host; default/installed release hosts remain unchanged.
+Debug release audit retains six failures: release digest, exact compiler self-
+reproduction at the unchanged 30000-ms deadline, released source count, source-
+bound benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence:
+`/private/tmp/oxide-media-publish-{before,focused,http-focused,media,files,cli,build,package,tooling,typecheck,format,rust-format,security,release}.log`.
+The focused log predates the seventh publication fixture/private-staging HTTP
+assertions; the final media/CLI selections cover the completed implementation.
+
+### Refuse Unix Media Symlink Traversal At Descriptor Admission
+
+Bootstrap media reads on Unix now open the `media` directory with no-follow and
+directory flags, then resolve each relative component with `openat` against a
+live directory descriptor. Intermediate components must be directories; every
+component refuses symlinks, and the final descriptor must be regular. Opens are
+read-only, nonblocking and close-on-exec. A private module owns the unsafe
+descriptor conversion and closes intermediate descriptors on every exit.
+Source `Response.file`, default `/media/` reads and compiled HTTP file responses
+all use this reader. The existing 12-MiB bound and redacted error statuses stay.
+
+A real private source-server regression reproduced an outside-file canary being
+served through a leaf symlink before this fix. It now checks leaf, parent and
+root symlink refusal, absence of the canary in responses, unchanged outside
+contents, server health and regular-file recovery. Compiled HTTP coverage also
+refuses a leaf symlink to an outside canary. Five module cases cover nested
+binary reads, platform filename handling, invalid/absolute/parent/NUL/trailing-
+directory paths, directories, inside/outside/dangling links, descriptor anchoring
+after root-path replacement and bounded FIFO refusal. Linux raw-byte filename
+coverage is conditional; local macOS coverage uses a Unicode filename because
+its filesystem rejects the raw-byte fixture. Linux execution is not established.
+
+This is an intentional Unix compatibility restriction: even symlinks pointing
+inside `media`, a symlinked root, and symlinked intermediate directories are
+refused. Use real directories/files for served bootstrap media; directory
+components must be readable/searchable by the host. Ordinary
+`File.read`/`File.readBytes` symlink behavior is unchanged. Non-Unix hosts retain
+ordinary path opening and do not gain this symlink-traversal protection.
+
+The initial working directory/root ancestors and mount topology remain trusted.
+Descriptor anchoring is not continuous ancestry validation across renames, ownership or
+hardlink attestation, payload provenance, mutation isolation or a filesystem
+deadline. This read milestone did not change publication; decoded uploads are
+addressed above, while generated-image and native writes remain separate.
+No release or installed host is promoted,
+and production readiness remains unproven.
+
+Verification passes thirteen media-related unit tests (including the five new
+descriptor cases), twenty file-related unit tests, 96 CLI unit tests and fifteen
+command integrations (including both private media HTTP cases). Unit selections
+overlap and are not unique totals. Default release-host package verification
+passes 385 cases; tooling passes 767. Debug build, security audit (27 checks,
+zero warnings), typing (189 sources/194 symbols), language formatting, focused
+Rust formatting and diff checks pass. The new protection is verified in the
+debug host; default/installed release hosts remain unchanged. Debug release
+audit retains six failures: release digest, exact compiler self-reproduction at
+the unchanged 30000-ms deadline, released source count, source-bound benchmark
+evidence, runtime boundary and installed host/package integrity. Evidence:
+`/private/tmp/oxide-media-links-{before,focused,http-focused,media,files,cli,build,package,tooling,typecheck,format,rust-format,security,release}.log`.
+
+### Bound Bootstrap Media Responses And Complete HTTP Errors
+
+Source `Response.file`, default `/media/` serving and bootstrap bytecode HTTP
+file-response materialization now share a descriptor-checked reader capped at
+12 MiB plus a one-byte overflow probe. Previously all three used unbounded
+`fs::read`, bypassing resource policy and potentially waiting on FIFO input.
+Unix descriptor opening is nonblocking, with regular-file validation before
+reading. Binary content is not decoded or truncated. This fixed response-read
+ceiling is independent of the configurable upload `media.max_bytes` setting.
+
+Compiled file-response read failures previously propagated out of the HTTP
+handler before any response. They now produce the same generic HTTP 500 body
+as source handler failures, without filesystem paths or detailed I/O errors.
+Default media read failures retain their generic 404 response; lexical path
+refusals retain 403. Source `Response.file` reports a runtime error. Files above
+12 MiB and nonregular inputs are newly refused rather than served as streams.
+
+Two unit regressions reproduced source/default oversize acceptance and missing
+compiled HTTP responses. Coverage includes exact-limit binary data, one-byte
+overflow, missing/directory inputs, real compiled HTTP framing/error redaction
+and small non-UTF-8 byte preservation. A private process integration case checks
+source explicit/default routes refusing oversize files and FIFOs, continued
+health service and recovery after replacing the input with a regular file.
+
+At this milestone, lexical `media/` checks still followed symlinks; the Unix
+descriptor-traversal milestone above now addresses that read boundary.
+Hardlinks, concurrent mutation, filesystem deadlines and total-memory guarantees
+remain outside these checks. Non-Unix behavior, native execution and deployment
+remain unverified.
+No release or installed host is promoted; this does not establish readiness.
+
+Verification passes both new unit cases and the new private HTTP integration
+case. Broader selections pass eight media-related and twenty file-related
+unit tests (overlapping selections, not 28 unique cases), 96 CLI unit tests,
+and fourteen command integrations. Default release-host package verification
+passes 385 cases; tooling passes 767. Debug build, security audit (27 checks,
+zero warnings), typing (189 sources/194 symbols), language formatting and diff
+checks pass. Package verification uses the unchanged release host; new media
+policy coverage comes from debug unit/integration tests. Debug release audit
+still fails six gates: release digest, exact compiler self-reproduction at the
+unchanged 30000-ms deadline, released source count, source-bound benchmark
+evidence, runtime boundary and installed host/package integrity. Evidence:
+`/private/tmp/oxide-media-input-{before,focused,http-focused,media,files,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Bound Bootstrap Text File Reads Before UTF-8 Decoding
+
+Source and bootstrap bytecode `File.read` now share a regular-descriptor reader
+bounded by the existing 8-MiB string-composition ceiling, with one extra byte to
+detect overflow. Previously both used unbounded `fs::read_to_string`: a large
+file could allocate beyond that policy inside one host call, and a FIFO could
+block waiting for a writer. Unix opening now uses the same nonblocking input
+primitive as binary files, followed by descriptor regular-file validation.
+Oversize input fails with `text file byte limit exceeded` before UTF-8 decoding;
+invalid UTF-8 remains an error. Regular symlinks remain supported deliberately.
+
+This is an explicit compatibility restriction: text `File.read` no longer accepts
+files above 8 MiB or nonregular streams. The limit counts UTF-8 bytes, not Unicode
+characters. There is no truncation, replacement decoding or text normalization.
+This does not confine paths, enforce parent identity, snapshot concurrent file
+mutations, add a filesystem deadline, bound total process memory, or certify
+native execution. Non-Unix FIFO/nonblocking behavior is not established.
+
+Two public source/bytecode regressions reproduced oversize acceptance and FIFO
+blocking. Three focused tests cover exact-limit multibyte text, one-byte
+overflow, empty/CRLF/NUL/Unicode input, invalid/truncated UTF-8, missing paths,
+directories, FIFO refusal and recovery through a relative symlink. FIFO tests
+release a fallback writer and join their worker before asserting on regressions.
+No release or installed host is promoted; production readiness remains unproven.
+
+Verification passes the three focused cases and all eighteen selected file-
+related unit tests (including those three), 96 CLI unit tests and thirteen
+command integration tests. Default release-host package verification passes
+385 cases; tooling passes 767. Debug build, security audit (27 checks, zero
+warnings), typing (189 sources/194 symbols), language formatting and diff
+checks pass. The package run uses the unchanged release host, not the new
+debug text-input policy. Debug release audit retains six failures: release
+digest, exact compiler self-reproduction at the unchanged 30000-ms deadline,
+released source count, source-bound benchmark evidence, runtime boundary and
+installed host/package integrity. Evidence:
+`/private/tmp/oxide-text-input-{before,focused,files,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Avoid Blocking Binary Input Admission On FIFO Substitution
+
+The source and bytecode bootstrap `File.readBytes` shared implementation now
+opens input descriptors with `O_NONBLOCK` on Unix. Its path metadata precheck
+alone did not prevent a regular file from being replaced by a FIFO before
+open, which could block indefinitely waiting for a writer before the existing
+descriptor regular-file check ran. The descriptor check and bounded 8-MiB-plus-
+one read remain unchanged. Ordinary input symlinks still work intentionally;
+this is not the no-follow policy used for private registry state.
+
+A deterministic descriptor-boundary regression models replacement after the
+regular-file precheck. It reproduced the old blocking open, releases a fallback
+writer to reap the worker before asserting, and now returns without a writer.
+It also checks stable public FIFO refusal and regular-file recovery. A separate
+source/bytecode parity case preserves relative symlink input and dangling-link
+errors; the existing all-octet and exact/over-limit cases remain covered. This
+models the race boundary rather than orchestrating a live public-call race.
+
+This change does not add a filesystem deadline, parent identity confinement,
+protection against same-inode mutation, or native-runtime certification. It does
+not change text `File.read`; non-Unix input opening is unchanged. No release or
+installed host is promoted and production readiness is not established.
+
+Verification passes three focused binary-input tests, 96 CLI unit tests,
+thirteen command integration tests, 385 default release-host package cases and
+767 tooling tests. Debug build, security audit (27 checks, zero warnings),
+typing (189 sources/194 symbols), language formatting and diff checks pass.
+Package checks use the unchanged default release host; current descriptor-fix
+coverage comes from the debug Rust tests. Debug release audit still fails six
+gates: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-binary-admission-{before,focused,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Serialize Shared Job Fixtures Across Test Processes
+
+The Rust unit-test job-store guard now holds both its existing process mutex
+and an advisory file lock. Previously each test executable had an independent
+mutex, allowing a job-recovery suite to overlap another process's running
+supervisor fixture. A real subprocess regression reproduced that isolation gap:
+the child entered the guarded store while the parent still held its guard.
+It now waits until release, then acquires and exits successfully. The regression
+releases its guard and reaps/kills its bounded child before final assertions.
+
+The stable lock file is `build/runtime/.job-tests.lock`, relative to the test
+working directory and outside the jobs registry, so it does not consume scan
+entries or interfere with retention. Do not unlink/replace it while test
+processes are running: waiters must share the same inode. The descriptor is
+regular-file checked, nontruncating, and opened with no-follow/nonblocking flags
+on Unix. RAII closes it before releasing the process mutex. The file-lock wait
+is deliberately blocking in this test-only guard, like the existing mutex;
+production admission budgets and code paths are not changed.
+
+The previously conflicting selections now pass in separate processes launched
+together with overlapping measured lifetimes: 73 selected job tests excluding
+ONNX and three supervisor/retention tests. This repairs a confirmed missing
+test-isolation mechanism; it does not prove the cause of the earlier supervisor
+case-0 diagnostic, which lacked its actual error. The standalone subprocess
+regression also passes independently.
+
+This protects only cooperating unit-test fixtures that call the guard. Default
+release-host package runs, production workers, other executables, unguarded
+fixtures and separate/changed store roots are not automatically covered. Run
+tests against a quiescent dedicated test checkout/store, not live application
+state. Network-filesystem locking and other-platform behavior are not certified.
+No production readiness or real ONNX inference acceptance is established, and
+no host is promoted. Focused evidence:
+`/private/tmp/oxide-test-store-process-{before,focused,jobs,supervisor,overlap,overlap-jobs,overlap-supervisor}.log`.
+
+CLI verification passes 96 unit tests and thirteen command integration tests;
+tooling passes 767 tests. Debug build, security audit (27 checks, zero warnings),
+typing (189 sources/194 symbols), language formatting and diff checks pass.
+Debug release audit retains six failures: release digest, exact compiler self-
+reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Additional evidence:
+`/private/tmp/oxide-test-store-process-{cli,build,tooling,typecheck,format,security,release}.log`.
+
+Default release-host package verification passes 385 cases without a host
+promotion. It ran after shared-store fixture selections, since this test-only
+lock does not coordinate the default release executable. Package evidence:
+`/private/tmp/oxide-test-store-process-package.log`.
+
+### Admit Synchronous Image Delegate Jobs Before Calling User Code
+
+Source `generateJob:delegate:` now uses durable worker admission and claim
+before `imageJobStarted:`. IDs are discovered/published under the shared locks,
+and the running record is visible to callbacks. This removes the remaining
+synchronous image/delegate cached-ID allocation path that could overwrite jobs
+from another runtime. Callbacks and model execution run outside admission locks;
+a callback can inspect its job or start another one without recursive locking.
+
+This path remains synchronous, but now enforces `jobs.max_active` before
+admission/callbacks and uses the supervised image-job backend with
+`jobs.image_timeout_ms`, progress handling and generation-checked completion.
+Generated artifacts are retained only when the original result commits. A
+canceled/replaced job or unsuccessful result publication returns an error rather
+than a false finished notification. Pre-generation callback errors propagate
+and attempt to record a failed job without overwriting a changed generation;
+final callback errors occur after commit and do not replace the model result.
+The running-generation check follows each pre-generation callback, so callback
+cancellation also prevents subsequent progress callbacks and backend execution.
+
+Four regressions reproduced stale-runtime ID reuse, invisible started jobs,
+lost callback cancellation and absent callback-failure state. Six focused cases
+now cover those boundaries plus capacity refusal before callbacks and final
+callback errors preserving committed results. They use the unsupported native
+backend to exercise failure-state publication without invoking ONNX inference.
+The shared fixture-process supervisor/retention checks also validate the image
+finalizer's explicit commit outcome and output ownership.
+
+Claim or failure-publication lock/storage errors can leave pending/running work
+requiring operator cancellation/repair; no retry or pending-job lease/recovery
+protocol is added. Late replacement after a successful commit/read, filesystem
+identity, callback acknowledgement, real ONNX acceptance and deployed SLOs remain
+separate concerns. Default/installed hosts are not promoted and production
+readiness is not established.
+
+Verification passes six delegate cases (including a final independent repeat),
+72 selected job tests excluding ONNX, and three shared supervisor/retention
+tests in two isolated runs. An initial supervisor run overlapped a separate
+Cargo job suite using the same on-disk store and failed case 0; its diagnostic
+did not identify the actual error. Cross-process fixture interference is a
+plausible cause, not proven by that initial output. Diagnostics now retain the
+actual error, and isolated repetitions pass. Concurrent test-store isolation
+therefore remains a verification limitation, not evidence of production or
+real-ONNX acceptance. Evidence:
+`/private/tmp/oxide-image-delegate-{before,final,jobs-final,supervisor,supervisor-isolated,supervisor-repeat}.log`.
+
+Final CLI verification passes 96 unit tests and thirteen command integration
+tests; tooling passes 767 tests. Final debug build/security checks pass with
+27 security checks and zero warnings. Typing validates 189 sources/194 symbols;
+language formatting and diff checks pass. Final debug release audit retains six
+failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Additional evidence:
+`/private/tmp/oxide-image-delegate-{cli-final,build-final,tooling,typecheck,format,security-final,release-final}.log`.
+
+Default release-host package verification passes 385 cases. This checks the
+unchanged default host, not promotion of the new Rust workflow; current behavior
+is covered by the debug tests above. Package evidence:
+`/private/tmp/oxide-image-delegate-package.log`.
+
+### Harden Generated Image Descriptor Admission
+
+Generated ONNX image reads now use the same regular-file admission helper as
+job and progress state instead of ordinary `File::open`. On Unix, descriptor
+opening uses `O_NOFOLLOW | O_NONBLOCK` and verifies the admitted descriptor is
+regular before reading. This closes the leaf-symlink/FIFO substitution gap
+between the existing pathname precheck and open, for both synchronous and
+background image output consumers. Existing byte limits, bounded PNG decoding,
+dimensions/color checks and artifact retention policy are unchanged.
+
+A new isolated fixture models replacement after a successful pathname precheck,
+then exercises the shared descriptor primitive against a symlink and FIFO.
+It checks prompt refusal, target preservation, the public loader's refusal of
+stable special paths and recovery after replacing the leaf with a valid PNG.
+The FIFO fixture joins its worker and unblocks a regressed ordinary opener
+before reporting failure. This is a controlled admission-boundary model, not
+an orchestrated live race inside the public loader; no new end-to-end race
+reproduction or actual ONNX inference acceptance is claimed.
+
+Parent-directory changes, hard links, same-inode mutation, provenance, atomic
+cleanup/unlink identity and filesystem I/O deadlines remain separate concerns.
+Non-Unix descriptor validation does not establish the Unix no-follow/nonblocking
+guarantee. Default and installed hosts are unchanged; production readiness is
+not established.
+
+Verification passes three image-output tests, seven pure PNG validation tests,
+two descriptor-admission tests and 72 selected job tests excluding ONNX
+(overlapping selections), plus 96 CLI unit tests, thirteen command integration
+tests and 767 tooling tests. No real ONNX model was executed by these focused
+image checks. Debug build, security audit (27 checks, zero warnings), typing
+(189 sources/194 symbols), language formatting and diff checks pass. Default
+release-host package verification passes 385 cases via the unchanged default
+host; current Rust behavior is covered by debug tests, not release promotion.
+Debug release audit retains six failures: release digest, exact compiler self-
+reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence:
+`/private/tmp/oxide-image-admission-{output,png,descriptor,jobs,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Keep Job Event Streams Within One Observed Generation
+
+NDJSON job event streams now retain the generation from their first successful
+durable read. If a later read observes a different generation at the same ID,
+the stream emits `{"error":"job generation changed"}` and terminates without
+serializing the replacement's name, stage, progress or result. The check occurs
+before public-snapshot comparison, so even an otherwise identical replacement
+is detected. Existing same-generation terminal delivery remains intact.
+
+Two deterministic regressions first reproduced mixed-generation output and
+silent acceptance of identical public snapshots. Their sink replaces the owned
+record immediately after the original snapshot's newline. Coverage includes
+pending, running and completed replacements, the identical-snapshot case,
+redacted error shape, generation secrecy and unchanged replacement state.
+The earlier completion-after-write regression still verifies normal two-event
+running-to-complete delivery.
+
+Binding starts at the stream's first read, not HTTP response construction;
+replacement before that read is not detected relative to preflight. HTTP status
+is already committed when a later replacement is observed, so clients must
+interpret the error record rather than expect a new HTTP status. Deletion,
+storage failure, timeout or disconnect can still end a stream without an
+acknowledged terminal event. Reconnects start a new observation. Writers that
+reuse the same generation (including ambiguous legacy empty generations) are
+not distinguished; this is not authorization, a durable lease, replay or an
+exactly-once protocol. Default/installed hosts remain unchanged, and production
+readiness is not established.
+
+Verification passes 72 selected job tests excluding ONNX, an independent repeat
+of all three event-stream regressions (overlapping selections), 96 CLI unit
+tests, thirteen command integration tests and 767 tooling tests. Debug build,
+security audit (27 checks, zero warnings), typing (189 sources/194 symbols),
+language formatting and diff checks pass. Default release-host package checks
+pass 385 cases; current Rust behavior is verified by the debug tests, not by
+promotion into that unchanged host. Debug release audit retains six
+failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-event-generation-{before,jobs,repeat,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Pin Durable VM Job Refresh And Cancellation To A Generation
+
+Durable bytecode model-job handles now retain the generation assigned at
+admission. Registry refresh rejects missing or different-generation records
+before changing cached fields, so `Job.await` cannot deliver a reused ID's
+result through the previous job's callback. Two regressions reproduced the old
+behavior: replacement state was imported and a replacement running job could
+be canceled through the old VM's ID lookup.
+
+Durable VM cancellation also passes its expected generation to a check performed
+inside the shared process/file admission locks. This closes replacement between
+a successful refresh and cancellation's durable read. An additional boundary
+test models that interval, verifies byte preservation on refusal, then restores
+the original fixture and verifies successful same-generation cancellation with
+matching persisted/cache timestamps. Replacement, missing and corrupt lookup
+tests preserve bytes/cache and do not consume or invoke the old callback.
+
+Source ID-based cancellation intentionally still targets the current record;
+it now caches the already-committed helper result without publishing it a second
+time after lock release. Non-durable VM jobs remain VM-local and do not require
+a persisted generation. The generation is internal handle metadata, not a new
+public JSON field. Direct VM message getters remain local snapshots, and this
+does not add authorization, callback replay, durable leases or universal handle
+coherence. Missing durable records now surface as errors rather than silently
+using stale cache. Source image/delegate allocation and deployed acceptance
+remain separate gates; no host is promoted or production readiness claimed.
+
+Verification passes 70 selected job tests excluding ONNX, an independent repeat
+of all three bytecode generation regressions, the compiled-model lifecycle check
+(overlapping selections), 96 CLI unit tests, thirteen command integration tests
+and 767 tooling tests. Debug build, security audit (27 checks, zero warnings),
+typing (189 sources/194 symbols), language formatting and diff checks pass.
+Default release-host package verification passes 385 cases; current Rust
+behavior is covered by debug tests, not a promotion into that unchanged host.
+Debug release audit retains six failures: release digest, exact compiler self-
+reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence:
+`/private/tmp/oxide-vm-generation-{before,jobs-final,repeat,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Guard Source Manual Job Completion
+
+Source `[job finish: result]` now acquires the shared process/file admission
+locks, reloads the current record, checks the handle generation and refuses
+terminal records before publishing completion. It no longer recreates missing
+jobs, overwrites replacements/corrupt records, or resurrects canceled/failed
+work from a stale snapshot. Pending and running jobs remain finishable; completed
+jobs now consistently report progress 100 and stage `finished`, matching VM
+completion metadata. Repeated source finishes return an error, not an idempotent
+success or result replacement.
+
+Completion preserves the latest registered callback, generation and creation
+time. Both guards are released before callback invocation, allowing callbacks
+to start another job without recursively waiting on the same admission locks.
+A callback error still occurs after durable completion and does not roll it back;
+retrying `finish:` does not replay that callback. No crash-recovery/outbox or
+exactly-once delivery guarantee is introduced. Bytecode's existing VM-local
+manual-finish semantics are unchanged by this source-runtime fix.
+
+Three regressions failed before the fix. They cover current-callback selection
+with reentrant job creation and completion metadata, six refused durable states
+with byte/cache preservation and no callback execution, and simultaneous handles
+with exactly one successful transition and the matching retained result. Fixtures
+join contenders and remove their own records before final assertions. Synchronous
+image/delegate allocation, other mutation paths, external writers and deployed
+acceptance remain separate gates; production readiness is not established.
+
+Verification passes 67 selected job tests excluding ONNX, an independent repeat
+of all three manual-finish regressions, the compiled-model lifecycle check
+(overlapping selections), 96 CLI unit tests, thirteen command integration tests
+and 767 tooling tests. Debug build, security audit (27 checks, zero warnings),
+typing (189 sources/194 symbols), language formatting and diff checks pass.
+Default release-host package verification passes 385 cases; the new Rust
+behavior is covered by debug tests, not promotion into the unchanged release
+host. No installed host is changed.
+Debug release audit retains six failures: release digest, exact compiler self-
+reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence:
+`/private/tmp/oxide-manual-finish-{before,jobs,repeat,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Preserve Worker State During Callback Registration
+
+Source-runtime `[job onComplete: handler]` previously saved the caller's entire
+job snapshot. A pending handle could therefore reset running, completed, failed
+or canceled durable work to pending and discard its current progress/result.
+Registration now acquires the shared process/file admission locks, reloads the
+record, verifies the handle's generation, and modifies only its callback and
+update timestamp before publication. Cache and local binding updates still
+follow successful publication; handler argument evaluation precedes locking,
+and registration does not invoke user callbacks while holding these locks.
+
+Two regressions first reproduced state rollback and missing-record recreation.
+Coverage checks preservation of all four advanced statuses and current fields,
+cache agreement, missing/replaced/corrupt record refusal, unchanged durable
+bytes/cache on refusal, and no callback invocation during registration. This
+changes stale-handle registration from overwriting/recreating state to an error.
+
+This does not implement callback replay, exactly-once delivery, cross-process
+function resolution or an acknowledgement protocol. Bytecode callbacks remain
+VM-local. Source manual `finish:` and synchronous image/delegate allocation
+still need separate lifecycle/concurrency hardening; no universal generation
+safety is claimed. Default and installed hosts are unchanged, and production
+readiness remains unproven.
+
+Verification passes 64 selected job tests excluding ONNX, an independent repeat
+of both new callback regressions, the compiled-model lifecycle check (overlapping
+selections), 96 CLI unit tests, thirteen command integration tests and 767
+tooling tests. Debug build, security audit (27 checks, zero warnings), typing
+(189 sources/194 symbols), language formatting and diff checks pass. Default
+release-host package verification passes 385 cases; current Rust behavior is
+covered by the debug tests, not a promotion into the unchanged release host. Debug
+release audit retains six failures: release digest, exact compiler self-
+reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence:
+`/private/tmp/oxide-callback-{before,jobs,repeat,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Prevent Durable Manual Job ID Collisions
+
+Source-runtime `Job.start` now acquires the shared process and file admission
+locks, refreshes the persisted next-ID floor, and holds both guards through
+durable publication and cache insertion. Previously two runtimes initialized
+against the same store could reserve the same cached ID and silently replace
+one another's job record. Both stale-runtime and simultaneous-start regressions
+reproduced that collision before the change; they now verify distinct IDs and
+preserved durable identities. The stale-runtime test also checks the first
+record's bytes remain unchanged. Owned fixture records are removed after joins.
+
+Argument validation still precedes locking. Existing signed-ID exhaustion,
+bounded discovery errors, publication-before-cache ordering and per-lock wait
+budgets remain in force. This does not add a worker-capacity policy to manual
+jobs. Bytecode `Job.start` remains intentionally non-durable and VM-local;
+durable bytecode model admission already uses these locks. The synchronous
+image/delegate allocation path remains a separate unguarded allocation surface,
+so this is not a claim of universal ID uniqueness or production readiness.
+No release or installed host is promoted.
+
+Verification passes 62 selected job tests excluding ONNX, an independent
+three-test manual-start repeat including source/VM exhaustion, and the updated
+cancellation fixture (overlapping selections). CLI verification passes 96 unit
+tests and thirteen command integration tests; tooling passes 767 tests. Debug
+build, security audit (27 checks, zero warnings), typing (189 sources/194
+symbols), language formatting and diff checks pass. Existing default release-host
+package verification passes 385 cases; current Rust behavior is verified by the
+debug tests, not by promotion into that unchanged host. Debug release audit retains
+six failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-start-id-{before,jobs,repeat,cancel,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Serialize Job Registry Maintenance With Worker Transitions
+
+Recovery and retention cleanup previously scanned and mutated job state outside
+the admission locks. Both public runtime maintenance operations now acquire
+the bounded process mutex followed by the admission file lock, matching worker
+admission, claim, progress, cancellation and completion. Guards cover the full
+scan, durable mutations, cache updates and next-ID refresh; acquisition errors
+return before maintenance starts. This prevents cooperating writers from
+publishing between a maintenance decision and its corresponding write/delete.
+
+Two regressions hold the real admission file lock, start maintenance on another
+thread, and verify that it neither returns nor changes a running fixture before
+release. A simulated cooperating writer completes that fixture while holding
+the lock; maintenance then observes and preserves the committed completion.
+Both tests failed against the previous unguarded implementation. Fixtures release
+the lock, join their contender and remove their owned record before assertions.
+
+Serialization does not establish worker ownership or detect whether another
+process still owns a running job. Recovery still marks running records failed
+and must only be invoked after the relevant workers have stopped. Maintenance
+can hold the lock during filesystem work; per-lock wait budgets are not I/O or
+operation deadlines. Partial failures are not transactional rollback. Unguarded
+non-worker allocation, external/uncooperative writers, parent-directory races,
+native acceptance and deployed SLOs remain open. No default or installed host
+is promoted, and production readiness is not established.
+
+Verification passes 60 selected job tests excluding ONNX, six cleanup tests,
+an independent repeat of both maintenance regressions, interrupted-job recovery
+and compiled-model lifecycle checks (overlapping selections), 96 CLI unit
+tests, thirteen command integration tests and 767 tooling tests. Default
+release-host package checks pass 385 cases; this does not verify the new Rust
+changes in the unchanged release host. Debug build,
+security audit (27 checks, zero warnings), typing (189 sources/194 symbols),
+language formatting and diff checks pass. Debug release audit still reports six
+failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-maintenance-{before,jobs,cleanup,repeat,recovery,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Bound In-Process Job Lock Contention
+
+The file admission lock had a timeout, but callers first waited indefinitely
+on the process mutex. A local contention regression showed the wait budget was
+ignored: the contender returned only after the test released its owner. The
+process guard now uses nonblocking `try_lock` with a monotonic elapsed budget
+and sleeps capped by the remaining allowance. Production uses the existing
+5000-ms admission wait constant; the file lock retains its separate budget.
+
+Source and VM worker admission, claim, cancellation and progress propagate
+failure before their guarded mutations. Completion returns its existing false
+failure flag on contention timeout, matching file-lock failure handling; no
+success state is falsely published. Such work can remain pending/running until
+recovery, and automatic retry/result replay is not added. Existing poison
+recovery and process-before-file acquisition order are preserved.
+
+Two isolated mutex tests verify timeout while the owner remains held, immediate
+zero-wait acquisition after release, successful acquisition after synchronized
+release, and poison recovery. The refusal test always releases its owner and
+joins the contender before reporting failure, so its old blocking behavior is
+reproduced without leaving a blocked test thread. No real global job lock is
+held by these new contention fixtures.
+
+This bounds requested contention waiting, not scheduler latency, mutex-owner
+execution or filesystem I/O. Two sequential lock phases do not establish a
+5000-ms end-to-end deadline. Unguarded non-worker ID allocation, recovery/cleanup
+concurrency, native resource acceptance and deployment SLOs remain separate
+gates. Default/installed hosts are unchanged; production readiness is not
+established.
+
+Verification passes 58 selected job tests excluding ONNX, an independent repeat
+of both process-lock regressions, the synchronized compiled-model lifecycle
+test (overlapping selections), 96 CLI unit tests and thirteen command integration
+tests. Default release-host package checks pass 385 cases; tooling passes 767.
+Debug build, security audit with zero warnings, typing of 189 sources/194 symbols,
+language formatting and diff checks pass. Debug release audit retains six
+failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-process-lock-{before,jobs,repeat,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Measure Branch-Tail Reuse Before Compiler Promotion
+
+The next compiler experiment targeted repeated `String.afterFirstLine(tokens)`
+calls in `bytecodeIf` and `bytecodeWhile`. A test-only candidate caches that tail
+in a local variable; production compiler text and published compiler artifacts
+are not changed. Differential coverage compares 36 repeated emission/state
+snapshots over empty, valid, nested, local-binding, unknown-name, malformed and
+else-bearing token inputs, plus four complete lexer/emitter workloads. Returned
+bytecode, branch labels and tracked compiler diagnostics/local state agree.
+
+The candidate does not improve measured host instruction work. Repeated empty
+inputs remain 10 instructions; simple if headers rise from 342 to 344 and while
+headers from 336 to 338. Complete emission is unchanged for a plain function
+(2873), but rises 5981 to 5982 for if/else, 5495 to 5496 for while, and 6827 to
+6829 for nested control flow. These counts are not wall-time measurements and
+do not establish full self-reproduction or native performance. No whole-workload
+benefit has been demonstrated, so the candidate is not promoted.
+
+Only the differential/cost probe and documentation are retained. Both comparison
+VMs use the existing compiler diagnostic depth of 256 and a 64-MiB test-thread
+stack, following the deep-compiler test pattern. Initial application-depth and
+small-stack attempts were insufficient for nested compiler emission; production
+limits, instruction/deadline ceilings and runtime dispatch remain unchanged.
+The self-reproduction deadline blocker and remaining release gates are not closed.
+
+Verification passes the candidate differential/cost probe, adjacent retained
+arity and parameter-tail differential tests, 96 CLI unit tests and thirteen
+command integration tests. Default release-host package checks pass 385 cases;
+tooling passes 767 tests. Debug build, security audit with zero warnings, typing
+of 189 sources/194 symbols, language formatting and diff checks pass. Debug
+release audit retains six failures: release digest, exact compiler
+self-reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Production readiness is not established. Evidence:
+`/private/tmp/oxide-branch-tail-{focused,arity,scanner,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Keep Job Events Consistent With Stream Termination
+
+Each event-loop iteration read persisted state once to emit a snapshot and
+again to decide termination. A deterministic writer regression completed the
+job immediately after the running event was written; the second read observed
+completion and exited without emitting a terminal event. The regression first
+failed with only the running record. The loop now derives both output and
+termination from the same loaded record. Completion after a running write is
+observed and emitted by a subsequent poll rather than silently ending the loop.
+
+A second real-server regression exposed corrupt initial state committing HTTP
+200 with an empty event body. Event admission now preflights the initial
+persisted read and returns the existing redacted 503 JSON on failure before
+stream headers are chosen. The actual HTTP matrix now includes events for
+malformed records, invalid roots and repair, while preserving missing-job
+HTTP 200 unknown-event and invalid-ID 400 behavior. Event writing accepts the
+existing `Write` trait for a deterministic test sink that publishes completion
+after the first newline; the production sink remains a TCP stream.
+
+Preflight is not an atomic snapshot through header transmission. Later read
+errors still close an already-started stream, and timeout, disconnect or deletion
+can prevent a terminal event. Heartbeat/poll intervals and production deadlines
+are unchanged. This does not establish replay, acknowledgments, exactly-once
+delivery, stream concurrency limits, native acceptance or SLOs. Default/installed
+hosts are unchanged; production readiness is not established.
+
+Verification passes 56 selected job tests excluding ONNX, including the
+deterministic terminal-write race, an independent race repeat, all seven real
+script-server tests and an independent HTTP admission repeat (overlapping
+selections), plus 96 CLI unit and thirteen command integration tests. Default
+release-host package checks pass 385 cases; tooling passes 767 tests. Debug
+build, security audit with zero warnings, typing of 189 sources/194 symbols,
+language formatting, targeted Rust test-file formatting and diff checks pass.
+Debug release audit retains six failures: release digest, exact compiler
+self-reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence: `/private/tmp/oxide-job-events-{before,http-before,jobs,repeat1,http-repeat,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Redact Public Job Store Failures
+
+Public job list/summary failures returned internal filenames, parser diagnostics
+and scan-budget details; direct lookup classified read errors as 404. A real
+script-server regression reproduced disclosure of `build/runtime/jobs/1.json`
+and the parsing failure in the response body. Listing, summary and lookup now
+share the same generic HTTP 503 JSON response as failed job metrics accounting.
+Underlying runtime errors retain details for non-HTTP callers.
+
+Lookup now uses `Result<Option<JobValue>, RuntimeError>` internally so missing
+state and failed reads are distinguished without parsing error messages. Truly
+unknown IDs remain 404, invalid IDs/status filters remain 400, and valid cached
+fallback after file absence remains supported. A corrupt file or invalid root
+cannot be hidden by a stale cached job.
+
+The actual-server regression primes the cache, corrupts an owned record, checks
+four list/filter/summary/lookup requests for redacted 503, preserves the malformed
+bytes and confirms application health. Repair restores 200 responses. A private
+invalid directory root follows the same error/recovery path; genuinely missing
+IDs, invalid requests and cache fallback retain their behavior. No real store
+is changed. Successful job payload visibility and authorization policy are not
+changed; this is error redaction, not new job access control.
+
+Job-event streaming and post-header failure handling are unchanged, and no new
+durable error logging or native-server acceptance is claimed. Default/installed
+hosts are unchanged; production readiness is not established.
+
+Verification passes the real-server job HTTP regression and two independent
+repeats, all seven script-server tests, 55 selected job tests excluding ONNX
+(overlapping selections), 96 CLI unit tests and thirteen command integration
+tests. Default release-host package checks pass 385 cases; tooling passes 767.
+Debug build, security audit with zero warnings, typing of 189 sources/194
+symbols, language formatting, targeted Rust test-file formatting and diff checks
+pass. Debug release audit retains six failures: release digest, exact compiler
+self-reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence: `/private/tmp/oxide-job-http-{before,server,repeat1,repeat2,jobs,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Preserve Failed Peer Registry Initialization
+
+Runtime construction converted peer-registry errors to an indistinguishable
+empty map. A real-server regression reproduced authenticated HTTP 200 `[]`
+after malformed peer state was present at startup. Construction remains
+infallible but now records whether the initial load succeeded. Peer diagnostics
+and valid `Service` operations require a complete bounded load before use; a
+failed retry cannot assign a partial map or mark initialization successful.
+Diagnostics return redacted HTTP 503, while source operations propagate the
+loader error through existing runtime error handling. Advertisement is refused
+rather than writing into an uninitialized registry.
+
+The actual-server regression preloads a private malformed canonical record,
+checks both diagnostics endpoints and authorization, and invokes all six
+`Service` operations through source application handlers. Failed reads and
+advertisement leave the record and directory entries unchanged. Application
+health remains available. After operator repair, source registry access reloads
+the complete state and all six operations plus both diagnostics endpoints
+succeed without restart. Test-only fixture routes exercise the same source
+dispatch used by apps; no real registry is replaced.
+
+This is failed-initialization visibility and recovery, not an unconditional
+startup abort, durable error log or continuous disk revalidation. Once loaded,
+the registry retains its prior cache/coherence behavior. Retry scans retain
+their entry/byte bounds but add no retry backoff or filesystem deadline.
+Native/distributed acceptance and restart-safe health quarantine remain open.
+Default/installed hosts are unchanged; production readiness is not established.
+
+Verification passes the real-server startup regression and two independent
+repeats, all six script-server tests, 27 peer tests (overlapping selections),
+96 CLI unit tests and twelve command integration tests. Default release-host
+package checks pass 385 cases; tooling passes 767 tests. Debug build, security
+audit with zero warnings, typing of 189 sources/194 symbols, language formatting,
+targeted Rust test-file formatting and diff checks pass. Debug release audit
+retains six failures: release digest, exact compiler self-reproduction at the
+unchanged 30000-ms deadline, released source count, benchmark evidence, runtime
+boundary and installed host/package integrity. Evidence:
+`/private/tmp/oxide-peer-startup-{before,server,repeat1,repeat2,peers,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Refuse Failed Peer Health Publication
+
+Peer health diagnostics discarded publication errors and returned HTTP 200
+with the old cache, including a previously healthy flag. A real-server test
+reproduced this using an owned peer destination replaced by a directory.
+Diagnostics now stop at the first refresh publication failure and return a
+generic HTTP 503 error without a partial registry response. A failed save also
+clears an existing cached peer's healthy flag before propagating the error;
+healthy-only routing cannot keep relying on that old positive sample.
+
+The actual debug server starts from a private valid cached-healthy peer record.
+The regression blocks publication, verifies redacted 503 and in-memory health
+invalidation, preserves the obstruction and backup bytes, checks unauthenticated
+refresh remains 404 and application health remains available, then repairs the
+destination and verifies successful refresh/cache agreement and persisted time
+without restart. The test-only server fixture supports preloaded peer state;
+no real peer store is modified. Existing negative endpoint health still returns
+200 when its unhealthy result is successfully published.
+
+This is in-process invalidation, not durable quarantine: a failed write cannot
+replace the old persisted record, which may be reloaded on restart. Earlier
+successful updates are not rolled back and peers after the first failure are
+not refreshed. The unfiltered `first` policy, startup registry-error reporting,
+live distributed health/SLO acceptance and native-server behavior remain outside
+this milestone. Default/installed hosts are unchanged; production readiness is
+not established.
+
+Verification passes the real-server regression and two independent repeats,
+all five script-server tests, 27 peer tests (overlapping selections), 96 CLI
+unit tests and eleven command integration tests. Default release-host package
+checks pass 385 cases; tooling passes 767 tests. Debug build, security audit
+with zero warnings, typing of 189 sources/194 symbols, language formatting,
+targeted Rust test-file formatting and diff checks pass. Debug release audit
+retains six failures: release digest, exact compiler self-reproduction at the
+unchanged 30000-ms deadline, released source count, benchmark evidence, runtime
+boundary and installed host/package integrity. Evidence:
+`/private/tmp/oxide-peer-refresh-{before,server,repeat1,repeat2,peers,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Report Job Accounting Failures In Metrics
+
+The metrics endpoint discarded `active_job_count` errors and published HTTP 200
+with `objective_oxide_jobs_active 0`. A real script-server regression reproduced
+that false-success response after corrupting a canonical job file. Metrics now
+return a redacted HTTP 503 JSON error when accounting fails, with no partial
+Prometheus payload or fabricated active-job count. Successful responses retain
+their format; diagnostics authentication still runs before metrics generation.
+
+The integration test launches the actual debug server in a private package,
+checks an initially empty registry, corrupts an owned record, verifies 503 and
+no private contents/path disclosure, and confirms unauthenticated/wrong-token
+requests still receive 404. Application health remains available. Replacing the
+record with valid running state restores a truthful count of 1; removing it
+restores 0. Replacing the private job root with a regular file also produces
+503, preserves that file and recovers after restoring the directory, without
+restarting the process. The shared fixture gained a test-only admin token and
+optional-token request helper; no real job store is modified.
+
+This is scrape failure visibility, not a new application readiness endpoint,
+durable diagnostic log, native-server acceptance or production monitoring/SLO
+proof. Existing startup peer-error suppression and partial peer-health refresh
+reporting remain separate issues. Default/installed hosts are unchanged;
+production readiness is not established.
+
+Verification passes the actual-server regression and two independent repeats,
+all four script-server tests, the ordinary metrics regression, eight
+diagnostics-filtered library tests (overlapping selections), 96 CLI unit tests
+and ten command integration tests. Default release-host package verification
+passes 385 cases; tooling passes 767 tests. Debug build, security audit with
+zero warnings, typing of 189 sources/194 symbols, language formatting, targeted
+Rust test-file formatting and diff checks pass. Debug release audit retains
+six failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-metrics-store-{before,server,server-final,repeat1,repeat2,metrics,auth,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Refuse Future-Dated Peer Health For Healthy Routing
+
+Freshness used signed subtraction without excluding future samples, allowing
+an `i64::MAX` health timestamp to remain eligible for healthy routing. A second
+regression reproduced valid 64-bit TTL values narrowing to negative limits.
+Both failed before the fix. Healthy routing now requires positive sample time
+no later than the observed wall clock, then compares nonnegative age against
+the configured TTL without a narrowing signed cast. The TTL boundary remains
+inclusive; zero/invalid setting fallback behavior is unchanged.
+
+Regressions cover refusal by both `first-healthy` and `round-robin`, selecting a
+current peer when a future peer is present, and preservation of the explicitly
+unfiltered `first` policy. A deterministic clock-boundary matrix covers exact
+TTL, one tick beyond TTL, future/zero/negative samples, unhealthy flags and signed
+timestamp extremes. A 64-bit-only regression checks the largest platform TTL
+against the largest signed age and verifies it still cannot admit future state.
+
+Clock rollback now makes future cached samples ineligible until refresh or
+clock catch-up; no skew grace period is introduced. This is timestamp eligibility,
+not authentication of persisted health, live endpoint validation, monotonic-clock
+migration or startup registry-error reporting. Default/installed hosts are
+unchanged; production readiness is not established.
+
+Verification passes 27 peer tests, including all new routing/time-boundary
+regressions, plus 96 CLI unit and nine command integration tests. Default
+release-host package checks pass 385 cases; tooling passes 767 tests. Debug
+build, security audit with zero warnings, typing of 189 sources/194 symbols,
+language formatting and diff checks pass. Debug release audit retains six
+failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Evidence:
+`/private/tmp/oxide-peer-freshness-{future-before,ttl-before,peers,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Harden Progress Descriptor Admission
+
+The progress-file reader still used an ordinary read-only open after checking
+pathname metadata. Unlike the hardened peer/job readers, that left a window
+where a substituted leaf symlink could be followed or a FIFO open could wait
+for a writer before descriptor validation. Progress reads now use the shared
+regular-state opener: Unix `O_NOFOLLOW | O_NONBLOCK` plus descriptor file-type
+validation before reading. The duplicate caller-side descriptor check is removed.
+The 4096-byte input limit, strict UTF-8/JSON validation, progress clamping and
+missing-file behavior are unchanged.
+
+A private progress fixture exercises valid reads, then deliberately replaces a
+previously checked regular pathname with a symlink and a FIFO. It verifies the
+shared descriptor opener refuses both, preserves the link target, returns from
+FIFO admission without a writer, and permits subsequent valid progress reads.
+This simulates substitution after precheck at the shared opener boundary; it
+does not claim to orchestrate a live race inside the public loader. Existing
+loader tests also verify byte boundaries, malformed records and non-regular
+paths. A fallback writer releases a regressed blocking opener before the test
+reports failure, avoiding a stranded test thread.
+
+Parent-directory substitution, hard links, concurrent same-inode mutation,
+portable no-follow behavior and general filesystem deadlines remain open.
+Non-Unix builds retain descriptor validation but not the Unix open flags.
+Default/installed hosts are unchanged; production readiness is not established.
+
+Verification passes six image-progress tests, five shared descriptor tests and
+55 selected job tests excluding ONNX (overlapping selections), plus 96 CLI unit
+and nine command integration tests. Default release-host package checks pass
+385 cases; tooling passes 767 tests. Debug build, security audit with zero
+warnings, typing of 189 sources/194 symbols, language formatting and diff checks
+pass. Debug release audit retains six failures: release digest, exact compiler
+self-reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence: `/private/tmp/oxide-progress-admission-{focused,descriptors,jobs,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Bound Job Registry Directory Scans
+
+Aggregate JSON bytes did not bound work spent on ignored directory entries.
+A private fixture containing 4097 unrelated files reproduced enumeration of
+an empty job list and successful next-ID discovery. Both scans now admit at
+most 4096 entries, counting canonical records, unrelated names, lock files and
+staging files. The first excess entry causes an error; neither partial job
+counts nor a partial maximum ID are accepted. Enumeration retains its separate
+8-MiB aggregate JSON allowance. Constructor refusal and fallible scan diagnostic
+propagation remain unchanged.
+
+Three regressions cover the real default cap and recovery after removing one
+foreign entry, zero/exact/over limits including hidden lock/staging entries,
+byte-for-byte fixture preservation, and a lazy infinite foreign-entry iterator
+that is consumed only through the single overflow probe. A zero-entry budget
+still accepts an empty directory. All new fixtures are private.
+
+The limit is on directory entries, not jobs; lock and staging entries consume
+headroom. No configuration override or automatic removal of unrelated files is
+introduced. Terminal retention remains independently available for eligible
+records, while unrelated noise needs operator repair. Cleanup iteration, merge
+complexity, filesystem latency, concurrent directory mutation, parent traversal
+and exact RSS remain outside this bound. Default/installed hosts are unchanged;
+production readiness is not established.
+
+Verification passes 55 selected job tests excluding ONNX, five cleanup tests,
+restart recovery and compiled-model lifecycle selections (overlapping tests),
+plus 96 CLI unit and nine command integration tests. Default release-host
+package checks pass 385 cases; tooling passes 767 tests. Debug build, security
+audit with zero warnings, typing of 189 sources/194 symbols, language formatting
+and diff checks pass. Debug release audit retains six failures: release digest,
+exact compiler self-reproduction at the unchanged 30000-ms deadline, released
+source count, benchmark evidence, runtime boundary and installed host/package
+integrity. Evidence:
+`/private/tmp/oxide-job-entry-budget-{before,jobs,cleanup,recovery,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Bound Aggregate Job Registry Input
+
+Job records were individually capped at 8 MiB, but enumeration accumulated an
+unbounded number of parsed records. An isolated regression reproduced accepting
+two individually valid records whose combined input exceeds 8 MiB. Enumeration
+now shares an 8-MiB raw JSON budget across all canonical job records, following
+the existing peer-registry budget pattern. Each descriptor read is capped at
+the remaining allowance plus one overflow-probe byte, and any overflow returns
+an error rather than a partial list or active-job count.
+
+Direct-ID reads and terminal retention retain their per-record 8-MiB limit.
+The production-budget regression verifies retention can remove eligible terminal
+records from an over-budget store and restore enumeration. A smaller private
+budget fixture covers zero, exact and one-byte-short budgets, UTF-8 byte versus
+character counts, whitespace and unknown-field accounting, ignored non-JSON
+files, unchanged record bytes, missing-file behavior and recovery after removal.
+No real store is replaced or swept by these new tests.
+
+This intentionally makes oversized registries fail closed even for small
+paginated queries. Operators must use retention or repair oversized active state;
+no active jobs are automatically discarded and no new configuration knob is
+introduced. This is a raw-input bound, not an exact RSS limit, directory entry
+budget, atomic snapshot or filesystem deadline. In-memory job merging, ID-only
+scanning, cleanup iteration and startup diagnostic policy remain separate limits.
+Default/installed hosts are unchanged; production readiness is not established.
+
+Verification passes 52 selected job tests excluding ONNX, five cleanup tests,
+restart recovery and compiled-model lifecycle selections (overlapping tests),
+plus 96 CLI unit and nine command integration tests. Default release-host
+package verification passes 385 cases; tooling passes 767 tests. Debug build,
+security audit with zero warnings, typing of 189 sources/194 symbols, language
+formatting and diff checks pass. Debug release audit retains six failures:
+release digest, exact compiler self-reproduction at the unchanged 30000-ms
+deadline, released source count, benchmark evidence, runtime boundary and
+installed host/package integrity. Evidence:
+`/private/tmp/oxide-job-budget-{before,jobs,cleanup,recovery,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Admit Only Regular Job Admission Lock Files
+
+The job admission lock used a creating read/write open that followed leaf
+symlinks. An isolated regression reproduced locking an unrelated existing
+target and creating a missing target through a dangling link. The lock path
+now rejects non-regular entries before opening; Unix opens additionally use
+`O_NOFOLLOW | O_NONBLOCK`. Descriptor metadata must confirm a regular file
+before advisory locking begins. Existing files are not truncated.
+
+A path-scoped lock helper allows private fixtures without replacing the
+real admission lock. Regressions cover existing and dangling symlink refusal,
+unchanged unrelated target contents, no dangling-target creation, directory,
+FIFO and Unix-socket refusal, normal lock creation and reuse without truncation,
+and existing contender serialization. The Unix socket fixture uses a short
+temporary path to stay within macOS `SUN_LEN`; temporary fixtures from the
+initial overlong-path test runs were removed.
+
+This hardens lock-file admission, not lock-directory ownership or authenticated
+parent traversal. Hard links, replacement/unlink of the lock inode by another
+writer, cross-process protocol participation and crash durability remain open.
+Non-Unix builds retain pre-open and descriptor regular-file checks but do not
+gain Unix no-follow/nonblocking guarantees. Existing lock wait deadlines and
+admission ordering are unchanged. Verification is on macOS ARM64, not portable
+native or production acceptance; default/installed hosts are not promoted.
+
+Verification passes four lock-admission tests, 50 selected job tests excluding
+ONNX and the synchronized compiled-model lifecycle regression (overlapping
+selections), plus 96 CLI unit and nine command integration tests. Default
+release-host package checks pass 385 cases; tooling passes 767 tests. Debug
+build, security audit with zero warnings, typing of 189 sources/194 symbols,
+language formatting and diff checks pass. Debug release audit still reports
+six failures: release digest, exact compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Production readiness is not established.
+Evidence: `/private/tmp/oxide-lock-admission-{before,final,jobs,model,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Synchronize Compiled Model Lifecycle Verification
+
+The previous run exposed a real test race: the compiled-model integration
+expected progress 0 and stage `queued` after starting an asynchronous worker,
+but the worker could already have published `completing`. Sleeping in the mock
+provider did not order those state observations. The retained failure evidence
+is `/private/tmp/oxide-job-cache-model.log`; its unchanged retry passed.
+
+The test now executes compiled start, inspect, finish and embedding functions
+as explicit VM phases. A channel signals receipt of the generate request after
+the worker publishes its running state. The mock holds its response until the
+inspection finishes, so exact progress 50 and stage `completing` are guaranteed
+by ordering, not scheduling delays. Releasing the response then exercises the
+real await, callback, terminal progress/stage, result and persisted JSON paths.
+Exact embedding output and total output count are now asserted too.
+
+The mock's accept loop, stream I/O and response barrier have five-second bounds;
+the old sleep is removed. Loopback bind failure now fails this test instead of
+silently returning success. Production scheduling and timeout policies are
+unchanged. This verifies local mocked-provider lifecycle behavior, not live
+provider readiness, native execution, production SLOs or deterministic scheduling.
+
+Verification passes the synchronized integration test and three independent
+repeat runs, plus 47 selected job tests excluding ONNX (overlapping selections),
+96 CLI unit tests and nine command integration tests. Default release-host
+package verification passes 385 cases; tooling passes 767 tests. Debug build,
+security audit with zero warnings, typing of 189 sources/194 symbols, language
+formatting and diff checks pass. Debug release audit retains six failures:
+release digest, exact compiler self-reproduction at the unchanged 30000-ms
+deadline, released source count, benchmark evidence, runtime boundary and
+installed host/package integrity. Default/installed hosts are unchanged;
+production readiness is not established. Evidence:
+`/private/tmp/oxide-model-sync-{focused,final,repeat1,repeat2,repeat3,jobs,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Commit Job Cache Only After Publication
+
+`Runtime::persist_job` previously inserted a proposed state into memory before
+attempting serialization and file publication. Both an oversized JSON record
+and a failed rename reproduced phantom cached jobs despite returned errors;
+a failed update could also replace the last committed in-memory state.
+The cache is now updated only after `save_job` succeeds. Failed new records
+leave no cache entry, and failed updates preserve the previous cached record.
+
+Two regressions cover failed new-record encoding, failed update encoding with
+byte-for-byte preservation of the existing file, reload agreement with the
+cached committed state, and publication failure when an owned destination is
+a directory. Removing that obstruction allows a subsequent save and reload.
+The tests reserve unused IDs under the existing test lock and remove their own
+fixtures. This does not roll back consumed IDs, add fsync/crash durability,
+provide atomic memory/disk transactions, or change VM/worker publication APIs.
+
+Verification passes 47 selected job tests excluding ONNX, reload and restart
+recovery (overlapping selections), 96 CLI unit tests and nine command integration
+tests. Default release-host package checks pass 385 cases; tooling passes 767.
+The separate compiled-model regression initially observed `completing` where
+its pre-await assertion requires `queued`; an unchanged rerun passed. That
+timing-sensitive assertion remains an open test-stability issue, not evidence
+of deterministic scheduling. Both run logs are retained. Debug build, security
+audit with zero warnings, typing of 189 sources/194 symbols, language formatting
+and diff checks pass. Debug release audit still has six failures: release digest,
+compiler exact self-reproduction at the unchanged 30000-ms deadline, released
+source count, benchmark evidence, runtime boundary and installed host/package
+integrity. No default/installed host is promoted; production readiness is not
+established. Evidence:
+`/private/tmp/oxide-job-cache-{before,jobs,reload,recovery,model,model-retry,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Refuse Partial Or Failed Job ID Scans
+
+Persisted-ID discovery still treated directory-open failures as a fresh ID 1
+and silently skipped failed iterator entries. A private regular-file-root
+regression reproduced successful ID reservation despite an invalid store.
+Scanning now returns a diagnostic error for non-`NotFound` root errors and
+every iterator error. No partial maximum is accepted, even if an exhausted ID
+has already been seen. Missing/empty directories still start at 1, and numeric
+JSON aliases still conservatively reserve IDs with saturating arithmetic.
+
+Source and VM durable admission propagate scan diagnostics before reservation;
+recovery and retention propagate counter-refresh errors. Runtime construction
+remains infallible, so a failed initial scan installs the already-refused
+unsigned-maximum sentinel rather than ID 1. Non-worker allocation then reports
+`job id space exhausted` without advancing the counter. A successful recovery
+or retention refresh can reset that sentinel. Startup still does not surface
+the original diagnostic directly; this is allocation refusal, not a new startup
+health/reporting API.
+
+Tests verify missing and invalid roots, exact fixture preservation, recovery
+to an empty directory and refused sentinel reservation. Injected iterator
+failures before, between and after admitted entries verify errors cannot become
+partial maxima, including after the unsigned-maximum filename. Existing alias,
+exhaustion and worker-admission regressions remain in place. No real state-store
+root is replaced. This does not add scan limits, cross-process uniqueness for
+non-worker allocations, atomic filesystem snapshots or native acceptance.
+
+Verification passes 45 selected job tests excluding ONNX, five cleanup tests
+and interrupted-job recovery (overlapping selections), 96 CLI unit tests and
+nine command integration tests. Default release-host package checks pass
+385 cases; tooling passes 767 tests. Current debug build, security audit with
+zero warnings, typing of 189 sources/194 symbols, language formatting and diff
+checks pass. Debug release audit retains six failures: release digest, compiler
+exact self-reproduction at the unchanged 30000-ms deadline, released source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+Default/installed hosts are not promoted; production readiness is not established.
+Evidence: `/private/tmp/oxide-id-scan-{before,jobs,cleanup,recovery,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Report Invalid Job And Progress Store Roots
+
+Job enumeration and job/progress retention previously converted every directory
+open error into an empty store or a successful zero-removal result. An isolated
+regression reproduced this using a regular file in place of the state directory.
+These operations now preserve empty results only for `NotFound`; other errors
+propagate with the store kind, path and underlying filesystem diagnostic. Active
+job accounting consequently cannot silently treat an invalid root as zero
+persisted jobs. Retention propagates the error instead of reporting success.
+
+The regression covers missing roots, invalid regular-file roots, preservation
+of the file's exact contents and recovery after replacing it with an empty
+directory. It exercises all three helpers without changing the real state store.
+Permission errors follow the same error branch but are not simulated by chmod,
+whose behavior depends on the test runner's privileges.
+
+This does not change persisted-ID scanning's infallible API or its directory
+error policy, startup error suppression, missing-root compatibility, partial
+cleanup before a later failure, filesystem race handling or scan budgets.
+Default and installed hosts are unchanged; this is not production acceptance.
+
+Verification passes 43 selected job tests excluding ONNX, five cleanup tests
+(overlapping selections), 96 CLI unit tests and nine command integration tests.
+Default release-host package verification passes 385 checks. Tooling passes
+767 tests after rerunning with permission to create compiler temporary files;
+the initial sandboxed run failed on those temporary-file restrictions. Current
+debug build and security audit pass with zero security warnings. Typing checks
+189 sources and 194 symbols; language formatting and diff checks pass. Debug
+release audit still reports six failures: release digest, compiler exact
+self-reproduction at the unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Production readiness is not established. Evidence:
+`/private/tmp/oxide-store-errors-{before,jobs,cleanup,cli,build,package,tooling,tooling-retry,typecheck,format,security,release}.log`.
+
+### Admit Canonical Job And Progress Filenames
+
+State enumeration previously parsed only a numeric file stem: `001.json`,
+`+1.json` and `1.txt` could all be treated as ID 1. Job enumeration then read
+the canonical job path rather than the enumerated entry, allowing duplicate
+identity/accounting and letting retention associate unrelated numeric files
+with a canonical terminal job. The new regression first failed on `001.json`.
+
+Job/progress cleanup and job enumeration now admit only exact unsigned decimal
+`<id>.json` filenames with no sign, leading zero alias or extension variation.
+Unrelated files are ignored and not deleted by retention. Ambiguous numeric
+JSON aliases make job enumeration fail closed rather than returning a partial
+list or silently changing active-job capacity. They require explicit operator
+repair; no automatic renaming/deletion is introduced. ID scanning ignores
+numeric non-JSON noise but conservatively reserves numeric JSON aliases,
+including case variants, to avoid reusing their IDs on case-insensitive
+filesystems. Canonical maximum-ID exhaustion behavior is preserved.
+
+Directory-scoped loader/cleanup helpers let tests use private fixtures rather
+than sweeping the actual store. Regressions verify canonical enumeration once,
+owned terminal deletion only, byte-for-byte foreign-file preservation, alias
+refusal, stored-ID mismatch refusal and progress cleanup leaving foreign files
+untouched. Case-only aliases are tested separately from canonical files because
+they cannot coexist on every filesystem. Existing canonical writers and direct
+ID loads retain their paths; job bodies still use hardened descriptor admission.
+
+This is enumeration/retention ownership hardening, not atomic conditional
+unlink against concurrent replacement, authenticated directory traversal,
+bounded scanning, a new filesystem error policy or portable native acceptance.
+Tests run on macOS ARM64; default/installed hosts remain unchanged.
+
+Verification passes ten canonical-filtered regressions, 42 selected job tests
+excluding ONNX, five cleanup tests, 24 peer tests and reload/recovery/model-worker
+selections (overlapping selections), plus 96 CLI unit and nine command
+integration tests. Default release-host package verification passes 385 checks;
+tooling passes 767 tests. Security audit passes with zero warnings; typing
+validates 189 sources and 194 symbols. Formatting and diff checks pass. Current
+debug release audit retains six failures: release digest, compiler exact
+self-reproduction at its unchanged 30000-ms deadline, released source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+Production readiness is not established. Evidence:
+`/private/tmp/oxide-job-names-{before,focused,jobs,cleanup,reload,recovery,model,peers,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Refuse Exhausted Job IDs Without Overflow
+
+An isolated store containing the largest unsigned job filename reproduced a
+panic in persisted-ID scanning at `id + 1`. Scanning now saturates instead of
+overflowing, so an exhausted store can be inspected without that arithmetic
+panic. Shared reservation logic bounds newly generated IDs to the language's
+signed `Number` range and returns `job id space exhausted` before increment,
+job publication or callbacks when the candidate cannot be represented. The
+last signed ID is allowed; its successor is a refused exhaustion sentinel.
+Existing unsigned persisted records are not rewritten or newly rejected by
+the job reader.
+
+Source `Job.start`, source image delegate jobs, worker admission, bytecode
+`Job.start` and durable bytecode model admission all use the checked reservation.
+The VM propagates refusal through its existing error return rather than
+constructing a job or casting an oversized ID to a negative public number.
+Queue-capacity checks and existing admission locks remain in their prior order.
+
+Four new regressions cover unsigned scan exhaustion, 30 counter/minimum
+boundary pairs plus the last-ID sequence, source/VM refusal with no subsequent
+output or in-memory job, and source/VM durable refusal with unchanged persisted
+job count. Ordinary reload, restart recovery, cancellation and local compiled
+model-worker cases pass. This is not a new cross-process uniqueness protocol,
+bounded directory scan, filesystem error-policy change or native-provider
+acceptance. Existing non-worker admission concurrency limitations remain open;
+default/installed hosts are not promoted.
+
+Verification passes 40 selected job tests excluding ONNX, three cancellation
+tests, reload/recovery and two compiled model-worker selections (overlapping
+selections), plus 96 CLI unit and nine actual-command integration tests.
+Default release-host package verification passes 385 checks and tooling passes
+767 tests. Security audit passes with zero warnings; typing validates 189
+sources and 194 symbols. Formatting and diff checks pass. Current debug
+release audit retains six failures: release digest, compiler self-reproduction
+at its unchanged 30000-ms deadline, released source count, benchmark evidence,
+runtime boundary and installed host/package integrity. Production readiness
+is not established. Evidence:
+`/private/tmp/oxide-job-id-{before,scan,jobs,reload,recovery,cancel,model,durable,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Bind Legacy State Timestamps To The Admitted File
+
+Peer and job bodies were read from an admitted descriptor, but missing
+`createdAt`/`updatedAt` fields still obtained fallback modification time by
+looking up the pathname again. A deterministic replacement regression observed
+240000 milliseconds from a replacement file while the admitted original file
+had a 120000-millisecond modification time. This mixed metadata and body
+identities, despite the no-follow descriptor admission.
+
+Both loaders now sample modification time from the admitted descriptor before
+consuming its body. Missing timestamp fields use that sample; unavailable or
+pre-epoch modification times retain the existing current-time fallback and
+millisecond conversion/saturation behavior is unchanged. Explicit timestamp
+fields still win independently. No pathname metadata lookup supplies these
+fallback fields anymore, superseding the earlier pathname-fallback limitation.
+
+The replacement regression now returns the original file time, including after
+the original pathname is removed. A second regression covers both peer and job
+loaders with all four combinations of present/missing creation and update
+timestamps. State validation, job cleanup/retention, restart recovery, peer and
+job selections pass. Tests were run on macOS ARM64. This does not create an
+atomic body/metadata snapshot against concurrent writes to the same inode, or
+close parent-directory traversal, hard-link, native-provider or portability
+gates. Default/installed hosts remain unchanged.
+
+Verification passes 26 state-filtered regressions, 36 job tests excluding ONNX,
+24 peer tests, three cleanup tests and restart recovery (overlapping selections),
+plus 96 CLI unit and nine command integration tests. Default release-host package
+verification passes 385 checks; tooling passes 767 tests. Security audit passes
+with zero warnings; typing validates 189 sources and 194 symbols. Formatting
+and diff checks pass. Current debug release audit retains six failures: release
+digest, compiler exact self-reproduction at its unchanged 30000-ms deadline,
+released source count, benchmark evidence, runtime boundary and installed
+host/package integrity. Production readiness is not established. Evidence:
+`/private/tmp/oxide-state-time-{before,state,cleanup,jobs,peers,recovery,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Share Descriptor Admission With Durable Jobs
+
+Persisted job loading still used ordinary `File::open` after its metadata
+precheck. It now uses the same descriptor-admission helper as peer restoration,
+renamed `open_regular_state_file` to reflect both callers. Unix no-follow and
+nonblocking flags and descriptor regular-file validation are shared, rather
+than duplicating the policy. Job byte limits, strict JSON/id/type checks,
+status transitions, cancellation and recovery behavior are unchanged.
+
+A new job regression retains an admitted regular-file descriptor, replaces
+its pathname with a symlink, and verifies that the admitted descriptor yields
+the original bytes while a new open and the job loader refuse the link. The
+link target remains unchanged, and replacing the link with regular valid job
+state restores loading. Existing shared-opener tests cover substitution after
+the regular-file precheck and FIFO refusal without a writer; the new job test
+does not claim to schedule a race inside the complete job loader.
+
+All seven job-state tests, 36 selected job tests (excluding ONNX), three
+cancellation tests, cross-runtime reload and restart recovery pass, along with
+all 24 peer tests (overlapping selections). Tests run on macOS ARM64. The
+non-Unix fallback, parent traversal, hard links, file-content mutation,
+pathname-based fallback timestamps and filesystem deadline limitations remain
+as documented for peer admission. No native-provider or live ONNX acceptance
+is added, and default/installed hosts are not promoted.
+
+CLI verification passes 96 unit and nine actual-command integration tests.
+Default release-host package verification passes 385 checks; tooling passes
+767 tests. Security audit passes with zero warnings; typing validates 189
+sources and 194 symbols. Formatting and diff checks pass. Current debug
+release audit still fails six gates: release digest, compiler self-reproduction
+at the unchanged 30000-ms deadline, released source count, benchmark evidence,
+runtime boundary and installed host/package integrity. This milestone does
+not establish production readiness. Evidence:
+`/private/tmp/oxide-job-descriptor-{state,jobs,cancel,recovery,reload,peers,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Admit Peer State By Its Opened Descriptor
+
+A deterministic substitution regression reproduced the peer-state leaf race:
+a regular pathname passed metadata validation, then was replaced by a symlink,
+and the old descriptor opener followed it. On Unix the final read-only open now
+uses `O_NOFOLLOW | O_NONBLOCK`, followed by a regular-file check on the actual
+descriptor before any body read. A replacement symlink is refused rather than
+followed; a replacement FIFO is opened without waiting for a writer and refused
+as non-regular. Existing byte, JSON, identity and registry limits are unchanged.
+
+The descriptor regressions exercise substitution after a successful regular-file
+precheck, prompt FIFO refusal with no writer, directory refusal and subsequent
+regular-file recovery. The FIFO test releases a mistakenly blocking opener
+before reporting a regression, instead of leaving a test worker blocked. Both
+tests pass three additional runs; the complete 24-test peer selection passes.
+These are deterministic substitution tests, not probabilistic race stress.
+
+Unix flag values come from the already locked libc dependency using safe
+`OpenOptionsExt`; no unsafe Rust or libc function calls are introduced. Tests
+were executed on macOS ARM64, not a fresh Linux/Windows acceptance run. Non-Unix
+builds retain ordinary open plus descriptor regular-file validation and do not
+gain the Unix no-follow/nonblocking guarantee. Parent-directory traversal,
+hard links, mutable file contents, pathname-based fallback timestamps, registry
+startup diagnostics, filesystem deadlines and native-provider parity remain
+separate gates. This is not a general race-free filesystem capability boundary.
+
+Verification passes 24 peer tests, 96 CLI unit tests, nine actual-command
+integration tests, 385 package checks and 767 tooling tests. Security audit
+passes with zero warnings; typing validates 189 sources and 194 symbols.
+Formatting and diff checks pass. Current debug release audit still fails six
+gates: release digest, compiler exact self-reproduction at its unchanged
+30000-ms deadline, released source count, benchmark evidence, runtime boundary
+and installed host/package integrity. Default/installed hosts are not promoted;
+production readiness is not established. Evidence:
+`/private/tmp/oxide-peer-open-{before,peers,cli,build,package,tooling,typecheck,format,security,release}.log`
+and `/private/tmp/oxide-peer-open-repeat-{1,2,3}.log`.
+
+### Bound The Parameter-Arity Cursor Candidate
+
+An isolated compiler optimization experiment replaces repeated reads of
+`lookupTokenCursor` with one local reference during parameter-arity counting.
+The differential test preserves 160 repeated-call result/state/cursor snapshots
+across empty, blank, CRLF, NUL and Unicode rows and ordinary, saturated and
+malformed starting counts. Four complete representative lexer/emitter workloads
+produce identical successful bytecode, not merely matching failure diagnostics.
+
+Measured host instructions for zero, one, two, eight, 64 and 4096 parameter
+rows are respectively 21/23, 46/46, 76/74, 361/347, 3777/3651 and
+249729/241539 (retained implementation/candidate). The long-row case saves
+8190 instructions, about 3.28%, but an empty invocation costs two more.
+Complete function-only, zero-argument and one-argument message emission are
+unchanged at 2873, 5673 and 6487 instructions; two-argument emission changes
+from 7349 to 7347. These are small fixture emissions, not whole compiler
+self-reproduction or complete admission measurements.
+
+The production change was restored after measurement; only the isolated
+regression/measurement test and documentation remain. A long-parameter
+microbenchmark is insufficient evidence to promote another compiler change
+without whole-workload and native verification. The existing lookup-loop
+regression and production compiler are unchanged. No compiler artifact, native
+image, timeout, instruction budget or acceptance gate was replaced or relaxed.
+
+Eight parameter regressions and the retained lookup-loop regression pass, as
+do 96 CLI unit tests, nine actual-command integration tests, 385 package checks
+and 767 tooling tests. Typing validates 189 sources and 194 symbols; formatting
+and diff checks pass. Fresh debug release audit retains the same six failures,
+including compiler self-reproduction at its unchanged 30000-ms deadline.
+No new release or native acceptance gate is closed; production readiness is
+not established. Evidence:
+`/private/tmp/oxide-arity-cursor-{focused,parameters,lookup,cli,package,tooling,typecheck,format,build,release}.log`.
+
+### Verify Script Serving Through Actual Commands
+
+Three new CLI integration regressions launch the current binary with
+`serve app.oox --skip-model-hydration` in isolated temporary packages, using
+ephemeral loopback ports and an empty environment. They send actual HTTP
+requests instead of only invoking route functions. All 36 unsafe redirect
+queries return HTTP 500 with no Location header or reflected outside target;
+a health request succeeds after every refusal. Four valid local redirects
+retain HTTP 303 and their exact Location values, including percent-encoded
+backslash/TAB octets that must not be decoded a second time.
+
+Actual `load-test` commands against these owned script servers verify both
+successful three-request reports (status, bytes and elapsed totals) and failed
+handler reports (three HTTP 500 rows, three failures and nonzero exit status).
+Fixtures use distinct timestamp/sequence directories so concurrent tests cannot
+overwrite or remove one another's package; child processes are killed and reaped
+on normal completion and assertion failure. Startup diagnostics are retained
+inside each fixture until cleanup. All three tests pass three additional runs.
+
+The current debug source server also ran the actual repository application
+with startup model hydration skipped. The configured six requests (three each
+to health and job summary) succeeded, refreshing source-bound load evidence.
+The owned server was stopped afterward. Editor metadata was regenerated from
+current sources rather than accepting stale LSP evidence. This is local source
+serving, not compiled-server, native, live-model, staging or SLO acceptance;
+compiler self-reproduction and the other release gates remain unchanged.
+Default/installed release hosts are not promoted.
+
+Verification passes 96 CLI unit tests and nine actual-command integration
+tests (six artifact-gate and three script-server cases), all 385 package
+checks and 767 tooling tests. Typing validates 189 sources and 194 symbols;
+language formatting, new Rust test formatting and diff checks pass. Fresh
+release audit accepts load and LSP evidence again and retains six failures:
+release digest, compiler exact self-reproduction at its unchanged 30000-ms
+deadline, released source count, benchmark evidence, runtime boundary and
+installed host/package integrity. Production readiness is not established.
+Evidence: `/private/tmp/oxide-script-serve-{focused,cli,server,load,lsp,package,tooling,typecheck,format,build,release}.log`
+and `/private/tmp/oxide-script-serve-repeat-{1,2,3}.log`.
+
+### Reject Redirect Separator And Control Normalization
+
+The previous local-path validator accepted `/\outside.example/path` and a
+slash followed by TAB and two slashes. Local Node URL resolution against an
+HTTPS site resolved both to the outside authority. The new regression failed
+before the fix on the backslash case. CR/LF-only filtering did not establish
+the intended local redirect boundary.
+
+Host/VM `Response.redirect`, the language `httpResponseRedirect` provider and
+checkout success/cancel path validation now reject every literal backslash,
+all ASCII C0 controls and DEL, in addition to non-absolute and `//` targets.
+Diagnostics now name backslashes and ASCII controls explicitly. Ordinary local
+paths, queries/fragments, Unicode, spaces and percent-encoded octets retain
+their previous validation behavior; this is not a URL decoder or a complete
+URL canonicalizer. Public HTTPS checkout redirects retain their separate
+origin-validation policy.
+
+Tests cover 68 backslash/control path variants through the shared validator
+and both checkout callback fields. Factory rejection coverage invokes both
+public dispatch and the actual language provider in source and bytecode, with
+every ASCII control plus separator-normalization cases and no returned values
+or subsequent output. Native smoke rejection fixtures were extended, but the
+native/sanitizer image suite has not been rerun for this change. It is not
+additional native acceptance evidence. Default/installed hosts remain unchanged.
+
+Verification passes seven redirect tests, three language response tests and
+18 payment tests (overlapping selections), plus 96 CLI unit and six command
+integration tests. Package verification passes 385 checks, tooling 767 tests,
+and security audit 27 checks with zero warnings. Typing validates 189 sources
+and 194 symbols; formatting and diff checks pass. Current release audit fails
+eight gates: the prior six (digest, compiler self-reproduction at the unchanged
+30000-ms deadline, released source count, benchmark, runtime boundary and
+installed host/package integrity), plus load and LSP evidence made stale by the
+changed language source. Those two artifacts have not been refreshed and are
+not treated as current acceptance evidence. Production readiness remains open.
+Evidence: `/private/tmp/oxide-local-redirect-{before,focused,all,parity,payment,cli,build,package,tooling,typecheck,format,security,release}.log`.
+
+### Verify Checkout TLS Credential Refusal
+
+A new in-process loopback TLS regression exercises the real checkout agent,
+not just its configuration. A synthetic private certificate chain is refused
+with a structured certificate-validation error and the server receives zero
+HTTP application bytes, including no synthetic bearer credential. A separately
+configured client trusting only the fixture root completes TLS, receives a
+bounded checkout response and validates its target origin. This positive control
+prevents a broken TLS fixture from making the negative assertion pass.
+
+Only test code and a dev dependency are added; production trust policy is
+unchanged. The dependency uses the already locked rustls version. Fixture keys
+are intentionally public test credentials, not deployment secrets; no root is
+installed into system trust. Certificate failure reasons can vary by platform
+(macOS reports a certificate standards-compliance error for this long-lived
+private chain). This verifies certificate refusal before credential disclosure,
+not a specific unknown-issuer diagnostic, public-CA provider acceptance or a
+successful checkout through platform roots. Certificate expiry in 2040 requires
+fixture regeneration. See the fixture README for scope and regeneration notes.
+
+Live provider/platform-trust acceptance, OS/DNS/TLS hard preemption, staging/SLO,
+PostgreSQL, native and release integrity gates remain open. Default/installed
+hosts are not promoted; this does not establish production readiness.
+
+Verification passes 18 payment, 12 checkout and three transport tests
+(overlapping selections), 96 CLI unit tests and six actual-command integration
+tests. Default release-host package verification passes 385 checks; tooling
+passes 767 tests. Typing validates 189 sources and 194 symbols; formatting and
+diff checks pass. Current debug release audit still fails six gates: release
+digest, compiler exact self-reproduction at the unchanged 30000-ms deadline,
+released source count, benchmark evidence, runtime boundary and installed
+host/package integrity. No gate is relaxed. Evidence:
+`/private/tmp/oxide-checkout-tls-{payment,checkout,transport,cli,build,package,tooling,typecheck,format,release}.log`.
+
+### Refuse Expired Checkout Transport I/O
+
+The checkout agent reproduced the same extra 1.0005-second body wait after its
+SDK budget expired. It now uses the shared transport guard without changing its
+configured timeout, platform-verifier certificate roots, enabled verification,
+no-redirect policy or caller-visible HTTP statuses. A policy regression checks
+those settings at zero, one, 200 and 60000 milliseconds; production HTTPS endpoint
+and returned-origin validation are unchanged.
+
+The deterministic checkout-agent expiry test passes five consecutive runs. Existing
+provider truncation/trickle, UTF-8/byte/framing, redirect refusal, strict response
+JSON, checkout state and signed webhook regressions pass. Fixture traffic is local
+plain HTTP through the configured agent, not a live provider or TLS handshake.
+Certificate settings are inspected, not certified by these HTTP fixtures.
+
+Earlier timeout refusal is not proof of upstream cancellation: a provider may
+already have created a session. No retry, idempotency or exactly-once behavior is
+added. Hard OS/DNS/connection/TLS preemption, live certificate/provider acceptance,
+PostgreSQL checkout acceptance and staging/SLO/native gates remain open. SDK
+unversioned-interface maintenance still applies. Default/installed hosts are not
+promoted and production readiness is not established.
+All 17 selected payment, 11 checkout and three adapter tests pass (overlapping
+selections). CLI verification passes 96 unit tests and six actual-command
+integration tests; default release-host package verification passes 385 checks
+and tooling passes 767 tests. Typing validates 189 sources, one linked set and
+194 symbols; package formatting and diff checks pass. Current debug release audit
+still fails six gates: compiler self-reproduction at its unchanged 30,000-ms
+deadline, release digest, source count, benchmark evidence, runtime boundary and
+installed host/package integrity. No release or acceptance gate is relaxed.
+Evidence: `/private/tmp/oxide-checkout-expiry-{before,payment,checkout,transport,cli,build,package,tooling,typecheck,format,release}.{log,err}` and `/private/tmp/oxide-checkout-expiry-repeat-{1,2,3,4,5}.{log,err}`.
+
+### Refuse Expired Runtime Transport I/O
+
+The same deterministic live fixture reproduced a further 1.0005-second wait after
+an ordinary runtime agent's body budget had already expired. The tested CLI
+transport adapter is now shared by the library, and the common runtime outbound
+agent uses it for ordinary requests and model streaming. Expired SDK read/write
+budgets fail before delegation instead of invoking the SDK's one-second fallback.
+Default connectors/resolvers and existing request, status, retry, header/body,
+redirect, proxy and allowlist policies are unchanged.
+
+The new runtime expiry regression passes five consecutive isolated runs. Six
+outbound tests cover framing/truncation, byte limits, UTF-8, non-success statuses,
+trickle deadlines and allowlist policy. Streaming, completion/embedding/registry,
+peer health/routing and compiled model-job selections pass with the shared agent.
+The adapter's three original tests now belong to the library rather than the CLI
+binary; they are retained, not removed to obtain a lower CLI test count.
+
+Checkout's separate provider agent is deliberately unchanged pending its own
+adoption/verification. These guards do not preempt DNS, connection creation, TLS,
+OS scheduling or arbitrary buffered computation. Final elapsed-time checks remain
+required for late buffered results. SDK unversioned-interface maintenance and live
+staging/SLO/native acceptance remain open. Default/installed hosts are unchanged;
+production readiness is not established.
+All six outbound, three adapter, nine stream, 15 Ollama, 22 peer and two compiled
+model-job tests pass (overlapping selections). CLI verification passes 96 unit
+tests and six actual-command integration tests; the three adapter tests moved to
+the library are separately passing. Default release-host package verification
+passes 385 checks and tooling passes 767 tests. Typing validates 189 sources,
+one linked set and 194 symbols; package formatting and diff checks pass. Current
+debug release audit retains six failures: compiler self-reproduction at its
+unchanged 30,000-ms deadline, release digest, source count, benchmark evidence,
+runtime boundary and installed host/package integrity. No acceptance gate is
+relaxed or default host/compiler artifact promoted.
+Evidence: `/private/tmp/oxide-runtime-expiry-{before,outbound,transport,stream,model,jobs,peer,cli,build,package,tooling,typecheck,format,release}.{log,err}` and `/private/tmp/oxide-runtime-expiry-repeat-{1,2,3,4,5}.{log,err}`.
+
+### Refuse Expired Load Transport I/O
+
+The repeated load-test timing failure now has a deterministic reproduction: after
+headers arrived and the global body budget had expired, an incomplete body waited
+another 1.0006 seconds before returning an error. Inspection of the locked ureq
+3.4 transport found that `NextTimeout::not_zero` maps a zero remaining duration
+to a one-second socket timeout, while body reading can continue to request input
+after global expiry. This explains the observed extra wait without treating it
+as an unexplained scheduling flake.
+
+The CLI load client now wraps the existing default transport and refuses expired
+read/write budgets before delegation, preserving the timeout reason. Positive and
+unbounded budgets, buffers, input/output results, connection state and TLS-state
+reporting are delegated unchanged. No SDK source is patched and no new dependency
+is added. The original 100-ms trickle test and its less-than-one-second assertion
+remain unchanged. A deterministic live expired-body test now passes, alongside
+zero-budget no-I/O and transparent-delegation tests; the original strict trickle
+regression also passes five consecutive isolated runs.
+
+This adapter is deliberately limited to CLI load requests. Runtime outbound,
+model and checkout transports still need their own validation before adoption.
+It uses ureq's unversioned transport interface and must be revalidated for SDK
+updates. Default connector/resolver behavior and existing byte/time/status/redirect/
+proxy policies remain unchanged. This does not establish hard OS scheduling,
+DNS, connection-creation or TLS cancellation. Final elapsed-time acceptance still
+refuses late buffered completion. No default/installed host is promoted and no
+native or deployment acceptance gate is claimed closed.
+Final CLI verification passes all 99 unit tests (including the three new adapter
+regressions) and six actual-command integration tests. Default release-host
+package verification passes 385 checks; tooling passes 767 tests. Typing validates
+189 sources, one linked set and 194 symbols; package formatting and diff checks
+pass. This resolves the repeated CLI timing failure recorded in the preceding
+milestone without changing its assertions. Current debug release audit still
+fails six gates: compiler self-reproduction at its unchanged 30,000-ms deadline,
+release digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. Production readiness is not established.
+Evidence: `/private/tmp/oxide-load-expiry-{before,transport,cli,build,package,tooling,typecheck,format,release}.{log,err}` and `/private/tmp/oxide-load-expiry-repeat-{1,2,3,4,5}.{log,err}`.
+
+### Bounded Registry Restoration
+
+An actual filesystem regression reproduced admitting more than 8 MiB of combined
+state from two individually valid peer files. Persisted registry loading now caps
+the scan at 1024 directory entries and 8 MiB of aggregate raw JSON bytes. Ignored
+and staging entries still count against the scan bound. Successful reads charge
+actual bytes including metadata/whitespace; every read receives only its remaining
+budget plus one oversize-probe byte, retaining the separate per-record ceiling.
+Exhaustion returns an error rather than a directory-order-dependent partial map.
+
+Three regressions cover the actual aggregate overflow, exact/one-byte-under total
+UTF-8 boundaries, zero budgets, ignored-file counting, and actual default 1024-entry
+acceptance versus 1025-entry refusal. Existing peer publication, JSON admission,
+identity, read and routing regressions remain passing. Default-limit standalone
+reader adapters are test-only; production restoration supplies its remaining budget.
+
+These are new fixed restoration limits, not live-advertisement/save admission,
+an aggregate RSS bound or a wall-clock deadline. Runtime construction still
+defaults to an empty registry on load errors, so existing over-budget stores may
+restore no peers until corrected. No cleanup or migration is performed. Race-safe
+opening, concurrent updates, startup diagnostics and live resource acceptance
+remain open. The default/installed host is unchanged; production readiness is
+not established.
+All 22 selected peer tests, six separately run actual-command integration tests,
+385 default release-host package checks and 767 tooling tests pass. Typing
+validates 189 sources, one linked set and 194 symbols; package formatting and diff
+checks pass. Full CLI verification is not green: 95 tests passed and the unchanged
+trickling-response deadline test failed its less-than-one-second elapsed assertion.
+The same assertion also failed independently (1.18-second test duration). The
+request was refused, but timely return was not established. No assertion or
+timeout was relaxed and failed evidence is retained. This repeated standalone
+timing failure is the next unblocked investigation; its cause is not established.
+Current debug release audit still fails six additional checks: compiler
+self-reproduction at its unchanged 30,000-ms deadline, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence: `/private/tmp/oxide-peer-budget-{before,runtime,cli,cli-timing,integration,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Staged Peer Publication
+
+Two actual persistence regressions reproduced a peer save overwriting an external
+destination symlink target and publishing a document larger than the peer reader
+could admit. Peer saves now check serialized UTF-8 byte length against the same
+8-MiB ceiling before filesystem mutation. They write fresh same-directory hidden
+staging with `create_new`, close it and rename over the canonical record using
+the established job publisher. The shared staging guard retains cleanup behavior;
+the job wrapper and its existing diagnostic strings remain compatible.
+
+Four new peer regressions verify exact-limit save/reload and one-byte-over refusal
+without replacing prior state; destination symlink replacement without changing
+its target; an open reader retaining the old snapshot while new readers see the
+new record; and staging collision/failing rename cleanup, preservation and retry.
+The existing job staging regression, persisted-job tests and compiled model-job
+lifecycles exercise the shared helper too. Filesystem visibility claims are based
+on the local Unix host and rename semantics, not additional platform deployment
+acceptance.
+
+This does not add fsync or power-loss durability, cross-process update ordering,
+parent/staging race protection, old-inode metadata preservation or bounded peak
+serialization memory. Concurrent writers remain last-rename-wins; crashes may leave
+ignored `.tmp` files. Failures are returned rather than falling back to direct
+writes. No default/installed host is promoted and production readiness remains
+unproven.
+All 19 selected peer tests, five publication tests, six persisted-job-state tests
+and two compiled model-job tests pass (overlapping selections). CLI verification
+passes 96 unit tests and six actual-command integration tests; default release-host
+package verification passes 385 checks and tooling passes 767 tests. Typing
+validates 189 sources, one linked set and 194 symbols; package formatting and diff
+checks pass. Current debug release audit retains six failures: compiler
+self-reproduction at its unchanged 30,000-ms deadline, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+No native or deployment acceptance gate is claimed closed.
+Evidence: `/private/tmp/oxide-peer-publish-{before,runtime,staging,job-state,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Canonical Peer Registry Identities
+
+An isolated filesystem regression reproduced admission of a peer under
+`alias.json`, unrelated to its validated stored name. Registry admission now
+requires the exact lowercase hexadecimal-name filename generated by `save_peer`.
+Wrong-name, arbitrary alias and uppercase-hex filenames are refused, including
+duplicate aliases alongside a canonical record. The loader returns no partial
+registry on these errors, avoiding directory-order-dependent overwrites. Missing
+directories retain empty-registry behavior; other directory read errors are now
+returned rather than silently classified as absence.
+
+Two regressions cover all three filename mismatches, canonical-plus-alias
+duplication, successful canonical admission, missing/invalid/empty directory
+roots and ignored non-JSON files. The private explicit-directory loader keeps
+fixtures isolated; production still uses the same fixed peer store. Standalone
+record decoding is unchanged and is not filename-bound. Runtime construction
+still defaults to an empty registry on loader errors: this change does not add
+a startup error or diagnostic. Noncanonical files are not migrated or renamed.
+This is lexical filename binding, not authenticated identity, race-safe opening,
+parent confinement, atomic publication, aggregate limits or trusted health proof.
+The default/installed host is unchanged and production readiness remains unproven.
+All 15 selected peer tests, 96 CLI unit tests and six actual-command integration
+tests pass. Default release-host package verification passes 385 checks; tooling
+passes 767 tests. Typing validates 189 sources, one linked set and 194 symbols;
+package formatting and diff checks pass. Current debug release audit still fails
+six gates: compiler self-reproduction at its unchanged 30,000-ms deadline, release
+digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. No native or deployment acceptance gate is claimed closed.
+Evidence: `/private/tmp/oxide-peer-identity-{baseline,runtime,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Bounded Peer-State Reads
+
+An actual filesystem regression reproduced accepting a valid peer document one
+byte beyond the existing 8-MiB string-composition limit. Peer reads now use that
+ceiling plus a one-byte oversize probe, refuse oversize before UTF-8/JSON parsing,
+and require a regular directory entry and regular opened handle. Missing paths
+still return absence; stable symlinks (including dangling links), directories and
+FIFOs fail before open instead of following links or blocking on stable FIFOs.
+The approach matches the existing job-state read policy and changes no job code.
+
+Two regressions verify exact 8-MiB acceptance, one-byte/double-limit refusal,
+invalid UTF-8, successful recovery, missing files and all four non-regular entry
+cases. The symlink target remains independently readable. Existing strict peer
+JSON, persistence, routing and API tests remain passing.
+This is a bounded-read and stable-entry check, not an atomic no-follow open:
+a path can change between metadata lookup and open, including replacement by a
+FIFO that can block. Parent confinement, race-safe descriptor opening, aggregate
+registry memory/entry limits, atomic publication, filename binding and trusted
+health/live deployment acceptance remain open. Existing oversized records may now
+be refused; no migration or rewrite is performed. The installed/default host is
+unchanged and production readiness is not established.
+All 13 selected peer tests, 96 CLI unit tests and six actual-command integration
+tests pass. Default release-host package verification passes 385 checks; tooling
+passes 767 tests. Typing validates 189 sources, one linked set and 194 symbols;
+package formatting and diff checks pass. Current debug release audit still fails
+six gates: compiler self-reproduction at its unchanged 30,000-ms deadline, release
+digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. No additional native or deployment acceptance is claimed.
+Evidence: `/private/tmp/oxide-peer-read-{before,runtime,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Strict Persisted Peer Records
+
+Two regressions reproduced admission of identities found only inside nested
+metadata and invalid saved JSON containing literal C0 error characters. Peer
+state now uses the strict unique-key JSON parser and typed top-level fields.
+Required identity strings retain existing validation; explicit wrong-type or
+out-of-range optional fields are refused. Absent legacy fields retain their
+modification-time/zero/false/empty-string defaults. Persisted and registry-output
+error strings use structured serialization, preserving all 32 C0 characters and
+Unicode after reload. The now-unused boolean substring extractor is removed.
+
+Tests cover 20 malformed/ambiguous/invalid-identity/type documents, missing-file
+behavior, minimal legacy records and actual save/reload/registry-output round
+trips. Existing peer persistence, registry response and routing tests pass.
+This is a JSON admission fix, not bounded or symlink-safe filesystem access,
+atomic publication, filename identity binding, cross-process locking, trusted
+health evidence or live distributed deployment proof. Other manual JSON helpers
+and health-response serialization are unchanged. No default or installed host
+is promoted, and production readiness is not established.
+All 11 selected peer tests and 20 HTTP tests pass; default release-host package
+verification passes 385 checks and tooling passes 767 tests. Typechecking validates
+189 sources, one linked set and 194 symbols; package formatting and diff checks
+pass. The first CLI run failed the unchanged trickling-response test's less-than-
+one-second elapsed assertion. That test passed independently and the complete
+rerun passed 96 CLI unit tests plus six integration tests. No assertion or timeout
+was changed; initial failure evidence is retained and its timing cause is not
+established. Current debug release audit still fails six gates: compiler
+self-reproduction at its unchanged 30,000-ms deadline, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence: `/private/tmp/oxide-peer-state-{before,runtime,http,cli,cli-initial,cli-timing,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Unambiguous Model Registry Pins
+
+A real HTTP regression reproduced successful pin admission (`Ok(true)`) when the
+registry advertised conflicting digests for the requested name and its existing
+default `:latest` alias. Registry parsing now uses the strict unique-key JSON
+parser, rejects provider error records and invalid object/identity types, and
+checks every matching entry instead of returning after the first. All matching
+digests must normalize successfully and agree; results no longer depend on which
+conflicting entry appears first. Identical repeated entries are still accepted.
+
+Two new regressions check both conflicting HTTP orderings, 13 malformed/ambiguous
+registry documents and positive exact/default-alias/normalized/identical-duplicate
+cases. A later matching entry with a missing or invalid digest is refused, and
+explicit non-default tags do not inherit the default alias. Unrelated model
+digests remain outside this check. Existing acquisition/job tests still exercise
+valid registries. This is validation of provider declarations, not authentication,
+independent weight hashing or cache freshness. No default/installed host or
+compiler artifact is promoted; native and deployment acceptance remain open.
+All 15 Ollama tests, nine stream regressions and two compiled model-job tests
+pass (overlapping selections), plus 96 CLI unit tests and six actual-command
+integration tests. Default release-host package verification passes 385 checks;
+tooling passes 767 tests. Typechecking validates 189 sources, one linked set and
+194 symbols; package formatting and diff checks pass. Current debug release audit
+still fails six gates: compiler self-reproduction at its unchanged 30,000-ms
+deadline, release digest, source count, benchmark evidence, runtime boundary and
+installed host/package integrity. Production readiness is not established.
+Evidence: `/private/tmp/oxide-registry-{before,runtime,jobs,stream,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Validated Embedding Responses
+
+A real-HTTP regression reproduced successful embedding return of the invalid JSON
+array `[1,]`. All three source, bytecode and worker embedding paths now require a
+complete unique-key JSON object, a top-level numeric `embedding` array and no
+provider `error` field. Nested-only lookalikes, duplicate/escaped-equivalent keys,
+malformed/trailing documents, non-numeric entries and non-finite/out-of-range
+numbers are refused. The unused substring array extractor is removed. Embedding
+job model names now use structured string serialization, preserving controls.
+
+The existing non-streaming HTTP matrix now includes 22 embedding bodies across
+three paths (66 embedding exchanges), alongside 54 completion exchanges. Tests
+cover compact/whitespace/exponent notation, empty arrays, metadata, malformed
+numbers, duplicate fields and provider errors. A dedicated job-result test
+round-trips all 32 C0 characters plus Unicode in the model name. The former array
+extraction test now exercises the real strict embedding parser.
+
+Empty vectors remain accepted for compatibility; this does not validate dimensions,
+unit length, model quality, authentication or live deployment. Returned vector
+strings are compact serializer output, not the provider's original whitespace or
+numeric spelling. Existing byte/time limits and retry policy are unchanged.
+No release host/compiler artifact is promoted; native/runtime ownership and
+production acceptance gates remain open.
+All 13 Ollama tests, nine streaming tests and two compiled model-job tests pass
+(overlapping selections), plus 96 CLI unit tests and six actual-CLI integration
+tests. The default release host passes 385 package checks; tooling passes 767
+tests. Typing validates 189 sources, one linked set and 194 symbols; package
+formatting and diff checks pass. Current debug release audit retains six failures:
+compiler self-reproduction at the unchanged 30,000-ms deadline, release digest,
+source count, benchmark evidence, runtime boundary and installed host/package
+integrity. Production readiness remains unproven.
+Evidence: `/private/tmp/oxide-embedding-{before,runtime,stream,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Structured Non-Streaming Completion
+
+A corrected real-HTTP regression reproduced the legacy extractor returning
+`u96eaud83dude80bf/` instead of decoded Unicode, backspace and form feed. Source,
+bytecode and worker generation now share strict unique-key JSON parsing: only a
+complete object with a top-level string `response` and no `error` field succeeds.
+Malformed/trailing documents, nested-only lookalikes, duplicate/escaped-equivalent
+keys, invalid escapes and wrong types fail closed without exposing provider error
+details. Unrelated generic JSON helpers and embedding extraction are unchanged.
+Text job result encoding uses structured string serialization so decoded controls
+remain valid JSON. Non-streaming `done` validation, provider authentication,
+native ownership and live acceptance remain separate gates.
+
+The HTTP regression covers 18 bodies across all three paths (54 exchanges),
+including Unicode/surrogate pairs, whitespace, empty responses and metadata.
+A second regression round-trips all 32 C0 characters plus Unicode through the
+completion parser and job result encoder. Initial fixture runs failed because
+accepted sockets inherited nonblocking mode; the fixture now explicitly restores
+blocking mode with bounded read/write/accept waits. The legacy parser's actual
+Unicode failure was then reproduced before restoring the repair.
+All 11 Ollama tests, nine existing streaming tests and two compiled model-job
+tests pass (overlapping selections). CLI verification passes 96 unit tests and
+six actual-command integration tests; the unchanged default release host passes
+385 package checks, and tooling passes 767 tests. Typechecking validates 189
+sources, one linked set and 194 symbols; package formatting and diff checks pass.
+Current debug release auditing still fails six checks: compiler self-reproduction
+at its unchanged 30,000-ms deadline, release digest, source count, benchmark
+evidence, runtime boundary and installed host/package integrity. No installed
+host/compiler artifact is promoted, and production readiness is not established.
+Evidence: `/private/tmp/oxide-model-response-{before,baseline,runtime,stream,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Valid Model Request JSON
+
+A focused regression reproduced invalid embedding request JSON when a string
+contained C0 control characters. Both shared Ollama payload builders now use the
+existing structured JSON serializer for every string rather than the incomplete
+manual escaper. This covers model names, prompts and generation image strings,
+including streaming and non-streaming call sites. Ordinary wire field order,
+stream flags and existing image omission/prefix behavior are unchanged.
+Two regressions cover all 32 C0 characters, literal Unicode, quotes/backslashes,
+field-injection-looking text, both stream modes and image variants. This fixes
+request encoding only: non-streaming response extraction, image validation,
+native providers and live-model acceptance are separate and remain unproven.
+No release host or compiler artifact is promoted.
+Nine Ollama tests and nine model-stream tests pass, alongside 96 CLI unit tests,
+six actual-CLI integration tests, 385 default release-host package checks and
+767 tooling tests. Typechecking validates 189 sources, one linked set and 194
+symbols; formatting and diff checks pass. The current debug release audit still
+fails six checks: compiler self-reproduction at the unchanged 30,000-ms deadline,
+release digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. Production readiness is not established.
+Evidence: `/private/tmp/oxide-model-payload-{before,runtime,stream,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Provider-Declared Model Completion
+
+A real HTTP regression reproduced clean downstream completion when an otherwise
+complete upstream response contained only `done: false`. Ollama documents `done`
+as a boolean indicating generation has finished in its
+[generate response contract](https://docs.ollama.com/api/generate), and its
+[streaming examples](https://docs.ollama.com/api/streaming) end with `done: true`.
+The stream now requires exactly one terminal true record before successful HTTP
+termination. Intermediate records may omit `done` or use false; present values
+must be boolean. Only blank lines may follow completion; repeated terminal markers,
+metadata or token records after it are refused before forwarding those records.
+The final token may accompany `done: true`, and full upstream framing/EOF is still
+checked afterward rather than returning early at the marker.
+
+Two new regressions pass with all seven earlier stream tests. Seven actual HTTP
+cases reject missing/false/ill-typed/duplicate/post-terminal completion while
+retaining only the admitted prefix. Twelve terminal-state cases are checked at
+every read split, including metadata-only completion, final token without newline,
+trailing blanks and a `done_reason` other than stop. Existing malformed/status/
+I/O/truncation fixtures now include otherwise-valid terminal markers so failures
+cannot be masked by the new missing-marker guard. The original false-completion
+regression failed before the repair.
+
+This validates a provider declaration, not truthful content, natural-stop quality,
+authentication, delivery acknowledgment or actual live-model acceptance. Partial
+tokens cannot be retracted, HTTP 200 headers may already exist, and clients must
+validate the complete chunked body. Fixed bounds, native/runtime ownership and
+staging/SLO gates remain; installed/default host is unchanged. Runtime evidence
+uses current debug source and selected job tests exclude ONNX acceptance.
+All nine stream tests, 19 broader HTTP tests, seven Ollama tests and 33 selected
+job tests pass (overlapping selections). All 96 CLI unit tests, six actual-CLI
+integration tests, 385 default release-host package checks and 767 tooling tests
+pass. Typing validates 189 sources, one linked set and 194 symbols; formatting/diff
+checks pass. Current debug release audit retains six failures: compiler
+self-reproduction at its unchanged 30,000-ms deadline, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+No default host/compiler artifact is promoted and no production acceptance gate
+is claimed closed.
+Evidence: `/private/tmp/oxide-model-terminal-{before,runtime,http,model,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Detectable Model Stream Completion
+
+A real HTTP-client regression reproduced the downstream gap: the server returned
+an upstream model-stream error while the client accepted clean EOF as an empty,
+successful body. Model responses now advertise HTTP/1.1 chunked transfer encoding.
+The writer terminates the message explicitly only after successful upstream
+framing/record completion. Failed statuses, malformed/error records, truncated
+upstream bodies and deadlines do not emit a terminal chunk. Output errors before
+finish propagate without auto-finishing on drop; finish failures also propagate.
+Terminal bytes already delivered cannot be retracted after a later flush failure,
+so this is not delivery acknowledgment or exactly-once proof.
+
+Three new test functions pass alongside all four prior streaming tests. Nine
+actual HTTP exchanges distinguish complete Unicode/empty/metadata streams from
+failed-status, malformed/duplicate/provider-error and truncated partial streams.
+Clients retain previously delivered `prefix` bytes but detect incomplete bodies.
+A token containing apparent terminal-chunk bytes remains payload. Transfer headers,
+absence of content length, cookie/cache/security headers and decoded text are
+checked. Exact encoder tests verify UTF-8 byte sizes, hexadecimal lengths, empty
+writes, unfinished drop, every short-write failure prefix of a sample frame and
+a flush failure after terminal bytes have been written.
+The original client clean-EOF regression failed before the repair.
+
+This is HTTP transport completion signaling, not semantic model-generation `done`
+proof or a structured application error message. HTTP 200 headers may already
+be sent, so consumers must read/validate the complete body rather than only status.
+Raw-socket clients need chunk decoding; job-event framing and native providers
+are unchanged. Fixed upstream stream bounds and downstream write-timeout limits
+remain, and long-generation/live staging/SLO acceptance is still open. Runtime
+proof uses current debug source; installed/default release host is not replaced.
+All seven model-stream tests, 18 broader HTTP tests and 33 selected job tests pass
+(overlapping selections; separate ONNX acceptance is excluded). All 96 CLI unit
+tests, six actual-CLI integration tests, 385 default release-host package checks
+and 767 tooling tests pass. Typing validates 189 sources, one linked set and 194
+symbols; formatting/diff checks pass. Current debug release audit still reports
+six failures: compiler self-reproduction at its unchanged 30,000-ms deadline,
+release digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. No default host/compiler artifact is promoted and no
+production acceptance gate is claimed closed.
+Evidence: `/private/tmp/oxide-stream-completion-{before,runtime,http,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Bounded Framed Model Streaming
+
+A real provider regression reproduced forwarding a 503 response's `response`
+field as a successful model stream. Streaming now uses the existing shared HTTP
+engine, admitting only status 200, validating response framing and decoding
+chunked bodies. Complete UTF-8 NDJSON records replace per-read lossy string and
+substring extraction, preserving split multibyte characters and JSON escapes.
+Malformed/non-object/duplicate-key records, non-string responses, provider errors,
+byte overflow and reader/writer errors stop the stream.
+
+Upstream streaming, previously unbounded, now shares fixed outbound policy:
+15000-ms whole-call acceptance budget, 64-KiB headers, 8-MiB decoded input and
+8-MiB request bodies. Limits are not configurable through a new package setting;
+long-running generations may be refused. Budget checks occur at reads/records,
+before token forwarding and completion; they do not preempt a blocked downstream
+write or OS scheduling. No wire/RSS cap is claimed.
+
+Four focused tests pass: the actual failed-status regression, every byte split of
+Unicode/escaped NDJSON, eleven malformed/provider-error record cases and I/O/bound
+failures, plus fixed/chunked/truncated/oversized/trickling HTTP exchanges. The
+initial fixture timed setup and provider cleanup as well as the call and exceeded
+its ceiling; timing now isolates the actual stream call with the same one-second
+assertion and 150-ms budget. No transport timing root cause is asserted. The
+original failed-status regression is retained separately.
+
+This does not retract earlier tokens or add a downstream terminal/error protocol:
+existing plain-text HTTP 200 headers may already be sent before failure. Semantic
+`done`/generation completion proof, long live generations, native providers and
+staging/SLO acceptance remain open. Installed/default host is unchanged; runtime
+proof exercises current debug source, and job verification excludes separate ONNX
+acceptance.
+Evidence: `/private/tmp/oxide-model-stream-{before,timing-initial,runtime,outbound,model,jobs,http,payment,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+All four focused stream tests, three ordinary outbound tests, seven Ollama tests,
+33 job tests, 16 HTTP tests and 15 payment tests pass (overlapping selections).
+All 96 CLI unit tests, six actual-CLI integration tests, 385 default release-host
+package checks and 767 tooling tests pass. Typing validates 189 sources, one
+linked set and 194 symbols; formatting/diff checks pass. Current debug release
+auditing still fails six checks: compiler self-reproduction at its unchanged
+30,000-ms deadline, release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. No default host/artifact is
+promoted and no production acceptance gate closes.
+
+### Framed Outbound HTTP Responses
+
+A real outbound regression reproduced acceptance of status 200 with two body
+bytes despite a declared five-byte content length. Ordinary peer/non-streaming
+model GET/POST calls now use the existing HTTP engine for framing and chunk
+decoding. Bounded strict-UTF-8 bodies and a whole-request elapsed acceptance check
+replace raw EOF splitting. Existing destination checks, direct/no-proxy behavior,
+no redirects, non-2xx status handling and bounded model retry policy remain.
+No new dependency is added; obsolete raw response parsing is removed.
+
+The initial engine-only matrix also accepted conflicting `Content-Length: 2` and
+`Content-Length: 3`; that failure is retained. An explicit parsed-header guard now
+rejects conflicting/nondecimal lengths and transfer-encoding plus content-length,
+also protecting checkout provider body reads. Tests were not weakened to accept
+the library behavior. Thirty actual GET/POST exchanges cover fixed/chunked/EOF
+framing, truncation, invalid status/text, exact/over byte limits, oversized heads,
+conflicting framing, non-2xx statuses and disabled redirects. Header/body trickle
+tests reject within one second under 150-ms budgets; zero timeout refuses before
+network access. Four focused test functions pass.
+
+Response limits now mean a separate 64-KiB header cap and 8-MiB decoded body cap,
+not the old combined wire-byte bound. This is not a wire/RSS cap, binary-body API,
+hard DNS/scheduling preemption, streaming-model rewrite or authenticated live
+provider acceptance. The default 15000-ms timeout and request-body cap remain.
+Current runtime proof uses debug source; installed/default host and native
+providers remain unchanged. Broad job tests exclude separate ONNX acceptance.
+Final broad selections pass 33 job, seven Ollama, nine peer, 16 HTTP and 15 payment
+tests (overlapping selections). All 96 CLI unit tests, six actual-CLI integration
+tests, 385 default release-host package checks and 767 tooling tests pass. Typing
+validates 189 sources, one linked set and 194 symbols; formatting/diff checks pass.
+Current debug release auditing retains six failures: compiler self-reproduction
+at its unchanged 30,000-ms deadline, release digest, source count, benchmark
+evidence, runtime boundary and installed host/package integrity. No compiler
+artifact/default host is promoted and no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-outbound-framing-{before,library-conflict,runtime,runtime-final,headers,payment,jobs,model,peers,http,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Whole-Request Host Read Deadline
+
+A real TCP regression reproduced slow-body deadline evasion: a valid 100-byte
+body delivered every 15 ms was accepted despite a configured 150-ms read budget.
+Per-read timeouts alone restarted the allowance after each successful read.
+Both interpreted and bytecode servers now use a shared whole-request reader that
+sets each socket timeout to the remaining budget. Elapsed-time acceptance also
+refuses a completed frame at/after the deadline, including parsing/text conversion.
+The existing `server.read_timeout_ms` value (default 15000) is retained; no limits
+are raised or new configuration added. The read budget begins at request reading,
+not connection acceptance/rate admission, and does not include route execution.
+
+Three socket tests pass: trickling headers and bodies fail within a one-second
+test ceiling under 150-ms budgets, while zero budget consumes no buffered input
+and a subsequent valid budget accepts that exact frame. The body regression
+failed before the repair. Broader selections pass 22 request, 15 HTTP and 15
+payment tests (overlap between selections), including eighteen actual source/VM
+dispatch exchanges and existing language framing checks.
+
+Timeouts still follow controlled 400 handling. This is not hard OS preemption,
+handler/response-stream duration control or live slow-client/concurrency/SLO
+acceptance. The active installed release host and native providers are unchanged;
+current runtime verification uses the debug source implementation.
+All 96 CLI unit tests, six actual-CLI integration tests, 385 default release-host
+package checks and 767 tooling tests pass. Typing validates 189 sources, one
+linked set and 194 symbols; formatting/diff checks pass. Current debug release
+auditing still reports six failures: compiler self-reproduction at its unchanged
+30,000-ms deadline, release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. No production gate closes and
+no default host/compiler artifact is promoted by this timeout repair.
+Evidence: `/private/tmp/oxide-request-deadline-{before,runtime,request,http,payment,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Shared Host Header Interpretation
+
+A regression reproduced a framing/routing disagreement: `Content-Length : 2`
+was ignored for body framing but normalized into a recognized route header.
+Whitespace-disguised transfer-encoding fields had the same discrepancy. Both
+paths now use one validated header-field parser, rejecting whitespace around
+names, malformed/folded lines, stray CR/LF, control/non-ASCII value bytes and
+Unicode whitespace normalization. Only ordinary space and horizontal tab are
+trimmed from values. Content length additionally requires ASCII decimal digits;
+signed, nondecimal and overflowing values fail closed.
+
+Two focused regressions pass: four disguised fields are refused by framing,
+metadata and the reader; all 256 byte values, eleven malformed length cases,
+six malformed head shapes and valid mixed-case/OWS/duplicate-length cases are
+checked. The whitespace regression failed before the fix. The existing actual
+source/bytecode dispatch test now exercises eighteen loopback exchanges, including
+disguised fields, signed length, bare LF and a vertical-tab value; rejected inputs
+return controlled 400 responses without running handlers.
+Broader selections pass 19 request, 15 HTTP, 15 payment and 33 job tests (overlap
+between selections). Separate ONNX acceptance remains excluded from job tests.
+
+Existing name character restrictions, duplicate-header joining, body decoding,
+per-I/O timeout values and one-response connection closing remain. This closes
+specific parser disagreements, not full HTTP/slow-client/deployment acceptance.
+No native compiler/provider or installed release host is replaced.
+All 96 CLI unit tests, six actual-CLI integration tests, 385 default release-host
+package checks and 767 tooling tests pass. Typing validates 189 sources, one
+linked set and 194 symbols; formatting/diff checks pass. Current debug release
+auditing retains six failures: compiler self-reproduction at the unchanged
+30,000-ms deadline, release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. No production readiness gate
+is claimed complete from this parser repair.
+Evidence: `/private/tmp/oxide-header-policy-{before,runtime,request,http,payment,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Complete Host HTTP Request Dispatch
+
+A regression reproduced premature EOF acceptance of a declared two-byte body with
+only one byte received, using the production body limit. The shared source/bytecode
+request reader now refuses incomplete headers/bodies before dispatch, bounds heads
+even when their terminator arrives in the final read, and treats head/body limits
+independently. Checked frame-length addition refuses overflow. Once a complete
+frame is available, only its declared body is passed onward; coalesced trailing
+bytes are not exposed as route input. Connections still close after one response.
+
+Three focused tests cover every EOF prefix and split point of a sample request,
+exact/over 64-KiB heads, zero/exact/over body limits, length overflow, interrupted
+reads and trailing bytes. Eight actual loopback exchanges prove both source and
+bytecode servers return 400 without running the handler on incomplete input,
+while complete inputs run once with exactly the declared body. All pass. The
+production-limit truncated-body regression failed before the repair.
+Broader selections pass 15 HTTP, 19 request and 15 payment tests (overlapping
+selections), including existing language/VM framing coverage and provider fixtures.
+
+This does not change header syntax, lossy string decoding or configured per-I/O
+timeouts; whole-request slow-client admission and live deployment proof remain
+separate. It is not a binary-body API or native-provider change. The installed
+release host is unchanged; runtime regressions exercise current debug source.
+All 96 CLI unit tests, six actual-CLI integration tests, 385 default release-host
+package checks and 767 tooling tests pass. Typing validates 189 sources, one
+linked set and 194 symbols; formatting/diff checks pass. Current debug release
+audit still reports six failures: compiler self-reproduction at its unchanged
+30,000-ms deadline, release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. No default host/artifact is
+promoted and no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-request-read-{before,before-body,runtime,http,request,payment,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Job JSON And Event Interoperability
+
+A new regression reproduced invalid public job JSON when job strings contain
+allowed control characters such as NUL. Interpreted status/event output and the
+actual bytecode `Job.json` builtin now use structured string serialization.
+The existing eight fields, order, numeric values, empty missing result and ordinary
+image-result output bytes remain unchanged. A shared status/event formatter
+removes duplicated interpreted output logic. Physical event framing remains
+NDJSON; no SSE protocol is introduced.
+
+Image-result event compaction now parses complete unique-key JSON and reads only
+top-level string metadata, correctly decoding Unicode/control escapes. Malformed,
+duplicate-key and nested-lookalike results retain their original text as a JSON
+string rather than being reinterpreted or discarded. This is presentation logic,
+not URL authorization, an output-size limit or proof of other JSON producers.
+
+Three new regressions cover all C0 controls and Unicode across five job statuses,
+the actual bytecode builtin and ten compaction edge cases. They pass; the initial
+control-character regression failed before the fix. All 33 selected job tests
+pass, including persistence/HTTP/events/model-job coverage; separate ONNX tests
+are excluded and no ONNX acceptance is claimed. The installed release host is
+unchanged; focused runtime verification uses the current debug implementation.
+All 96 CLI unit tests, six actual-CLI integration tests, 385 default release-host
+package checks and 767 tooling tests pass. Typing validates 189 sources, one
+linked set and 194 symbols; formatting/diff checks pass. Current debug-host
+release auditing retains six failures: compiler self-reproduction at its unchanged
+30,000-ms deadline, release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. No production gate closes and no
+native/compiler artifact or default host is promoted.
+Evidence: `/private/tmp/oxide-job-json-{before,runtime,jobs,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Parseable Runtime Audit Records
+
+A new isolated filesystem regression reproduced a real audit logging defect:
+`Audit.record` wrote literal backslash-`n` bytes rather than newline delimiters.
+Its manual quoting also left some allowed JSON control characters unescaped.
+New records now use structured JSON serialization and a real newline, preserving
+the four existing fields, append-only destination and input validation policy.
+An internal root parameter enables actual file append/read tests without writing
+to the repository's real audit log; the public destination remains fixed.
+
+Three focused tests pass: two appended records independently parse and round-trip
+quotes/backslashes/Unicode and all admitted C0 controls, fifteen invalid field
+variants leave existing bytes unchanged, and directory/log-open failures return
+errors. The regression failed on the prior implementation before the fix.
+This does not repair historical malformed logs or establish durability, writer
+atomicity, authentication or live staging acceptance. The default release host
+has not been replaced by the tested debug implementation.
+All 96 CLI unit tests, six actual-CLI integration tests, 385 default release-host
+package checks and 767 tooling tests pass. Typing validates 189 sources, one
+linked set and 194 symbols; source formatting and diff checks pass. Current-source
+debug release auditing still reports six failed checks: compiler self-reproduction
+at its unchanged 30,000-ms deadline, release digest, source count, benchmark
+evidence, runtime boundary and installed host/package integrity. No production
+readiness claim follows from this logging repair.
+Evidence: `/private/tmp/oxide-audit-lines-{before,runtime,cli,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Whole-Request Checkout Acceptance Deadline
+
+Checkout creation now measures elapsed time from before configuration validation
+through transport, bounded body reading and JSON/redirect validation. A successful
+target is refused at or after the existing configured timeout, independently of
+library I/O timeout handling. This follows the previously observed late-success
+load-client failure; no equivalent provider-client failure is claimed here.
+The transport timeout and production limits are unchanged.
+
+A deterministic regression accepts 0/1/199-ms results under a 200-ms deadline and
+refuses 200/201/1000-ms results and a zero deadline. All 15 focused payment tests,
+nine checkout workflow tests (overlapping selections), 96 CLI unit tests and six
+actual-CLI integration tests pass. Existing real loopback truncation, trickle,
+framing, UTF-8 and redirect regressions remain passing. Tooling passes all 767
+tests and the default release-host package suite passes all 385 checks; typing
+validates 189 sources, one linked set and 194 symbols; formatting
+and diff checks pass. Restricted runs initially could not write generated package
+symbols or create clang temporary files; authorized reruns resolve those sandbox
+limitations rather than changing tests.
+
+This is a late-success acceptance guard, not hard scheduling preemption, provider
+cancellation or live TLS/payment acceptance. A timed-out request may already have
+created an upstream session; automatic retry safety/idempotency is not established.
+The current debug-host release audit still fails six checks: compiler
+self-reproduction at the unchanged 30,000-ms deadline, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+No release host/artifact is promoted and no production gate closes.
+Evidence: `/private/tmp/oxide-checkout-deadline-{runtime,checkout,cli,integration,build,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Bounded Artifact Hashing
+
+File hashes used by release/install evidence now stream through a fixed 64-KiB
+scratch buffer rather than allocating the complete artifact. SHA-256 bytes and
+lowercase output remain unchanged, including existing receipt compatibility.
+Short reads and interrupted reads are handled; any other read failure refuses
+the digest rather than publishing a partial-file hash. The separate package
+source-digest format and algorithm are unchanged.
+
+Focused tests compare six empty/boundary/binary input sizes through 17-byte short
+reads with interruptions, verify the standard `abc` SHA-256 vector, reject a
+mid-stream read failure and hash a real 128-KiB-plus-one file identically. Reader
+calls assert the fixed buffer bound. All 96 CLI unit tests and six integration
+tests pass. This bounds hashing scratch space, not total audit RSS, file-read
+duration, authentication or concurrent filesystem mutation.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; source formatting/diff pass. Current-host release
+audit retains six failures: compiler self-reproduction, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+No default host or artifact is promoted; no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-streamed-digests-{cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Installed Launcher And Layout Binding
+
+Installed-host auditing now requires launcher bytes to match the current trusted
+launcher generator, in addition to matching the recorded hash. Updating a receipt
+hash after changing the launcher cannot count as current launcher behavior. The
+manifest's seven install/launcher/command/bundle/compiler/ABI path references must
+also match the generated package install layout, so an expected launcher cannot
+be audited against a detached command or bundle it would not actually locate.
+These are canonical generated paths, not arbitrary relocation aliases.
+
+Focused tests reject five launcher alterations even with self-consistent rewritten
+hashes, missing/nonfile launchers and fourteen detached/missing reference variants.
+Current generated launcher bytes/layout are accepted. All 95 CLI unit tests and
+six integration tests pass. No installed files are rewritten or executed by the
+new checks. Content/layout consistency does not prove executable permissions,
+symlink confinement, artifact authentication or atomic filesystem snapshots.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; source formatting/diff pass. The actual installed
+launcher content/layout pass these stronger checks, but active host and package
+contents remain stale. Current-host release audit retains six failed checks;
+compiler self-reproduction and other release evidence remain incomplete. No
+default host is replaced and no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-installed-launcher-{cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Fail-Closed Installed Digests And Load Deadline
+
+Installed launcher, command, compiler and ABI hash checks now require a real file,
+a canonical 64-character lowercase SHA-256 record and matching readable bytes.
+The string `unavailable` cannot match another unavailable hash and count as
+integrity evidence. Focused cases cover current/changed bytes, missing/invalid/
+uppercase hashes, directories and absent paths. This is byte consistency, not
+executable permissions, symlink confinement, authentication or atomic snapshots.
+
+During verification the existing 100-ms trickling-load regression unexpectedly
+returned success. The load client now also checks actual total elapsed time before
+accepting a result, independently of library I/O timeout handling. Deterministic
+boundary tests reject results at/after the deadline, zero deadlines and over-limit
+bodies; the original strict real-trickle regression remains unchanged and passes.
+The I/O timeout remains in force with its existing production value. An elapsed
+acceptance check is not a hard operating-system scheduling/preemption guarantee;
+no root cause for the anomalous library completion is asserted here.
+
+All 93 CLI unit tests and six integration tests pass after the fix. No installed
+artifact or default release executable was replaced. No production acceptance
+gate is claimed closed by these integrity/late-result guards.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; source formatting/diff pass. Current-host release
+audit retains six failures: compiler self-reproduction, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+Evidence: `/private/tmp/oxide-installed-digests-{cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Meaningful Host ABI Contract Fields
+
+Required ABI descriptions, arguments/results/failures/limits, owner and platform
+declarations must now contain non-whitespace text. Removal phases must be positive
+unsigned 32-bit decimal integers, rather than arbitrary nonempty strings. No
+new phase ceiling of five or platform-name allowlist is invented; a future
+positive phase remains valid. Declared harness paths retain their existing checks.
+
+The filesystem-backed ABI regression rejects 168 space/Unicode-whitespace contract
+mutations and 72 zero/negative/fractional/text/overflow/blank phase mutations across
+all twelve capabilities. Both validation and report generation refuse each case;
+a phase-seven variant is accepted. All 91 CLI unit tests and six integration
+tests pass. Actual current-host reporting accepts the unchanged manifest and
+still declares `rust-bootstrap`. Contract text/number checks are not evidence of
+capability execution, ownership completeness or native/production acceptance.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; source formatting/diff pass. Current-host release
+audit retains six failures: compiler self-reproduction, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+Default release executable unchanged; no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-host-abi-values-{cli,package,tooling,typecheck,format,report,release}.{log,err}`.
+
+### Pinned Host ABI Report Metadata
+
+Host ABI reporting now reads metadata once, validates that field snapshot and
+renders the same snapshot. It no longer validates one file read and reloads
+another before using required fields. Version-one capability names must belong
+to the existing twelve-capability inventory: unknown, empty or nested extra
+capability names are refused before report rendering. Previously an extra
+capability with missing companion fields could pass validation and then panic
+at report generation's required-field access.
+
+Focused regressions exercise all three unsupported capability forms, requiring
+both validation and reporting refusal, and retain successful validation of the
+captured original field snapshot after the on-disk metadata changes. Existing
+111 duplicate-field regressions still pass. All 91 CLI unit tests and six
+integration tests pass; the actual current-host report remains `rust-bootstrap`.
+This pins metadata fields, not harness files or an authenticated/atomic filesystem
+snapshot. No capability execution, Rust removal or production proof is claimed.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; source formatting/diff pass. Current-host release
+audit retains six failures: compiler self-reproduction, release digest, source
+count, benchmark evidence, runtime boundary and installed host/package integrity.
+Default release executable unchanged; no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-host-abi-snapshot-{cli,package,tooling,typecheck,format,report,release}.{log,err}`.
+
+### Unambiguous Host ABI Metadata
+
+Host ABI validation and report generation now reject duplicate fields, malformed
+lines and value control characters rather than silently using later metadata.
+They share the strict unique-field parser with evidence readers, with dotted-key
+support enabled only for ABI fields. Staging/release field grammars stay unchanged.
+The unused permissive production file reader is retired; its legacy parsing tests
+remain isolated test helpers. No ABI manifest, capability, owner or removal-phase
+declaration was changed.
+
+Focused coverage duplicates all 111 current ABI fields, rejects five malformed/
+conflicting variants and accepts three formatting variants. Both validation and
+report generation refuse duplicate metadata. Temporary fixture harness files
+exist solely for declared-path validation, not capability execution. All 91 CLI
+unit tests and six integration tests pass; the actual current-host `host-abi`
+command accepts the unchanged manifest and still reports `rust-bootstrap`.
+No native/runtime-removal or production acceptance proof is added by metadata
+syntax validation. Default release executable unchanged.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. Current-host release audit
+retains six failures: compiler self-reproduction, release digest, source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+No production acceptance gate closes through this metadata reader change.
+Evidence: `/private/tmp/oxide-host-abi-record-{cli,package,tooling,typecheck,format,report,release}.{log,err}`.
+
+### Unambiguous Checkout Provider JSON
+
+Checkout provider responses now reuse the existing duplicate-key-safe serde
+parser before admitting their required string `url`. Duplicate top-level,
+escaped-equivalent or nested metadata keys reject the entire response instead
+of allowing a later value to shadow an earlier claim. Valid optional metadata
+is retained as allowed input. Required URL typing, parsed HTTPS/origin admission,
+strict UTF-8, body ceiling, deadline and API redirect refusal remain in force.
+Generic application JSON and webhook handling are unchanged by this milestone.
+
+Focused regressions reject four ambiguous JSON responses and ten missing/wrong-
+type/malformed/wrong-origin responses, while accepting a normal session query
+with Unicode metadata. Fourteen payment and eight checkout runtime tests pass,
+alongside 90 CLI unit tests and six integration tests. This is local response
+admission, not live provider/webhook/TLS or native production acceptance.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. Current-host release audit
+retains six failures: compiler self-reproduction, release digest, source count,
+benchmark evidence, runtime boundary and installed host/package integrity.
+The default release host is unchanged; no production acceptance gate closes.
+Evidence: `/private/tmp/oxide-provider-json-{unit,checkout,cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Unique JSON Keys In Release Metadata
+
+Editor metadata and symbol-index release evidence now reject duplicate JSON
+object keys at every nesting level before structural comparison. A small shared
+serde deserializer preserves ordinary JSON values, escaping, trailing-input
+validation and the existing parser depth limit; no ad hoc text scanning or new
+dependency is introduced. Escaped spellings of the same key are also duplicates.
+Application/runtime JSON and payment-provider response parsing are unchanged.
+
+Focused tests cover five recursive/escaped duplicate cases, JSON value round
+trips, malformed/trailing/nonfinite input and excessive nesting. Four actual
+release-check forgeries demonstrate top-level and nested claims that the ordinary
+last-value-wins parser sees as identical to expected metadata but are now refused.
+All 90 CLI unit tests, six integration tests and the focused parser test pass.
+No compiler, native or production acceptance gate closes through this hardening.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. Current-host release audit
+retains six failures: compiler self-reproduction (unchanged 30-second deadline),
+release digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. Both stricter JSON metadata checks pass on current reports.
+Evidence: `/private/tmp/oxide-evidence-json-{unit,cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Explicit Release Compiler Self-Reproduction Gate
+
+Current-host release auditing now includes `compiler_self_reproduction`, using
+the same exact-current-source verification and snapshot worker as guarded
+compilation. A stored compiler hash alone is no longer enough for release audit
+acceptance: missing/stale artifacts, compiler errors, absent main entry or
+resource failures produce an explicit failed check. No artifact rebuild, fallback
+or instruction/deadline increase occurs. Complete package bytecode reproduction
+still has its separate `verify-compiler-artifact` command; this gate does not
+authenticate the compiler or establish native/cold-bootstrap provenance.
+
+Actual CLI integration tests cover missing and stale compilers, requiring a
+failed release check and no overall success claim. All 89 CLI unit tests and six
+integration tests pass. The default release executable is not replaced by a
+debug build, so this stronger gate is verified on the current debug host.
+The actual current-host audit now reports six failures, including compiler
+self-reproduction reaching its unchanged 30,000-ms deadline. The other five
+remain release digest, source count, benchmark evidence, runtime boundary and
+installed host/package integrity. This exposes an additional required proof;
+it is not a newly introduced compiler regression or a completed acceptance gate.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. No artifact is promoted.
+Evidence: `/private/tmp/oxide-release-compiler-gate-{cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Provider Body Failure And Deadline Regression
+
+New real loopback tests verify that truncated Content-Length and chunked provider
+responses are refused, and that a peer trickling bytes cannot extend the checkout
+agent's whole-request deadline. The diagnostic client uses a 200-ms deadline and
+a 256-byte body limit while the peer attempts a one-second, 100-byte transfer;
+all three cases fail within one second, with no partial body accepted. Bounded
+accept/read/write fixtures are joined before test completion.
+
+Existing production response guards already enforce these rules, so no timeout,
+body limit or runtime algorithm was changed to make the tests pass. Thirteen
+payment and seven checkout runtime tests pass, along with 89 CLI unit tests and
+five integration tests. HTTP is used only for local framing/timeout inspection,
+not to relax HTTPS provider configuration or establish live payment/TLS proof.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. Current-host release audit
+retains five failures: release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. Default release host unchanged;
+no production or native acceptance gate closes through this regression coverage.
+Evidence: `/private/tmp/oxide-payment-body-failures-{unit,checkout,cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Strict Bounded Payment Response Bodies
+
+Provider checkout responses now read transfer-framed bytes and require strict
+UTF-8 before JSON decoding, avoiding lossy replacement of invalid input. The
+existing response byte ceiling is unchanged. A one-byte over-limit probe followed
+by an explicit length check accepts an exact-boundary chunked body while refusing
+oversized responses; read/framing errors still fail closed. No partial body is
+published as a checkout result. This limits body data, not total process memory.
+
+Eight real bounded loopback cases cover ordinary, exact-limit, over-limit and
+invalid-UTF-8 bodies with both Content-Length and chunked framing. Tests use a
+64-byte diagnostic ceiling without changing the production limit and use HTTP
+only for local response inspection; configured providers still require HTTPS.
+Twelve payment and seven checkout runtime tests pass, alongside 89 CLI unit tests
+and five integration tests. Platform TLS roots, deadline, redirect refusal and
+existing JSON/checkout-origin admission remain unchanged.
+
+No live provider, TLS deployment or native acceptance proof is established by
+these local response regressions; the default release executable is unchanged.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. Current-host release audit
+still fails five gates: release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. No production-readiness gate closes.
+Evidence: `/private/tmp/oxide-payment-body-{unit,checkout,cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Payment API Redirect Refusal
+
+The runtime checkout API client now disables automatic HTTP redirect following.
+A configured provider endpoint must return its response directly; 3xx responses
+reach the existing non-2xx refusal before JSON/checkout URL admission. This avoids
+following an unvalidated Location or replaying a checkout POST through a 307/308.
+The existing execution timeout, platform TLS roots and response-body limit are
+retained. Environment proxy behavior and other runtime HTTP clients are unchanged.
+
+A bounded real loopback transport regression uses the production agent builder
+against 302/303/307/308 responses. It observes each original status and verifies
+no connection reaches the redirect destination. The test deliberately uses HTTP
+only for local transport inspection; runtime provider configuration still requires
+HTTPS. The accepted socket is explicitly blocking after nonblocking bounded accept,
+so the fixture reads complete requests rather than failing on inherited flags.
+Eleven payment and seven checkout runtime tests pass (two shared tests), alongside
+89 CLI unit tests and five integration tests. No live payment/TLS proof is claimed.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols; formatting/diff pass. Current-host release audit
+retains five failures: release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. Default release host unchanged;
+no native or production-readiness acceptance gate closes in this run.
+Evidence: `/private/tmp/oxide-payment-no-redirect-{unit,checkout,cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Runtime Payment URI Guards
+
+Runtime payment origin/endpoint normalization now uses the same parsed HTTPS
+rules as configuration audits. The existing URI logic is extracted into one
+small shared module so malformed authorities/ports and injection cannot be
+accepted by runtime prefix checks after an audit refuses them. Origin trailing
+slash normalization and API fixed-path behavior are retained. Checkout provider
+redirects additionally require a valid HTTPS target before their existing exact
+configured-origin/boundary comparison; credentials, fragments, control bytes and
+backslashes cannot be returned as provider redirects. Redirect query strings
+remain allowed, unlike configured API endpoint queries.
+
+Focused runtime coverage accepts five configuration forms, rejects nine malformed
+configuration forms against both roles and six invalid/wrong-origin redirects,
+and accepts an ordinary same-origin session query. Ten payment and six checkout
+runtime tests pass (one shared test), including replay/atomic inventory/provider
+binding, CSRF and bounded checkout payload regressions. All 89 CLI unit tests
+and five integration tests pass against the shared parser.
+
+No real provider request, live webhook/refund, PostgreSQL deployment or TLS
+acceptance is established by these local regressions. The default release host
+is unchanged; this run does not remove Rust or promote native acceptance.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols, and formatting/diff checks pass. Current-host
+release audit still fails five gates: release digest, source count, benchmark
+evidence, runtime boundary and installed host/package integrity. No production
+acceptance gate closes from the runtime URI guard change.
+Evidence: `/private/tmp/oxide-runtime-payment-{unit,checkout,cli,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Parsed Payment Configuration URLs
+
+Payment configuration auditing now uses the same existing-library parsed HTTPS
+authority validation as staging targets. Empty/malformed authorities, invalid
+or zero ports, credentials, fragments, backslashes and whitespace/control
+injection cannot pass via string-prefix checks. Checkout origins allow only
+the root path with no query; API endpoints require a non-root path with no query,
+preserving their distinct configuration roles. IPv6 and valid explicit ports
+remain supported. No dependency or runtime payment transport was changed.
+
+Focused tests cover seven valid role-specific forms and 13 malformed/injected
+forms checked against both URL roles. All 89 CLI unit tests and five integration
+tests pass, including existing configured-provider checks. This is configuration
+validation only: no checkout, webhook, refund, live TLS or payment-sandbox proof
+is claimed. The current default release executable was not replaced.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 symbols, with formatting/diff checks passing. Current-host
+release audit retains five failures: release digest, source count, benchmark
+evidence, runtime boundary and installed host/package integrity. No readiness
+gate closes from this configuration-validation change.
+Evidence: `/private/tmp/oxide-payment-uri-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Unambiguous Release Evidence Files
+
+Release, installed-host and runtime-boundary audit readers now share the strict
+evidence-record parser with staging. Duplicate fields, malformed lines, invalid
+key spelling and value control characters reject the entire file instead of
+using last-value-wins or silently ignoring garbage. A later `status=ready`,
+package digest or command path cannot override a contradictory earlier field.
+Blank lines, column-zero comments, CRLF and no final newline remain supported.
+Legacy report helpers and the host-ABI metadata reader remain unchanged.
+
+Focused filesystem-backed coverage includes 27 duplicate/malformed variants
+across three evidence file roles, invalid UTF-8 and missing files, nine valid
+formatting variants, and refusal to accept `ready` from a rejected record.
+Parser reuse avoids introducing a separate evidence grammar. Existing generated
+release evidence remains readable; no release/install artifact is rewritten.
+No readiness or native acceptance gate closes through this audit hardening.
+All 88 CLI unit tests, five integration tests, 385 package checks and 767 tooling
+tests pass. Typing validates 189 sources, one linked set and 194 symbols;
+formatting/diff checks pass. Current-host release audit retains the same five
+failures: release digest, source count, benchmark evidence, runtime boundary
+and installed host/package integrity. No default host or compiler artifact changed.
+Evidence: `/private/tmp/oxide-release-record-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Complete Current Symbol Index Validation
+
+Release auditing now parses symbol-index JSON and compares the complete document
+to an index generated from current package sources. Package/version, source and
+symbol counts, symbol arrays and each name/kind/detail/type/path/location must
+match; path substrings in otherwise forged or malformed output no longer pass.
+Unavailable or unparseable current sources fail closed. Insignificant JSON
+whitespace/object-key ordering is not a mismatch; symbol array order is retained.
+
+Index metadata and shared editor symbol strings now use the existing JSON
+serializer, preserving control characters and Unicode as valid JSON rather than
+using source-language string escaping. Focused regressions mutate five index
+fields and seven symbol fields, reject malformed JSON/current-source changes/
+missing input, and verify NUL/backspace/tab/quotes/backslashes/Unicode round trips.
+All 87 CLI/editor unit tests and five integration tests pass.
+
+This is current symbol-metadata consistency, not an authenticated artifact or
+a source-body fingerprint: edits that do not change indexed symbols need not
+change the index. No production, native compiler or deployment gate closes.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 core symbols. Formatting/diff checks pass. The actual
+current-host release audit passes the stronger symbol-index check and still fails
+the same five gates: release digest, source count, benchmark evidence, runtime
+boundary and installed host/package integrity. Default release host unchanged.
+Evidence: `/private/tmp/oxide-symbol-integrity-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Nonvacuous Staging Load Evidence
+
+A staging load record can no longer claim `status=passed` while recording failed
+requests, zero work or invalid measurements. `requests_total` must be a positive
+unsigned 64-bit decimal integer, `failures_total` must be an unsigned decimal
+integer equal to zero, `duration_seconds` must be finite and positive and
+`p95_ms` must be finite and nonnegative. Missing/invalid load metrics produce
+`invalid_load_metrics` alongside existing record validation. Other gate semantics
+and runtime resource limits are unchanged.
+
+The focused filesystem-backed gate test rejects 18 contradictory/overflowing/
+nonfinite records and accepts fractional duration and zero measured latency.
+Existing valid test evidence now contains actual numeric load fields instead of
+placeholder text. These are isolated test fixtures, not production evidence.
+No minimum soak duration, concurrency target or p95 SLO is invented by these
+consistency checks. They neither execute a load test nor authenticate the report
+or resource measurements; live staging acceptance remains open.
+All 86 CLI unit tests, five integration tests, 385 package checks and 767 tooling
+tests pass. Typing validates 189 sources, one linked set and 194 symbols;
+formatting/diff checks pass. Release audit still fails the same five gates:
+release digest, source count, benchmark evidence, runtime boundary and installed
+host/package integrity. No native compiler/runtime or installed host was changed.
+Evidence: `/private/tmp/oxide-staging-load-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Staging Calendar And Target Validation
+
+Staging `captured_at` now requires a real Gregorian UTC date/time in the existing
+`YYYY-MM-DDTHH:MM:SSZ` format, not merely digits in the right places. Month lengths,
+leap years (including century rules), positive years and clock ranges are checked.
+Leap-second notation, fractional seconds and timezone offsets are not supported.
+No evidence-age or future-time policy is added by this syntax/calendar check.
+
+Staging targets now pass the existing HTTP library's URI parser and require an
+HTTPS scheme, nonempty authority and a valid nonzero explicit port when present.
+Credentials, fragments, whitespace/control injection and backslashes are refused;
+paths, query strings and bracketed IPv6 authorities remain supported. No network
+request, DNS lookup, TLS verification or endpoint authentication is performed.
+Payment-provider configuration helpers are not changed by this scoped milestone.
+
+Focused coverage includes four valid dates and four valid target forms, 18 invalid
+timestamps and 13 invalid targets, and all 155 invalid variants through the five
+actual evidence gates. A serialized newline test uses embedded injection rather
+than a trailing record delimiter, which legitimately terminates a field.
+No staging, native or production acceptance gate is closed by these checks.
+Verification passes all 85 CLI unit tests, five integration tests, 385 package
+checks and 767 tooling tests. Typing validates 189 sources, one linked set and
+194 symbols; formatting/diff pass. Release audit still fails five gates: release
+digest, source count, benchmark evidence, runtime boundary and installed host/
+package integrity. The default Rust release executable was not replaced.
+Evidence: `/private/tmp/oxide-staging-values-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Unambiguous Staging Evidence Records
+
+Staging evidence now uses a dedicated strict key-value parser. Duplicate fields
+(even identical values), malformed non-comment lines, invalid key spelling and
+control characters in values reject the record with a line-number diagnostic.
+This prevents last-value-wins records from claiming `passed` after an earlier
+conflicting status or silently discarding malformed operator evidence. Existing
+release/install report parsing is unchanged. Blank lines, column-zero `#`
+comments, CRLF, no terminal newline and embedded `=` in values are supported.
+Keys start with a lowercase ASCII letter and contain lowercase letters, digits
+or underscores; additional unique metadata fields remain permitted.
+
+The focused gate-level test rejects 54 duplicate-field and 35 malformed-record
+variants across all five staging gates, and accepts 15 formatting variants.
+All 84 CLI unit tests and five integration tests pass. Strict syntax alone does
+not authenticate evidence, execute provider/load/operations checks or close any
+staging acceptance gate; existing timestamp and gate-value validation is not
+expanded by this change. Production readiness remains unclaimed.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 core symbols. Formatting/diff checks pass, with empty
+package/tooling/typecheck/format stderr. Release audit retains the same five
+failures: release digest, source count, benchmark evidence, runtime boundary
+and installed host/package integrity. No native compiler/runtime code changed.
+Evidence: `/private/tmp/oxide-staging-record-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Installed Package Content Integrity
+
+The installed-host release audit now compares the bundle's complete package
+source digest against the current workspace, using the existing rooted digest
+implementation. This includes the manifest, ABI manifest, sources, linked typing
+inputs, harnesses, serving harness, assets and required runtime support. It also
+requires every declared source's bundled bytecode to match its current workspace
+artifact byte-for-byte. Missing or unreadable inputs fail closed on either side.
+Previously non-compiler bytecode and most bundled source contents were not checked;
+asset existence and recorded compiler/host hashes alone were insufficient.
+
+The focused test exercises 11 file classes/paths with changed bundle bytes,
+missing bundle files and unavailable workspace files (33 rejection cases),
+including binary content and directory-qualified artifact names. All 83 CLI unit
+tests and five integration tests pass. The current debug release audit now
+reports `package_contents=false` for the existing installed bundle. Its manifest
+hash differs from the workspace manifest, independently confirming stale content.
+The same five release gates remain open, including installed-host validation;
+no installed payload was repaired or promoted by this audit-only change.
+All 385 package checks and 767 tooling tests pass; typing validates 189 sources,
+one linked set and 194 core symbols. Source formatting and diff checks pass,
+with empty package/tooling/typecheck/format stderr. Native compiler/runtime code
+was not changed, so this run does not add a native sweep acceptance claim.
+
+Matching workspace bytes is not artifact authentication, compiler correctness,
+symlink confinement or an atomic filesystem snapshot. Current stale compiler
+artifacts still require self-reproduction, and the default host remains Rust-backed.
+Evidence: `/private/tmp/oxide-bundle-integrity-{tests,package,tooling,typecheck,format,release}.{log,err}`.
+
+### Complete Package Artifact Verification
+
+`verify-compiler-artifact` now validates its compiler-emitted package plan against
+the host-validated manifest's exact, nonempty ordered source list. Previously it
+could compare only the sources the compiler chose to report. Omitted, reordered,
+duplicate, extra or different paths now fail before package artifact comparisons.
+The self-check, package plan and source recompilations all use the same verified
+compiler bytes rather than reopening the compiler artifact between stages.
+Build's existing manifest-plan comparison remains unchanged.
+
+Focused units cover seven mismatched plans, empty-manifest refusal and supplied
+snapshot plan execution/empty-output refusal. The actual verifier CLI also refuses
+missing/stale compiler artifacts before printing any success. All 82 CLI unit
+tests and five integration tests pass. This does not authenticate the compiler,
+freeze package inputs or demonstrate current compiler self-reproduction.
+The default release launcher was not replaced, and no native acceptance sweep
+result is promoted by this host-only change.
+
+All 385 package checks and 767 tooling tests pass; package typing validates 189
+sources, one linked set and 194 core symbols. Source formatting and diff checks
+pass. The current debug verifier still refuses at the unchanged 30,000-ms
+self-compilation deadline with no success output. Release audit retains five
+failures: release package digest, source count, benchmark evidence, runtime
+boundary and active installed host. No acceptance gate closes in this run.
+
+Evidence: `/private/tmp/oxide-verifier-snapshot-{tests,package,tooling,typecheck,format,current,release}.{log,err}`.
+
+### Benchmark Compiler Snapshot
+
+Benchmarking now retains the bytes returned by compiler self-verification and
+uses that snapshot for every source, instead of reopening the artifact after
+preflight. This prevents compiler replacement between verification and later
+benchmark rows. It does not authenticate the compiler or freeze input sources;
+raw diagnostic commands and package-artifact verification are unchanged.
+
+The actual CLI regression covers missing/stale artifacts with both absent and
+existing benchmark reports, requiring refusal before directory creation and
+byte-for-byte preservation of prior evidence. Fixture paths additionally use
+an atomic sequence so parallel tests do not depend on clock resolution.
+All 80 CLI unit tests and four integration tests pass, including the existing
+supplied-snapshot execution test; all 767 tooling tests, package typing (189
+sources, one linked set, 194 symbols), formatting and diff checks pass. All
+385 default-host package checks pass with empty package/tooling/check stderr.
+
+The current debug host's real benchmark still refuses at the unchanged
+30,000-ms compiler self-compilation deadline. The existing benchmark report's
+SHA-256 remains `d37e9473a3a7a6ba7602265e2dc2590ab73815cb6411c40123ec32b3bca931a1`.
+Release audit still fails five gates: release digest, source count, benchmark
+evidence, runtime boundary and active installed host. No compiler artifact,
+release bundle, installed host or native acceptance result was promoted.
+Evidence: `/private/tmp/oxide-bench-snapshot-{tests,package,tooling,typecheck,format,current,release}.{log,err}`.
+
+### Iterative Class-Message Headers
+
+Class-message parameter headers now advance an explicit token tail instead of
+recursively calling the same scanner. Selector/parameter accumulation, typed and
+shorthand labels, body emission, arity prepass/index updates, bound locals,
+malformed/truncated input and body-tail behavior retain their prior rules. The
+return-type arrow is handled by the ordinary one-token advance, as before.
+Next tails are assigned only after all reads so owned strings are not reused
+after a move; no extra tail copy or compiler-object cache is introduced.
+
+A captured historical recursive method is retained as an isolated test fixture.
+The differential regression compares 288 output/state snapshots across LF/CRLF,
+empty/typed/shorthand/truncated headers, selector/parameter variants, arity
+prepass and index modes, including class-arity bucket metadata. A 4,096-row
+header exceeds the historical test VM's 256-call depth but emits the expected
+message using the loop. That test-only depth follows existing compiler test
+conventions; no production depth, argument limit or instruction ceiling changed.
+The 32-row header scan uses 1,070 rather than 1,183 host instructions (9.55%
+fewer); the regression requires more than 5% savings in this isolated workload.
+This is not evidence of broader source-language or type/ownership acceptance.
+
+Complete HTTP-form host admission remains valid under both its normal 50-million
+and diagnostic 200-million instruction limits. It uses 43,578,756 instructions,
+1,434 more than the prior 43,577,322 baseline (about 0.0033%). The retained change
+removes recursive header depth, not overall admission work. The first prototype's
+tail alias was correctly rejected by package typing as a moved-value use; the
+final branch-specific tail assignments pass typing and all repeated native runs.
+Native fixtures alone must not be treated as ownership verification.
+
+macOS and offline Linux ARM64 each pass all 76 optimized/sanitized linked checks,
+24 graph, 142 compiler, 40 binding and 18 merge fixtures, and exact current
+compiler self-bytecode reproduction, with empty native suite stderr. Both full
+optimized repository sweeps remain 86/119 accepted, with 32 budget failures and
+one commerce compiler rejection: no gained/lost entries or changed pending
+diagnostics. Full-sweep sanitizer and hosted Linux x64 acceptance remain open.
+
+The focused header regression, all 80 CLI unit tests, three actual CLI integration
+tests, 385 default-host package checks and 767 tooling tests pass. Package typing
+passes 189 sources, one linked set and 194 core symbols; formatting/diff pass.
+Changing compiler source invalidated local security/load/editor fingerprints;
+those three reports were regenerated by their actual commands, including six
+successful requests to the real temporary loopback app. Ordinary app startup
+cleaned 16 job-registry entries, model hydration was skipped, and the server was
+stopped afterward. No benchmark, compiler artifact or release bundle was rebuilt.
+Read-only release audit is back to the same five failures: release digest/source
+count, benchmark evidence, runtime boundary and installed active host. The
+default launcher remains Rust release-backed. No additional native acceptance
+gate closed; all 33 pending roots and production/Rust-removal gates remain open.
+
+Evidence under `/private/tmp`: `oxide-message-header-loop-{unit,profile,cli,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,security,lsp,load,release-before,release-audit}.{log,err}`.
+
+### Compiler Artifact Guards At Source Entry Points
+
+High-level `bytecode <source>` and both direct/package `serve --compiled`
+paths now run the existing exact current-source compiler self-reproduction
+preflight before generating source bytecode or starting the compiled VM/server.
+Verification and guarded compilation use the same in-memory artifact bytes,
+without reloading the artifact after verification. This prevents that artifact
+replacement race, not concurrent edits to source files or a transactional source
+snapshot. A focused worker test proves supplied snapshot bytes are executed
+without reading the persisted artifact again.
+The shared helper propagates missing artifacts, compiler errors, missing main
+entries, mismatched reproduction and resource failures; it does not rebuild an
+artifact, relax limits or substitute the source interpreter. Benchmarks already
+use this preflight. Raw compiler diagnostics and explicit bytecode execution are
+not changed, and this is freshness verification rather than authentication or
+an independent compiler correctness proof.
+
+Three new actual CLI integration tests use isolated temporary working
+directories and a valid but stale emitter. They prove bytecode output is not
+published, compiled serving fails at preflight rather than entering its VM, and
+missing artifacts are refused. The stale-emitter fixtures assert the exact
+reproduction-mismatch diagnostic, not merely a generic nonzero exit. Initial
+fixture path/header mistakes were corrected to use the existing special
+`build/bytecode/ooxc.oox.ooxbc` path and valid module/instruction syntax before
+the final run. All 80 CLI unit tests and all three integration tests pass;
+the tooling suite passes 767 tests.
+
+Read-only verification through the existing release-preferred launcher confirms
+the actual persisted compiler artifact does not reproduce itself from current
+source. It exits one before package artifact verification. This is a direct
+mismatch observation, stronger than the prior debug timeout alone. Running the
+new debug `bytecode examples/commerce-webhook.oox` now returns no stdout and
+fails at its compiler preflight under the unchanged 30,000 ms deadline, rather
+than emitting the previous unverified artifact's commerce bytecode. This does
+not implement the missing native Session/Audit/Payment providers or establish
+commerce acceptance.
+
+The new debug host builds via the integration-test build. Typing passes 189
+sources, one linked set and 194 core symbols; formatting/diff checks pass.
+All 385 default-host package checks pass with exit zero and empty stderr. Read-only
+release audit still has five failures: release digest/source count, benchmark
+evidence, runtime boundary and installed active host. The default launcher
+continues to prefer the existing Rust release executable, so the new entry-point
+guards are verified explicitly through the debug host and do not yet replace
+the installed/default host. No compiler artifact or release bundle was rebuilt
+or published. Native/provider sources were unchanged; the last native sweep
+remains 86/119 accepted with 33 pending. Production readiness and Rust removal
+remain incomplete.
+
+Evidence under `/private/tmp`: `oxide-artifact-entry-tests.{log,err}`,
+`oxide-artifact-entry-existing-verify.{log,err}`,
+`oxide-artifact-entry-current-bytecode.{log,err}`,
+`oxide-artifact-entry-package.{log,err}`, `oxide-artifact-entry-tooling.{log,err}`,
+`oxide-artifact-entry-typecheck.{log,err}`, `oxide-artifact-entry-format.{log,err}`
+and `oxide-artifact-entry-release-audit.{log,err}`.
+
+### Bounded Load Client And HTTP Response Framing
+
+The load smoke client previously read raw response bytes to EOF without a size
+limit and interpreted binary bodies through lossy UTF-8. Its per-read timeout
+also allowed a continuously trickling response to avoid a whole-request limit.
+It now uses the repository's existing ureq dependency for HTTP framing, with a
+configured five-second global timeout and an 8 MiB response-body ceiling. No
+redirects are followed and environment proxies are disabled. Non-2xx responses
+retain their actual status so the load report records a failure rather than
+silently following a redirect to a passing endpoint.
+
+Body lengths count binary bytes after HTTP transfer framing, without UTF-8
+replacement or chunk markers. The client accepts exact-sized content-length,
+chunked and close-delimited responses and rejects an extra body byte. A bounded
+one-byte probe handles the dependency's exact-limit behavior for unknown-length
+bodies. The ceiling bounds retained body data, not total process memory or
+library/header-buffer allocation. Authority injection and whitespace, controls
+or fragment delimiters in request paths are refused before connection. Valid
+IPv6 literal hosts are bracketed for URI construction.
+
+Three added real-loopback tests cover six valid responses (including binary,
+chunked, close-delimited, bodyless, 404 and unfollowed 302), six oversized or
+malformed/truncated responses, eleven invalid host/path inputs, and a trickling
+body that must fail under a short global deadline. The fixture reads the complete
+request header rather than assuming one socket read. The initial exact-limit
+test exposed the library boundary behavior; the one-byte probe repair passes
+all final tests. No production deadline or compiler instruction limit changed.
+
+All 79 CLI tests, 385 default-host package checks and 767 tooling tests pass.
+The package command exits zero with empty stderr. The debug host builds offline;
+typing passes 189 sources, one linked set and 194 core symbols, and formatting
+and diff checks pass.
+The current package app was temporarily served on loopback with model hydration
+skipped. Its ordinary startup cleaned eight job-registry entries. All six real
+configured health/job-summary requests pass using the new client, with exact
+43/78-byte bodies, and the regenerated report passes the strict load gate. The
+temporary app server was stopped afterward; no hosted deployment remains.
+
+Release audit still has five failures: release digest/source count, benchmark
+evidence, runtime boundary and installed active host. The new load client was
+verified explicitly with the debug host; the default launcher still uses its
+existing Rust release executable. No release bundle was rebuilt or published.
+This hardens the load tool, not the public/native server, deployment, TLS,
+runtime security or model providers. Source/native provider code was unchanged;
+the last native sweep remains 86/119 accepted with 33 pending. Production
+readiness and Rust removal remain incomplete.
+
+Evidence under `/private/tmp`: `oxide-load-client-unit.{log,err}`,
+`oxide-load-client-build.{log,err}`, `oxide-load-client-package.{log,err}`,
+`oxide-load-client-tooling.{log,err}`, `oxide-load-client-live.{log,err}`,
+`oxide-load-client-typecheck.{log,err}`, `oxide-load-client-format.{log,err}` and
+`oxide-load-client-release-audit.{log,err}`.
+
+### Exact Benchmark Rows And Compiler Preflight
+
+The benchmark release gate no longer accepts an arbitrary source-row count plus
+a TOTAL marker. It reads the current source bytes and requires a complete report
+with one current source digest, one positive numeric capture timestamp, the exact
+six-column header and one row per package source in declared order. Each source
+path and byte count must match; byte/timing fields must be numeric, all five
+aggregates must reconcile without overflow, and exactly one terminal TOTAL row
+is required. Missing sources/reports, duplicate or substituted rows, omitted
+columns, malformed/negative values, changed totals and extra records fail closed.
+CRLF, an omitted terminal newline, empty source files and zero durations remain
+valid. This validates the existing unquoted report schema, not authenticated
+timings, timestamp expiry, arbitrary CSV quoting or benchmark performance targets.
+
+Benchmark generation now runs the existing exact compiler self-reproduction
+check before creating or writing its report. The compiler artifact verifier and
+benchmark command share this check: the persisted compiler must compile the
+current compiler source to identical bytes, contain an exact main entry and not
+return compiler-error output. The broader artifact verifier still checks all
+package artifacts afterward. No compiler artifact is rebuilt by this preflight.
+A preliminary persisted-artifact commerce compilation returned bytecode; that
+output is not native commerce or security acceptance and does not prove current
+compiler-artifact freshness.
+
+Three new regression tests cover 24 forged benchmark captures, missing files,
+changed byte counts, empty files/zero durations and exact compiler reproduction
+versus stale bytes, compiler errors and misleading main-entry prefixes. All 76
+CLI tests, 385 default-host package checks and 767 tooling tests pass. The debug
+host builds offline; typing passes 189 sources, one linked set and 194 core
+symbols, and formatting/diff checks pass. An initial test directory omission and
+a message-path reference left by helper extraction were repaired before the
+final complete CLI run.
+
+The actual new debug-host `bench` refuses to proceed: compiler self-reproduction
+exceeds the unchanged 30,000 ms execution deadline in `bytecodePush:`. Its exit is
+one, not a benchmark pass. The prior 173-source report remains untouched and
+fails the strengthened gate. No partial benchmark, new release evidence, release
+bundle or publication was promoted. Artifact staleness is not inferred from the
+timeout alone; exact current reproduction remains unverified by this command.
+
+Release audit still has five failures: release digest and source count, benchmark
+evidence, runtime boundary and installed active host. Security and configured
+load evidence remain passing. The default launcher remains Rust release-backed;
+the new guard was verified explicitly through the debug host. Source/native
+provider code was unchanged, so the last native sweep remains 86/119 accepted,
+33 pending. Production readiness, Rust removal, native lifecycle, type/ownership,
+runtime security and deployment acceptance remain open.
+
+Evidence under `/private/tmp`: `oxide-bench-evidence-unit.{log,err}`,
+`oxide-bench-evidence-build.{log,err}`, `oxide-bench-evidence-package.{log,err}`,
+`oxide-bench-evidence-tooling.{log,err}`, `oxide-bench-evidence-typecheck.{log,err}`,
+`oxide-bench-evidence-format.{log,err}`, `oxide-bench-evidence-preflight.{log,err}`,
+`oxide-bench-evidence-commerce-preflight.{log,err}` and
+`oxide-bench-evidence-release-audit.{log,err}`.
+
+### Complete Configured Load Evidence
+
+The release load gate no longer trusts the first zero-failure TOTAL row. The
+load generator and release verifier now share the same configured path/request
+schedule, including existing normalization and default rules. Verification
+requires one current source digest header, one positive numeric timestamp, the
+exact CSV header and every configured path/request pair in generated order.
+Every status must be 2xx, byte and elapsed fields must be numeric, elapsed sums
+must not overflow, and one terminal TOTAL row must reconcile request count,
+zero failures, reserved zero bytes and elapsed time. No extra rows are accepted.
+Missing captures, duplicate/wrong requests, omitted or extra rows, wrong paths,
+non-success statuses and contradictory totals fail closed. CRLF and an omitted
+terminal newline remain accepted. This validates capture structure and source
+binding, not authenticity, timestamp expiry or server behavior by itself.
+
+Two added tests cover 24 forged captures, changed request counts, empty/zero
+schedules, arithmetic overflow, and shared default/normalization behavior. All
+73 CLI tests, 385 default-host package checks and 767 tooling tests pass. The
+package command exits zero with empty stderr. The current debug host builds offline;
+typing passes 189 sources, one linked set and 194 core symbols, and formatting
+and diff checks pass.
+
+The actual current package app was started temporarily on `127.0.0.1:3000`
+using the new Rust debug host with model hydration skipped, not a mock server.
+Its ordinary startup also performed existing job-registry cleanup (699 entries).
+The configured three `/health` and three `/jobs/summary` requests all returned
+200, with 43 and 78 response-body bytes respectively. The generated report
+reconciles six requests, zero failures and 40,992 aggregate microseconds. Timing
+is a single sequential smoke capture, not a concurrency benchmark or SLO result.
+The temporary server was stopped after capture; no hosted deployment remains.
+
+The strengthened release audit accepts the regenerated local load report,
+reducing release failures from six to five. Remaining failures are release
+package digest and source count, benchmark evidence freshness, runtime boundary
+and installed active host. No release bundle was rebuilt or published. The
+default launcher still prefers its existing Rust release executable, and this
+new audit was verified explicitly using the debug host. Source/native provider
+code was unchanged; the last native sweep remains 86/119 accepted, 33 pending.
+Runtime security, authenticated releases, type/ownership, native lifecycle,
+transport hardening, staging and deployment acceptance are not established.
+
+Evidence under `/private/tmp`: `oxide-load-evidence-unit.{log,err}`,
+`oxide-load-evidence-build.{log,err}`, `oxide-load-evidence-package.{log,err}`,
+`oxide-load-evidence-tooling.{log,err}`, `oxide-load-evidence-typecheck.{log,err}`,
+`oxide-load-evidence-format.{log,err}`, `oxide-load-evidence-refresh.{log,err}`,
+`oxide-load-evidence-before.{log,err}` and `oxide-load-evidence-after.{log,err}`.
+
+### Complete Source-Bound Security Evidence
+
+The release security gate previously accepted a current digest with no check
+rows because it only counted rows marked `fail`. It now recomputes the current
+package security configuration checks and requires their complete canonical
+rows, including statuses and details, after exactly one digest header and one
+positive numeric capture timestamp. Empty, omitted, duplicate, unknown,
+reordered, altered or malformed rows cannot satisfy the gate. Current failing
+checks remain failures even when a report claims otherwise; warnings remain
+allowed and must be recorded accurately. CRLF and an absent terminal newline
+are accepted. This does not authenticate evidence or impose timestamp expiry.
+
+Report writing and verification share one row encoder. Commas become semicolons
+and CR/LF characters become spaces in details so a detail cannot inject another
+row or a metadata header. Two new tests cover 17 malformed/forged report variants,
+empty expected checks, current failures, correct warnings, line endings and
+detail injection. All 71 CLI tests, 385 default-host package checks and 767
+tooling tests pass; the package command exits zero with empty stderr. The debug command
+host builds offline; typing passes 189 sources, one linked set and 194 core
+symbols, and package formatting passes.
+
+The current debug host ran the actual security configuration audit and regenerated
+only the local security report. All 27 checks pass with zero warnings. The
+strengthened release audit accepts that complete source-bound report, reducing
+release failures from seven to six. Remaining failures are release package
+digest and source count, benchmark/load evidence freshness, runtime boundary
+and the installed active host. No release bundle was rebuilt or published;
+the default launcher still prefers the existing Rust release host.
+
+This closes the local security configuration evidence gate, not runtime security
+acceptance. It does not implement Session/Audit/Payment providers, establish
+payment-signature or CSRF verification, prove transport/deployment hardening,
+authenticate a release or remove Rust. The native sweep remains at 86/119
+accepted with 33 pending; it was not rerun for this CLI-only change. Production,
+native lifecycle, type/ownership and deployment gates remain open.
+
+Evidence under `/private/tmp`: `oxide-security-evidence-unit.{log,err}`,
+`oxide-security-evidence-build.{log,err}`, `oxide-security-evidence-package.{log,err}`,
+`oxide-security-evidence-tooling.{log,err}`, `oxide-security-evidence-typecheck.{log,err}`,
+`oxide-security-evidence-format.{log,err}`, `oxide-security-evidence-refresh.{log,err}`,
+`oxide-security-evidence-before.{log,err}` and `oxide-security-evidence-after.{log,err}`.
+
+### Single-Entry Field Memo Evaluation
+
+A source-bound single-entry field-type memo was evaluated and rejected. The
+candidate keyed its result by exact source bytes, class and field in separate
+strings; it cached missing results too. A retained, test-generated candidate
+matches the unchanged production scanner across 1,440 cold/repeated queries,
+forward/reverse source changes, empty/missing/NUL/CR/LF names, duplicate and
+nested classes, malformed depth and truncated declarations. No cache fields or
+wrapper remain in the production compiler.
+
+The 4,096-row cold lookup costs 118,969 host instructions in the production
+scanner versus 119,003 in the candidate; a repeated candidate lookup costs 18.
+The full HTTP form host diagnostic improves from the prior 43,577,322 to
+42,383,122 instructions (1,194,200 fewer, about 2.74%), excluding construction.
+Both its normal 50-million and diagnostic 200-million runs accept. These are
+host instruction measurements, not native acceptance or wall-clock claims.
+
+The candidate macOS native sweep passes the optimized/sanitized fixtures and
+exact compiler self-bytecode reproduction, but remains 86/119 accepted with
+32 budget failures and one commerce compiler rejection. No entries gained or
+lost acceptance. More importantly, native emission of `oox-package-linked.oox`
+exceeds the unchanged compiler instruction budget. The candidate is therefore
+not retained despite its host microbenchmark and form-workload improvement.
+Restoring the original compiler restores all 76 optimized/sanitized linked
+checks and 24 graph, 142 compiler, 40 binding and 18 merge fixtures, with exact
+self-bytecode reproduction. Its full native sweep has identical accepted and
+pending sets, unchanged failures and the exact prior inventory digest; both
+retained native runs have empty stderr. No new Linux candidate evidence is claimed.
+
+The nine focused field tests, 385 package checks and 767 tooling tests pass.
+The default-host package command completes with exit zero and empty stderr.
+The first tooling run
+and first native build encountered sandbox-denied clang temporary files;
+approved unchanged reruns pass. Typechecking passes 189 sources, one linked
+set and 194 core symbols; formatting passes. Read-only release audit remains
+at seven failures with current editor metadata passing. Production readiness,
+Rust removal, native lifecycle, type/ownership and deployment gates remain open.
+
+Evidence under `/private/tmp`: `oxide-field-memo-unit.{log,err}`,
+`oxide-field-memo-retained-unit.{log,err}`, `oxide-field-memo-profile.{log,err}`,
+`oxide-field-memo-linked-mac.{log,err}` (rejected candidate),
+`oxide-field-memo-entries-mac.{log,err}`,
+`oxide-field-memo-retained-linked-mac.{log,err}`,
+`oxide-field-memo-retained-entries-mac.{log,err}`,
+`oxide-field-memo-package.{log,err}`, `oxide-field-memo-tooling-retry.{log,err}`,
+`oxide-field-memo-typecheck.{log,err}`, `oxide-field-memo-format.{log,err}` and
+`oxide-field-memo-release-audit.{log,err}`.
+
+### Structured Editor Metadata Release Gate
+
+The release auditor now parses editor metadata as JSON and compares the complete
+value tree with the current package-generated metadata. It checks package name,
+version, source and harness counts, extensions, commands, protocol, typed
+capabilities, semantic token types and source digest. Whitespace and object-key
+ordering do not affect validity. Missing or malformed reports and unavailable
+source digests fail closed; nested decoy fields cannot satisfy a real capability.
+Package strings are serialized with the existing JSON library, including control
+characters and Unicode. This is freshness/schema validation, not authentication
+or a new editor protocol: stdio framing remains newline-JSON.
+
+Two new regression tests cover string round trips, compact/pretty metadata,
+12 forged metadata trees, malformed JSON, changed source bytes, unavailable
+sources and missing reports. All 20 targeted editor tests and all 69 CLI tests
+pass. The tooling suite passes 767 tests. The existing release-preferred launcher
+completes `test` successfully (385 harness checks, zero failures). The freshly
+built debug command host also passes all 385 harness checks, but its subsequent
+compiler bootstrap step exceeds the unchanged 30,000 ms execution deadline;
+that full command exits 1. Its package command is therefore not a clean pass.
+The deadline was not relaxed. This debug-only run does not supersede the
+successful default-host run or establish fresh release-host verification.
+
+The freshly built debug command host regenerated only local
+`build/lsp/objective-oxide-lsp.json`: 189 sources, 245 harnesses and digest
+`cd84371928901353767d53bb1326c75098360224cdbfa1acc9ef624373c0d790`.
+Its actual stdio didOpen/diagnostics probe returns success and an empty diagnostic
+list with empty stderr. Package typechecking passes 189 sources, one linked set
+and 194 validated core symbols; package formatting passes.
+
+The current structured release audit now passes the editor metadata gate,
+reducing failures from eight to seven. Remaining failures are release package
+digest, release source count, benchmark, load and security evidence freshness,
+runtime boundary and installed active host. No release bundle was rebuilt or
+published. The default launcher still prefers the existing Rust release host;
+this strengthened audit was verified explicitly with the newly built debug host.
+The last native sweep remains 86/119 accepted, with 32 budget failures and one
+compiler rejection; it was not rerun for this CLI-only change. Native lifecycle,
+type/ownership and deployment gates remain open. This does not establish
+production readiness or remove Rust.
+
+Evidence: `/private/tmp/oxide-editor-audit-unit.log`,
+`oxide-editor-audit-main-tests.log`, `oxide-editor-audit-tooling.log`,
+`oxide-editor-audit-current-package.log`, `oxide-editor-audit-package.log`,
+`oxide-editor-audit-typecheck.log`, `oxide-editor-audit-format.log`,
+`oxide-editor-audit-stdio.log`, `oxide-editor-audit-before.log` and
+`oxide-editor-audit-current-release-audit.log` (all under `/private/tmp`).
+
+### Empty Word Scans Without Token Buffers
+
+The package and local-flow word scanners now return empty results before
+constructing a TokenBuffer. Package scanning still leaves leading whitespace
+untouched; local-flow scanning still consumes it. Nonempty scans append a
+character before checking the following cursor position, preserving linear
+work, returned words and untouched delimiters. No provider or resource ceiling
+changes, and no growing-string concatenation replaces the bounded buffer.
+
+The historical differential oracle now reconstructs the complete prior helper-
+conditioned scanners. It passes 54 word/cursor observations across both methods,
+including repeated reads, delimiter advancement, EOF, whitespace and embedded
+NUL. The 4,096-character workloads measure 90,128/90,134 instructions in that
+historical baseline versus 73,735/73,736 currently; this comparison includes
+earlier loop simplifications, not just this change.
+
+A new allocation-bypass test poisons the buffer-constructor instruction only
+inside the two word methods. All 1,280 repeated empty-result calls still succeed
+with the expected cursor positions, including whitespace-only and nonbreaking-
+space inputs. Nonempty controls reach the poisoned instruction and fail as
+expected, proving the empty paths avoid that constructor rather than merely
+running cheaply. The independent fixed-point model also passes 6,192 admissions
+with the updated local-flow scanner.
+
+Complete HTTP-form host admission falls from 43,844,689 to 43,577,322 profiled
+instructions, 267,367 fewer (0.61%), excluding three constructor steps. Normal
+50-million and diagnostic 200-million profiles both accept with empty diagnostics.
+These are host VM counts, not native ticks, elapsed time or physical memory proof.
+
+Fresh macOS and offline Linux ARM64 verification each pass 76 linked cases and
+24 graph, 142 compiler, 40 binding and 18 merge optimized/sanitized cases,
+including exact current compiler self-bytecode reproduction. Both baseline-
+enforced sweeps have identical outcomes: 86 accepted, 32 instruction-budget
+failures and one compiler rejection among 119 roots, without gains, losses or
+changed pending failures. Native stderr captures are empty. Full repository
+sweeps remain optimized-only.
+
+Package checks (385), tooling tests (767), typing (189 sources, one linked set,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures. All 33 pending roots and remaining type/ownership,
+authenticated-image, lifecycle and deployment gates remain open. The default
+host remains Rust-backed and production acceptance is false; this change closes
+no native repository acceptance gate.
+
+Evidence: `/private/tmp/oxide-word-empty-{unit,empty-unit,flow-unit,profile,linked-mac,linked-linux,entries-mac,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+
+### Well-Formed Unicode Logical Paths
+
+Logical source paths must now round-trip through UTF-8 without loss. A capture
+can be valid UTF-8 JSON yet contain an escaped lone UTF-16 surrogate. JavaScript
+UTF-8 encoding silently replaces that surrogate with a replacement character,
+so distinct logical names could collapse to the same encoded bytes. The shared
+path validator rejects those names before snapshot/path membership acceptance.
+Native sweep root validation now reuses that validator instead of maintaining
+a separate path grammar.
+
+Valid replacement characters and paired supplementary characters remain
+admissible. Composed and decomposed Unicode names remain distinct; this change
+does not normalize filenames, authenticate provenance or establish filesystem
+identity. Existing control-character, traversal, path-length and root-count
+bounds remain unchanged. Digest validation remains mandatory.
+
+Thirteen added tests exercise lone high/low surrogates in filenames and directory
+components, a valid pair followed by an invalid surrogate, valid paired and
+replacement characters, distinct normalization forms, digest-consistent bad
+entry/sweep reports and source-binding path boundaries. A regression explicitly
+demonstrates the lossy byte alias while verifying only the malformed logical
+name is rejected. Snapshot binding rejects escaped invalid names at source,
+linked-source, entry-root and admitted-source boundaries. Focused suites pass
+160 tests; all tooling passes 767 tests.
+
+Fresh macOS and offline Linux ARM64 baseline-enforced sweeps each pass 24 graph,
+142 compiler, 40 binding and 18 merge optimized/sanitized cases and exact current
+compiler self-bytecode reproduction. Repository outcomes are identical:
+86 accepted, 32 instruction-budget failures and one compiler rejection among
+119 roots, with no gains, losses or changed pending failures. Completed native
+stderr captures are empty. The first tooling/native attempts had unrelated child
+deadline failures; unchanged sequential retries passed. Interrupted evidence is
+preserved. Full repository sweeps remain optimized-only.
+
+Package checks (385), typing (189 sources, one linked set, 194 core symbols),
+formatting and diff checks pass. Read-only release audit retains eight failures.
+No compiler, provider, image or resource ceiling changes. All 33 pending roots
+and remaining type/ownership, authenticated-image, lifecycle and deployment
+gates stay open; the default host remains Rust-backed and production acceptance
+remains false. No native repository acceptance gate is closed by this hardening.
+
+Evidence: `/private/tmp/oxide-logical-path-unicode-{unit,tooling,entries-mac,entries-linux,package,typecheck,format,release-audit}.{log,err}`.
+Interrupted captures: `/private/tmp/oxide-logical-path-unicode-tooling-interrupted.log` and `/private/tmp/oxide-logical-path-unicode-entries-mac-interrupted.err`.
+
+### Shape-First Entry Digest Validation
+
+Successful native entry captures now validate every inventory leaf before
+recursive digest canonicalization. Previously, the classifier checked the
+inventory digest before bounded source/token sizes, source order, hash-map
+membership and string-valued source hashes. Malformed nested inventory values
+could reach the canonicalizer's recursive walk before their schema was rejected.
+A canonicalizer stack error was caught as malformed JSON even when the capture
+was syntactically valid JSON.
+
+The supplied digest must first have the existing 64-character SHA-256 shape.
+The classifier then validates the exact inventory schema, bounded integral
+sizes, safe ordered paths, source membership and hash strings, and only then
+computes and compares the digest. Hash comparison is still mandatory; no report
+becomes accepted through structural checks alone. Accepted report semantics,
+capture ceilings, snapshot binding and readiness flags are unchanged.
+
+Five regression cases place 12,000 nested arrays in source order, source count,
+source bytes, token bytes and a source-hash value. Each capture fits the existing
+two-MiB ceiling and parses as valid JSON, but is rejected with its structural
+diagnostic before recursive digest work. None yields an accepted report. The
+focused classification/source-binding suites pass 100 tests; all tooling passes
+754 tests. This change does not replace the JSON capture bound or authenticate
+source bytes, dependency order or provenance.
+
+Fresh macOS and offline Linux ARM64 baseline-enforced sweeps each pass 24 graph,
+142 compiler, 40 binding and 18 merge optimized/sanitized cases and exact current
+compiler self-bytecode reproduction. Repository results are identical: 86
+accepted, 32 instruction-budget failures and one compiler rejection among 119
+roots, with no gains, losses or changed pending failures. Native stderr captures
+are empty. Full repository sweeps remain optimized-only.
+
+Package checks (385), typing (189 sources, one linked set, 194 core symbols),
+formatting and diff checks pass. Read-only release audit retains eight failures.
+No production compiler, provider, image or resource ceiling changes. All 33
+pending native roots and remaining type/ownership, authenticated-image,
+lifecycle and deployment gates stay open; the default host remains Rust-backed
+and production acceptance remains false.
+
+Evidence: `/private/tmp/oxide-entry-shape-first-{unit,tooling,entries-mac,entries-linux,package,typecheck,format,release-audit}.{log,err}`.
+This hardens validation order without closing a native entry acceptance gate.
+
+### Interior-First Membership Evaluation
+
+The native profile's local-flow membership bucket motivated an interior-first
+candidate: search the existing rows for a newline-delimited interior match,
+then check the first row, avoiding the retained helper's complete prefixed
+entries-string construction. The candidate was evaluated and rejected, not
+retained in the production compiler.
+
+The membership differential regression now compares the retained helper,
+the earlier prefix-first candidate and the interior-first candidate against
+an independent substring oracle. All three pass 4,848 observations each over
+arbitrary LF/CR/NUL/Unicode rows, empty and multiline names, prefix collisions,
+missing trailing newlines and explicit boundaries. Prior diagnostics stay
+unchanged. Both alternative algorithms remain only in test-generated source.
+
+For first-row/interior/missing lookups in a 4,096-row host workload, instruction
+counts are respectively 10/10/10 retained, 10/15/15 prefix-first and 15/12/15
+interior-first. Complete HTTP-form host admission for the new candidate rises
+from 43,844,689 to 44,378,429 instructions, 533,740 more (1.22%), excluding three
+constructor steps. Normal and diagnostic profiles still accept, but this is a
+work regression, not an optimization result.
+
+The candidate passes 76 macOS optimized/sanitized linked cases and a fresh
+baseline-enforced native repository sweep. Its results remain 86 accepted,
+32 instruction-budget failures and one compiler rejection among 119 roots,
+with no gains, losses or changed pending failures. With no native acceptance
+benefit to justify the host regression, the production helper was restored.
+A second macOS sweep of the restored compiler passes 24 graph, 142 compiler,
+40 binding and 18 merge optimized/sanitized cases and exact self-bytecode
+reproduction; its entire sweep inventory digest matches the retained baseline.
+Completed native stderr captures are empty. No new Linux candidate or full
+repository sanitizer result is claimed by this evaluation.
+
+Restored package checks (385), tooling tests (749), typing (189 sources, one
+linked set, 194 core symbols), formatting and diff checks pass. Read-only
+release audit retains eight failures. Production compiler behavior and resource
+ceilings remain unchanged. All 33 pending roots and remaining type/ownership,
+authenticated-image, lifecycle and deployment gates stay open; the default host
+remains Rust-backed and production acceptance remains false.
+
+Candidate evidence: `/private/tmp/oxide-flow-interior-{unit,profile,linked-mac,entries-mac}.{log,err}`.
+Retained evidence: `/private/tmp/oxide-flow-interior-{retained-unit,retained-entries-mac,package,tooling,typecheck,format,release-audit}.{log,err}`.
+No native acceptance gate is closed; the retained change is differential coverage.
+
+### Native Frame Instruction Ownership
+
+Native frame diagnostics now bind each reported instruction line to its actual
+generated function body, not merely to any source line containing `T();`.
+Previously, a record naming one valid function could cite a tick instruction
+from another function or a provider/helper. The decoder now builds a linear
+line-owner map using the NativeC definition and standalone-footer layout, and
+rejects cross-function, out-of-function and unterminated-function locations.
+Unsupported footer layouts fail closed. This is a generated-layout contract,
+not a general C parser or an authentication mechanism.
+
+Eight added cases cover valid ownership for two functions, both directions of
+cross-function attribution, provider/prelude and helper locations, missing
+footers and ambiguous footer whitespace. The existing real C execution test
+now decodes optimized and sanitized instrumented failures through the tightened
+reader, including anonymous provider work, unattributed ticks and unchanged
+fatal limits. All 15 focused tests and 749 tooling tests pass.
+
+Fresh macOS and offline Linux ARM64 diagnostic runs each pass 24 graph,
+142 compiler, 40 binding and 18 merge optimized/sanitized fixtures and exact
+current compiler self-bytecode reproduction. The HTTP-form root's profiled and
+unprofiled controls preserve process status, stdout and fatal diagnostics. Both
+profiles reconcile 80,000,001 charged ticks at the unchanged 80-million ceiling,
+with physical frames in local-flow checking and correctly owned source lines.
+This root remains rejected, not accepted by profiling.
+
+The largest exclusive buckets in both partial profiles are field lookup
+(11,450,425), local-flow membership (10,045,263) and package word parsing
+(7,624,071). These counts stop at exhaustion and include nearest-frame provider
+work; they are not complete-entry cost, inclusive call cost or wall-clock time.
+The shared local-flow membership bucket is a concrete next optimization target,
+but any candidate must preserve arbitrary-row semantics and native budgets.
+
+Package checks (385), typing (189 sources, one linked set, 194 core symbols),
+formatting and diff checks pass. Read-only release audit retains eight failures.
+No production compiler, provider or resource ceiling changes. The last full
+repository sweep remains 86 accepted, 32 budget failures and one compiler
+rejection among 119 roots; this milestone runs a targeted diagnostic rather
+than claiming another full sweep. All 33 pending roots and remaining
+type/ownership, authenticated-image, lifecycle and deployment gates stay open.
+The default host remains Rust-backed and production acceptance is false.
+
+Evidence: `/private/tmp/oxide-frame-owner-{unit,tooling,diagnostic-mac,diagnostic-linux,package,typecheck,format,release-audit}.{log,err}`.
+This fixes diagnostic attribution, not native repository acceptance.
+
+### Shared Signature Tail Memo
+
+`functionParameterTypesFor` now reuses the existing source-bound parameter-tail
+memo instead of rescanning the complete token source on every query. The
+original parameter-type parser remains in place, preserving its first-match,
+malformed-input and generic-token behavior. The wrapper restores the shared
+lookup cursor before parsing types, so callers retain the same cursor object
+and position. No new cache, capacity, provider or resource ceiling is introduced.
+
+The signature differential regression now compares 70 queries against the
+previous independent scanner. It covers exact/missing/empty names, embedded
+CR/LF in target names, LF/CRLF source rows, borrowed/mutable/generic parameters,
+truncated and duplicate declarations, and explicit A-to-B-to-A source changes.
+Prior diagnostics and cursor aliases remain unchanged. Existing parameter-tail
+cache invalidation and exact-name/missing-type regressions also pass.
+
+For a repeated 4,096-row query, host VM work falls from 65,684 instructions to
+174 after warming the existing memo (99.7% fewer). This is a hot-query result,
+not a claim about cold indexing cost. Complete HTTP-form host admission falls
+from 47,971,060 to 43,844,689 profiled instructions, 4,126,371 fewer (8.6%),
+excluding three constructor steps. Both normal 50-million and diagnostic
+200-million profiles accept with empty diagnostics. These measurements are
+host VM instructions, not native ticks, elapsed time or physical memory proof.
+
+Fresh macOS and offline Linux ARM64 verification each pass 76 linked cases and
+24 graph, 142 compiler, 40 binding and 18 merge optimized/sanitized cases,
+including exact current compiler self-bytecode reproduction. Both baseline-
+enforced repository sweeps have identical results: 86 accepted, 32 instruction-
+budget failures and one compiler rejection among 119 roots. There are no gains,
+losses or changed pending failures; completed native stderr captures are empty.
+An initial macOS C compiler child timed out; retrying with the same deadline and
+resource ceilings passed. Full repository sweeps remain optimized-only.
+
+Package checks (385), tooling tests (741), typing (189 sources, one linked set,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures. All 33 pending native roots and remaining type/ownership,
+authenticated-image, lifecycle and deployment gates stay open. The default host
+remains Rust-backed and production acceptance remains false. The host-work
+reduction does not close any native repository acceptance gate.
+
+Evidence: `/private/tmp/oxide-signature-memo-{unit,tail-unit,lookup-unit,profile,linked-mac,linked-linux,entries-mac,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+
+### Signature Scan Constant Loop
+
+`functionParameterTypesFor` now uses its existing explicit exhaustion return
+with a constant loop condition, removing an invariant `scanning` binding and
+an unreachable trailing return. First-match selection, missing-name behavior
+and parameter parsing are unchanged. This is a small compiler simplification,
+not a signature cache or an expansion of type/ownership acceptance.
+
+A differential test reconstructs the previous scanner and compares 44 queries
+over empty/truncated input, missing and exact names, LF/CRLF, borrowed/mutable
+and generic parameter tokens, duplicate declarations and malformed first
+matches. Prior diagnostics remain untouched. The existing exact-name and
+missing-type signature regression also passes.
+
+The 4,096-row workload measures 65,686 instructions before and 65,684 after.
+There is no per-row saving in this host bytecode measurement. Complete HTTP-form
+host admission measures 47,971,060 instructions versus 47,971,100 previously,
+only 40 fewer, excluding three constructor steps. Both the 50-million normal
+and 200-million diagnostic profiles accept with empty diagnostics. These are
+host VM instruction counts, not native ticks or meaningful wall-clock gains.
+
+Fresh macOS and offline Linux ARM64 verification each pass 76 linked cases and
+24 graph, 142 compiler, 40 binding and 18 merge optimized/sanitized cases,
+including exact current compiler self-bytecode reproduction. Both baseline-
+enforced repository sweeps have identical results: 86 accepted, 32 instruction-
+budget failures and one compiler rejection among 119 roots. There are no gains,
+losses or changed pending failures; native stderr captures are empty. Full
+repository sweeps remain optimized-only, with no authenticated-image claim.
+
+Package checks (385), tooling tests (741), typing (189 sources, one linked set,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+still has eight failures. All 33 pending roots and remaining type/ownership,
+authenticated-image, lifecycle and deployment gates remain open. No resource
+ceiling changes; the default host remains Rust-backed and production acceptance
+is false. No native acceptance gate is closed by this simplification.
+
+Evidence: `/private/tmp/oxide-signature-loop-{unit,lookup-unit,profile,linked-mac,linked-linux,entries-mac,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+
+### Bounded Native Sweep Baseline Capture
+
+Native sweep baselines now use the existing `readCheckedFile` snapshot reader.
+Previously, the two-MiB ceiling was checked only after `readFileSync` allocated
+the entire file. Oversized input could therefore consume arbitrary memory
+before rejection. The new path checks file metadata before opening or allocating
+content and reads at most the inspected size plus one byte under the unchanged
+two-MiB ceiling.
+
+Baselines must be regular single-link files without setuid/setgid bits or final
+symlinks. The reader opens without following the final symlink and without
+blocking on special files, compares descriptor metadata with the inspected
+path, and rechecks descriptor and path snapshots after capture. Growth,
+truncation, same-size rewrite and path replacement are rejected; the descriptor
+is closed on read or validation failure. UTF-8, JSON, schema, scope and digest
+validation still follow capture. Snapshot consistency is not authenticated
+provenance, source freshness or native execution proof.
+
+Twelve new cases exercise the exact size ceiling, a one-GiB sparse oversized
+file rejected before any content open/read, directories, final symlinks,
+hardlinks, forbidden mode metadata, four in-capture mutations, injected read
+failure and descriptor cleanup, plus CLI rejection before image inspection.
+The focused sweep suite passes 47 tests; all tooling passes 741 tests.
+
+Fresh macOS and offline Linux ARM64 baseline-enforced sweeps each pass 24 graph,
+142 compiler, 40 binding and 18 merge optimized/sanitized cases and exact current
+compiler self-bytecode reproduction. Their repository results are identical:
+86 accepted, 32 instruction-budget failures and one compiler rejection among
+119 roots, with no gains, losses or changed pending failures. Both native stderr
+captures are empty. The full repository sweeps remain optimized-only.
+
+Package checks (385), typing (189 sources, one linked set, 194 core symbols),
+formatting and diff checks pass. Read-only release audit retains eight failures.
+No compiler, provider, image or production resource ceiling changes. All 33
+pending native roots and the remaining type/ownership, authenticated-image,
+lifecycle and deployment gates stay open; the default host remains Rust-backed
+and production acceptance remains false.
+
+Evidence: `/private/tmp/oxide-sweep-bounded-{unit,tooling,entries-mac,entries-linux,package,typecheck,format,release-audit}.{log,err}`.
+This closes a tooling capture-allocation gap, not a native entry acceptance gate.
+
+### Security Static Emission Boundary
+
+The commerce rejection is not just an unrecognized API name. Session, Audit
+and Payment signatures are accepted by source typing, but their bootstrap
+static-call emission is not implemented. New regression coverage explicitly
+keeps all twelve currently declared calls fail-closed:
+
+- Session: `issue`, `subject`, `csrf`, `role`, `issueRole`, `validateCsrf`, `hasRole`.
+- Audit: `record`.
+- Payment: `verifyWebhook`, `verifyWebhookAt`, `checkoutRedirect`, `createCheckout`.
+
+The host regression typechecks each valid call, then checks rejection in both
+the source interpreter and compiler bytecode VM. It also verifies an earlier
+Api factory diagnostic is not overwritten, multiple unsupported calls remain
+rejected, and a subsequent supported String call recovers cleanly. These are
+15 observations per host, not security provider execution tests. The bytecode
+test uses the existing compiler-test depth and large-stack conventions; no
+production resource limit changes.
+
+Native admission adds the same twelve calls to both optimized and sanitized
+fixture passes. Each rejection must contain the exact existing emission error
+and only the four failure-report fields, with no accepted inventory or promoted
+claim. The macOS and offline Linux ARM64 suites now each pass 142 compiler,
+24 graph, 40 binding and 18 merge cases plus exact current compiler self-bytecode
+reproduction. Both baseline-enforced repository sweeps remain identical:
+86 accepted, 32 instruction-budget failures and one compiler rejection out of
+119 roots; no gains, losses or changed pending failures, and empty stderr.
+
+A candidate diagnostic naming the exact unsupported callee was evaluated but
+not retained. Even with a compact response-factory scan, the native compiler
+exceeded its unchanged instruction budget while emitting `oox-package-linked.oox`.
+Both candidate compiler changes and the candidate commerce harness expectation
+were restored. Fresh retained macOS linked verification passes all 76
+optimized/sanitized cases. The final compiler and native sweep inventory digest
+match the prior lookup-loop milestone; only regression coverage is retained.
+
+Package checks (385), tooling tests (729), typing (189 sources, one linked set,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+still has eight failures. This milestone does not implement session issuance,
+CSRF validation, audit persistence or payment signature verification, and must
+not be used as evidence that commerce is deployable. All 33 pending native
+roots and type/ownership, authenticated-image, lifecycle and deployment gates
+remain open. The default host remains Rust-backed; production acceptance is false.
+
+Retained evidence: `/private/tmp/oxide-static-blocker-{unit,entries-mac,entries-linux,retained-linked-mac,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Rejected diagnostic candidate evidence: `/private/tmp/oxide-static-blocker-linked-mac.{log,err}`.
+No native acceptance gate is closed by this additional boundary coverage.
+
+### Lookup Cursor Loop Simplification
+
+Class-field collection and parameter-arity scanning now check cursor exhaustion
+directly and return from their loops. The retired lookup predicate and unused
+parameter binding are removed. Field parsing, malformed-input handling, arity
+saturation, diagnostics and cursor consumption remain unchanged; no resource
+ceiling or admission policy is relaxed.
+
+A differential regression reconstructs the previous loops and predicate only in
+test-generated compiler source. Sixty snapshots compare returned values, field
+metadata, arity, prior diagnostics and remaining/next cursor tokens across EOF,
+early closing braces, typed/default/generic and malformed fields, LF/CRLF,
+blank parameter rows and valid/invalid arity seeds. Historical parameter-tail
+and current-declaration field-capture regressions also pass.
+
+For 4,096-row host VM workloads, field scanning falls from 106,524 to 94,233
+instructions (11.5%) and arity scanning from 262,021 to 249,729 (4.69%). The
+regression enforces a four-percent floor for both isolated workloads. Complete
+HTTP-form host admission falls from 47,977,383 to 47,971,100 profiled instructions
+excluding three constructor steps, only 6,283 fewer (0.013%). These host counts
+are not native tick counts or wall-clock speed measurements.
+
+Fresh macOS and offline Linux ARM64 verification each pass 76 linked cases and
+24 graph, 118 compiler, 40 binding and 18 merge optimized/sanitized cases,
+including exact current-compiler self-bytecode reproduction. Both baseline-
+enforced repository sweeps have identical per-root results: 86 accepted, 32
+instruction-budget failures and one compiler rejection out of 119 roots, with
+no gains, losses or changed pending failures. Native stderr captures are empty.
+The full repository sweeps remain optimized-only, not complete sanitizer
+acceptance or authenticated-image evidence.
+
+Package checks (385), tooling tests (729), typing (189 sources, one linked set,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+still fails eight gates. All 33 pending native roots, full type/ownership,
+authenticated-image, lifecycle and deployment requirements remain open; the
+default launcher remains Rust-backed and production acceptance remains false.
+
+Evidence: `/private/tmp/oxide-lookup-loops-{unit,tail-unit,fields-unit,profile,linked-mac,linked-linux,entries-mac,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+No additional native acceptance gate is closed by this simplification.
+
+### Strict Entry Capture Validation
+
+Entry attempt classification now rejects malformed successful child captures
+before parsing admission: stdout/stderr must be Buffers, signal must be exactly
+null, stdout must fit the existing two-MiB capture bound, and stderr must be empty.
+Spawn failures, signals, nonzero exits and timeouts retain their failure statuses;
+none become accepted output.
+
+Accepted reports must have the exact version-one report and inventory fields.
+The classifier checks bounded integral source/token sizes, nonempty unique safe
+source order, source count, final entry root, exact source-hash membership and
+SHA-256 value shape. It reuses the source-binding verifier's path rules rather
+than introducing another path grammar. Extra acceptance claims and incomplete
+inventories are invalid even when their supplied inventory digest is consistent.
+Dynamic key membership compares arrays, not comma-joined strings, so valid comma
+characters in logical paths cannot hide a different source set.
+
+Twenty-nine added cases cover missing/non-Buffer capture channels, malformed
+signal metadata, capture overflow, overclaimed fields, recomputed-digest schema
+attacks, path/count/hash/size boundaries and a real comma-key collision. A valid
+multi-source report at the existing size ceilings remains admissible. The focused
+attempt-classification and source-binding suites pass 95 tests together.
+Shape validation still does not authenticate source bytes, dependency order,
+provenance or native execution. Captured reports must continue through
+`verifyEntryResults`; this change does not replace that binding gate or promote
+type/ownership, Rust-removal or production claims.
+
+Fresh baseline-enforced macOS verification passes 24 graph, 118 compiler,
+40 binding and 18 merge optimized/sanitized cases and exact current compiler
+self-bytecode reproduction. Repository outcomes remain 86 accepted, 32
+instruction-budget failures and one compiler rejection, with no baseline gains,
+losses or changed failures. No compiler, provider, image or resource ceiling
+changed, and no additional native acceptance gate is closed.
+
+Offline Linux ARM64 repeats the baseline-enforced sweep with the same unchanged
+outcomes and optimized/sanitized fixture counts. Both platform stderr files are
+empty, and every per-root outcome matches across platforms and the retained
+baseline. Package checks (385), tooling tests (729), typing (189 sources,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures; full repository sanitizer, authenticated-image,
+type/ownership, lifecycle and deployment gates remain open.
+
+Evidence: `/private/tmp/oxide-entry-capture-shape-{unit,entries-mac,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+All 33 pending native roots and remaining production gates stay open.
+
+### Baseline-Enforced Native Sweeps
+
+The fresh native entry smoke workflow can now enforce its acceptance baseline
+directly, instead of requiring a separate post-run comparison:
+
+```sh
+node scripts/native-package-entries-smoke.mjs /path/to/trusted-image \
+  --repository-sweep --baseline /path/to/previous-smoke.json
+```
+
+The baseline is captured and validated before image inspection, scratch creation
+or child execution. Invalid digests, scope flags, counts, pending membership,
+UTF-8 or capture size fail immediately. The option is allowed only with a
+repository sweep; incomplete, extra or diagnostic-mode argument combinations
+fail usage validation. Thirty-five focused comparison/reader/CLI tests pass.
+
+After collecting fresh native evidence, the workflow adds
+`repositorySweepProgress` and exits nonzero if any previously accepted root is
+lost, even when net acceptance increases. The fresh JSON report remains available
+on stdout for diagnosing that regression. A changed declared root set requires
+a new baseline and fails comparison. Runs without `--baseline` preserve their
+existing report shape and behavior, including diagnostic mode.
+
+The macOS end-to-end negative control uses a clearly tagged synthetic baseline
+that deliberately claims the already-blocked HTTP-form root was previously
+accepted. Fresh verification emits its report with that one synthetic loss,
+empty stderr, and exit status one. Comparing the same fresh sweep with the real
+retained baseline shows no gains, losses or changed failures: 86/119 accepted
+and 33 pending. This control proves enforcement, not an actual regression or
+previous HTTP-form acceptance. Current compiler self-bytecode reproduction and
+24 graph, 118 compiler, 40 binding and 18 merge optimized/sanitized cases pass.
+
+Offline Linux ARM64 uses the real retained baseline and exits zero with no gains,
+losses or changed pending diagnostics. Its optimized/sanitized fixtures and exact
+current compiler self-bytecode reproduction pass, with empty stderr. Every fresh
+repository outcome matches macOS and the real retained baseline: 86 accepted,
+32 instruction-budget failures and one compiler rejection. Package checks (385),
+tooling tests (700), typing (189 sources, 194 core symbols), formatting and diff
+checks pass. Read-only release audit still reports eight failures. No additional
+native acceptance gate is closed.
+
+A successful baseline comparison means no acceptance regression, not readiness.
+Sweeps remain optimized-only for repository entries; comparison digests do not
+authenticate provenance, source freshness or resource contracts. Production,
+full type/ownership, full-sweep sanitizer and default Rust-removal claims remain
+false. No compiler, provider, release image or resource ceiling changed.
+
+Evidence: `/private/tmp/oxide-sweep-baseline-{unit,negative-mac,positive-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Synthetic negative-control input: `/private/tmp/oxide-sweep-baseline-synthetic-loss.json`.
+All 33 pending native roots and remaining production gates stay open.
+
+### Initialized Reachability Evaluation
+
+A fully initialized JSON reachability index was evaluated after the sparse-index
+rejection. Every admitted instruction row receives an explicit false record
+before graph traversal; first offers set it true. Typed getters therefore never
+serve as implicit presence probes. The candidate also rejects negative offer
+indices before lookup. That lower-bound tightening is candidate-only: the
+retained production helper's legacy negative-index behavior is unchanged.
+
+The candidate is retained only as generated test input, not compiler source.
+Its regression compares 540 graph/result/state/queue snapshots against the
+retained string-backed implementation across branch diamonds, backedge loops,
+unreachable tails, malformed labels, unknown locals, blank local names and four
+initialization states. Only visited membership is normalized between the string
+and initialized-bool representations; operations, operands, labels, states,
+diagnostics, counts, update counts, queue contents/cursor/bytes and name order
+remain exact comparisons.
+
+Both implementations admit a fully reachable 4,096-instruction frame with
+4,096 visited records and updates. Both reject instruction 4,097 before traversal.
+The candidate retains exactly 4,096 false records on that rejection, with no
+extra reachability record or visited entry. Negative/extreme/out-of-range candidate offers
+preserve state, reachability, updates, errors and queue. The complete legal frame
+uses 2,211,905 versus 2,236,481 host instructions (24,576 fewer, 1.1%). This is a
+bounded workload measurement, not complete compiler admission or native cost.
+
+The native linked smoke gate rejects the candidate while the current compiler
+emits `oox-package-linked.oox`, with `native-error: instruction budget exceeded`
+under the unchanged compiler resource profile. The small host improvement cannot
+justify breaking this gate. Compiler changes and temporary oracle adaptations
+were reversed; only isolated regression coverage and documentation remain.
+All six flow regressions pass, including the independent 6,192-admission model
+against the restored compiler. No provider, limit, image, acceptance flag or
+default Rust dispatch change remains. No additional native gate is closed.
+
+Fresh restored-source macOS linked verification passes 76 optimized/sanitized
+cases with empty native suite stderr. Package checks (385), tooling tests (693),
+typing (189 sources, 194 core symbols), formatting and diff checks pass. Read-only
+release audit retains eight failures. Full entry sweeps and Linux native suites
+were not repeated for the isolated test-only change; prior unchanged-compiler
+evidence remains 86/119 accepted, with 32 instruction-budget failures and one
+compiler rejection. The full repository sanitizer and other production gates
+remain open.
+
+Evidence: `/private/tmp/oxide-flow-initialized-candidate-{flow-units,linked-mac,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Rejected native candidate: `/private/tmp/oxide-flow-dense-index-linked-mac.{log,err}`.
+All 33 pending native roots and remaining production gates stay open.
+
+### Strict Boolean Field Contract
+
+A sparse JSON reachability-index candidate was evaluated to replace growing
+newline-string membership scans. It was rejected: `Json.bool` is a strict typed
+field read, not a presence predicate. The first absent instruction key fails in
+both the host bytecode VM and native execution; native linked policy verification
+reported `native-error: JSON field missing`. This is the established API contract,
+not a host/native discrepancy. No optional getter or presence primitive exists
+in the current supported Json surface. The candidate compiler change and its
+temporary differential-test adaptations were fully reversed.
+
+Retained coverage now distinguishes missing fields from explicit false across
+12 source-runtime cases, 24 bytecode cases (general and local message dispatch)
+and 48 generated-native executions on macOS (optimized and ASan/UBSan).
+Cases include explicit true/false, missing and prefix-collision keys,
+string/number/object values rejected as booleans, true/false overwrites, empty
+and negative-looking keys and an ordinary named key. Source failures assert
+their exact typed/missing diagnostics and main-frame stack suffix; bytecode
+failures assert typed rejection, and native failures assert exact diagnostics,
+exit status one and empty stdout. Explicit false remains a successful bool read.
+The native programs use the unchanged current C backend and default resource
+limits; this is provider conformance, not fresh release-image provenance or
+native repository acceptance.
+
+The restored compiler's five flow regressions pass, including 2,909 offer
+snapshots and the independent 6,192-admission fixed-point model. No compiler,
+provider, resource limit, acceptance flag or default Rust dispatch change remains.
+The reachability optimization remains open; any future index must establish
+presence explicitly without weakening typed getters or hiding resource costs.
+
+Fresh restored-source macOS linked verification passes 76 optimized/sanitized
+cases with empty native suite stderr. Package checks (385), tooling tests (693),
+typing (189 sources, 194 core symbols), formatting and diff checks pass. Read-only
+release audit retains eight failures. The full entry sweep and Linux native
+suites were not repeated after restoring the unchanged compiler; their prior
+retained-source evidence remains 86/119 accepted, with 32 instruction-budget
+failures and one compiler rejection. No additional acceptance gate is closed.
+
+Evidence: `/private/tmp/oxide-json-bool-contract-{unit,flow-units,linked-mac,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Rejected candidate evidence: `/private/tmp/oxide-flow-seen-index-{linked-mac,flow-units}.{log,err}`.
+All 33 pending native roots and remaining production gates stay open.
+
+### Native Sweep Regression Gate
+
+Native sweep comparisons now have a reusable, fail-closed tooling gate instead
+of relying on acceptance totals or ad hoc status comparisons:
+
+```sh
+node scripts/native-package-sweep-progress.mjs before-smoke.json after-smoke.json
+```
+
+Both files must be JSON outputs from the native entry smoke script's repository
+sweep mode. The comparator validates each sweep's inventory digest, schema,
+bounded logical paths and diagnostics, attempt membership/counts, exact sorted
+pending roots, optimized-only scope, fixed per-entry timeout and conservative
+acceptance flags. It requires identical declared root membership; inventory
+changes require a new explicit baseline rather than silently changing the
+denominator. Source and compiler edits may change inventory digests without
+changing the declared roots.
+
+The JSON result separately records gained and lost roots, changed pending
+diagnostics, and blocker groups. A net acceptance gain cannot hide a previously
+accepted root becoming blocked: any loss sets `noAcceptanceRegression=false`
+and makes the CLI exit nonzero. Invalid evidence also exits nonzero. Exit zero
+means no acceptance regression, not complete coverage or production readiness.
+Instruction-budget classification requires the normalized exact native budget
+diagnostic; crashes, arena failures, timeouts and evidence failures remain
+distinct. Reports retain `authenticatedProvenance=false` and
+`productionAccepted=false`, even for complete optimized coverage. Self-consistent
+digests do not prove source freshness, authentic provenance or successful runs;
+this tool does not replace source/snapshot binding or native execution.
+
+Twenty-eight focused tests cover unchanged/gained/lost/changed outcomes,
+masked regressions, malformed digests/counts/membership, unsafe paths, overclaimed
+scope, empty/complete inventories, evidence rejections and CLI failure behavior.
+The gate validates the retained preceding/latest macOS sweeps and latest
+macOS/Linux pair: both comparisons retain 86/119 accepted, 32 instruction-budget
+failures and one compiler rejection, with no gains, losses or changed failures.
+The compiler and native providers are unchanged in this tooling-only milestone;
+native suites and full sweeps were not rerun. Their preceding retained-source
+evidence remains applicable, not additional acceptance coverage.
+
+Package checks (385), tooling tests (693), typing (189 sources, 194 core symbols),
+formatting and diff checks pass. Read-only release audit retains eight failures.
+The CLI's regression exit status is also verified through a symlinked invocation
+on macOS; aliases cannot silently skip the comparison.
+
+Evidence: `/private/tmp/oxide-sweep-progress-{mac,cross-platform}.json` and
+`/private/tmp/oxide-sweep-progress-{unit,package,tooling,typecheck,format,release-audit}.{log,err}`.
+All 33 pending native roots and remaining production gates stay open.
+
+### Identical Flow Offer Suppression
+
+A revisited instruction now returns immediately when its persisted canonical
+initialization state exactly matches the incoming state. Other revisits still
+intersect both states; an unchanged intersection also returns directly. First
+offers still canonicalize against the fixed name order, record reachability and
+enqueue the instruction. Removing the temporary changed flag and its outer
+conditional offsets the new guard's source-emission overhead. The expanded
+guard-only candidate failed the native source-emission budget and was not retained;
+the compact implementation passes the macOS linked gate without raising limits.
+
+All five flow regressions pass. The offer differential oracle explicitly retains
+the original two-intersection implementation and compares 2,909 full helper-state
+snapshots, including noncanonical inputs, duplicate/blank/CRLF names, invalid
+indices and the update ceiling. Twenty identical canonical offers use 740 rather
+than 5,780 host instructions against that original oracle (87% fewer); the test
+requires more than 70% savings. The duplicate-order workload still uses one
+intersection and preserves its prior more-than-40% reduction. The independent
+fixed-point regression separately verifies 6,192 branch/loop/unreachable admissions
+and incoming instruction states.
+
+Complete HTTP-form host admission falls from 48,163,484 to 47,977,383 profiled
+instructions (186,101 fewer, 0.39%), at both the ordinary 50-million and diagnostic
+200-million limits, excluding three constructor instructions. Host instruction
+counts do not establish native acceptance or native charged-tick savings.
+The optimization relies on canonical persisted state within a fixed-order check;
+externally mutated helper state or order is not part of that invariant.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 evidence-binding and 18 token-merge cases, including
+exact current compiler self-bytecode reproduction, with empty native suite stderr.
+Both optimized repository sweeps retain 86/119 accepted, one compiler rejection
+and 32 instruction-budget failures. Every per-root outcome matches across
+platforms and the preceding retained sweep; no additional native gate is closed.
+The full repository sanitizer sweep remains open. Package checks (385), tooling
+tests (665), typing (189 sources, 194 core symbols), formatting and diff checks
+pass. Read-only release audit still has eight failures. All 33 pending roots and
+authenticated-image, full type/ownership, lifecycle, resource and deployment
+gates remain open.
+
+Evidence: `/private/tmp/oxide-flow-identical-compact-{flow-units,profile,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Rejected guard-only evidence: `/private/tmp/oxide-flow-identical-linked-mac.{log,err}`.
+Production resource ceilings, providers, release images, acceptance flags and
+default Rust dispatch are unchanged. Production readiness is not established.
+
+### Independent Flow Fixed-Point Coverage
+
+The definite-initialization checker now has an independent reference regression,
+rather than relying only on comparisons with older compiler implementations.
+The reference solver uses two-bit local sets, explicitly supplied graph edges,
+and whole-graph relaxation to a fixed point. It does not use the compiler's
+string membership, canonicalization, offer helper or work queue.
+
+The test enumerates 1,296 branch diamonds, 216 backedge loops and 36 unreachable
+tails, each with all four initial initialization sets: 6,192 admissions total.
+Generated operations include no-op pushes, stores to either local, loads from
+either local and local message sends. Every admission compares the exact first
+uninitialized-read diagnostic and every reachable instruction's incoming state;
+unreachable instructions must have no stored state. Reads are checked after
+convergence, so late narrowing on a backedge cannot be hidden by an early read.
+Existing malformed-label, row-format, update-limit and instruction-limit tests
+remain complementary coverage, not claims made by this finite graph model.
+
+All five flow regressions, 385 package checks and 665 tooling tests pass.
+Fresh macOS optimized/sanitized native entry verification passes 24 graph,
+118 compiler, 40 evidence-binding and 18 token-merge cases, including exact
+current compiler self-bytecode reproduction, with empty native suite stderr.
+Typing passes for 189 sources and 194 core symbols; formatting and diff checks
+pass. Read-only release audit still reports eight failures. The full repository
+sweep was not repeated for this test-only change; prior unchanged-compiler
+macOS/Linux evidence remains 86/119 accepted with 33 pending roots.
+
+This is test-only coverage. The compiler, native providers, production resource
+limits and default Rust dispatch are unchanged. It closes no native acceptance,
+release, full type/ownership or deployment gate and is not production readiness.
+
+Evidence: `/private/tmp/oxide-flow-reference-{unit,flow-units,package,tooling,entries-mac,typecheck,format,release-audit}.{log,err}`.
+
+### Single-Meet Flow Revisits
+
+Dataflow revisits now perform one intersection instead of two. First offers
+still canonicalize the incoming state against the fixed frame name order.
+Persisted states therefore contain only admitted names, in that order; intersecting
+a persisted state directly with the next incoming state is equivalent to first
+canonicalizing the incoming state and then intersecting both canonical states.
+Duplicates, blank names and CRLF behavior remain governed by the existing helper.
+The invariant applies inside one fixed-order check, not to externally corrupted
+or order-mutated helper state.
+
+The differential offer regression compares 2,909 state/queue/seen/error/count/
+order/update snapshots across 968 initial/incoming combinations and three offers
+each, plus legacy index-boundary and update-budget cases. It preserves unknown
+name filtering, monotonic narrowing, unchanged-state suppression, duplicate/blank
+ordering, CRLF distinctions and the 16,384-update limit. Twenty repeated offers
+over a 4,096-row order use 3,851,760 rather than 7,702,500 host instructions,
+about 50% fewer; the test requires more than 40% savings. Existing flow and
+protocol-metadata regressions pass. An unreachable metadata fallback return was
+removed to offset source-emission overhead; the metadata loop still returns on
+exhaustion or a match.
+
+Complete HTTP-form host admission falls from 48,334,636 to 48,163,484 profiled
+instructions (171,152 fewer, 0.35%), at both 50-million and diagnostic 200-million
+limits, excluding three constructor instructions. Actual native admission still
+fails at 80,000,001 under its unchanged 80-million ceiling. Matched diagnostics
+reconcile all charged ticks and preserve ordinary status/stdout/fatal diagnostics.
+Different exhausted prefixes are not complete native cost comparisons.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases, including exact current
+compiler self-bytecode reproduction, with empty native suite stderr.
+Every optimized repository attempt is unchanged across platforms and from the
+preceding retained sweep: 86/119 accepted, one rejection and 32 instruction-budget
+failures. Package checks (385), tooling tests (665), typing (189 sources,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures. No additional native acceptance gate is closed.
+
+Evidence: `/private/tmp/oxide-flow-revisit-meet-{unit,flow-units,metadata-unit,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+All 33 pending roots and authenticated-image, full type/ownership, native
+lifecycle, resource, full-sweep sanitizer and deployment gates remain open.
+No cache, provider, resource ceiling, image, acceptance flag or Rust dispatch
+changed; production readiness is not established.
+
+### Membership Differential Coverage
+
+Local-flow membership now has 4,848 differential regression cases: all 4,836
+combinations of names up to two characters and entry strings up to three
+characters over `a`, LF, CR, NUL and Unicode, plus 12 explicit row-boundary cases.
+Coverage preserves first/interior rows, missing/unterminated rows, false prefixes,
+blank names, CRLF distinctions, multiline names and prior receiver diagnostics.
+The retained implementation and an experimental prefix/interior decomposition
+both agree with the independent newline-pattern model. Existing flow and
+protocol-metadata regressions pass.
+
+The performance candidate avoided copying the complete entries string before
+membership lookup. Its first-row host cost stayed at 10 instructions, but
+interior/missing checks increased from 10 to 15. Complete HTTP-form host admission
+rose from 48,334,636 to 49,162,201 profiled instructions (827,565 more, 1.71%),
+although it still passed the 50-million ceiling. The native exhausted-prefix
+membership count fell from 8,435,796 to 8,114,722 ticks (3.8%), but native admission
+still exhausted 80,000,000 ticks and every repository entry outcome was unchanged.
+Partial-run attribution does not establish an overall native speedup. The host
+regression and lack of a newly passed gate do not justify retaining this change.
+
+The membership candidate and its paired unreachable metadata-return trim were
+reverted. Only the differential regression coverage and this documentation remain.
+Fresh macOS verification reproduces the preceding retained checker artifact
+`5079e3cc53dde91b88846e733396b569a0dad27863a6a8877dd43f749aa445a9`
+exactly and passes optimized/sanitized graph/compiler/binding/merge checks.
+Package checks (385), tooling tests (665), typing (189 sources, 194 core symbols),
+formatting and diff checks pass after restoration. Read-only release audit still
+has eight failures. Prior retained-source macOS/Linux linked and sweep proof
+remains current: 86/119 accepted, one rejection and 32 instruction-budget failures.
+
+Candidate evidence:
+`/private/tmp/oxide-flow-membership-prefix-{unit,metadata-unit,flow-units,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Restored-source evidence:
+`/private/tmp/oxide-flow-membership-prefix-retained-{unit,diagnostic-mac,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Candidate native suites passed, but they are not additional production coverage.
+No resource ceiling, release image, acceptance flag or Rust dispatch changed.
+All 33 pending roots and remaining production gates remain open.
+
+### Field-Scan Predicate Ordering
+
+Field lookup now tests the existing selected-class and field-token predicates
+before formatting depth where depth cannot affect the result. Brace arithmetic
+and exact zero/one depth checks are unchanged. Class-name comparison reuses the
+declaration string already constructed by the presence guard instead of creating
+another identical temporary string. No cache, grammar rule or resource contract
+changes; malformed, nested and duplicate declarations retain their prior behavior.
+
+Eight field regressions pass. The new differential test preserves 24 lookup
+results and prior diagnostic state across canonical/mixed/CRLF rows, changed and
+repeated sources, nested fields, malformed depth, Unicode, empty names,
+duplicate classes and class/field key collisions. A 2,048-frame unrelated prefix
+uses 260,281 rather than 272,573 host instructions (4.5% fewer); a 4,096-row
+selected-method body uses 139,602 rather than 143,718 (2.9% fewer). Both have a
+conservative greater-than-2% work bound. The historical broad-presence oracle
+retains its original inline class-name comparison.
+
+Full HTTP-form host admission uses 48,334,636 profiled instructions rather than
+48,377,431, saving 42,795 (0.089%), at both 50-million and diagnostic 200-million
+limits, excluding three constructor instructions. The matched macOS exhausted
+native prefix measures field lookup at 11,450,422 rather than 11,520,030 ticks
+(69,608 fewer, 0.60%). This is a modest per-helper improvement, not a whole-entry
+cost or acceptance claim. Native admission still exhausts its unchanged
+80-million ceiling at 80,000,001 ticks; accounting reconciles all ticks and
+ordinary/profiled status, stdout and fatal diagnostics match.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases with exact self-bytecode
+reproduction and empty native suite stderr. Every optimized repository entry
+attempt matches the preceding sweep and the other platform: 86/119 accepted,
+one compiler rejection and 32 instruction-budget failures. The interrupted
+package run was rerun to completion: 385 package checks, 665 tooling tests,
+189-source typing (194 core symbols), formatting and diff checks pass.
+Read-only release audit retains eight failures.
+
+Evidence: `/private/tmp/oxide-field-control-order-{unit,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+The incomplete earlier package log is preserved as
+`/private/tmp/oxide-field-control-order-package-interrupted.log`; its printed
+filesystem-capability errors are expected harness fixtures, not verified failures.
+All 33 pending roots and authenticated-image, full type/ownership, native
+lifecycle, resource, full-sweep sanitizer and deployment gates remain open.
+Retained images, acceptance flags and default Rust dispatch are unchanged;
+production readiness is not established.
+
+### Canonical Field-Guard Short Circuit
+
+Field-type lookup now skips the three mixed/CRLF class-presence probes when the
+canonical LF class/name rows already match. All four original row combinations
+remain supported; the original depth-aware scanner still controls class and
+field selection. No caching, token normalization or semantic shortcut is added.
+The unreachable final return after the scanner's unconditional exhaustion-return
+loop is removed. Without that trim, the otherwise equivalent refactor exceeded
+the native linked source-emission ceiling; only the trimmed passing variant is
+retained. No resource ceiling or bootstrap adaptation was changed.
+
+Seven field regressions pass. The new differential test has 30 cases covering
+all newline combinations, missing/prefix/empty names, changed and repeated
+sources, Unicode, duplicate classes and fields, nested declarations, malformed
+depth and class/field key collisions, while preserving prior diagnostics.
+Canonical lookup uses 189 rather than 212 host instructions (10.8% fewer), both
+on a short class and with a 4,096-row irrelevant suffix. The test requires more
+than 5% savings. Existing absent-class and scanner bounds still pass.
+
+Full HTTP-form host admission falls only 1,035 instructions, from 48,378,466 to
+48,377,431, completing at both 50-million and diagnostic 200-million limits
+(excluding three constructor instructions). Native providers charge additional
+string-search work: matched macOS failure profiles measure field lookup at
+11,520,030 rather than 15,507,024 ticks, a 3,986,994-tick reduction (25.7%).
+Those are per-helper counts within exhausted runs, not complete entry costs or
+an overall 25.7% improvement. Native HTTP-form admission still fails at
+80,000,001 under its unchanged 80-million ceiling, now with its fatal frame in
+the local-read word parser. Accounting reconciles every tick and ordinary/
+profiled status, stdout and fatal diagnostics still match.
+
+macOS and offline Linux ARM64 each pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases, with exact compiler
+self-bytecode reproduction and empty native suite stderr. Every optimized
+repository entry attempt is unchanged across platforms and from the preceding
+sweep: 86/119 accepted, one rejection and 32 instruction-budget failures.
+Package checks (385), tooling tests (665), typing (189 sources, 194 core symbols),
+formatting and diff checks pass. Read-only release audit still has eight failures.
+
+Evidence: `/private/tmp/oxide-field-canonical-{unit,profile,diagnostic-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`;
+passing macOS linked run: `/private/tmp/oxide-field-canonical-trim-linked-mac.{log,err}`;
+untrimmed rejected variant: `/private/tmp/oxide-field-canonical-linked-mac.{log,err}`.
+All 33 pending roots and authenticated-image, full type/ownership, native
+lifecycle, resource, full-sweep sanitizer and deployment gates remain open.
+Default Rust dispatch, retained images and acceptance flags are unchanged;
+production readiness is not established.
+
+### Native Charged-Tick Attribution
+
+The opt-in native frame diagnostic now accounts for every existing charged tick,
+assigning it to the nearest generated function. Work in anonymous provider
+frames, including string/JSON operations and collection, is charged to that
+named caller; ticks without a named owner have a separate bucket. This is
+exclusive charged work, not inclusive call cost, wall time or host VM steps.
+Both attribution and fatal stack traversal are bounded to 256 physical frames.
+Counter instrumentation does not add or remove calls to the runtime tick check,
+change ceilings or enter default execution paths. Successful runs stay silent.
+
+The decoder binds function IDs to the exact artifact and rejects missing,
+duplicate, invalid or unreconciled counters. Seven focused tests include compiled
+optimized and ASan/UBSan controls for nested named calls, anonymous provider
+work, unowned ticks, silent success and identical fatal status/stdout/diagnostic.
+Both macOS and offline Linux ARM64 pass those controls.
+
+Actual HTTP-form admission on both platforms accounts for exactly 80,000,001
+ticks at the unchanged 80-million ceiling, with identical ordinary/profiled
+status and stdout and preserved fatal diagnostics. Within that exhausted prefix,
+field-type lookup consumes 15,507,024 ticks on both platforms (19.4%),
+package-plan word parsing 7,236,660 and local-name membership about 7.18 million.
+Unowned ticks are 1,433,897 on macOS and 1,425,449 on Linux. These are partial-run
+measurements, not complete successful-entry costs or native acceptance. They
+identify field lookup and membership as higher-value targets than the fatal
+location alone suggested. The checker artifact remains
+`83213de14c86cf6d70d6dfaaaabc123fdae46eb34307c2e7a87730d33bbb69db`.
+
+An empty-left intersection guard was retried against the current compiler and
+discarded: even those three extra lines made native linked source emission
+exceed its unchanged instruction ceiling. No experimental compiler edit remains.
+An accepted hello control still has identical output and no fatal profile.
+
+Both platform diagnostic runs also pass 24 graph, 118 compiler, 40 binding and
+18 merge cases with optimized/sanitized execution and exact self-bytecode
+reproduction. Package checks (385), tooling tests (665), typing (189 sources,
+194 core symbols), formatting and diff checks pass. Read-only release audit
+retains eight failures. Native linked/sweep suites from the preceding operand
+milestone remain the latest full coverage evidence; they were not rerun for
+this diagnostic-only change. Coverage remains 86/119 accepted with 33 pending.
+
+Evidence: `/private/tmp/oxide-native-ticks-{unit,unit-linux,diagnostic-mac,diagnostic-linux,control-mac,package,tooling,typecheck,format,release-audit}.{log,err}`;
+discarded guard: `/private/tmp/oxide-flow-empty-retry-linked-mac.{log,err}`.
+No release image, acceptance flag, resource contract or default Rust dispatch
+changed. Authenticated images, type/ownership parity, native lifecycle, resource,
+full-sweep sanitizer and deployment gates remain open; production readiness is
+not established.
+
+### Local-Flow Operand Filtering
+
+Local-flow setup now reads a second word only when an operation starts with
+`l`, `j` or `s`. These are necessary candidates for labels, jumps and local
+loads/stores/sends; exact operation checks still decide semantics. Empty
+operations retain the original scan. Unused operands for other operations are
+stored as empty strings in this internal helper table, not as bytecode rewrites.
+No repository caller reads that table outside the flow helper. Jump and
+conditional-jump label validation now share one diagnostic path.
+
+Twenty-four differential fixtures plus the 4,096/4,097 instruction boundary
+preserve diagnostics, operations, labels, states, reachability, counts and updates,
+including branch joins, loops, unreachable reads/invalid jumps, false prefixes,
+empty operands, whitespace and repeated checker reuse. The test explicitly
+checks the intended unused-operand table change. A 2,049-instruction push/pop
+frame falls from 1,170,033 to 972,390 host instructions (16.9%); the regression
+requires more than 5% savings. The preceding local-read regression also passes.
+
+Full HTTP-form host admission falls from 48,653,915 to 48,378,466 profiled
+instructions (275,449 fewer, 0.57%), at both 50-million and diagnostic 200-million
+limits, excluding three constructor instructions. Actual native admission still
+fails at 80,000,001 charged ticks under the unchanged 80-million compiler ceiling.
+The matched macOS fatal frame is now in `CompilerLocalFlow::check:initial:names:`;
+this is an exhaustion location, not accumulated cost or proof of acceptance.
+
+Both macOS and offline Linux ARM64 pass 76 optimized/sanitized linked cases,
+24 graph, 118 compiler, 40 binding and 18 merge cases, with exact compiler
+self-bytecode reproduction and empty suite stderr. Every optimized repository
+entry attempt is identical to the preceding sweep and across platforms:
+86/119 accepted, one compiler rejection and 32 instruction-budget failures.
+No additional accepted root or full-sweep sanitizer proof is claimed.
+Package checks (385), tooling tests (663), typing (189 sources, 194 core symbols),
+formatting and diff checks pass. Read-only release audit still has eight failures.
+
+Evidence: `/private/tmp/oxide-flow-operands-{unit,read-regression,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+No provider, resource cap, release image, acceptance flag or default dispatch
+changed. All 33 pending native roots and the remaining authenticated-image,
+type/ownership, lifecycle, resource, sanitizer and deployment gates remain open.
+Rust removal and production readiness are not established.
+
+### Exact Local-Read Candidate Filtering
+
+Final local-name validation now skips word parsing for instructions that cannot
+be local reads. Prefix checks are necessary filters only: candidates still pass
+the original exact `load_local`/`send_local` operation checks before name lookup.
+False prefixes therefore cannot create read diagnostics. Parameter and store
+declaration bookkeeping share one name-registration path; only exact parameters
+enter the initially initialized set. Full flow validation still follows the read
+pass. No opcode, semantic rule, cache, provider or resource ceiling changed.
+
+A differential Rust regression retains the previous complete method as an
+oracle. Twenty-three cases cover valid/unknown loads and sends, store-before/
+after-read, false prefixes, tabs/repeated spaces/leading whitespace/CRLF,
+message/initializer self, duplicate parameters, frame isolation, unterminated
+frames, unknown labels, unreachable reads and incomplete/complete branch
+initialization. Prior compiler diagnostics remain unchanged.
+
+On a 2,049-instruction frame with irrelevant push/pop operations, complete local
+validation falls from 1,733,850 to 1,445,896 host instructions (287,954 fewer,
+16.6%); the test requires more than 5% savings. Full HTTP-form host entry
+admission falls from 49,712,534 to 48,653,915 profiled instructions, saving
+1,058,619 (2.13%). Both exclude three constructor instructions and complete at
+both the existing 50-million and diagnostic 200-million host limits.
+
+The actual macOS native HTTP-form checker still fails at 80,000,001 ticks under
+its unchanged 80-million compiler-contract ceiling. Its matched fatal frame
+now lies in `CompilerLocalFlow::word:` through `check:initial:names:`, after
+the earlier local-read scan. This locates the next remaining stage; it does not
+establish accumulated costs or native acceptance. All output/status/fatal
+diagnostic parity checks remain intact.
+
+The focused regression, full host diagnostic, 385 package checks, 663 tooling
+tests, 189-source typing (194 core symbols), formatting and diff checks pass.
+macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked checks plus
+24 graph, 118 compiler, 40 binding and 18 merge cases, including exact current
+compiler self-bytecode reproduction. All four native suite stderr files are
+empty. Full optimized sweep inventories agree across platforms, with every
+per-entry attempt unchanged: 86/119 accepted, one rejection and 32 instruction
+budget failures. No additional entry or full-sweep sanitizer coverage is claimed.
+
+Evidence: `/private/tmp/oxide-local-read-filter-{unit,profile,diagnostic-mac,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Read-only release audit retains eight failures. All 33 pending roots,
+authenticated images, full type/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Matched Native Entry Failure Frames
+
+An opt-in `--diagnose-entry <entry>` mode now compares an ordinary native
+entry-check binary with a diagnostic C variant compiled from exactly the same
+checker artifact. The variant records generated function IDs and the last
+bytecode-instruction C line on fatal exit. Normal execution emits no extra output.
+The comparison requires identical exit status and stdout, preservation of the
+ordinary fatal diagnostic, and successful evidence binding for accepted controls.
+Recorded source/order, checker artifact, original C and instrumented C digests
+bind the snapshot. The selected path must be an explicitly declared entry root.
+
+Five focused tooling tests cover preserved budget/deadline/output/arena anchors,
+unsupported/ambiguous layouts, class-member function ordering, fatal frame
+decoding and malformed/out-of-range/inventory-mismatch rejection. Generated
+function IDs are checked against the normalized bytecode declaration inventory;
+reported lines must identify generated instructions. The diagnostic variant does
+not change tick, deadline, source-grant, arena, output or child capture limits.
+It is not published into a compiler image or used by ordinary native admission.
+
+Current macOS and offline Linux ARM64 both reproduce the HTTP-form failure at
+80,000,001 native charged ticks with an 80,000,000 compiler-contract ceiling.
+The top frame is `OxCompiler::msg::packagePlanWord:`, called through
+`checkLinkedLocalNames:`, `checkLinkedTokens:`, entry `checkSources:order:`,
+entry `check:order:` and `main`. Both platforms use identical checker bytecode
+SHA-256 `d286da2be16d51c936266965c9387c226ec5f21087b64b2d20a8699cec3c3142`
+and identical logical source grants/order. Exit status, empty stdout and the
+original instruction-budget diagnostic are preserved.
+
+This measures the actual native checker and its effective compiler resource
+profile, not the 50-million host-VM diagnostic. Native ticks include provider
+work and are not interchangeable with host instruction counts. A fatal frame
+identifies the exhaustion location, not accumulated/inclusive costs or the
+underlying cause. The preceding host budget closure does not establish native
+acceptance. Generated line numbers refer to the digested instrumented C.
+
+A hello-entry control remains accepted with byte-identical stdout and no stderr
+or fatal profile. The diagnostic report always retains `diagnosticOnly: true`,
+`productionAccepted: false` and `nativeEntryAccepted: false`; it is not an
+acceptance artifact. Normal/sweep reports omit the optional diagnostic field.
+Each diagnostic run still executes ordinary optimized/sanitized 24 graph,
+118 compiler, 40 binding and 18 merge cases with exact current self-bytecode
+reproduction; all three final stderr files are empty.
+
+The five focused tests, 385 package checks, 663 tooling tests, 189-source typing
+(194 core symbols), formatting and diff checks pass. The default macOS full
+optimized sweep retains every previous per-entry outcome: 86/119 accepted,
+one rejection and 32 instruction-budget failures. Linux full sweeps and linked
+suites were not rerun for this tooling-only milestone; their preceding current
+Objective Oxide source proofs remain the latest coverage/linked evidence.
+No production runtime or Objective Oxide source changed.
+
+Evidence: `/private/tmp/oxide-native-entry-frames-final-{unit,mac,hello,linux,sweep,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Read-only release audit still reports eight failures. All 33 pending roots,
+authenticated images, complete type/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Bounded Intersection Dispatch
+
+Final definite-initialization intersection now checks name-cursor exhaustion
+directly instead of invoking a negating helper for each declared name. The
+intersection algorithm, declaration order, duplicate/blank-name behavior,
+canonical output newline and diagnostic state are unchanged. No empty-state
+shortcut, cache or altered flow budget is introduced.
+
+Twelve differential fixtures cover empty inputs, disjoint/partial sets, ordering,
+duplicates, blank names, CRLF and a missing final newline; a prior diagnostic is
+preserved. For 4,096 declared rows, empty-result work drops from 126,998 to 110,609
+host instructions (12.9%), and populated-result work from 208,922 to 192,533
+(7.8%). Both tests require more than 5% savings.
+
+The full HTTP-form host entry diagnostic now completes at the unchanged
+50-million limit: 49,712,534 profiled instructions plus three constructor
+instructions. The 200-million diagnostic run produces the same valid outcome
+and count. This saves 441,262 instructions (0.88%) from the preceding
+50,153,796-step workload. The checker artifact SHA-256 is
+`f7fe49a32f7c790969d11c512426156b206069345c86fba85dab42c8f7e1750a`.
+Closing this host diagnostic budget does not close native entry admission:
+the native HTTP-form root still exceeds its instruction budget.
+
+The first loop variant exceeded the macOS linked compilation budget during
+package-linked bytecode emission. Removing two unreachable fallback returns
+after the already-unconditional word-scanner loops restored native linked
+verification. Exhaustion/delimiter returns remain inside those loops. The existing
+two-scanner word/cursor regression and its historical baselines pass.
+The retained implementation passes macOS and offline Linux ARM64 linked gates
+without raising any budget, timeout or capture limit.
+
+The intersection and word regressions, full host diagnostic, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff
+checks pass. Both native platforms pass 76 optimized/sanitized linked checks
+plus 24 graph, 118 compiler, 40 binding and 18 merge cases, including exact
+current compiler self-bytecode reproduction. All four native stderr files are
+empty. Full optimized sweep inventories agree across platforms; every per-entry
+attempt remains unchanged: 86/119 accepted, one rejection and 32 instruction
+budget failures. No native coverage gain or full-sweep sanitizer claim is made.
+
+Evidence: `/private/tmp/oxide-flow-meet-final-{unit,words,profile,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`;
+retained macOS linked proof: `oxide-flow-meet-trim-linked-mac.{log,err}`.
+The rejected untrimmed variant uses `oxide-flow-meet-loop-linked-mac.{log,err}`;
+its focused/profile results are not the retained native gate evidence.
+Read-only release audit retains eight failures. All 33 pending native roots,
+authenticated images, full typing/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Admission Word-Scan Overhead
+
+The two measured admission word scanners now check cursor exhaustion directly,
+avoiding a negating helper call for each character. `CompilerLocalFlow::word:`
+still skips leading whitespace; `OxCompiler::packagePlanWord:` still does not.
+Neither consumes the stopping delimiter. End-of-input, repeated calls and
+subsequent cursor advancement retain the original behavior. No new cache,
+provider, field, token rule, validation bypass or resource limit is introduced.
+
+A differential Rust regression covers nine fixtures for both scanners, including
+empty input, spaces/tabs/CRLF, quoted text, NUL and exhaustion, with repeated
+reads and explicit delimiter advancement. On 4,096-character words, plan scanning
+drops from 90,128 to 73,739 host VM instructions and flow scanning from 90,134
+to 73,745: 16,389 fewer each, about 18.2%. The test requires more than 5% savings.
+
+The full HTTP-form admission diagnostic falls from 52,121,019 to 50,153,796
+profiled host instructions, saving 1,967,223 (3.77%). Both counts exclude the
+three constructor instructions before profiling. The unchanged 50-million
+host limit still fails during final local-name validation; the expanded
+diagnostic completes with a valid compiler-check report. This is not native
+entry acceptance or an overall wall-time improvement. Retained checker artifact:
+`f29ac727160d8992f45e54af103e3f6099eda9e20290527b578e860e036cca69`.
+
+Empty-intersection shortcuts were also tested but not retained. Both the
+two-sided guard and a narrowed empty-left guard exceeded the unchanged macOS
+native linked budget during package-linked bytecode emission. The two-sided
+variant's full host workload was also worse than word scans alone (50,237,084).
+Both guards and their focused tests were removed. Small synthetic savings do
+not justify a native linked regression; there is no guard/cache in `meet:right:`.
+
+The retained scanner regression and full diagnostic, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff
+checks pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked
+checks and 24 graph, 118 compiler, 40 binding and 18 merge cases, including
+exact current compiler self-bytecode reproduction. All four native stderr
+files are empty. Full optimized sweeps agree across platforms, with every
+per-entry attempt unchanged: 86/119 accepted, one rejection and 32 instruction
+budget failures. Full-sweep sanitizer coverage is not claimed.
+
+Evidence: `/private/tmp/oxide-admission-words-final-{unit,profile,linked-mac,entries-mac,linked-linux,entries-linux,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Rejected variants: `oxide-admission-flow-*` and `oxide-admission-flow-left-*`.
+Read-only release audit retains eight failures. The 33 pending roots,
+authenticated images, full type/ownership parity, native lifecycle, resource,
+sanitizer-sweep and deployment gates remain open. Default Rust dispatch and
+retained releases are unchanged; production readiness is not established.
+
+### Full Entry Admission Cost Attribution
+
+A new ignored host-VM diagnostic executes the generated
+`NativePackageEntryCheck::check:order:` workload, rather than ordinary compiler
+bytecode emission. It collects the actual dependency-first source closure,
+rejects paths outside the repository, emits fresh entry-checker bytecode under
+the unchanged 50-million compiler limit, and records checker/source SHA-256s.
+It runs the checker with both the existing 50-million limit and an explicitly
+diagnostic 200-million limit, reports deterministic exclusive function costs,
+checks that their sum equals charged work on success/failure, and verifies source
+snapshots remain unchanged. A normal regression proves profiling preserves nested
+call results, output and exact host budget exhaustion, including partial unwind.
+
+For `runtime/http-request-form-driver.oox`, the 50-million host run fails in
+`check:initial:names:` through `checkLinkedLocalNames:`: final local-flow
+validation, not source merging or ordinary bytecode emission. The expanded
+diagnostic finishes with a valid compiler-check report after 52,121,019 profiled
+instructions. Three constructor instructions precede profiling; these counts
+exclude them, while the VM's unchanged limit includes them. The host failure
+occurs at exactly 50,000,000 total charged steps. This differs from native
+exhaustion tick accounting and is not native entry acceptance.
+
+The complete host checker profile attributes 8,744,582 exclusive instructions to
+field lookup, 4,679,962 to `packagePlanWord:`, 4,127,676 to parameter-type lookup,
+2,895,458 to local-flow word parsing and 2,380,841 to flow-state intersection.
+These are exclusive costs, not inclusive phase totals. The prior 25,633,449-step
+ordinary HTTP-form compilation profile measured a different workload and did not
+locate this final admission gate. Final local-name/flow parsing is now a concrete
+optimization target; no optimization or production budget increase is claimed.
+
+Controls retain identical outcomes at both limits: hello is valid after 16,105
+profiled instructions, and commerce rejects its unsupported static-call emission
+after 1,317,460. All three use checker artifact SHA-256
+`52f4d17c4a9002fcd5122fb746ff18e8ac9452aa25400033247edf341499e5b7`.
+The host diagnostic reads canonical filesystem paths; it does not reproduce native
+source grants, arena limits, sanitizer behavior or authenticated provenance.
+
+The accounting regression, all three ignored diagnostic runs, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff checks
+pass. Read-only release audit still reports eight failures. This milestone changes
+only Rust test code and documentation, not production runtime or Objective Oxide
+sources. The preceding current-source macOS/offline Linux native proofs remain
+the latest native evidence; native sweeps were not rerun for this test-only change.
+Coverage remains 86/119, with one rejection and 32 instruction-budget failures.
+All 33 pending roots, remaining native/type/ownership/resource/deployment gates
+and default Rust dispatch remain unchanged. Production readiness is not established.
+
+Run with `OOX_ENTRY_PROFILE_INPUT=runtime/http-request-form-driver.oox cargo test
+--manifest-path bootstrap/engine/Cargo.toml --offline
+native_entry_check_execution_cost_profile -- --ignored --nocapture` (one shell
+command). Omit the environment variable for the same default workload.
+Evidence: `/private/tmp/oxide-entry-profile-{http,hello,commerce,unit,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Native evidence: `/private/tmp/oxide-entry-merge-entries-{mac,linux}.{json,err}`
+and `oxide-entry-merge-linked-{mac,linux}.{log,err}`.
+
+### Native Entry Token Merge Loop
+
+Native entry admission now isolates import-token filtering in `appendTokens:to:`
+and checks cursor exhaustion directly. This removes a negating message call per
+token while preserving the previous two-row consumption after `import`, including
+truncated/malformed records and blank rows. Chunk sizes, separators, source
+hashing, library-main removal, validation order and all resource ceilings remain
+unchanged. The compiler itself is unchanged by this milestone.
+
+A differential Rust regression compares the old loop with the retained loop over
+nine empty, ordinary, interleaved-import, truncated, blank and CRLF fixtures;
+it also checks repeated appends and exact 4,096-row output. That synthetic merge
+drops from 180,238 to 163,850 host VM instructions (16,388 fewer, about 9.1%),
+with a regression bound requiring more than 5% savings. This is loop-only
+diagnostic evidence, not an overall compiler throughput or native budget claim.
+
+The focused regression, 385 package checks, 658 tooling tests, 189-source typing
+(194 core symbols), formatting and diff checks pass. macOS and offline Linux
+ARM64 each pass 76 optimized/sanitized linked checks and 24 graph, 118 compiler,
+40 binding and 18 merge cases, including exact current compiler self-bytecode
+reproduction. All four native stderr files are empty. Full optimized sweeps
+agree across platforms: 86/119 accepted, one compiler rejection and 32 instruction
+budget failures. Every per-entry attempt matches the preceding verified sweep;
+source-bound graph/binding evidence is regenerated, not reused. No previously
+pending root is newly accepted, and the full sweep is not sanitized.
+
+Evidence: `/private/tmp/oxide-entry-merge-entries-{mac,linux}.{json,err}`,
+`oxide-entry-merge-linked-{mac,linux}.{log,err}`, and
+`oxide-entry-merge-{unit,package,tooling,typecheck,format,release-audit}.{log,err}`.
+Read-only release audit still reports eight failures. The 33 pending roots,
+authenticated images, full typing/ownership parity, native lifecycle, sanitizer
+sweep and deployment gates remain open. Default Rust dispatch and retained
+releases are unchanged; production readiness is not established.
+
+### Native Smoke Failure Context
+
+Linked/entry smoke child failures now identify the exact command and argv,
+including the compiler input, lowering artifact or C compilation options.
+A shared result checker preserves successful stdout bytes, strict zero-status/
+zero-stderr acceptance and the original spawn-error cause. Failure metadata
+snapshots argv, exit status, signal and error code; JSON-escaped operation
+context avoids ambiguous embedded line breaks. Eight focused tests cover these
+contracts. Child execution, deadlines, buffers, raw entry-attempt classification
+and native report schemas are unchanged.
+
+Field-dispatch filters were explored first. The all-control variant reduced
+a long-prefix fixture from 118,996 to 78,035 instructions and the diagnostic
+HTTP-form workload from 25,633,449 to 23,055,039. However, it exceeded the native
+linked instruction budget during package-linked bytecode emission on macOS
+and Linux. A narrower brace filter also failed the macOS linked budget.
+Both variants and their added scanner/driver tests are discarded; the prior
+verified compiler/driver are restored. Those diagnostic savings are not
+production progress or retained acceptance. This failure motivated explicit
+child-operation context instead of another unlabeled assertion.
+
+The retained tooling change passes all eight focused result tests, six existing
+field Rust regressions, both host/bootstrap policies, 385 package checks,
+658 tooling tests, 189-source typing (194 core symbols), formatting and diff
+checks. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked
+checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact
+current compiler self-bytecode reproduction. All four stderr files are empty.
+The full optimized inventory is identical across platforms and to the previous
+verified compiler: 86/119 accepted, one rejection and 32 instruction-budget
+failures. No additional entries or full-sweep sanitizer coverage are claimed.
+
+Evidence: `/private/tmp/oxide-native-child-context-{linked,entries}-{mac,linux}.{json,err}`;
+logs: `oxide-native-child-context-{unit,rust,focused,package,tooling,typecheck,format,release-audit}.log`.
+Discarded filters use `oxide-field-controls-*` and `oxide-field-braces-*`.
+Release audit retains eight failures. The 33 pending entries, authenticated
+images, full typing/ownership parity, native lifecycle, sanitizer sweep and
+deployment gates remain open. Default Rust dispatch and retained releases
+are unchanged; production readiness is not established.
+
+### Absent-Class Field Scan Guard
+
+Field inference now rejects a source scan when no complete declaration row
+for the requested class can occur. The guard covers all four LF/CRLF combinations
+between the class keyword, identifier and following row; the existing exact
+scanner still decides depth, field identity and the first class match.
+Sixteen differential cases preserve prefix names, mixed newlines, duplicate/
+nested classes, malformed depth, truncated declarations and empty inputs.
+A missing-class query after 4,096 prefix tokens drops from 119,078 VM
+instructions to 48. No cache or new inference rules are introduced.
+
+This is a targeted negative-query improvement, not an overall speed claim.
+The diagnostic HTTP-form workload does not improve: it changes from 25,632,099
+to 25,633,449 instructions (+1,350, approximately 0.0053%), with the same
+219,126-byte output size. The initial prefix-only guard likewise provided no
+workload benefit and is superseded by the full-row guard. Production instruction
+limits and native deadlines are unchanged.
+
+Six selected field Rust regressions, both policy harness checks, 385 package
+checks, 650 tooling tests, 189-source typing (194 core symbols), formatting
+and diff checks pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized
+linked checks plus 24 graph, 118 compiler, 40 binding and 18 merge cases with
+exact current self-bytecode reproduction. All four stderr files are empty.
+Full optimized inventories match at 86/119 accepted, one rejection and 32
+instruction-budget failures; no entry outcomes change or full-sweep sanitizer
+coverage is claimed.
+
+Retained evidence: `/private/tmp/oxide-field-class-exact-{linked,entries}-{mac,linux}.{json,err}`;
+logs: `oxide-field-class-exact-{focused,profile,package,tooling,typecheck,format,release-audit}.log`
+and `oxide-field-class-exact-units-final.log`. Prefix-only experiments use
+`oxide-field-class-guard-*` and are not the retained implementation.
+Release audit retains eight failures. The 33 pending entries, authenticated
+images, complete type/ownership parity, native lifecycle, sanitizer sweep and
+deployment gates remain open. Default Rust dispatch is unchanged; production
+readiness is not established.
+
+### Function Inventory Memoization
+
+The measured function-name scan hot spot now retains one exact source/result
+pair. Repeated lookups of the same token string return the existing inventory;
+a different source replaces it, including empty inventories. No multi-entry
+index, declaration-rule change or negative-name insertion is introduced.
+Thirteen differential fixtures, each repeated, retain order, duplicates,
+malformed/truncated token behavior, empty identifiers, CRLF, source changes
+and pre-existing diagnostics. For a 4,096-token prefix, a populated inventory
+costs 65,607 instructions cold and 10 warm; an empty inventory costs 65,569
+cold and 10 warm. Shared host/bootstrap/native policies verify repeated results
+and invalidation by an empty source.
+
+On the same diagnostic HTTP-form workload, host VM instructions fall from
+29,105,365 (previous retained scan optimization) to 25,632,099: 3,473,266 fewer,
+11.93%. Both emit 219,126 bytes; byte count equality alone does not establish
+identical artifacts. This existing ignored diagnostic uses an expanded ceiling,
+not native acceptance or an overall wall-time estimate. Production limits and
+native child deadlines remain unchanged.
+
+The three selected Rust regressions (new inventory differential/cost test and
+two existing call-arity tests), both policy checks, 385 package checks, 650
+tooling tests, 189-source typing (194 core symbols), formatting and diff checks
+pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked checks
+plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact current
+self-bytecode reproduction. All four stderr files are empty.
+Full optimized inventories match at 86/119 accepted, one rejection and 32
+instruction-budget failures; all entry outcomes are unchanged. No accepted-entry
+gain or full-sweep sanitizer coverage is claimed.
+
+Evidence: `/private/tmp/oxide-function-inventory-{linked,entries}-{mac,linux}.{json,err}`;
+logs: `oxide-function-inventory-{unit,units,focused,profile,package,tooling,typecheck,format,release-audit}.log`.
+The comparison profile is `oxide-field-scan-profile-retained.log`.
+Release audit retains eight failures. The 33 pending entries, authenticated
+images, full typing/ownership parity, native lifecycle, sanitizer sweep and
+deployment acceptance remain open. Default Rust dispatch and retained releases
+are unchanged; production readiness is not established.
+
+### Field Scan Instruction Cost
+
+The diagnostic profiler identified field-type source scanning as a major cost
+in `runtime/http-request-form-driver.oox`. The retained change inlines cursor
+exhaustion in `argumentFieldType`, removing one compiler-helper call per token
+without changing scanning, field typing or introducing cache state.
+Sixteen differential queries preserve exact results for repeated/missing fields,
+nested-body exclusion, changed/empty sources, CRLF and distinct class/field
+identities. A 4,096-token prefix fixture drops from 135,362 to 118,966 VM
+instructions (12.1%). Shared host/bootstrap/native policies retain repeated
+lookup and source-change checks.
+
+On the same diagnostic HTTP-form workload, total host VM instructions fall
+from 30,287,233 to 29,105,365 (1,181,868 fewer, 3.90%). Both runs emit 219,126
+bytes; size equality alone is not a byte-for-byte comparison. This existing
+ignored profiler uses an expanded diagnostic ceiling and is not native entry
+acceptance or an end-to-end time estimate. Production limits were not raised.
+Inlining changes exclusive caller/descendant attribution, so the field method's
+exclusive count must not be compared as though its call graph were unchanged.
+
+A 256-entry JSON cache and a single-entry memo were explored first. Although
+the JSON variant lowered this host workload to 25,534,954 instructions, both
+cache variants exceeded the native linked instruction budget and are discarded.
+No cache fields, initialization or lookup state remain. Their exploratory
+evidence is under `/private/tmp/oxide-field-cache-*`; it is not acceptance.
+
+The retained implementation passes both selected Rust regressions, both policy
+harness checks, 385 package checks, 650 tooling tests, 189-source typing
+(194 core symbols), formatting and diff checks. macOS/offline Linux ARM64 each
+pass 76 optimized/sanitized linked checks plus 24 graph, 118 compiler, 40 binding
+and 18 merge cases with exact current compiler self-bytecode reproduction.
+All four final stderr files are empty. Full optimized inventories match at
+86/119 accepted, one rejection and 32 instruction-budget failures; all entry
+outcomes remain unchanged. Full-sweep sanitizer coverage is not claimed.
+
+Baseline profile: `/private/tmp/oxide-form-cost-current.log`.
+Retained evidence: `oxide-field-scan-{linked,entries}-{mac,linux}-retained.{json,err}`;
+logs: `oxide-field-scan-{profile,units,focused,package,tooling,typecheck,format,release-audit}-retained.log`
+and `oxide-field-scan-unit.log`. Release audit retains eight failures.
+The 33 pending entries, authenticated images, full typing/ownership parity,
+native lifecycle, sanitizer sweep and deployment acceptance remain open.
+Default Rust dispatch is unchanged; production readiness is not established.
+
+### Parameter Emission Verification Recovery
+
+The previously pending macOS native gate for bounded parameter-instruction
+emission now passes on the unchanged compiler/driver source. Linked and entry
+verification ran sequentially with the existing 170-second child deadlines and
+unchanged resource profiles. No source workaround, timeout increase or release
+rebuild was used. The earlier timeout observations are retained below as history;
+their cause is not established by this successful recovery.
+
+macOS passes 76 optimized/sanitized linked cases plus 24 graph, 118 compiler,
+40 binding and 18 merge checks, including exact current self-bytecode
+reproduction. Both recovery stderr files are empty. Its full optimized entry
+inventory is identical to the current-source isolated Linux evidence at
+86/119 accepted, one compiler rejection and 32 instruction-budget failures.
+Thus the missing macOS proof is closed, but no additional entries are accepted.
+
+Fresh sequential verification passes all seven selected parameter Rust
+regressions, both host/bootstrap policies, 385 package checks, 650 tooling tests,
+189-source typing (194 core symbols), formatting and diff checks.
+Read-only release audit still fails eight gates. Full-sweep sanitizer,
+33 pending entries, authenticated images, complete typing/ownership parity,
+native lifecycle and deployment acceptance remain open; default Rust dispatch
+and retained releases are unchanged. This is not production readiness.
+
+macOS evidence:
+`/private/tmp/oxide-parameter-emission-{linked,entries}-mac-recovery.{json,err}`.
+Matching Linux evidence:
+`oxide-parameter-emission-{linked,entries}-linux-isolated.{json,err}`.
+Fresh logs:
+`oxide-parameter-emission-{units,focused,package,tooling,typecheck,format,release-audit}-recovery.log`.
+
+### Bounded Parameter Instruction Emission
+
+The parameter-instruction emitter now iterates over name rows instead of
+recursing. Nine differential fixtures preserve exact output, duplicate names,
+blank-row skipping, whitespace, CRLF and final newline behavior. Default-depth
+tests cover 128 emitted parameters and 128 blank rows before a final name;
+the recursive baseline exhausts call depth. Shared host/bootstrap policies
+assert exact long-list output. The supported eight-argument limit is unchanged;
+this is a helper-depth fix, not acceptance of oversized signatures.
+
+Seven selected Rust regressions, both policy checks, 385 package checks,
+650 tooling tests (isolated rerun), 189-source typing (194 core symbols),
+formatting and diff checks pass. Offline Linux ARM64 passes 76 optimized/
+sanitized linked checks and 24 graph, 118 compiler, 40 binding and 18 merge
+cases, with exact current compiler self-bytecode reproduction. Linux optimized
+entry acceptance remains 86/119, with one rejection and 32 instruction-budget
+failures; all entry outcomes are unchanged. Both final Linux stderr files
+are empty.
+
+Current macOS native verification is incomplete: initial linked/entry attempts
+timed out during seed build; isolated reruns timed out at C compilation and
+seed build respectively. Initial Linux C builds and tooling subprocesses also
+timed out, then passed in sequential isolated reruns. No deadline or resource
+limits were increased. These observations do not establish the cause of the
+macOS failures, and older macOS evidence does not verify this source revision.
+
+Final Linux evidence:
+`/private/tmp/oxide-parameter-emission-{linked,entries}-linux-isolated.{json,err}`.
+macOS failures: `oxide-parameter-emission-{linked,entries}-mac-isolated.err`.
+Logs: `oxide-parameter-emission-{units,typecheck,package,format,release-audit}.log`,
+`oxide-parameter-emission-focused-final.log` and
+`oxide-parameter-emission-tooling-isolated.log`.
+Release audit retains eight failures. Current macOS native reruns, 33 pending
+entries, full-sweep sanitizer, authenticated images, complete typing/ownership
+parity, native lifecycle and deployment gates remain open. Default Rust dispatch
+is unchanged; production readiness is not established.
+
+### Shared Bytecode Parameter Extraction
+
+Bytecode signature name extraction now delegates to the existing bounded
+parameter-name helpers rather than maintaining two duplicate recursive scans.
+Public selectors, newline-delimited names, duplicates, empty names, delimiter
+termination, borrowed/generic tails and malformed/truncated behavior are
+unchanged. Twelve differential fixtures run through both bytecode entry points.
+Default-depth tests prove 128-row extraction and 128-token prefix search where
+the former recursion exhausts depth. Shared host/bootstrap/native policies
+assert the exact long-list output and empty long-prefix result.
+
+The host compiler-bytecode summary fixture shrinks from 584,957 to 583,614 bytes
+(1,343 bytes). This measures removal of duplicate helper bytecode only, not
+native release/image size or end-to-end compilation speed. Signature typing,
+the eight-argument limit and the separate parameter-instruction emitter are
+unchanged.
+
+All seven selected Rust regressions (one new bytecode extractor and six existing
+parameter regressions), both policy harness checks, 385 package checks, 650
+tooling tests, 189-source typing (194 core symbols), formatting and diff checks
+pass. macOS/offline Linux ARM64 each pass 76 optimized/sanitized linked checks
+plus 24 graph, 118 compiler, 40 binding and 18 merge cases with exact current
+self-bytecode reproduction. All four final stderr files are empty.
+Full optimized inventories match at 86/119 accepted, one compiler rejection
+and 32 instruction-budget failures; all entry outcomes are unchanged.
+
+The first Linux sweep was interrupted by a Docker daemon disconnect
+(`unexpected EOF`). After restoring Docker Desktop, the sweep ran alone and
+passed; no resource limits or daemon configuration were changed.
+Evidence: `/private/tmp/oxide-parameter-shared-linked-{mac,linux}.{json,err}`,
+`oxide-parameter-shared-entries-mac.{json,err}` and
+`oxide-parameter-shared-entries-linux-isolated.{json,err}`.
+Logs: `oxide-parameter-shared-{unit,units,focused,package,tooling,typecheck,format,release-audit}.log`.
+Release audit retains eight failures. The 33 pending entries, full-sweep
+sanitizer coverage, complete type/ownership parity, authenticated images,
+native lifecycle and deployment acceptance remain open. Default Rust dispatch
+and retained releases are unchanged; production readiness is not established.
+
 ### Bounded Protocol Claim Traversal
 
 Protocol claims now use paired claim/container TokenCursors instead of one

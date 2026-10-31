@@ -1,0 +1,13 @@
+import "job-summary.oox";
+
+fn main() {
+    let empty = jobSummaryFromStates("");
+    let mixed = jobSummaryFromStates("pending\nrunning\ncomplete\nfailed\ncanceled\npending");
+    if String.equals(empty, "{\"total\":0,\"pending\":0,\"running\":0,\"complete\":0,\"failed\":0,\"canceled\":0}") {
+        if String.equals(mixed, "{\"total\":6,\"pending\":2,\"running\":1,\"complete\":1,\"failed\":1,\"canceled\":1}") {
+            println("job summary checks passed");
+            return;
+        }
+    }
+    Runtime.fail("job summary checks failed");
+}

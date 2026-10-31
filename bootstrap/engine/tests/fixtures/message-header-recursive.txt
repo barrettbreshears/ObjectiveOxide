@@ -1,0 +1,54 @@
+    msg bytecodeClassMessageParameters selectorText: &String parameters parameterNames: &String tokens messageTokens: &String -> String {
+        if String.isEmpty(messageTokens) {
+            return "";
+        }
+        let token = String.firstLine(messageTokens);
+        let rest = String.afterFirstLine(messageTokens);
+        if String.equals(token, "lbrace") {
+            let arity = [self bytecodeParameterArity: parameterNames count: "0"];
+            if self.bytecodeClassArityPrepass {
+                [self indexCurrentClassMessage: selectorText arity: arity];
+                self.bytecodeBodyTail = [self afterBlock: messageTokens];
+                return "";
+            }
+            if self.bytecodeMessageArityIndexReady {
+                [self prepareBytecodeMessageArityIndex: selectorText arity: arity];
+            }
+            self.bytecodeMessageSelectors = String.concat(self.bytecodeMessageSelectors, String.concat(selectorText, "\n"));
+            self.bytecodeMessageArities = String.concat(self.bytecodeMessageArities, String.concat(arity, "\n"));
+            if self.bytecodeMessageArityIndexReady {
+                self.bytecodeMessageArityIndexSelectors = String.concat(self.bytecodeMessageSelectors, "");
+                self.bytecodeMessageArityIndexArities = String.concat(self.bytecodeMessageArities, "");
+            }
+            [self invalidateBytecodeTransientMessageArity: selectorText];
+            self.bytecodeBoundLocals = String.concat("self\n", parameterNames);
+            let body = [self bytecodeBody: rest];
+            return String.concat("msg ", String.concat(selectorText, String.concat("\n", String.concat([self bytecodeParameters: parameterNames], String.concat(body, "end_msg\n")))));
+        }
+        if String.equals(token, "arrow") {
+            return [self bytecodeClassMessageParameters: selectorText parameters: parameterNames tokens: rest];
+        }
+        if String.startsWith(token, "ident ") {
+            let next = String.firstLine(rest);
+            if String.startsWith(next, "ident ") {
+                let parameter = String.firstLine(String.afterFirstLine(rest));
+                let afterParameter = String.afterFirstLine(String.afterFirstLine(rest));
+                if String.equals(parameter, "colon") {
+                    let shorthand = [self identifierName: next];
+                    let nextSelector = String.concat(selectorText, String.concat(shorthand, ":"));
+                    let nextParameters = String.concat(parameterNames, String.concat(shorthand, "\n"));
+                    return [self bytecodeClassMessageParameters: nextSelector parameters: nextParameters tokens: afterParameter];
+                }
+                if String.equals(afterParameter, "") {
+                    return "";
+                }
+                if String.equals(String.firstLine(afterParameter), "colon") {
+                    let nextSelector = String.concat(selectorText, String.concat([self identifierName: next], ":"));
+                    let nextParameters = String.concat(parameterNames, String.concat([self identifierName: parameter], "\n"));
+                    return [self bytecodeClassMessageParameters: nextSelector parameters: nextParameters tokens: String.afterFirstLine(afterParameter)];
+                }
+            }
+        }
+        return [self bytecodeClassMessageParameters: selectorText parameters: parameterNames tokens: rest];
+    }
+

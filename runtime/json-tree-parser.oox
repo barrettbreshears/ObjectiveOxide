@@ -232,6 +232,14 @@ class JsonTreeParser {
                 if String.equals(fragment, "null") {
                     kind = "null";
                 }
+                if String.equals(kind, "json_number") {
+                    fragment = Json.numberEncoding(fragment);
+                    if String.isEmpty(fragment) {
+                        self.error = "JSON number out of range";
+                        return "";
+                    }
+                    value = String.concat(fragment, "");
+                }
             }
             [result setString: "kind" value: kind];
             [result setString: "value" value: value];

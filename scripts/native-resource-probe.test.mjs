@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
@@ -10,10 +10,11 @@ import { parseResourceReport } from './native-resource-report.mjs';
 let scratch, probe, fixture, waitFailureProbe, signalErrnoProbe, cleanupFailureProbe;
 const reportFailureProbes = [];
 const startupFailureProbes = [];
-let brokenStartupProbe;
+let brokenStartupProbe, cpuExitRaceProbe;
 const descriptorFailureProbes = [];
 const limitReadbackProbes = [];
 const startupSignalProbes = [];
+const cpuAccountingProbes = [];
 before(() => {
   scratch = mkdtempSync(join(tmpdir(), 'oxide-resource-test-'));
   probe = join(scratch, 'probe');
@@ -32,6 +33,26 @@ before(() => {
 #include <unistd.h>
 int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "payload";
+  if (!strcmp(mode, "inherited-cpu")) {
+    struct rlimit limit = {1, 2};
+    if (argc != 4 || setrlimit(RLIMIT_CPU, &limit)) return 33;
+    char *args[] = {argv[2], "--cpu-seconds", "3", argv[3], "cpu-limit", "1", "2", NULL};
+    execv(argv[2], args); return 34;
+  }
+  if (!strcmp(mode, "cpu-limit")) {
+    struct rlimit limit;
+    if (argc != 4 || getrlimit(RLIMIT_CPU, &limit)) return 35;
+    if (limit.rlim_cur != (rlim_t)atoi(argv[2]) || limit.rlim_max != (rlim_t)atoi(argv[3])) return 36;
+    pid_t child = fork();
+    if (child < 0) return 37;
+    if (!child) {
+      struct rlimit inherited;
+      _exit(getrlimit(RLIMIT_CPU, &inherited) || inherited.rlim_cur != limit.rlim_cur || inherited.rlim_max != limit.rlim_max);
+    }
+    int status;
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status)) return 38;
+    puts("CPU limits inherited"); return 0;
+  }
 #if defined(__linux__)
   if (!strcmp(mode, "inherited-address-space")) {
     struct rlimit limit = {32 * 1048576, 32 * 1048576};
@@ -112,7 +133,7 @@ int main(int argc, char **argv) {
   }
   if (!strcmp(mode, "signal")) { raise(SIGTERM); return 1; }
   if (!strcmp(mode, "pipe-signal")) { raise(SIGPIPE); return 1; }
-  if (!strcmp(mode, "background") || !strcmp(mode, "tree")) {
+  if (!strcmp(mode, "background") || !strcmp(mode, "tree") || !strcmp(mode, "cpu-tree")) {
     int ready[2];
     if (pipe(ready)) return 2;
     pid_t worker = fork();
@@ -131,6 +152,11 @@ int main(int argc, char **argv) {
     if (read(ready[0], &byte, 1) != 1) return 5;
     close(ready[0]);
   }
+  if (!strcmp(mode, "cpu-busy") || !strcmp(mode, "cpu-ignore") || !strcmp(mode, "cpu-tree")) {
+    if (strcmp(mode, "cpu-busy") && signal(SIGXCPU, SIG_IGN) == SIG_ERR) return 39;
+    volatile unsigned long work = 0;
+    for (;;) work++;
+  }
   puts(mode); fflush(stdout);
   if (!strcmp(mode, "sleep") || !strcmp(mode, "tree")) sleep(5);
   return !strcmp(mode, "fail") ? 7 : 0;
@@ -147,6 +173,79 @@ int main(int argc, char **argv) {
   const waitFailureSource = join(scratch, 'wait-failure.c');
   waitFailureProbe = join(scratch, 'wait-failure-probe');
   const probeSource = join(dirname(fileURLToPath(import.meta.url)), 'native-resource-probe.c');
+  if (process.platform === 'darwin') {
+    for (const fault of ['initial-read', 'live-read', 'overflow', 'regression', 'wait', 'interval', 'termination', 'permission', 'exit-race', 'exit-race-wait', 'exit-race-interval', 'timebase']) {
+      const input = join(scratch, `cpu-${fault}.c`);
+      const output = join(scratch, `cpu-${fault}-probe`);
+      writeFileSync(input, `#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#include <errno.h>
+#include <libproc.h>
+#include <mach/mach_time.h>
+#include <signal.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+${['initial-read', 'live-read', 'overflow', 'regression'].includes(fault) ? `
+static unsigned reads;
+static int checked_usage(int pid, int flavor, rusage_info_t *buffer) {
+  int result = proc_pid_rusage(pid, flavor, buffer);
+  reads++;
+  ${fault === 'initial-read' ? 'errno = EIO; return -1;' : ''}
+  ${fault === 'live-read' ? 'if (reads >= 2) { errno = EIO; return -1; }' : ''}
+  ${fault === 'overflow' ? 'if (!result) { struct rusage_info_v0 *value = (void *)buffer; value->ri_user_time = UINT64_MAX; value->ri_system_time = 1; }' : ''}
+  ${fault === 'regression' ? 'if (!result) { struct rusage_info_v0 *value = (void *)buffer; value->ri_user_time = reads == 1 ? 1 : 0; value->ri_system_time = 0; }' : ''}
+  return result;
+}
+#define proc_pid_rusage checked_usage` : ''}
+${fault === 'wait' ? `static int refused_wait(idtype_t type, id_t pid, siginfo_t *info, int options) {
+  (void)type; (void)pid; (void)info; (void)options; errno = EIO; return -1;
+}
+#define waitid refused_wait` : ''}
+${fault === 'interval' ? `static int refused_interval(const struct timespec *value, struct timespec *remaining) {
+  (void)value; (void)remaining; errno = EIO; return -1;
+}
+#define nanosleep refused_interval` : ''}
+${['termination','permission'].includes(fault) ? `static int refused_termination(pid_t pid, int signal_number) {
+  static int refused;
+  if (signal_number == SIGKILL && !refused++) { errno = ${fault==='permission'?'EPERM':'EIO'}; return -1; }
+  return kill(pid, signal_number);
+}
+#define kill refused_termination` : ''}
+${['exit-race','exit-race-wait','exit-race-interval'].includes(fault) ? `static int exiting, hidden;
+static int exiting_termination(pid_t pid, int signal_number) {
+  int result = kill(pid, signal_number);
+  if (!exiting && signal_number == SIGKILL && !result) {
+    exiting = 1; errno = EPERM; return -1;
+  }
+  return result;
+}
+static int delayed_exit(idtype_t type, id_t pid, siginfo_t *info, int options) {
+  ${fault === 'exit-race-wait' ? 'if (exiting && (options & WNOHANG)) { errno = EIO; return -1; }' : ''}
+  int result = waitid(type, pid, info, options);
+  if (exiting && (options & WNOHANG) && !result && hidden++ < 3) memset(info, 0, sizeof *info);
+  return result;
+}
+${fault === 'exit-race-interval' ? `static int refused_exit_interval(const struct timespec *value, struct timespec *remaining) {
+  if (exiting) { errno = EIO; return -1; }
+  return nanosleep(value, remaining);
+}
+#define nanosleep refused_exit_interval` : ''}
+#define kill exiting_termination
+#define waitid delayed_exit` : ''}
+${fault === 'timebase' ? `static kern_return_t refused_timebase(mach_timebase_info_t value) { (void)value; return KERN_FAILURE; }
+#define mach_timebase_info refused_timebase` : ''}
+#include ${JSON.stringify(probeSource)}
+`);
+      const built = spawnSync('/usr/bin/cc', ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', input, '-o', output]);
+      assert.ifError(built.error);
+      assert.equal(built.status, 0, built.stderr.toString());
+      if (fault === 'exit-race') cpuExitRaceProbe = output;
+      else cpuAccountingProbes.push({ fault, output });
+    }
+  }
   for (const fault of ['no-op', 'readback-error', 'soft-mismatch', 'hard-mismatch']) {
     const input = join(scratch, `limit-readback-${fault}.c`);
     const output = join(scratch, `limit-readback-${fault}-probe`);
@@ -155,8 +254,11 @@ int main(int argc, char **argv) {
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <sys/resource.h>
+#include <unistd.h>
 static int reads;
+static pid_t reader;
 static int checked_getrlimit(int resource, struct rlimit *limit) {
+  if (reader != getpid()) { reads = 0; reader = getpid(); }
   int result = getrlimit(resource, limit);
   if (++reads == 2) {
     ${fault === 'readback-error' ? 'errno = EIO; return -1;' : ''}
@@ -521,6 +623,95 @@ test('probe preserves literal arguments/output and measures the child', () => {
   assert.equal(report.timedOut, false);
 });
 
+test('CPU ceilings are child-only, inherited by descendants and preserve lower inherited limits', () => {
+  for (const limit of [1, 3, 190]) {
+    const result = run(['--fd-limit', '32', '--cpu-seconds', String(limit), fixture, 'cpu-limit', String(limit), String(limit)]);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stdout.toString(), 'CPU limits inherited\n');
+    assert.equal(parseResourceReport(result.stderr).timedOut, false);
+  }
+  const inherited = spawnSync(fixture, ['inherited-cpu', probe, fixture], { env: {}, timeout: 3000 });
+  assert.ifError(inherited.error);
+  assert.equal(inherited.status, 0, inherited.stderr.toString());
+  assert.equal(inherited.stdout.toString(), 'CPU limits inherited\n');
+  assert.equal(run([fixture, 'payload']).status, 0);
+});
+
+test('CPU admission rejects malformed repeated and misordered options before execution', () => {
+  for (const value of ['', '0', '191', '01', '+1', '-1', '1.0', '1x', '999999999999999999999']) {
+    const result = run(['--cpu-seconds', value, fixture, 'payload']);
+    assert.equal(result.status, 64, value);
+    assert.equal(result.stdout.length, 0);
+    assert.equal(result.stderr.length, 0);
+  }
+  for (const options of [['--cpu-seconds'],
+    ['--cpu-seconds', '1', '--cpu-seconds', '2'], ['--cpu-seconds', '1', '--fd-limit', '32']]) {
+    const result = run([...options, fixture, 'payload']);
+    assert.equal(result.status, 64);
+    assert.equal(result.stdout.length, 0);
+  }
+  assert.equal(run(['--cpu-seconds', '1']).status, 64);
+});
+
+test('CPU limit inspection and enforcement failures refuse command execution', () => {
+  for (const { operation, output } of descriptorFailureProbes) {
+    const result = spawnSync(output, ['--cpu-seconds', '1', fixture, 'payload'], { env: {}, timeout: 3000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 70, result.stderr.toString());
+    assert.equal(result.stdout.length, 0);
+    assert.match(result.stderr.toString(), operation === 'getrlimit' ? /CPU limit inspection:/ : /CPU limit enforcement:/);
+  }
+});
+
+test('CPU supervision terminates busy children including SIGXCPU-ignoring workers before the wall deadline', () => {
+  for (const mode of ['cpu-busy', 'cpu-ignore', 'cpu-tree']) {
+    const result = run(['--timeout-seconds', '5', '--cpu-seconds', '1', fixture, mode]);
+    let report;
+    try {
+      report = parseResourceReport(result.stderr);
+    } catch (cause) {
+      throw new Error(`CPU supervision ${mode}: status=${result.status} signal=${result.signal} stderr=${JSON.stringify(result.stderr.toString())}`, { cause });
+    }
+    assert.equal(result.status, 128 + report.signal);
+    assert.ok(report.signal === constants.signals.SIGKILL || (mode === 'cpu-busy' && report.signal === constants.signals.SIGXCPU), result.stderr.toString());
+    assert.equal(report.timedOut, false);
+    const cpu = report.userMicroseconds + report.systemMicroseconds;
+    assert.ok(cpu >= 900000 && cpu < 2500000, `CPU units/ceiling: ${cpu}`);
+    assert.equal(result.stdout.length, 0);
+  }
+  const idle = run(['--timeout-seconds', '1', '--cpu-seconds', '3', fixture, 'sleep']);
+  assert.equal(parseResourceReport(idle.stderr).timedOut, true);
+});
+
+test('Darwin CPU termination tolerates delayed exit publication only after the same leader actually exits', { skip: process.platform !== 'darwin' }, () => {
+  for (let attempt=0; attempt<3; attempt++) {
+    const result=spawnSync(cpuExitRaceProbe,['--timeout-seconds','5','--cpu-seconds','1',fixture,'cpu-ignore'],{env:{},timeout:10000});
+    assert.ifError(result.error);assert.equal(result.signal,null);
+    const report=parseResourceReport(result.stderr);
+    assert.equal(result.status,128+constants.signals.SIGKILL);
+    assert.equal(report.signal,constants.signals.SIGKILL);assert.equal(report.timedOut,false);
+    assert.equal(result.stdout.length,0);
+    const cpu=report.userMicroseconds+report.systemMicroseconds;
+    assert.ok(cpu>=900000&&cpu<2500000,`CPU units/ceiling: ${cpu}`);
+  }
+});
+
+test('Darwin CPU accounting supervision fails closed without publishing a measurement', { skip: process.platform !== 'darwin' }, () => {
+  for (const { fault, output } of cpuAccountingProbes) {
+    const initial = ['initial-read', 'overflow', 'timebase'].includes(fault);
+    const result = spawnSync(output, ['--timeout-seconds', '5', '--cpu-seconds', '1', fixture, initial ? 'payload' : 'cpu-ignore'],
+      { env: {}, timeout: 10000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 70, `${fault}: ${result.stderr}`);
+    assert.equal(result.stdout.length, 0, fault);
+    assert.match(result.stderr.toString(), /native resource probe (CPU|waitid)/);
+    assert.doesNotMatch(result.stderr.toString(), /native-resource \{/);
+    const unconfigured = spawnSync(output, [fixture, 'payload'], { env: {}, timeout: 3000 });
+    assert.ifError(unconfigured.error);
+    if (!['wait', 'termination'].includes(fault)) assert.equal(unconfigured.status, 0, unconfigured.stderr.toString());
+  }
+});
+
 test('optional child descriptor limit enforces exhaustion and allows recovery', () => {
   for (const limit of [16, 32, 64, 1024]) {
     const result = run(['--timeout-seconds', '5', '--fd-limit', String(limit), fixture, 'descriptor-limit', String(limit)]);
@@ -610,9 +801,9 @@ test('address-space inspection and enforcement errors refuse child execution', (
 });
 
 test('resource limit readback refuses no-op setters errors and either mismatched limit before exec', () => {
-  for (const option of ['--fd-limit', '--address-space-mib']) {
+  for (const option of ['--fd-limit', '--address-space-mib', '--cpu-seconds']) {
     for (const { fault, output } of limitReadbackProbes) {
-      const result = spawnSync(output, [option, option === '--fd-limit' ? '16' : '64', fixture, 'payload'],
+      const result = spawnSync(output, [option, option === '--fd-limit' ? '16' : option === '--cpu-seconds' ? '1' : '64', fixture, 'payload'],
         { env: {}, timeout: 3000 });
       assert.ifError(result.error);
       assert.equal(result.signal, null);

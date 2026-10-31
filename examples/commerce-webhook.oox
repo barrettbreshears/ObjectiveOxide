@@ -1,5 +1,12 @@
+fn commerceDatabaseLocator() -> String {
+    if Secret.bound("database.primary") {
+        return Secret.require("database.primary");
+    }
+    return Config.get("database.primary");
+}
+
 fn catalog() -> Response {
-    let db = Database.open(Config.get("database.primary"));
+    let db = Database.open(commerceDatabaseLocator());
     let products = [db query: "SELECT p.id, p.sku, p.name, p.description, p.price_cents, p.currency, i.available_quantity - i.reserved_quantity AS available_quantity FROM products p JOIN inventory i ON i.product_id = p.id WHERE p.active = 1 ORDER BY p.name" parameters: "[]"];
     return Response.json(products);
 }
@@ -12,7 +19,7 @@ fn cartItems(cartId: &String, customerId: &String) -> String {
     let parameters = Json.array();
     [parameters appendString: cartId];
     [parameters appendString: customerId];
-    let db = Database.open(Config.get("database.primary"));
+    let db = Database.open(commerceDatabaseLocator());
     return [db query: "SELECT ci.product_id, p.sku, p.name, ci.quantity, ci.unit_price_cents, c.currency FROM carts c JOIN cart_items ci ON ci.cart_id = c.id JOIN products p ON p.id = ci.product_id WHERE c.id = ?1 AND c.customer_id = ?2 AND c.status = 'active' ORDER BY p.name" parameters: [parameters encode]];
 }
 
@@ -34,7 +41,7 @@ fn addCartItem(request: Request) -> Response {
             let customerId = Session.subject(session);
             let cartId = activeCartId(customerId);
             let productId = [request form: "productId"];
-            let db = Database.open(Config.get("database.primary"));
+            let db = Database.open(commerceDatabaseLocator());
             let added = [db addCartItem: cartId customer: customerId product: productId quantity: quantity];
             if added {
                 Audit.record(customerId, "cart.item_added", productId);
@@ -57,7 +64,7 @@ fn order(request: Request) -> Response {
     let parameters = Json.array();
     [parameters appendString: orderId];
     [parameters appendString: customerId];
-    let db = Database.open(Config.get("database.primary"));
+    let db = Database.open(commerceDatabaseLocator());
     let result = [db query: "SELECT id, status, currency, subtotal_cents, total_cents, created_at, updated_at FROM orders WHERE id = ?1 AND customer_id = ?2" parameters: [parameters encode]];
     return Response.json(result);
 }
@@ -71,7 +78,7 @@ fn checkout(request: Request) -> Response {
         let cartId = activeCartId(customerId);
         let orderCandidate = Id.new();
         let provider = Config.get("payment.provider_name");
-        let db = Database.open(Config.get("database.primary"));
+        let db = Database.open(commerceDatabaseLocator());
         let checkout = [db prepareCheckout: cartId customer: customerId order: orderCandidate provider: provider];
         let details = Json.parse(checkout);
         let ready = [details bool: "ready"];
@@ -99,7 +106,7 @@ fn paymentWebhook(request: Request) -> Response {
         let provider = [event string: "provider"];
         let auditOrderId = String.concat(orderId, "");
         let auditEventId = String.concat(eventId, "");
-        let db = Database.open(Config.get("database.primary"));
+        let db = Database.open(commerceDatabaseLocator());
         let applied = [db finalizePayment: eventId provider: provider order: orderId event: "payment.paid" payload: rawBody];
         if applied {
             Audit.record(auditOrderId, "payment.completed", auditEventId);
@@ -124,7 +131,7 @@ fn refundWebhook(request: Request) -> Response {
         let provider = [event string: "provider"];
         let auditOrderId = String.concat(orderId, "");
         let auditEventId = String.concat(eventId, "");
-        let db = Database.open(Config.get("database.primary"));
+        let db = Database.open(commerceDatabaseLocator());
         let applied = [db finalizeRefund: eventId provider: provider order: orderId event: "payment.refunded" payload: rawBody];
         if applied {
             Audit.record(auditOrderId, "payment.refunded", auditEventId);
@@ -138,9 +145,18 @@ fn refundWebhook(request: Request) -> Response {
 }
 
 fn main() {
-    let db = Database.open(Config.get("database.primary"));
+    let locator = commerceDatabaseLocator();
+    let postgres = String.startsWith(locator, "postgres://");
+    if String.startsWith(locator, "postgresql://") {
+        postgres = true;
+    }
+    let db = Database.open(locator);
     let schema = File.read("migrations/001-commerce.sql");
     [db migrate: "001-commerce" sql: schema];
+    if postgres {
+        let upgrade = File.read("migrations/002-commerce-postgres-bigint.sql");
+        [db migrate: "002-commerce-postgres-bigint" sql: upgrade];
+    }
     let app = Api.new();
     [app get: "/catalog" use: catalog];
     [app get: "/cart" use: cart];

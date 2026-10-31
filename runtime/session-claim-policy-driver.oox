@@ -1,0 +1,32 @@
+import "session-claim-policy.oox";
+
+fn sessionClaimPolicyCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("session claim policy assertion failed");
+    }
+}
+
+fn main() {
+    let policy = SessionClaimPolicy;
+    let issuance = SessionIssuancePolicy;
+    sessionClaimPolicyCheck(String.equals([issuance duration: "+000600000" fallback: "86400000"], "600000"));
+    sessionClaimPolicyCheck(String.equals([issuance duration: "0" fallback: "86400000"], "86400000"));
+    sessionClaimPolicyCheck(String.equals([issuance duration: "18446744073709551616" fallback: "86400000"], "86400000"));
+    sessionClaimPolicyCheck(String.equals([issuance expiry: 9223372036854775807 ttl: "1" fallback: "86400000"], "9223372036854775808"));
+    sessionClaimPolicyCheck(String.equals([issuance expiry: 1 ttl: "18446744073709551615" fallback: "86400000"], "18446744073709551615"));
+    sessionClaimPolicyCheck([policy validate: "buyer" role: "admin" expiresAt: "18446744073709551615" now: 9223372036854775807]);
+    sessionClaimPolicyCheck([policy permits: "buyer" role: "admin" expiresAt: "9223372036854775808" now: 9223372036854775807 required: "admin"]);
+    if [policy future: "18446744073709551616" now: 0] {
+        Runtime.fail("overflowing session expiry accepted");
+    }
+    if [policy future: "1000" now: 1000] {
+        Runtime.fail("expired session accepted");
+    }
+    if [policy permits: "" role: "admin" expiresAt: "18446744073709551615" now: 0 required: "admin"] {
+        Runtime.fail("role permission bypassed subject validation");
+    }
+    sessionClaimPolicyCheck([policy validate: String.fromCodepoint(0) role: "" expiresAt: "1" now: 0]);
+    println("session claim policy checks passed");
+}

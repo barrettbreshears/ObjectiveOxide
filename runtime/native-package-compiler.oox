@@ -1,0 +1,123 @@
+import "native-compiler-pipeline.oox";
+import "native-package-manifest.oox";
+
+class NativePackageCompiler {
+    msg artifact path: &String -> String {
+        if String.equals(path, "compiler/ooxc.oox") { return "ooxc.oox.ooxbc"; }
+        let input = SourceCursor.new(path);
+        let output = TokenBuffer.new();
+        while [self not: [input isEmpty]] {
+            let character = [input next];
+            if String.equals(character, "/") { [output append: "__"]; } else { [output append: character]; }
+        }
+        return String.concat([output text], ".ooxbc");
+    }
+    msg not value: Bool -> Bool {
+        if value { return false; }
+        return true;
+    }
+    msg sources text: &String -> TokenBuffer {
+        let parser = NativePackageManifest;
+        let declaration = [parser parse: text];
+        if [declaration bool: "valid"] {} else { Runtime.fail("invalid native package manifest"); }
+        let graph = [declaration object: "graph"];
+        let input = SourceCursor.new([graph array: "sources"]);
+        if String.equals([input next], "[") {} else { Runtime.fail("invalid native package sources"); }
+        let codec = JsonStringCodec characters: 16384;
+        let sources = TokenBuffer.new();
+        let artifacts = NativePackageKeys;
+        while [self not: String.equals([input peek], "]")] {
+            let path = [codec read: input];
+            if String.isEmpty([codec diagnostic]) {} else { Runtime.fail("invalid native package sources"); }
+            let name = [self artifact: path];
+            if [artifacts contains: name] { Runtime.fail("native package artifact path collision"); }
+            [artifacts append: name];
+            if Config.has("package.output") {
+                if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(name)), 255)) { Runtime.fail("native package artifact filename limit exceeded"); }
+            }
+            if Number.isPositive(Number.subtract([sources count], 1023)) { Runtime.fail("native package source count limit exceeded"); }
+            [sources append: path];
+            if String.equals([input peek], ",") { [input next]; }
+        }
+        if Number.isPositive([sources count]) {} else { Runtime.fail("native package has no sources"); }
+        return sources;
+    }
+
+    msg workerArguments entry: &String -> Json {
+        let arguments = Json.array();
+        [arguments appendString: "--resource-profile"]; [arguments appendString: "compiler"];
+        [arguments appendString: "--config"]; [arguments appendString: "compiler.mode"];
+        if Config.has("package.output") { [arguments appendString: "publish"]; } else { [arguments appendString: "receipt"]; }
+        [arguments appendString: "--config"]; [arguments appendString: "compiler.input"]; [arguments appendString: entry];
+        [arguments appendString: "--execute"]; [arguments appendString: "compiler.pipeline.capture"]; [arguments appendString: Config.get("package.capture")];
+        [arguments appendString: "--execute"]; [arguments appendString: "compiler.pipeline.body"]; [arguments appendString: Config.get("package.body")];
+        [arguments appendString: "--execute-directory"]; [arguments appendString: "compiler.lowering.work"]; [arguments appendString: Config.get("package.work")];
+        [arguments appendString: "--output"]; [arguments appendString: "compiler.pipeline.entry"]; [arguments appendString: String.concat(Config.get("package.work"), "/compiler-entry.txt")];
+        [arguments appendString: "--output"]; [arguments appendString: "compiler.pipeline.receipt"]; [arguments appendString: String.concat(Config.get("package.work"), "/compiler-capture.json")];
+        if Config.has("package.output") {
+            let root = Config.get("package.output");
+            if String.startsWith(root, "/") {} else { Runtime.fail("native package output directory must be absolute"); }
+            [arguments appendString: "--config"]; [arguments appendString: "compiler.artifact.output"]; [arguments appendString: String.concat(root, String.concat("/", [self artifact: entry]))];
+            if Config.has("package.transaction") {
+                [arguments appendString: "--config"]; [arguments appendString: "compiler.artifact.output_identity"]; [arguments appendString: Directory.identity("package.stage")];
+                [arguments appendString: "--directory-read"]; [arguments appendString: "compiler.artifact.directory"]; [arguments appendString: root];
+            }
+        }
+        return arguments;
+    }
+
+    msg compile text: &String expected expected: &String {
+        let schema = CompilerStageReceipt;
+        let pin = [schema hash: expected diagnostic: "invalid package manifest pin"];
+        if String.equals(Bytes.sha256(Bytes.fromUtf8(text)), pin) {} else { Runtime.fail("package manifest digest mismatch"); }
+        let sources = [self sources: text];
+        if Config.has("package.transaction") {
+            if String.equals(Config.get("package.transaction"), "true") {} else { Runtime.fail("invalid native package transaction mode"); }
+            if Config.has("package.output") {} else { Runtime.fail("native package transaction requires output"); }
+            if String.startsWith(Config.get("package.output"), "/") {} else { Runtime.fail("native package output directory must be absolute"); }
+            if String.equals(Number.toString(Directory.createNew("package.stage")), "1") {} else { Runtime.fail("native package stage creation not acknowledged"); }
+        }
+        let pipeline = NativeCompilerPipeline;
+        let compiled = 0;
+        while [self not: [sources isEmpty]] {
+            let entry = [sources next];
+            let result = Process.runTextWithSourceDirectory("package.pipeline", [self workerArguments: entry], "compiler.lowering.work", 170000, 65536, "project", "project");
+            let artifact = [pipeline text: [pipeline child: result stage: "package"]];
+            let metadata = [schema body: artifact entry: entry];
+            let receipt = Json.object();
+            [receipt setString: "kind" value: "native-package-artifact"];
+            [receipt setNumber: "formatVersion" value: 1];
+            [receipt setString: "entry" value: entry];
+            [receipt setNumber: "bytes" value: Number.parse([metadata string: "bytes"])];
+            [receipt setString: "sha256" value: [metadata string: "sha256"]];
+            println([receipt encode]);
+            compiled = Number.add(compiled, 1);
+        }
+        if Config.has("package.transaction") {
+            if String.equals(Number.toString(Directory.publishNew("package.stage", "package.destination")), "1") {} else { Runtime.fail("native package directory publication not acknowledged"); }
+            let commit = Json.object();
+            [commit setString: "kind" value: "native-package-directory-commit"];
+            [commit setNumber: "formatVersion" value: 1];
+            [commit setString: "manifestSha256" value: pin];
+            [commit setNumber: "compiledEntries" value: compiled];
+            [commit setString: "directoryIdentity" value: Directory.identity("package.destination")];
+            println([commit encode]);
+        }
+        let report = Json.object();
+        [report setString: "kind" value: "native-package-compile-complete"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setString: "manifestSha256" value: pin];
+        [report setNumber: "compiledEntries" value: compiled];
+        [report setBool: "nativeCoordinationExecuted" value: true];
+        [report setBool: "packageArtifactsPublished" value: Config.has("package.output")];
+        [report setBool: "linkedTypecheckExecuted" value: false];
+        [report setBool: "defaultRustHostRemoved" value: false];
+        [report setBool: "productionAccepted" value: false];
+        println([report encode]);
+    }
+}
+
+fn main() {
+    let compiler = NativePackageCompiler;
+    [compiler compile: File.read("package.manifest") expected: Config.get("package.expected_sha256")];
+}

@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readCheckedFile } from './checked-file-read.mjs';
 
 // Diagnostic only: never admit these executables or export a compiler image.
 export function profileNativeBuilds(paths, { run = spawnSync, now = process.hrtime.bigint,
@@ -26,8 +27,9 @@ export function profileNativeBuilds(paths, { run = spawnSync, now = process.hrti
   const inputs = paths.map(path => {
     assert.equal(typeof path, 'string', 'invalid C source path');
     assert.ok(path.endsWith('.c') && !path.includes('\0'), 'expected C source path');
-    const bytes = readFileSync(path);
-    assert.ok(bytes.length > 0 && bytes.length <= 16 * 1024 * 1024, 'invalid C source size');
+    const bytes = readCheckedFile(path, 16 * 1024 * 1024, stat => {
+      assert.ok(stat.size > 0n, 'invalid C source size');
+    });
     return { path: resolve(path), bytes };
   });
   const scratch = mkdtempSync(join(tmpdir(), 'oxide-native-build-profile-'));

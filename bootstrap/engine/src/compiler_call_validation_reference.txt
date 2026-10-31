@@ -1,0 +1,209 @@
+    msg bytecodeValidateStaticCalls tokens: &String source sourceTokens: &String {
+        self.validationLocalScope = "";
+        self.tokenCursor = TokenCursor.new(tokens);
+        let cursor = self.tokenCursor;
+        let scopeCursor = TokenCursor.new(tokens);
+        let scopePosition = 0;
+        let scopeStart = 0;
+        let scopeDeclaration = "";
+        let scopeReady = true;
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                self.validationLocalScope = "";
+                return;
+            }
+            let token = [cursor next];
+            if String.startsWith(token, "ident ") {
+                let dot = [cursor tokenAt: 0];
+                if String.equals(dot, "dot") {
+                    let member = [cursor tokenAt: 1];
+                    if String.startsWith(member, "ident ") {
+                        let open = [cursor tokenAt: 2];
+                        if String.equals(open, "lparen") {
+                            let receiver = [self identifierName: token];
+                            let name = [self identifierName: member];
+                            let expected = [self bytecodeStaticArity: receiver member: name];
+                            if String.isEmpty(expected) {
+                                if String.equals(receiver, "Function") {
+                                    let checked = String.equals(name, "invokeAs");
+                                    if String.equals(name, "invokeAsElse") {
+                                        checked = true;
+                                    }
+                                    if checked {
+                                        if scopeReady {
+
+                                        } else {
+                                            scopePosition = [self validationScopeFor: scopeDeclaration cursor: self.tokenCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];
+                                            scopeReady = true;
+                                        }
+                                        let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                                        [self validateCheckedArgumentTypes: arguments source: sourceTokens callee: String.concat("Function.", name)];
+                                    }
+                                }
+                            } else {
+                                if scopeReady {
+
+                                } else {
+                                    scopePosition = [self validationScopeFor: scopeDeclaration cursor: self.tokenCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];
+                                    scopeReady = true;
+                                }
+                                let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                                let actual = [self bytecodeCallArity: arguments count: "0"];
+                                if String.equals(expected, actual) {
+                                    let parameterTypes = [self bytecodeStaticParameterTypes: receiver member: name];
+                                    let callee = String.concat(receiver, String.concat(".", name));
+                                    [self bytecodeValidateStaticArguments: arguments expected: parameterTypes callee: callee source: sourceTokens];
+                                } else {
+                                    if String.isEmpty(self.unknownType) {
+                                        let callee = String.concat(receiver, String.concat(".", name));
+                                        self.unknownType = String.concat("function ", String.concat(callee, String.concat(" expects ", String.concat(expected, String.concat(" arguments, got ", actual)))));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if String.equals(token, "ident Tool") {
+                    let dot = [self.tokenCursor tokenAt: 0];
+                    if String.equals(dot, "dot") {
+                        let member = [self.tokenCursor tokenAt: 1];
+                        let open = [self.tokenCursor tokenAt: 2];
+                        if String.equals(member, "ident register") {
+                            if String.equals(open, "lparen") {
+                                let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                                let actual = [self bytecodeCallArity: arguments count: "0"];
+                                if String.equals(actual, "2") {
+                                    [self bytecodeValidateStringArgument: String.firstLine(arguments) callee: "Tool.register" source: sourceTokens];
+                                    [self bytecodeValidateToolHandlerArgument: String.firstLine([self bytecodeAfterFirstArgument: arguments])];
+                                } else {
+                                    if String.isEmpty(self.unknownType) {
+                                        self.unknownType = String.concat("function Tool.register expects 2 arguments, got ", actual);
+                                    }
+                                }
+                            }
+                        }
+                        if String.equals(member, "ident named") {
+                            if String.equals(open, "lparen") {
+                                let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                                let actual = [self bytecodeCallArity: arguments count: "0"];
+                                if String.equals(actual, "1") {
+                                    [self bytecodeValidateStringArgument: String.firstLine(arguments) callee: "Tool.named" source: sourceTokens];
+                                } else {
+                                    if String.isEmpty(self.unknownType) {
+                                        self.unknownType = String.concat("function Tool.named expects 1 arguments, got ", actual);
+                                    }
+                                }
+                            }
+                        }
+                        if String.equals(member, "ident available") {
+                            if String.equals(open, "lparen") {
+                                let arguments = String.afterFirstLine([self.tokenCursor callTokensAfter: 2]);
+                                let actual = [self bytecodeCallArity: arguments count: "0"];
+                                if String.equals(actual, "0") {
+
+                                } else {
+                                    if String.isEmpty(self.unknownType) {
+                                        self.unknownType = String.concat("function Tool.available expects 0 arguments, got ", actual);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                let declaration = false;
+                if String.contains("fn\nmsg\ninit", token) {
+                    declaration = String.equals(token, "fn");
+                    if String.equals(token, "msg") {
+                        declaration = true;
+                    }
+                    if String.equals(token, "init") {
+                        declaration = true;
+                    }
+                }
+                if declaration {
+                    scopeDeclaration = String.concat(token, "");
+                    scopeStart = [cursor position];
+                    scopeReady = false;
+                }
+            }
+        }
+        self.validationLocalScope = "";
+    }
+
+    msg bytecodeValidateFunctionCalls tokens: &String source sourceTokens: &String previous previousToken: &String {
+        self.validationLocalScope = "";
+        self.tokenCursor = TokenCursor.new(tokens);
+        let cursor = self.tokenCursor;
+        let scopeCursor = TokenCursor.new(tokens);
+        let scopePosition = 0;
+        let scopeStart = 0;
+        self.bytecodePreviousToken = String.concat(previousToken, "");
+        let previous = String.concat(previousToken, "");
+        let scopeDeclaration = "";
+        let scopeReady = false;
+        let scanning = true;
+        while scanning {
+            if [cursor isEmpty] {
+                self.bytecodePreviousToken = String.concat(previous, "");
+                self.validationLocalScope = "";
+                return;
+            }
+            let token = [cursor next];
+            if String.startsWith(token, "ident ") {
+                let open = [cursor peek];
+                if String.equals(previous, "fn") {
+
+                } else {
+                    if String.equals(open, "lparen") {
+                        if String.equals(previous, "dot") {
+
+                        } else {
+                            let name = [self identifierName: token];
+                            if [self hasDeclaredName: name records: self.bytecodeFunctionNames] {
+                                if scopeReady {
+
+                                } else {
+                                    scopePosition = [self validationScopeFor: scopeDeclaration cursor: self.tokenCursor position: scopeStart scope: scopeCursor captured: scopePosition source: tokens];
+                                    scopeReady = true;
+                                }
+                                let tail = [self.tokenCursor callTokens];
+                                let parameters = [self bytecodeFunctionParameterNamesFor: sourceTokens name: name];
+                                let expected = [self parameterArity: parameters count: "0"];
+                                let actual = [self bytecodeCallArity: String.afterFirstLine(tail) count: "0"];
+                                if String.equals(expected, actual) {
+                                    let expectedTypes = [self bytecodeFunctionParameterTypesFor: sourceTokens name: name];
+                                    [self bytecodeValidateFunctionArguments: String.afterFirstLine(tail) expected: expectedTypes callee: name source: sourceTokens];
+                                } else {
+                                    if String.isEmpty(self.unknownType) {
+                                        let prefix = String.concat("function ", String.concat(name, " expects "));
+                                        self.unknownType = String.concat(prefix, String.concat(expected, String.concat(" arguments, got ", actual)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                let declaration = false;
+                if String.contains("fn\nmsg\ninit", token) {
+                    declaration = String.equals(token, "fn");
+                    if String.equals(token, "msg") {
+                        declaration = true;
+                    }
+                    if String.equals(token, "init") {
+                        declaration = true;
+                    }
+                }
+                if declaration {
+                    scopeDeclaration = String.concat(token, "");
+                    scopeStart = [cursor position];
+                    scopeReady = false;
+                }
+            }
+            previous = token;
+        }
+        self.validationLocalScope = "";
+    }
+

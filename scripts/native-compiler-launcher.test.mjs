@@ -228,6 +228,21 @@ test('native serve forwards new-directory authority without compiler exposure', 
   assert.equal(invoke(['serve', source, '--', '--listen', '127.0.0.1:0', '100', '--directory-new', 'tree']).status, 64);
 });
 
+test('native source-directory authority is literal and confined to application arguments', t => {
+  const c = '#define _POSIX_C_SOURCE 200809L\n#include <stdio.h>\nint main(int argc,char **argv){for(int i=1;i<argc;i++)printf("<%s>\\n",argv[i]);return 0;}';
+  const { root, source, invoke } = setup(t, mockBuild(c));
+  const locator = 'path with spaces;$(touch injected)';
+  for (const mode of ['run', 'serve']) {
+    const listener = mode === 'serve' ? ['--listen', '127.0.0.1:0', '100'] : [];
+    const result = invoke([mode, source, '--', ...listener, '--source-directory', 'project', locator]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.endsWith(`<--source-directory>\n<project>\n<${locator}>\n`));
+    assert.equal(existsSync(join(root, 'injected')), false);
+  }
+  assert.equal(invoke(['run', source, '--source-directory', 'project', locator]).status, 64);
+  assert.equal(invoke(['serve', source, '--', '--listen', '127.0.0.1:0', '100', '--source-directory', 'project']).status, 64);
+});
+
 test('native run and build link the selected platform digest provider', t => {
   const c = '#define _POSIX_C_SOURCE 200809L\n#define OOX_LINK_CRYPTO 1\n#include <stdio.h>\n#ifdef __APPLE__\n#include <CommonCrypto/CommonDigest.h>\n#else\n#include <openssl/sha.h>\n#endif\nint main(void){unsigned char digest[32];\n#ifdef __APPLE__\nif(!CC_SHA256("abc",3,digest))return 1;\n#else\nif(!SHA256((const unsigned char *)"abc",3,digest))return 1;\n#endif\nfor(int i=0;i<32;i++)printf("%02x",digest[i]);puts("");return 0;}';
   const { root, source, invoke } = setup(t, mockBuild(c));

@@ -11,6 +11,47 @@ import { imageSources, verifyCompilerImage } from './native-compiler-image.mjs';
 import { checkSlowClientEvidence, checkQueuedClientEvidence } from './native-tcp-smoke.mjs';
 import { parseResourceReport } from './native-resource-report.mjs';
 
+export function requireSilentSoakPeer(socket) {
+  const data = bytes => {
+    if (Buffer.isBuffer(bytes) && bytes.length === 0) return;
+    socket.off('data', data);
+    socket.destroy(new Error('unexpected slow-peer response'));
+  };
+  socket.on('data', data);
+  socket.once('close', () => socket.off('data', data));
+}
+
+export function readSoakResponse(socket, maximumBytes) {
+  assert.ok(Number.isSafeInteger(maximumBytes) && maximumBytes >= 0 && maximumBytes <= 65536,
+    'invalid soak response byte limit');
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0, settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      socket.setTimeout(0);
+      socket.off('data', data); socket.off('end', end);
+      socket.off('error', failed); socket.off('close', closed);
+      if (error) { reject(error); socket.destroy(); }
+      else resolve(value);
+    };
+    const failed = error => finish(error);
+    const closed = () => finish(new Error('connection closed before response EOF'));
+    const end = () => finish(null, Buffer.concat(chunks, size).toString('utf8'));
+    const data = bytes => {
+      if (!Buffer.isBuffer(bytes) || bytes.length > maximumBytes - size) {
+        finish(new Error('soak response byte limit exceeded')); return;
+      }
+      size += bytes.length;
+      if (bytes.length) chunks.push(Buffer.from(bytes));
+    };
+    socket.on('data', data); socket.once('end', end);
+    socket.once('error', failed); socket.once('close', closed);
+    socket.setTimeout(10000, () => finish(new Error('request timeout')));
+  });
+}
+
 export function checkKernelResources(stderr) {
   const report = parseResourceReport(stderr);
   assert.equal(report.exitCode, 0);
@@ -251,7 +292,7 @@ const cases = [
   ['GET /broken HTTP/1.1\r\nHost:x\r\n\r\n', wire(500, 'Internal Server Error')],
 ];
 
-export async function verifyServiceSoak(imageDirectory, { concurrent = false, slowClients = false, queuedSlowClients = false, queuedShutdown = false, peakResources = false, descriptorLimit = null, addressSpaceMiB = null } = {}) {
+export async function verifyServiceSoak(imageDirectory, { concurrent = false, slowClients = false, queuedSlowClients = false, queuedShutdown = false, peakResources = false, descriptorLimit = null, addressSpaceMiB = null, cpuSeconds = null } = {}) {
   assert.equal(typeof peakResources, 'boolean');
   assert.ok(descriptorLimit === null || (Number.isSafeInteger(descriptorLimit)
     && descriptorLimit >= 16 && descriptorLimit <= 1024), 'invalid descriptor limit');
@@ -260,6 +301,9 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
     && addressSpaceMiB >= 64 && addressSpaceMiB <= 4096), 'invalid address-space limit');
   assert.ok(addressSpaceMiB === null || peakResources, 'address-space limit requires resource probe');
   assert.ok(addressSpaceMiB === null || process.platform === 'linux', 'address-space limit requires Linux');
+  assert.ok(cpuSeconds === null || (Number.isSafeInteger(cpuSeconds)
+    && cpuSeconds >= 1 && cpuSeconds <= 190), 'invalid CPU limit');
+  assert.ok(cpuSeconds === null || peakResources, 'CPU limit requires resource probe');
   assert.equal(typeof concurrent, 'boolean');
   assert.equal(typeof slowClients, 'boolean');
   assert.equal(typeof queuedSlowClients, 'boolean');
@@ -316,7 +360,8 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
       checkResourceProbeIdentity(resourceProbe);
     }
     const probeArgs = [...(descriptorLimit === null ? [] : ['--fd-limit', String(descriptorLimit)]),
-      ...(addressSpaceMiB === null ? [] : ['--address-space-mib', String(addressSpaceMiB)]), '--pid-fd-3', program, ...args];
+      ...(addressSpaceMiB === null ? [] : ['--address-space-mib', String(addressSpaceMiB)]),
+      ...(cpuSeconds === null ? [] : ['--cpu-seconds', String(cpuSeconds)]), '--pid-fd-3', program, ...args];
     child = spawn(peakResources ? probe : program, peakResources ? probeArgs : args,
       { cwd: scratch, env, stdio: peakResources ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
@@ -357,15 +402,9 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
       sockets.add(socket);
       peakClientSockets = Math.max(peakClientSockets, sockets.size);
       try {
-        const received = await new Promise((resolve, reject) => {
-          const chunks = [];
-          socket.setTimeout(10000, () => socket.destroy(new Error('request timeout')));
-          socket.on('data', bytes => chunks.push(bytes));
-          socket.once('error', reject);
-          socket.once('end', () => resolve(Buffer.concat(chunks).toString()));
-          socket.once('close', () => reject(new Error('connection closed before response EOF')));
-          socket.once('connect', () => { onConnect(performance.now()); socket.end(request); });
-        });
+        const response = readSoakResponse(socket, Buffer.byteLength(expected));
+        socket.once('connect', () => { onConnect(performance.now()); socket.end(request); });
+        const received = await response;
         const latencyMs = performance.now() - requestStarted;
         assert.equal(received, expected, 'wire mismatch at request ' + requests);
         latencies[caseIndex].push(latencyMs);
@@ -385,11 +424,11 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
         for (let i = 0; i < queuedSlowWorkload.peers; i++) {
           const socket = createConnection({ host: '127.0.0.1', port });
           sockets.add(socket);
-          const peer = { socket, writes: [], chunks: [] };
+          const peer = { socket, writes: [] };
           peers.push(peer);
           const connected = new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject); });
           peer.finished = new Promise((resolve, reject) => {
-            socket.on('data', bytes => peer.chunks.push(bytes));
+            requireSilentSoakPeer(socket);
             socket.once('error', reject);
             socket.once('end', () => socket.end());
             socket.once('close', () => { peer.elapsedMs = performance.now() - started; resolve(); });
@@ -407,7 +446,7 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
         const result = await healthy;
         if (result.error) throw result.error;
         queuedSlowRounds.push({ batch: batchIndex, queuedAtMs, healthyClosedMs, healthyRequests: requests - before,
-          peers: peers.map(peer => ({ elapsedMs: peer.elapsedMs, writes: peer.writes, responseBytes: Buffer.concat(peer.chunks).length })) });
+          peers: peers.map(peer => ({ elapsedMs: peer.elapsedMs, writes: peer.writes, responseBytes: 0 })) });
       } finally {
         for (const peer of peers) {
           clearInterval(peer.interval); clearTimeout(peer.watchdog);
@@ -421,11 +460,11 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
       const socket = createConnection({ host: '127.0.0.1', port });
       sockets.add(socket);
       let interval, watchdog, healthy, elapsedMs, queuedAtMs, healthyClosedMs;
-      const writes = [], chunks = [];
+      const writes = [];
       const started = performance.now();
       const before = requests;
       const finished = new Promise((resolve, reject) => {
-        socket.on('data', bytes => chunks.push(bytes));
+        requireSilentSoakPeer(socket);
         socket.once('error', reject);
         socket.once('end', () => socket.end());
         socket.once('close', () => { elapsedMs = performance.now() - started; resolve(); });
@@ -445,7 +484,7 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
         const result = await healthy;
         if (result.error) throw result.error;
         const round = { batch: batchIndex, elapsedMs, queuedAtMs, healthyClosedMs, writes,
-          responseBytes: Buffer.concat(chunks).length, healthyRequests: requests - before };
+          responseBytes: 0, healthyRequests: requests - before };
         slowRounds.push(round);
       } finally {
         clearInterval(interval); clearTimeout(watchdog);
@@ -520,6 +559,12 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
       report.addressSpaceMiBRequested = addressSpaceMiB;
       report.addressSpacePolicy = 'linux-child-only-never-raise-inherited-soft-or-hard';
     }
+    if (cpuSeconds !== null) {
+      report.cpuSecondsRequested = cpuSeconds;
+      report.cpuLimitPolicy = 'child-only-never-raise-inherited-soft-or-hard';
+      report.cpuEnforcement = process.platform === 'darwin'
+        ? 'darwin-owned-leader-sampling-10ms-and-rlimit-cpu' : 'kernel-rlimit-cpu';
+    }
     checkLatencyEvidence(report);
     return report;
   } finally {
@@ -538,9 +583,10 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
 
 export function parseSoakOptions(args) {
   const modes = ['--concurrent', '--slow-clients', '--queued-slow-clients', '--queued-shutdown'];
-  assert.ok(Array.isArray(args) && args.length <= 4 && new Set(args).size === args.length &&
+  assert.ok(Array.isArray(args) && args.length <= 5 && new Set(args).size === args.length &&
     args.every(arg => typeof arg === 'string' && (modes.includes(arg) || arg === '--peak-resources'
-      || /^--fd-limit=[1-9][0-9]*$/.test(arg) || /^--address-space-mib=[1-9][0-9]*$/.test(arg))) &&
+      || /^--fd-limit=[1-9][0-9]*$/.test(arg) || /^--address-space-mib=[1-9][0-9]*$/.test(arg)
+      || /^--cpu-seconds=[1-9][0-9]*$/.test(arg))) &&
     args.filter(arg => modes.includes(arg)).length <= 1, 'invalid soak options');
   const descriptorOptions = args.filter(arg => arg.startsWith('--fd-limit='));
   assert.ok(descriptorOptions.length <= 1, 'duplicate descriptor limit');
@@ -555,14 +601,20 @@ export function parseSoakOptions(args) {
     && addressSpaceMiB >= 64 && addressSpaceMiB <= 4096), 'invalid address-space limit');
   assert.ok(addressSpaceMiB === null || args.includes('--peak-resources'), 'address-space limit requires resource probe');
   assert.ok(addressSpaceMiB === null || process.platform === 'linux', 'address-space limit requires Linux');
+  const cpuOptions = args.filter(arg => arg.startsWith('--cpu-seconds='));
+  assert.ok(cpuOptions.length <= 1, 'duplicate CPU limit');
+  const cpuSeconds = cpuOptions.length ? Number(cpuOptions[0].slice('--cpu-seconds='.length)) : null;
+  assert.ok(cpuSeconds === null || (Number.isSafeInteger(cpuSeconds)
+    && cpuSeconds >= 1 && cpuSeconds <= 190), 'invalid CPU limit');
+  assert.ok(cpuSeconds === null || args.includes('--peak-resources'), 'CPU limit requires resource probe');
   const mode = args.find(arg => modes.includes(arg));
   return { concurrent: args.length > 0, slowClients: modes.slice(1).includes(mode),
     queuedSlowClients: modes.slice(2).includes(mode), queuedShutdown: mode === '--queued-shutdown',
-    peakResources: args.includes('--peak-resources'), descriptorLimit, addressSpaceMiB };
+    peakResources: args.includes('--peak-resources'), descriptorLimit, addressSpaceMiB, cpuSeconds };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   assert.ok(process.argv.length >= 3,
-    'usage: node native-service-soak.mjs <native-image> [--concurrent|--slow-clients|--queued-slow-clients|--queued-shutdown] [--peak-resources] [--fd-limit=16..1024] [--address-space-mib=64..4096]');
+    'usage: node native-service-soak.mjs <native-image> [--concurrent|--slow-clients|--queued-slow-clients|--queued-shutdown] [--peak-resources] [--fd-limit=16..1024] [--address-space-mib=64..4096] [--cpu-seconds=1..190]');
   console.log(JSON.stringify(await verifyServiceSoak(process.argv[2], parseSoakOptions(process.argv.slice(3))), null, 2));
 }

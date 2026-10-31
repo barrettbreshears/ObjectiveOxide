@@ -4,6 +4,18 @@ import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCheckedFile } from './checked-file-read.mjs';
+import { parseUniqueJson } from './unique-json.mjs';
+
+// Legacy image tooling must not require the staged verifier's dependency graph.
+export async function verifyStagedCompilerImage(...args) {
+  const staged = await import('./native-pipeline-image-admission.mjs');
+  return staged.verifyStagedCompilerImage(...args);
+}
+
+export async function publishStagedCompilerImage(...args) {
+  const staged = await import('./native-pipeline-image-publication.mjs');
+  return staged.publishStagedCompilerImage(...args);
+}
 
 export const imageSources = ['oox-native.oox', 'compiler/ooxc.oox',
   'runtime/native-c.oox', 'runtime/json-string-codec.oox'];
@@ -161,15 +173,18 @@ export function writeCompilerImage(destination, { binary, cSource, artifact, sou
       const stat = regular(path);
       assert.ok(stat.size > 0 && stat.size <= 16384, 'invalid published manifest size');
       assert.equal(stat.mode & 0o7777, 0o600, 'invalid published manifest permissions');
-      const encoded = readFileSync(path);
+      const encoded = readCheckedFile(path, 16384, admitted => {
+        assert.ok(admitted.size > 0n, 'invalid published manifest size');
+        assert.equal(admitted.mode & 0o7777n, 0o600n, 'invalid published manifest permissions');
+      });
       assert.ok(encoded.length > 0 && encoded.length <= 16384, 'invalid published manifest size');
-      assert.deepEqual(JSON.parse(encoded), manifest, 'native manifest metadata differs');
+      assert.deepEqual(parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(encoded)), manifest, 'native manifest metadata differs');
     } else {
       let encoded;
       if (manifestWriter) {
         encoded = manifestWriter(destination);
         assert.ok(Buffer.isBuffer(encoded) && encoded.length > 0 && encoded.length <= 16384, 'invalid native manifest output');
-        assert.deepEqual(JSON.parse(encoded), manifest, 'native manifest metadata differs');
+        assert.deepEqual(parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(encoded)), manifest, 'native manifest metadata differs');
       } else {
         encoded = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
       }
@@ -203,7 +218,7 @@ export function verifyCompilerImage(destination) {
   for (const path of directories) regular(join(destination, path), true);
   regular(join(destination, 'manifest.json'));
   const manifestBytes = readCheckedFile(join(destination, 'manifest.json'), 2 * 1024 * 1024);
-  const manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
+  const manifest = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(manifestBytes));
   assert.ok(manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest), 'invalid image manifest object');
   assert.ok([1, 2, 3].includes(manifest.formatVersion), 'unsupported compiler image format');
   exactKeys(manifest, manifest.formatVersion === 1 ? manifestKeys
@@ -241,7 +256,7 @@ export function verifyCompilerImage(destination) {
     if (record.path !== 'bin/oox-native') new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     files.set(record.path, bytes);
   }
-  const report = JSON.parse(new TextDecoder('utf-8', { fatal: true })
+  const report = parseUniqueJson(new TextDecoder('utf-8', { fatal: true })
     .decode(files.get('share/bootstrap-verification.json')));
   assert.equal(manifest.platform, report.platform);
   assert.equal(manifest.architecture, report.architecture);

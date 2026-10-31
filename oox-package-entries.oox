@@ -23,23 +23,29 @@ class NativePackageEntries {
         if [self not: [admission bool: "valid"]] {
             return [self rejected: [admission string: "error"]];
         }
-        let source = NativePackageSources;
         let graph = imports.graph;
         let roles = [graph object: "sourceRoles"];
-        let members = TokenBuffer.new();
-        let allowed = NativePackageKeys;
-        [source paths: [graph array: "sources"] buffer: members keys: allowed];
+        let allowed = imports.packageAllowed;
         let roots = TokenBuffer.new();
-        let rootKeys = NativePackageKeys;
-        [source paths: [graph array: "entrySources"] buffer: roots keys: rootKeys];
-        if [self not: String.isEmpty(source.error)] {
-            return [self rejected: source.error];
+        let members = TokenCursor.new([imports.roots string: "package"]);
+        while [self not: [members isEmpty]] {
+            let path = [members next];
+            let role = [roles string: path];
+            if String.equals(role, "application") {
+                [roots append: path];
+            } else {
+                if String.equals(role, "example") {
+                    [roots append: path];
+                }
+            }
         }
         let input = TokenCursor.new([roots join]);
         let entries = Json.object();
+        let visited = NativePackageKeys;
         while [self not: [input isEmpty]] {
             let path = [input next];
-            let visited = NativePackageKeys;
+            visited.buckets = Json.object();
+            visited.names = "\n";
             let order = TokenBuffer.new();
             [imports visit: path allowed: allowed visited: visited ancestors: "" depth: 0 order: order];
             if [self not: String.isEmpty(imports.error)] {

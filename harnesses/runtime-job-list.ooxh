@@ -1,0 +1,4 @@
+name "language-owned job list selection"
+check conformance ../runtime/job-list-driver.oox
+check bootstrap-vm ../runtime/job-list-driver.oox
+expect-output "job list selection checks passed"

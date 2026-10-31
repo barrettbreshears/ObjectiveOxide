@@ -13,4 +13,81 @@ fn main() {
     println([vm execute: module]);
     println([vm setting: "mode" value: "this value exceeds the budget"]);
     println([vm execute: module]);
+    let probe = ScalarVm limit: 1000;
+    println([probe setting: "present" value: ""]);
+    println([probe setting: "" value: ""]);
+    println([probe setting: "雪\n" value: ""]);
+    println([probe setting: "session.secret" value: "private"]);
+    let contains = "oox-bytecode 1\nmodule presence\nentry main\nfn main\npush_string \"present\"\ncall Config.has 1\ncall println 1\npop\npush_string \"host.secret\"\ncall Config.has 1\ncall println 1\npop\npush_string \"missing\"\ncall Config.has 1\ncall println 1\npop\npush_string \"new\"\ncall Config.has 1\ncall println 1\npop\npush_string \"new\"\npush_string \"\"\ncall Config.set 2\npop\npush_string \"new\"\ncall Config.has 1\ncall println 1\npop\npush_string \"\"\ncall Config.has 1\ncall println 1\npop\npush_string \"雪\\n\"\ncall Config.has 1\ncall println 1\npop\nend";
+    println([probe execute: contains]);
+    println([probe execute: contains]);
+    println([probe execute: "oox-bytecode 1\nmodule wrong-key\nentry main\nfn main\npush_number 1\ncall Config.has 1\nend"]);
+    println([probe execute: "oox-bytecode 1\nmodule wrong-arity\nentry main\nfn main\npush_string \"present\"\ncall Config.has 0\nend"]);
+    println([probe execute: "oox-bytecode 1\nmodule underflow\nentry main\nfn main\ncall Config.has 1\nend"]);
+    println([probe execute: contains]);
+    let protectedKeys = TokenCursor.new("session.secret\npayment.webhook_secret\npayment.provider_secret\nserver.admin_token");
+    let scanning = true;
+    while scanning {
+        if [protectedKeys isEmpty] {
+            scanning = false;
+        } else {
+            let key = [protectedKeys next];
+            let rejected = String.concat("oox-bytecode 1\nmodule protected\nentry main\nfn main\npush_string \"", String.concat(key, "\"\ncall Config.has 1\nend"));
+            println([probe execute: rejected]);
+        }
+    }
+    println([probe execute: contains]);
+
+    let vault = ScalarVm limit: 1000;
+    println([vault secret: "custom" value: String.concat("fixture\n", String.concat(String.fromCodepoint(0), "雪"))]);
+    println([vault missingSecret: "missing"]);
+    println([vault secret: "empty" value: ""]);
+    println([vault setting: "custom" value: "public-shadow"]);
+    println([vault setting: "publicOnly" value: "public-only"]);
+    let privateModule = "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Secret.bound 1\ncall println 1\npop\npush_string \"missing\"\ncall Secret.bound 1\ncall println 1\npop\npush_string \"empty\"\ncall Secret.bound 1\ncall println 1\npop\npush_string \"absent\"\ncall Secret.bound 1\ncall println 1\npop\npush_string \"custom\"\ncall Secret.require 1\npush_string \"fixture\\n\\u0000雪\"\ncall String.equals 2\ncall println 1\npop\npush_string \"empty\"\ncall Secret.require 1\ncall String.isEmpty 1\ncall println 1\npop\npush_string \"publicOnly\"\ncall Secret.bound 1\ncall println 1\npop\npush_string \"parent.private\"\ncall Secret.bound 1\ncall println 1\npop\npush_string \"missing\"\ncall Secret.bound 1\njump_if_false wrong\npush_string \"absent\"\ncall Secret.bound 1\njump_if_false typed\nlabel wrong\npush_string \"wrong-private-bool\"\ncall println 1\npop\njump done\nlabel typed\npush_string \"typed-private\"\ncall println 1\npop\nlabel done\nend";
+    println([vault execute: privateModule]);
+    println([vault execute: privateModule]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"missing\"\ncall Secret.require 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"absent\"\ncall Secret.require 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"publicOnly\"\ncall Secret.require 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Config.get 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Config.has 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\npush_string \"replacement\"\ncall Config.set 2\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"missing\"\ncall Config.get 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"missing\"\ncall Config.has 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"missing\"\npush_string \"replacement\"\ncall Config.set 2\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\npush_string \"replacement\"\ncall Secret.set 2\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_number 1\ncall Secret.bound 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_number 1\ncall Secret.require 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\ncall Secret.bound 0\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\ncall Secret.require 1\nend"]);
+    println([vault execute: privateModule]);
+    println([vault secret: "custom" value: "rotated"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Secret.require 1\npush_string \"rotated\"\ncall String.equals 2\ncall println 1\npop\nend"]);
+    println([vault missingSecret: "custom"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Secret.bound 1\ncall println 1\npop\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Secret.require 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Config.has 1\nend"]);
+    println([vault secret: "custom" value: ""]);
+    println([vault execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"custom\"\ncall Secret.require 1\ncall String.isEmpty 1\ncall println 1\npop\nend"]);
+    let limited = ScalarVm limit: 1000;
+    [limited secretLimits: 1 characters: 15];
+    println([limited secret: "a" value: "x"]);
+    println([limited secret: "b" value: ""]);
+    println([limited secret: "a" value: "xx"]);
+    println([limited execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"a\"\ncall Secret.require 1\npush_string \"x\"\ncall String.equals 2\ncall println 1\npop\nend"]);
+    [limited secretLimits: 0 characters: 15];
+    println([limited execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"a\"\ncall Secret.require 1\npush_string \"x\"\ncall String.equals 2\ncall println 1\npop\nend"]);
+    [limited secretLimits: 1 characters: 14];
+    println([limited execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"a\"\ncall Secret.require 1\npush_string \"x\"\ncall String.equals 2\ncall println 1\npop\nend"]);
+    [limited secretLimits: 1 characters: 15];
+    println([limited execute: "oox-bytecode 1\nmodule private-configuration\nentry main\nfn main\npush_string \"a\"\ncall Secret.require 1\npush_string \"x\"\ncall String.equals 2\ncall println 1\npop\nend"]);
+
+    let privateKey = String.concat("custom\n", String.concat(String.fromCodepoint(0), "雪"));
+    println([vault missingSecret: privateKey]);
+    println([vault execute: "oox-bytecode 1\nmodule private-key\nentry main\nfn main\npush_string \"custom\\n\\u0000雪\"\ncall Secret.bound 1\ncall println 1\npop\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-key\nentry main\nfn main\npush_string \"custom\\n\\u0000雪\"\ncall Secret.require 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-key\nentry main\nfn main\npush_string \"custom\\n\\u0000雪\"\ncall Config.get 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-key\nentry main\nfn main\npush_string \"custom\\n\\u0000雪\"\ncall Config.has 1\nend"]);
+    println([vault execute: "oox-bytecode 1\nmodule private-key\nentry main\nfn main\npush_string \"custom\\n\\u0000雪\"\npush_string \"replacement\"\ncall Config.set 2\nend"]);
 }

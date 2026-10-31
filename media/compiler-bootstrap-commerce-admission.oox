@@ -1,0 +1,11 @@
+import "../compiler/ooxc.oox";
+
+fn main() {
+    let compiler = OxCompiler target: "oox-ir";
+    let artifact = [compiler bytecodeText: Config.get("compiler.input")];
+    println(String.startsWith(artifact, "oox-bytecode 1\n"));
+    println(String.contains(artifact, "call Payment.createCheckout 4\n"));
+    println(String.contains(artifact, "capability configuration\n"));
+    println(String.contains(artifact, "capability server\n"));
+    println(String.contains(artifact, "entry main\n"));
+}

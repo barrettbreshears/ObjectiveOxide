@@ -1,0 +1,628 @@
+use super::*;
+
+fn capture_vm() -> BytecodeVm {
+    let mut program = Parser::new("fn main() {}")
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    for source in [
+        include_str!("../../../compiler/ooxc.oox"),
+        include_str!("../../../runtime/json-string-codec.oox"),
+        include_str!("../../../runtime/import-graph.oox"),
+        include_str!("../../../runtime/source-path.oox"),
+        include_str!("../../../runtime/source-syntax.oox"),
+        include_str!("../../../runtime/json-syntax-parser.oox"),
+        include_str!("../../../runtime/compiler-stage-receipt.oox"),
+        include_str!("../../../oox-captured-bytecode.oox"),
+        include_str!("../../../oox-source-collector.oox"),
+        include_str!("../../../oox-captured-compiler.oox"),
+    ] {
+        program.items.extend(
+            Parser::new(source)
+                .unwrap()
+                .parse_program()
+                .unwrap()
+                .items
+                .into_iter()
+                .filter(|item| {
+                    !matches!(item, crate::ast::Item::Import(_))
+                        && !matches!(item, crate::ast::Item::Function(f) if f.name == "main")
+                }),
+        );
+    }
+    program
+        .items
+        .retain(|item| !matches!(item, crate::ast::Item::Function(f) if f.name == "main"));
+    program.items.extend(
+        Parser::new(include_str!("../../../oox-captured-compiler.oox"))
+            .unwrap()
+            .parse_program()
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|item| matches!(item, crate::ast::Item::Function(f) if f.name == "main")),
+    );
+    typecheck_program(&program).unwrap();
+    BytecodeVm::parse(
+        &compiler_bytecode_summary(&program),
+        HashMap::from([("runtime.max_call_depth".into(), "256".into())]),
+    )
+    .unwrap()
+}
+
+fn capture_string(value: &str) -> BytecodeValue {
+    BytecodeValue::String(value.into())
+}
+fn capture_json(value: JsonValue) -> BytecodeValue {
+    BytecodeValue::Json(Rc::new(RefCell::new(value)))
+}
+fn capture_send(
+    vm: &mut BytecodeVm,
+    receiver: &BytecodeValue,
+    selector: &str,
+    args: Vec<BytecodeValue>,
+) -> Result<BytecodeValue, String> {
+    vm.instruction_steps = 0;
+    vm.execution_started_at = Instant::now();
+    vm.send_bytecode_message(receiver.clone(), selector, args)
+}
+
+// Model the successful collector publication from immutable test snapshots; no
+// directory host is substituted or added to the production adapter.
+fn captured_fixture(vm: &mut BytecodeVm, files: &[(&str, &str)]) -> BytecodeValue {
+    fn visit(
+        path: &str,
+        files: &[(&str, &str)],
+        preorder: &mut Vec<String>,
+        postorder: &mut Vec<String>,
+    ) {
+        if preorder.iter().any(|p| p == path) {
+            return;
+        }
+        preorder.push(path.into());
+        let text = files.iter().find(|(p, _)| *p == path).unwrap().1;
+        let base = path
+            .rsplit_once('/')
+            .map(|(p, _)| format!("{p}/"))
+            .unwrap_or_default();
+        for item in Parser::new(text).unwrap().parse_program().unwrap().items {
+            if let crate::ast::Item::Import(i) = item {
+                visit(&format!("{base}{}", i.path), files, preorder, postorder);
+            }
+        }
+        postorder.push(path.into());
+    }
+    let mut preorder = Vec::new();
+    let mut postorder = Vec::new();
+    visit("main.oox", files, &mut preorder, &mut postorder);
+    let mut paths = JsonMap::new();
+    let compiler = vm
+        .construct_bytecode_object("OxCompiler", vec![capture_string("oox-ir")])
+        .unwrap();
+    let mut indices = JsonMap::new();
+    let mut snapshots = JsonMap::new();
+    for (index, path) in preorder.iter().enumerate() {
+        let text = files.iter().find(|(p, _)| *p == path).unwrap().1;
+        let imports = Parser::new(text)
+            .unwrap()
+            .parse_program()
+            .unwrap()
+            .items
+            .into_iter()
+            .filter_map(|i| match i {
+                crate::ast::Item::Import(i) => Some(i.path),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        paths.insert(index.to_string(), JsonValue::String(path.clone()));
+        indices.insert(path.clone(), JsonValue::String(index.to_string()));
+        let BytecodeValue::String(lexical) =
+            capture_send(vm, &compiler, "lex:", vec![capture_string(text)]).unwrap()
+        else {
+            panic!("expected lexical tokens")
+        };
+        snapshots.insert(index.to_string(), serde_json::json!({"path":path,"text":text,"imports":imports,"lexical":lexical,"bytes":text.len(),"identity":format!("fixture:{index}")}));
+    }
+    let collector = vm
+        .construct_bytecode_object("NativeSourceCollector", vec![])
+        .unwrap();
+    for (field, value) in [
+        ("paths", capture_json(JsonValue::Object(paths))),
+        ("indices", capture_json(JsonValue::Object(indices))),
+        ("snapshots", capture_json(JsonValue::Object(snapshots))),
+        ("knownPaths", capture_string(&(preorder.join("\n") + "\n"))),
+        ("nextIndex", BytecodeValue::Number(preorder.len() as i64)),
+        (
+            "emittedPaths",
+            capture_string(&(postorder.join("\n") + "\n")),
+        ),
+        ("successful", BytecodeValue::Bool(true)),
+        ("error", capture_string("")),
+    ] {
+        vm.set_bytecode_object_field(collector.clone(), field, value)
+            .unwrap();
+    }
+    collector
+}
+
+#[test]
+fn compiler_capture_preserves_complete_output_without_rereading_sources() {
+    let mut vm = capture_vm();
+    let adapter = vm
+        .construct_bytecode_object("CapturedCompiler", vec![])
+        .unwrap();
+    let cases: Vec<Vec<(&str, &str)>> = vec![
+        vec![("main.oox", "fn main() -> String { return \"simple\"; }")],
+        vec![
+            (
+                "main.oox",
+                "import \"lib.oox\";\nfn main() -> String { return value(); }",
+            ),
+            (
+                "lib.oox",
+                "fn value() -> String { return \"library\"; }\nfn main() { println(\"remove\"); }",
+            ),
+        ],
+        vec![
+            (
+                "main.oox",
+                "import \"left.oox\"; import \"right.oox\";\nfn main() -> String { return shared(); }",
+            ),
+            (
+                "left.oox",
+                "import \"shared.oox\";\nfn left() {}\nfn main() {}",
+            ),
+            ("right.oox", "import \"shared.oox\";\nfn right() {}"),
+            (
+                "shared.oox",
+                "fn shared() -> String { return \"diamond\"; }",
+            ),
+        ],
+        vec![
+            (
+                "main.oox",
+                "// é雪\r\nimport \"nested/child.oox\";\r\nfn main() -> String { return child(); }\r\n",
+            ),
+            (
+                "nested/child.oox",
+                "import \"value.oox\";\r\nfn child() -> String { if true { return value(); } else { return \"no\"; } }",
+            ),
+            (
+                "nested/value.oox",
+                "\r\nfn value() -> String { return \"é雪\"; }",
+            ),
+        ],
+        vec![
+            ("main.oox", "import \"lib.oox\";\nfn main() {}"),
+            (
+                "lib.oox",
+                "// stripped main leaves only entry main\nfn main() {}",
+            ),
+        ],
+        vec![("main.oox", "fn main() { if 1 {} }")],
+        vec![
+            ("main.oox", "import \"a..b.oox\";\nfn main() {}"),
+            ("a..b.oox", "fn helper() {}"),
+        ],
+        vec![
+            ("main.oox", "import \"lib.oox\";\nfn main() {}"),
+            ("lib.oox", "fn main() { println(\"start\\\nfn ghost(\"); }"),
+        ],
+        vec![
+            ("main.oox", "import \"lib.oox\";\nfn main() {}"),
+            (
+                "lib.oox",
+                "fn helper() {}\nfn main() { println(\"start\\\nfn ghost(\"); }",
+            ),
+        ],
+    ];
+    for (index, files) in cases.iter().enumerate() {
+        let directory = env::temp_dir().join(format!(
+            "oox-capture-parity-{}-{}-{index}",
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        fs::create_dir(&directory).unwrap();
+        for (path, text) in files {
+            let full = directory.join(path);
+            fs::create_dir_all(full.parent().unwrap()).unwrap();
+            fs::write(full, text).unwrap();
+        }
+        let legacy = vm
+            .construct_bytecode_object("OxCompiler", vec![capture_string("oox-ir")])
+            .unwrap();
+        let expected = capture_send(
+            &mut vm,
+            &legacy,
+            "bytecodeText:",
+            vec![capture_string(
+                &directory.join("main.oox").to_string_lossy(),
+            )],
+        )
+        .unwrap();
+        let BytecodeValue::String(expected) = expected else {
+            panic!("expected bytecode text")
+        };
+        let expected = expected.replace(&format!("{}/", directory.display()), "");
+        let expected_lexical = capture_send(
+            &mut vm,
+            &legacy,
+            "bytecodeLexWithImports:",
+            vec![capture_string(
+                &directory.join("main.oox").to_string_lossy(),
+            )],
+        )
+        .unwrap();
+        let collector = captured_fixture(&mut vm, files);
+        fs::remove_dir_all(&directory).unwrap();
+        let actual = capture_send(
+            &mut vm,
+            &adapter,
+            "compile:entry:",
+            vec![collector.clone(), capture_string("main.oox")],
+        )
+        .unwrap();
+        assert_eq!(
+            actual,
+            capture_string(&expected),
+            "complete artifact case {index}"
+        );
+        if index < 5 {
+            assert!(expected.starts_with("oox-bytecode 1\n"), "{expected}");
+        } else if index < 7 {
+            assert!(expected.starts_with("compiler-error\n"), "{expected}");
+        }
+        if index == 2 {
+            assert!(expected.contains("import left.oox\nimport shared.oox\nimport right.oox\n"));
+            let debug = expected
+                .lines()
+                .filter(|l| l.starts_with("debug "))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                debug,
+                vec![
+                    "debug main main.oox 2",
+                    "debug left left.oox 2",
+                    "debug shared shared.oox 1",
+                    "debug right right.oox 2"
+                ]
+            );
+        }
+        vm.set_bytecode_object_field(adapter.clone(), "visited", capture_string(""))
+            .unwrap();
+        vm.set_bytecode_object_field(adapter.clone(), "error", capture_string(""))
+            .unwrap();
+        let actual_lexical = capture_send(
+            &mut vm,
+            &adapter,
+            "lexical:path:root:",
+            vec![
+                collector.clone(),
+                capture_string("main.oox"),
+                BytecodeValue::Bool(true),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            actual_lexical, expected_lexical,
+            "exact lexical delimiters case {index}"
+        );
+        let again = capture_send(
+            &mut vm,
+            &adapter,
+            "compile:entry:",
+            vec![collector.clone(), capture_string("main.oox")],
+        )
+        .unwrap();
+        assert_eq!(actual, again, "reuse case {index}");
+        let BytecodeValue::Json(prepared) = capture_send(
+            &mut vm,
+            &adapter,
+            "prepare:entry:",
+            vec![collector, capture_string("main.oox")],
+        )
+        .unwrap() else {
+            panic!("expected prepared capture")
+        };
+        let prepared = prepared.borrow().clone();
+        let error = prepared["error"].as_str().unwrap();
+        if !error.is_empty() {
+            assert_eq!(expected, format!("compiler-error\n{error}"));
+            assert!(prepared.get("lexical").is_none());
+            continue;
+        }
+        assert_eq!(prepared["kind"], "oox-compiler-capture");
+        assert_eq!(prepared["formatVersion"], 1);
+        use sha2::Digest;
+        let mut digest = format!("{:x}", Sha256::digest(b"oox-compiler-source-graph 1\n"));
+        for path in prepared["discovery"].as_str().unwrap().lines() {
+            let text = files.iter().find(|(p, _)| *p == path).unwrap().1;
+            let body = format!("{:x}", Sha256::digest(text.as_bytes()));
+            digest = format!(
+                "{:x}",
+                Sha256::digest(format!("{digest}\n{path}\n{body}\n").as_bytes())
+            );
+        }
+        assert_eq!(prepared["sourceGraphSha256"], digest);
+        let compiler = vm
+            .construct_bytecode_object("CapturedBytecodeCompiler", vec![])
+            .unwrap();
+        let actual = capture_send(
+            &mut vm,
+            &compiler,
+            "compile:entry:discovery:debug:",
+            vec![
+                capture_string(prepared["lexical"].as_str().unwrap()),
+                capture_string("main.oox"),
+                capture_string(prepared["discovery"].as_str().unwrap()),
+                capture_string(prepared["debug"].as_str().unwrap()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            actual,
+            capture_string(&expected),
+            "prepared complete artifact case {index}"
+        );
+        let wrong = capture_send(
+            &mut vm,
+            &compiler,
+            "compile:entry:discovery:debug:",
+            vec![
+                capture_string(prepared["lexical"].as_str().unwrap()),
+                capture_string("other.oox"),
+                capture_string(prepared["discovery"].as_str().unwrap()),
+                capture_string(prepared["debug"].as_str().unwrap()),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            wrong,
+            capture_string("compiler-error\ncaptured entry does not match discovery")
+        );
+    }
+}
+
+#[test]
+fn compiler_capture_refuses_failed_or_mismatched_publication() {
+    let mut vm = capture_vm();
+    let adapter = vm
+        .construct_bytecode_object("CapturedCompiler", vec![])
+        .unwrap();
+    let collector = captured_fixture(&mut vm, &[("main.oox", "fn main() {}")]);
+    let wrong = capture_send(
+        &mut vm,
+        &adapter,
+        "compile:entry:",
+        vec![collector.clone(), capture_string("other.oox")],
+    )
+    .unwrap();
+    assert_eq!(
+        wrong,
+        capture_string("compiler-error\ncaptured entry does not match discovery")
+    );
+    vm.set_bytecode_object_field(
+        collector.clone(),
+        "error",
+        capture_string("expected expression"),
+    )
+    .unwrap();
+    let failed = capture_send(
+        &mut vm,
+        &adapter,
+        "compile:entry:",
+        vec![collector, capture_string("main.oox")],
+    )
+    .unwrap();
+    assert_eq!(
+        failed,
+        capture_string("compiler-error\nexpected expression")
+    );
+    let missing = captured_fixture(
+        &mut vm,
+        &[
+            ("main.oox", "import \"child.oox\"; fn main() {}"),
+            ("child.oox", "fn child() {}"),
+        ],
+    );
+    vm.set_bytecode_object_field(missing.clone(), "knownPaths", capture_string("main.oox\n"))
+        .unwrap();
+    let refused_missing = capture_send(
+        &mut vm,
+        &adapter,
+        "compile:entry:",
+        vec![missing, capture_string("main.oox")],
+    )
+    .unwrap();
+    assert_eq!(
+        refused_missing,
+        capture_string("compiler-error\nnative compiler capture missing")
+    );
+    let unpublished = vm
+        .construct_bytecode_object("NativeSourceCollector", vec![])
+        .unwrap();
+    let refused = capture_send(
+        &mut vm,
+        &adapter,
+        "compile:entry:",
+        vec![unpublished, capture_string("main.oox")],
+    );
+    assert!(
+        refused.is_err()
+            || matches!(refused, Ok(BytecodeValue::String(ref s)) if s.starts_with("compiler-error\n"))
+    );
+}
+
+#[test]
+fn compiler_capture_publisher_refuses_failed_and_non_capture_values_before_publication() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let program =
+        crate::imports::load_import_program(&root.join("oox-compiler-capture.oox")).unwrap();
+    typecheck_program(&program).unwrap();
+    let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+    let publisher = vm
+        .construct_bytecode_object("CompilerCapturePublisher", vec![])
+        .unwrap();
+    for (value, error) in [
+        (
+            serde_json::json!({"error":"expected expression"}),
+            "expected expression",
+        ),
+        (
+            serde_json::json!({"error":"","kind":"other","formatVersion":1}),
+            "invalid compiler capture publication",
+        ),
+        (
+            serde_json::json!({"error":"","kind":"oox-compiler-capture","formatVersion":2}),
+            "invalid compiler capture publication",
+        ),
+    ] {
+        assert_eq!(
+            capture_send(&mut vm, &publisher, "publish:", vec![capture_json(value)]).unwrap(),
+            capture_string("")
+        );
+        assert_eq!(
+            vm.bytecode_object_field(publisher.clone(), "error")
+                .unwrap(),
+            capture_string(error)
+        );
+    }
+    let core = include_str!("../../../oox-captured-bytecode.oox");
+    assert!(!core.contains("File."));
+    assert!(!core.contains("Directory."));
+    assert!(!core.contains("Process."));
+    assert!(!core.contains("SourceSyntax"));
+    assert!(!core.contains("SourceCollector"));
+    assert!(!core.contains("Json.parse("));
+}
+
+#[test]
+fn compiler_capture_receipt_verification_is_language_owned_and_precedes_compilation() {
+    use sha2::Digest;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut program =
+        crate::imports::load_import_program(&root.join("oox-captured-bytecode.oox")).unwrap();
+    program.items.extend(
+        Parser::new("fn main() {}")
+            .unwrap()
+            .parse_program()
+            .unwrap()
+            .items,
+    );
+    let seed = compiler_bytecode_summary(&program);
+    let mut vm = BytecodeVm::parse(&seed, HashMap::new()).unwrap();
+    let compiler = vm
+        .construct_bytecode_object("OxCompiler", vec![capture_string("oox-ir")])
+        .unwrap();
+    let source = " fn main() {}";
+    let BytecodeValue::String(tokens) =
+        capture_send(&mut vm, &compiler, "lex:", vec![capture_string(source)]).unwrap()
+    else {
+        panic!("expected tokens")
+    };
+    let lexical = format!("\n{tokens}");
+    let discovery = "main.oox\n";
+    let core = vm
+        .construct_bytecode_object("CapturedBytecodeCompiler", vec![])
+        .unwrap();
+    let expected = capture_send(
+        &mut vm,
+        &core,
+        "compile:entry:discovery:debug:",
+        vec![
+            capture_string(&lexical),
+            capture_string("main.oox"),
+            capture_string(discovery),
+            capture_string(""),
+        ],
+    )
+    .unwrap();
+    let BytecodeValue::String(expected) = expected else {
+        panic!("expected bytecode")
+    };
+    let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+    let graph = hash(
+        format!(
+            "{}\nmain.oox\n{}\n",
+            hash(b"oox-compiler-source-graph 1\n"),
+            hash(source.as_bytes())
+        )
+        .as_bytes(),
+    );
+    let metadata = serde_json::json!({"kind":"oox-compiler-capture","formatVersion":1,"entry":"main.oox","sourceGraphSha256":graph,
+        "lexicalSha256":hash(lexical.as_bytes()),"lexicalBytes":lexical.len(),"discoverySha256":hash(discovery.as_bytes()),"discoveryBytes":discovery.len(),"debugSha256":hash(b""),"debugBytes":0});
+    let valid = format!("{metadata}\n");
+    let mut invalid = Vec::new();
+    for (field, value) in [
+        ("kind", serde_json::json!("other")),
+        ("formatVersion", serde_json::json!(2)),
+        ("entry", serde_json::json!("other.oox")),
+        ("sourceGraphSha256", serde_json::json!("z".repeat(64))),
+        ("lexicalSha256", serde_json::json!("0".repeat(64))),
+        ("lexicalBytes", serde_json::json!(-1)),
+        ("unexpected", serde_json::json!("PRIVATE_CAPTURE_CANARY")),
+    ] {
+        let mut value_map = metadata.clone();
+        value_map[field] = value;
+        invalid.push(format!("{value_map}\n"));
+    }
+    let mut missing = metadata.clone();
+    missing.as_object_mut().unwrap().remove("debugBytes");
+    invalid.push(format!("{missing}\n"));
+    invalid.push(valid.trim_end().to_owned());
+    invalid.push(format!(
+        "{},\"debugBytes\":0}}\n",
+        valid.trim_end().strip_suffix('}').unwrap()
+    ));
+    invalid.push(format!(
+        "{}\n",
+        serde_json::to_string_pretty(&metadata).unwrap()
+    ));
+    invalid.push(" ".repeat(65537));
+    program
+        .items
+        .retain(|item| !matches!(item, crate::ast::Item::Function(f) if f.name == "main"));
+    program.items.extend(Parser::new("fn main() -> String { let compiler = CapturedBytecodeCompiler; return [compiler compileCapture: Config.get(\"capture.receipt\") entry: \"main.oox\" lexical: Config.get(\"capture.lexical\") discovery: Config.get(\"capture.discovery\") debug: \"\"]; }").unwrap().parse_program().unwrap().items);
+    typecheck_program(&program).unwrap();
+    let artifact = compiler_bytecode_summary(&program);
+    let invalid_count = invalid.len();
+    for receipt in std::iter::once(valid.clone())
+        .chain(invalid)
+        .chain(std::iter::once(valid.clone()))
+    {
+        let settings = HashMap::from([
+            ("capture.receipt".into(), receipt.clone()),
+            ("capture.lexical".into(), lexical.clone()),
+            ("capture.discovery".into(), discovery.into()),
+        ]);
+        let mut source = Runtime::with_options(
+            &program,
+            RuntimeOptions {
+                settings: settings.clone(),
+                ..RuntimeOptions::default()
+            },
+        );
+        let mut vm = BytecodeVm::parse(&artifact, settings).unwrap();
+        if receipt == valid {
+            assert_eq!(source.run_main().unwrap(), Value::String(expected.clone()));
+            assert_eq!(vm.call("main", vec![]).unwrap(), capture_string(&expected));
+        } else {
+            let error = source.run_main().unwrap_err().message;
+            assert!(
+                error.contains("invalid compiler capture receipt"),
+                "{error}"
+            );
+            assert!(!error.contains("PRIVATE_CAPTURE_CANARY"));
+            let error = vm.call("main", vec![]).unwrap_err();
+            assert!(
+                error.contains("invalid compiler capture receipt"),
+                "{error}"
+            );
+            assert!(!error.contains("PRIVATE_CAPTURE_CANARY"));
+        }
+        assert!(source.output.is_empty());
+        assert!(vm.output.is_empty());
+    }
+    eprintln!("language capture receipt refusals={invalid_count} runtimes=2 recovery=true");
+}

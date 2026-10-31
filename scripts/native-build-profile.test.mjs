@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -95,6 +95,41 @@ test('build profile rejects invalid inputs before executing a compiler', t => {
   }
   writeFileSync(source, '');
   assert.throws(() => profileNativeBuilds([source], options), /invalid C source size/);
+});
+
+for (const kind of ['oversized', 'symlink', 'hardlink', 'set-id', 'directory', 'fifo']) {
+  test(`build profile refuses ${kind} sources before compiler execution`, t => {
+    const source = fixture(t), unsafe = `${source}.unsafe.c`;
+    if (kind === 'oversized') { writeFileSync(unsafe, 'x'); truncateSync(unsafe, 16 * 1024 * 1024 + 1); }
+    if (kind === 'symlink') symlinkSync(source, unsafe);
+    if (kind === 'hardlink') linkSync(source, unsafe);
+    if (kind === 'set-id') { writeFileSync(unsafe, 'x'); chmodSync(unsafe, 0o4600); }
+    if (kind === 'directory') mkdirSync(unsafe);
+    if (kind === 'fifo') {
+      const result = spawnSync('/usr/bin/mkfifo', [unsafe], { timeout: 5000 });
+      assert.ifError(result.error); assert.equal(result.status, 0);
+    }
+    assert.throws(() => profileNativeBuilds([source, unsafe], {
+      run() { assert.fail('compiler must not run'); },
+    }), /invalid evidence file/);
+  });
+}
+
+test('build profile accepts the exact source ceiling and compiles the captured bytes', t => {
+  const source = fixture(t), bytes = Buffer.alloc(16 * 1024 * 1024, 32);
+  writeFileSync(source, bytes);
+  let calls = 0;
+  const report = profileNativeBuilds([source], { run(command, args) {
+    calls++;
+    writeFileSync(source, 'changed after capture');
+    assert.deepEqual(readFileSync(args[2]), bytes);
+    writeFileSync(args[4], 'binary', { mode: 0o700 });
+    return { status: 0 };
+  } });
+  assert.equal(calls, 1);
+  assert.equal(report.success, true);
+  assert.equal(report.builds[0].sourceBytes, bytes.length);
+  assert.equal(report.nativeBootstrapAccepted, false);
 });
 
 test('Linux system-prefix diagnostic fixes lookup without inheriting the environment', t => {

@@ -1,0 +1,45 @@
+import "native-image-integrity.oox";
+import "staged-bootstrap-evidence.oox";
+import "staged-image-layout.oox";
+
+fn main() {
+    let operation = Config.get("operation");
+    if String.equals(operation, "verify-layout") {
+        let policy = StagedImageLayout;
+        let error = [policy verify: File.read("directory.snapshot")];
+        if String.isEmpty(error) { println(""); return; }
+        Runtime.fail(error);
+    }
+    let error = "";
+    let fileVerification = String.equals(operation, "verify-file");
+    if String.equals(operation, "verify-file-mode") { fileVerification = true; }
+    if fileVerification {
+        let policy = NativeImageIntegrity;
+        let selected = [policy pinnedPipelineFile: Config.get("selected") inventory: Config.get("inventory")];
+        error = [selected verify: File.read("manifest") expected: Config.get("expected") platform: Config.get("platform") architecture: Config.get("architecture")];
+        if String.isEmpty(error) {
+            if String.equals(operation, "verify-file-mode") {
+                let layout = StagedImageLayout;
+                error = [layout fileMode: Config.get("selected") mode: File.snapshotMode(Config.get("selected"))];
+            }
+        }
+    } else {
+        if String.equals(operation, "verify-inventory") {
+            let policy = NativeImageIntegrity;
+            let inventory = [policy pipelineInventory: Config.get("inventory")];
+            error = [inventory verify: File.read("manifest") expected: Config.get("expected") platform: Config.get("platform") architecture: Config.get("architecture")];
+        } else {
+            if String.equals(operation, "verify-evidence") {
+                let policy = StagedBootstrapEvidence;
+                error = [policy verify: File.read("manifest") receipt: Config.get("receipt") inventory: Config.get("inventory") platform: Config.get("platform") architecture: Config.get("architecture")];
+            } else {
+                Runtime.fail("unsupported staged image operation");
+            }
+        }
+    }
+    if String.isEmpty(error) {
+        println("");
+    } else {
+        Runtime.fail(error);
+    }
+}

@@ -1,0 +1,132 @@
+import "json-syntax-parser.oox";
+
+import "session-claim-policy.oox";
+
+class AuthJsonNumber {
+    msg ceiling exponent: Number -> String {
+        let values = TokenCursor.new("17976931348623156224\n1797693134862315648\n179769313486231599\n17976931348623157\n1797693134862315\n179769313486231\n17976931348623\n1797693134862\n179769313486\n17976931348\n1797693134\n179769313\n17976931\n1797693\n179769\n17976\n1797\n179\n17\n1");
+        let remaining = Number.subtract(exponent, 289);
+        while Number.isPositive(remaining) {
+            [values next];
+            remaining = Number.subtract(remaining, 1);
+        }
+        return [values next];
+    }
+
+    msg candidate significand: &String digit digit: &String -> String {
+        if String.equals(significand, "0") {
+            return String.concat(digit, "");
+        }
+        return String.concat(significand, digit);
+    }
+
+    msg accepts text: &String -> Bool {
+        return [self accepts: text limit: 4096];
+    }
+
+    msg accepts text: &String limit limit: Number -> Bool {
+        if Number.isPositive(limit) {
+            if Number.isPositive(Number.subtract(limit, 8192)) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), limit)) {
+            return false;
+        }
+        let syntax = JsonSyntaxParser characters: limit items: limit depth: 64;
+        let grammar = SourceCursor.new(text);
+        [syntax number: grammar];
+        if String.isEmpty([syntax diagnostic]) {
+            if [grammar isEmpty] {
+
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        let input = SourceCursor.new(text);
+        if String.equals([input peek], "-") {
+            [input next];
+        }
+        let policy = SessionClaimPolicy;
+        let significand = "0";
+        let exponent = 0;
+        let overflow = false;
+        while [syntax digit: [input peek]] {
+            let digit = [input next];
+            if overflow {
+                exponent = Number.add(exponent, 1);
+            } else {
+                let candidate = [self candidate: significand digit: digit];
+                if [policy decimalGreater: candidate than: "18446744073709551615"] {
+                    overflow = true;
+                    exponent = Number.add(exponent, 1);
+                } else {
+                    significand = candidate;
+                }
+            }
+        }
+        if String.equals([input peek], ".") {
+            [input next];
+            overflow = false;
+            while [syntax digit: [input peek]] {
+                let digit = [input next];
+                if overflow {
+
+                } else {
+                    let candidate = [self candidate: significand digit: digit];
+                    if [policy decimalGreater: candidate than: "18446744073709551615"] {
+                        overflow = true;
+                    } else {
+                        significand = candidate;
+                        exponent = Number.subtract(exponent, 1);
+                    }
+                }
+            }
+        }
+        if [input isEmpty] {
+
+        } else {
+            [input next];
+            let negative = String.equals([input peek], "-");
+            let sign = negative;
+            if String.equals([input peek], "+") {
+                sign = true;
+            }
+            if sign {
+                [input next];
+            }
+            let explicit = 0;
+            while [syntax digit: [input peek]] {
+                let digit = Number.subtract(String.codepoint([input next]), 48);
+                let twice = Number.add(explicit, explicit);
+                let four = Number.add(twice, twice);
+                let eight = Number.add(four, four);
+                explicit = Number.add(Number.add(eight, twice), digit);
+                if Number.isPositive(Number.subtract(explicit, 10000)) {
+                    explicit = 10000;
+                }
+            }
+            if negative {
+                exponent = Number.subtract(exponent, explicit);
+            } else {
+                exponent = Number.add(exponent, explicit);
+            }
+        }
+        if String.equals(significand, "0") {
+            return true;
+        }
+        if Number.isPositive(Number.subtract(exponent, 308)) {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(exponent, 288)) {
+            if [policy decimalGreater: significand than: [self ceiling: exponent]] {
+                return false;
+            }
+        }
+        return true;
+    }
+}

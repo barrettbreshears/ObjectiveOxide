@@ -1,5 +1,100 @@
 # Native Service Resource Soak
 
+## CPU-Constrained Service Soaks
+
+The service diagnostic accepts `--cpu-seconds=1..190` with `--peak-resources`:
+
+```sh
+node scripts/native-service-soak.mjs /absolute/current-image --concurrent --peak-resources --fd-limit=32 --cpu-seconds=3
+node scripts/native-service-soak.mjs /absolute/current-image --queued-shutdown --peak-resources --fd-limit=32 --cpu-seconds=3
+```
+
+It composes in any CLI order with one workload mode, descriptor limits and
+Linux address-space limits. The producer orders descriptor, address-space and
+CPU options before the probe PID channel. API and CLI admission reject
+noncanonical, duplicate, out-of-range, noninteger and unprobed limits before
+image access. No CPU limit is enabled by default.
+
+Configured reports add `cpuSecondsRequested`,
+`cpuLimitPolicy: "child-only-never-raise-inherited-soft-or-hard"` and
+`cpuEnforcement`, either `kernel-rlimit-cpu` on Linux or
+`darwin-owned-leader-sampling-10ms-and-rlimit-cpu` on Darwin. These describe
+requested launch policy and the selected adapter, not authenticated execution
+attestation or an exact aggregate CPU ceiling. Existing resource, latency,
+recovery and descriptor checks remain independent.
+
+The Linux version-8 completion validator accepts this metadata only as a complete
+triple with an integer from 1 through 190 and the exact Linux policy/adapter.
+Both required soaks must agree, including whether CPU policy is configured.
+Exact report-byte hashes bind the optional fields. Older reports with no CPU
+fields remain supported. Darwin adapter metadata cannot establish Linux
+completion. Physical-resource, hosted-runner and production acceptance remain
+false. The full Linux runner now accepts `--cpu-seconds 1..190` and forwards
+matching settings to both required soaks; the production launcher does not.
+
+The service/evidence tests pass 98/98, including all CLI option permutations,
+API refusal before image access, optional-field compatibility and malformed,
+partial, mixed and platform-conflicting receipt refusal. Full tooling passes
+841 checks and package conformance passes 411/411; release admission remains
+21/29 with all 215 bytecode artifacts reproduced exactly. The scoped receipt is
+`build/verification/service-cpu-policy.json`.
+No sustained current-source CPU service-soak result is claimed:
+none of the 98 local compiler images matched all four current source inputs.
+Creating a matching local verification image was requested but has not yet
+been authorized. Existing images and source-match checks were not altered.
+
+## Opt-In Diagnostic CPU Supervision
+
+The raw diagnostic probe accepts `--cpu-seconds 1..190` after optional
+descriptor/address-space limits and before the PID channel and absolute command:
+
+```sh
+/absolute/probe --timeout-seconds 30 --fd-limit 32 --cpu-seconds 3 /absolute/program
+```
+
+Canonical decimal values, fixed option order and one occurrence are required.
+The admitted child lowers soft and hard `RLIMIT_CPU`, preserves either lower
+inherited value, and requires exact kernel readback before exec. Limit setup
+failure exits 70 without executing the command. Supervisor limits are unchanged;
+descendants inherit the per-process limits, not a shared aggregate allowance.
+
+On Darwin, a local busy-loop experiment showed that ignoring `SIGXCPU` outlived
+an equal soft/hard one-second limit until the separate four-second wall deadline.
+Consequently the Darwin supervisor also samples its own unreaped direct child's
+user-plus-system CPU every 10 ms, converts Mach absolute-time counters through
+the system timebase, and kills the owned process group at the effective ceiling.
+Timebase/accounting preflight failures refuse before exec; later accounting,
+counter regression, observation or termination failures trigger cleanup and exit
+70 without a resource measurement. The waitable leader prevents PID reuse during
+sampling and cleanup. Linux uses kernel `RLIMIT_CPU` without Darwin sampling;
+the new CPU path has not been verified on Linux in this checkpoint.
+
+This is opt-in diagnostic enforcement, not a strict hard real-time ceiling:
+scheduling and sampling can overshoot, descendants' CPU is not aggregated into
+the observed leader counter, privileged post-exec changes are outside its
+guarantees, and physical RSS is not bounded. The seven-field resource-report
+schema is unchanged. A CPU kill leaves `timedOut: false`; this flag reports only
+the wall alarm and does not attest which mechanism caused any signal.
+Unconfigured probes do not query or sample these CPU limits. The service-soak
+CLI now exposes opt-in configuration above; the production launcher does not.
+`physicalResourceAcceptance` remains false.
+
+All 37 probe tests pass on Darwin arm64, including a signal-ignoring busy worker
+and cleanup of its background descendant,
+idle wall timeout, inherited lower soft/hard limits, descendant inheritance,
+malformed options, no-op setters, mismatched readback and injected accounting,
+timebase, wait, interval and termination failures. A real native compiler run
+under a three-second CPU/32-descriptor ceiling reproduced the current compiler
+artifact byte-for-byte (plus the native output newline). Its receipt is
+`build/verification/native-cpu-self-compile.json` and records source hashes,
+requested limits and measured resources, not production acceptance.
+The same receipt retains a clean ASan/UBSan supervisor run against a
+signal-ignoring worker, terminated near one CPU second rather than the wall limit.
+
+Platform references: Apple's
+[resource-limit manual](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/setrlimit.2.html)
+and [task resource-accounting implementation](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/bsd_kern.c).
+
 ## Kernel Limit Readback
 
 For configured descriptor or Linux address-space limits, the probe now reads

@@ -110,6 +110,30 @@ jobs:
           set -euo pipefail
           ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-driver-emit.ooxh > build/native-driver.c
           node --test scripts/*.test.mjs
+          node scripts/native-source-collector-smoke.mjs > build/native-source-collector-verification.json 2> build/native-source-collector-verification.err
+          node scripts/native-source-transfer-smoke.mjs > build/native-source-transfer-verification.json 2> build/native-source-transfer-verification.err
+          node scripts/native-captured-compiler-smoke.mjs > build/native-captured-compiler-verification.json 2> build/native-captured-compiler-verification.err
+          node scripts/native-compiler-capture-smoke.mjs > build/native-compiler-capture-verification.json 2> build/native-compiler-capture-verification.err
+          node scripts/native-compiler-pipeline-smoke.mjs --retain-local-build > build/native-compiler-pipeline-verification.json 2> build/native-compiler-pipeline-verification.err
+          node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync, openSync, closeSync} from 'node:fs';
+          import {spawnSync} from 'node:child_process';
+          const report = JSON.parse(readFileSync('build/native-compiler-pipeline-verification.json', 'utf8'));
+          const saved = report.localBuildArtifacts;
+          assert.equal(saved.retainedExecutablesExecuted, true);
+          for (const name of ['pipeline-inventory', 'pipeline-launcher', 'pipeline-package']) {
+            const out = openSync(`build/native-${name}-verification.json`, 'w');
+            const err = openSync(`build/native-${name}-verification.err`, 'w');
+            try {
+              const result = spawnSync(process.execPath, [`scripts/native-${name}-smoke.mjs`,
+                '--local-build', saved.directory, saved.receiptSha256], {stdio: ['ignore', out, err], timeout: 600000});
+              assert.ifError(result.error);
+              assert.equal(result.signal, null);
+              assert.equal(result.status, 0);
+            } finally { closeSync(out); closeSync(err); }
+          }
+          JS
           node scripts/native-bootstrap-verify.mjs --export build/native-c-seed-image > build/native-c-seed-bootstrap-verification.json 2> build/native-c-seed-bootstrap-verification.err
           node scripts/native-bootstrap-verify.mjs --from-image build/native-c-seed-image --export build/native-compiler-image > build/native-bootstrap-verification.json 2> build/native-bootstrap-verification.err
           node scripts/native-compiler-image.mjs verify build/native-compiler-image
@@ -155,6 +179,21 @@ jobs:
             build/native-platform-preflight.json
             build/native-c-seed-bootstrap-verification.json
             build/native-bootstrap-verification.json
+            build/native-source-collector-verification.json
+            build/native-source-collector-verification.err
+            build/native-source-transfer-verification.json
+            build/native-source-transfer-verification.err
+            build/native-captured-compiler-verification.json
+            build/native-captured-compiler-verification.err
+            build/native-compiler-capture-verification.json
+            build/native-compiler-capture-verification.err
+            build/native-compiler-pipeline-verification.json
+            build/native-pipeline-inventory-verification.json
+            build/native-pipeline-inventory-verification.err
+            build/native-pipeline-launcher-verification.json
+            build/native-pipeline-launcher-verification.err
+            build/native-pipeline-package-verification.json
+            build/native-pipeline-package-verification.err
             build/native-image-verification.json
             build/native-launcher-compiler-verification.json
             build/native-http-framing-verification.json

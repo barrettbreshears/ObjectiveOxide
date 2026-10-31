@@ -1,0 +1,4 @@
+name "authenticated bounded session claims and state recovery"
+check conformance ../runtime/verified-session-claims-driver.oox
+check bootstrap-vm ../runtime/verified-session-claims-driver.oox
+expect-output "verified session claims checks passed"

@@ -6,6 +6,7 @@ import { verifyCompilerImage } from './native-compiler-image.mjs';
 import { checkSamples, checkLatencyEvidence, checkKernelResources, checkResourceProbeIdentity, checkQueuedSlowRounds, checkQueuedShutdown, queuedSlowWorkload, workload } from './native-service-soak.mjs';
 import { checkQueuedClientEvidence } from './native-tcp-smoke.mjs';
 import { readCheckedFile as readEvidenceFile } from './checked-file-read.mjs';
+import { parseUniqueJson } from './unique-json.mjs';
 export { readEvidenceFile };
 
 export const reports = Object.freeze(['platform', 'seed-bootstrap', 'image-bootstrap', 'process', 'process-admission', 'tcp', 'selection', 'concurrent-soak', 'queued-shutdown']);
@@ -132,11 +133,23 @@ export function checkEvidence(evidence, manifestSha256) {
       'invalid address-space limit metadata');
       assert.equal(report.addressSpacePolicy, 'linux-child-only-never-raise-inherited-soft-or-hard', 'unsupported address-space policy');
     }
+    const cpuConfigured = Object.hasOwn(report, 'cpuSecondsRequested');
+    assert.equal(Object.hasOwn(report, 'cpuLimitPolicy'), cpuConfigured, 'incomplete CPU limit metadata');
+    assert.equal(Object.hasOwn(report, 'cpuEnforcement'), cpuConfigured, 'incomplete CPU enforcement metadata');
+    if (cpuConfigured) {
+      assert.ok(Number.isSafeInteger(report.cpuSecondsRequested)
+        && report.cpuSecondsRequested >= 1 && report.cpuSecondsRequested <= 190, 'invalid CPU limit metadata');
+      assert.equal(report.cpuLimitPolicy, 'child-only-never-raise-inherited-soft-or-hard', 'unsupported CPU limit policy');
+      assert.equal(report.cpuEnforcement, 'kernel-rlimit-cpu', 'unsupported Linux CPU enforcement');
+    }
   }
   assert.equal(shutdown.descriptorLimitRequested, soak.descriptorLimitRequested, 'mixed soak descriptor limits');
   assert.equal(shutdown.descriptorLimitPolicy, soak.descriptorLimitPolicy, 'mixed soak descriptor policies');
   assert.equal(shutdown.addressSpaceMiBRequested, soak.addressSpaceMiBRequested, 'mixed soak address-space limits');
   assert.equal(shutdown.addressSpacePolicy, soak.addressSpacePolicy, 'mixed soak address-space policies');
+  assert.equal(shutdown.cpuSecondsRequested, soak.cpuSecondsRequested, 'mixed soak CPU limits');
+  assert.equal(shutdown.cpuLimitPolicy, soak.cpuLimitPolicy, 'mixed soak CPU policies');
+  assert.equal(shutdown.cpuEnforcement, soak.cpuEnforcement, 'mixed soak CPU enforcement');
   assert.equal(soak.requests, workload.batch * (workload.batches + 1));
   assert.equal(soak.handlerFailures, soak.requests / 4);
   assert.ok(Number.isFinite(soak.elapsedMs) && soak.elapsedMs >= workload.minimumMs);
@@ -195,7 +208,7 @@ export function createEvidenceReceipt(reportBytes, manifestSha256) {
     const bytes = reportBytes[name];
     assert.ok(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 2 * 1024 * 1024,
       `invalid report snapshot: ${name}`);
-    evidence[name] = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    evidence[name] = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     reportSha256[name] = createHash('sha256').update(bytes).digest('hex');
   }
   return { ...checkEvidence(evidence, manifestSha256), formatVersion: 8, reportSha256 };

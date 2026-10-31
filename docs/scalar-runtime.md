@@ -1,5 +1,15 @@
 # Language-Owned Scalar Runtime
 
+Private host bindings are not inherited by scalar child programs. Child
+`Secret.bound`/`Secret.require` use an explicitly seeded private snapshot; see
+[private-secret support](scalar-private-secrets.md). Public child settings cannot impersonate the reserved
+credential keys `session.secret`, `payment.webhook_secret`,
+`payment.provider_secret`, or `server.admin_token`: Config access refuses those
+keys. Child `Config.set` also refuses `session.*`, `csrf.*`, and `payment.*`
+policy changes. Ordinary public configuration and recovery after refusal remain
+supported. Clock and identifier dispatch likewise requires explicit independent
+provider grants; see [scoped time and identifiers](scalar-time-random.md).
+
 `runtime/scalar-vm.oox` starts the Phase 2 replacement runtime. It interprets
 compiler-produced `oox-bytecode 1` scalar programs itself. The child program is
 not passed to a native bytecode execution capability. The bootstrap VM still
@@ -296,8 +306,21 @@ string, and cursor providers for its own metadata; this is not a Rust-free host.
 `SourceCursor.new 1` and `TokenCursor.new 1` require a String and allocate
 language-owned immutable item records with shared mutable positions. Child
 cursor messages are not dispatched to native cursor instances. Both support
-`peek`, `next`, and `isEmpty`. Peek never advances; next advances only while an
-item exists, and aliases/function arguments observe the same position.
+`peek`, `next`, `isEmpty`, and the zero-argument Number query `position`. The
+position counts consumed Unicode scalars or normalized token records, not bytes.
+Peek and position never advance; next advances only while an item exists, and
+aliases/function arguments observe the same position. Empty records count and
+EOF reads saturate at the input count. The query reads the language-owned cursor
+record; it does not delegate child cursor positioning to the outer host.
+
+`SourceCursor.resetTo:` borrows one String and returns Unit. It replaces the
+input and resets position to zero while retaining cursor identity; aliases
+observe the replacement. It consumes no child cursor allocation slot. The
+replacement must fit the existing per-cursor character limit. Wrong arity,
+wrong type and oversized input fail before mutation. Previously returned
+strings remain valid. TokenCursor does not support this selector. Host,
+bytecode and native providers implement the same state transition; the native
+provider drops the obsolete source root and clears scan/lookahead caches.
 
 Source cursors traverse Unicode scalar values. Peek/next at exhaustion return
 the NUL character, preserving the existing provider contract, and repeated reads
@@ -314,6 +337,37 @@ starts at `lparen`, balances nested parentheses, includes the matching `rparen`,
 and returns the available suffix if parentheses are unterminated. Neither
 lookahead nor extraction advances the cursor. Unsupported selectors, wrong
 arities, and nonnumeric offsets fail explicitly.
+
+TokenCursor also supports `prefix:` with one Number count. Unlike lookahead,
+this query starts at the cursor's original input, not its current position.
+Negative counts clamp to zero and oversized counts to the input count. The
+language-owned implementation joins normalized item records in bounded buffer
+chunks, retaining empty records at chunk boundaries; it does not move the cursor
+or delegate the query to an outer native cursor. SourceCursor rejects it.
+
+TokenCursor `takeUntil:` takes one borrowed String of newline-separated stop
+rows. It consumes rows before the first exact stop match, returns those rows
+joined with newlines, and leaves the stop row unconsumed. It uses the same row
+normalization and cursor advancement as `advanceUntil:`. An empty result may
+represent zero rows or one empty row; compare cursor positions when the count
+matters. Empty stop lists consume through EOF. Wrong argument kinds or arity
+are rejected. Native capture retains the existing string byte limit; the
+language VM retains its cursor and string limits.
+
+`advanceUntil:prefix:` takes borrowed String stop rows and a borrowed String
+prefix, stops before the first exact row or prefix match, and returns the count
+consumed. An empty prefix stops immediately. `previous` returns the normalized
+last consumed row without advancing; before consumption it returns an empty
+String. Empty consumed rows also return empty, so position distinguishes these
+states. Non-consuming queries and EOF reads retain the predecessor. SourceCursor
+rejects both selectors. See [call-validation scanning](compiler-call-prefix-scan.md).
+
+TokenCursor `advance:` takes one Number, clamps nonpositive counts to zero and
+positive counts at EOF, updates the shared language-owned position and returns
+the number of normalized records consumed. It does not allocate another cursor
+or delegate movement to the outer host. Blank records count. SourceCursor rejects
+the selector; invalid arity/type leaves the cursor unchanged. The existing
+cumulative allocation and character limits still apply.
 
 `cursorLimits:characters:` sets positive ceilings for combined source/token
 allocations and per-cursor input size (defaults 1024 and 65536 Unicode scalar
@@ -388,7 +442,14 @@ source/compiled `.oox` interpreters for these paths.
 
 `Json.object 0` shares the JSON heap and allocation sequence with arrays. Object
 selectors support `setString:value:`, `setNumber:value:`, `setBool:value:`,
-`setJson:value:`, `string:`, `number:`, `bool:`, `object:`, `array:`, and `encode`.
+`setJson:value:`, `string:`, `number:`, `bool:`, `object:`, `array:`, `has:`, and `encode`.
+`has:` accepts one String key and returns presence independently of field value
+or type, including null, false, zero and empty strings. It does not mutate the
+object or allocate a field. Arrays and scalar JSON receivers reject it. See
+[JSON key presence](json-key-presence.md) for cross-backend verification. Native C
+supports [public JSON parsing](native-json-number-normalization.md). ScalarVm's
+source-owned parser delegates numeric conversion to the same bounded numeric
+adapter; syntax, tree construction and materialization quotas remain source-owned.
 Fields are stored as escaped-key/typed-record pairs. Language-owned insertion
 and replacement preserve lexicographic key order through the shared language-owned
 `compareUnicodeStrings` function in `runtime/string-order.oox`. The child
@@ -434,6 +495,14 @@ compact validated text or an empty string with a first-error `diagnostic`.
 It accepts root scalars, objects, arrays, null, Booleans, signed integers,
 fractions, and exponents. Strings are decoded and requoted; number lexemes and
 object member order (including duplicate keys) are preserved, not canonicalized.
+`parseUnique:` is an opt-in recursive unique-key syntax mode. It rejects repeated
+decoded keys, including escaped aliases and duplicates inside unknown nested
+objects or arrays. Canonically quoted keys frame the per-object inventory, so
+embedded controls cannot inject inventory records. Mode is a call argument,
+not mutable parser state; a failed strict call does not change later `parse:`
+semantics. Ordinary `parse:` and tree materialization retain their existing
+duplicate behavior. Unique-key syntax does not enforce a claims schema, numeric
+representation limits, authentication or expiry.
 Only JSON's four whitespace characters are accepted. Trailing input, trailing
 commas, malformed number parts, and mismatched delimiters fail explicitly.
 
@@ -461,13 +530,14 @@ arrays support existing setters and append operations. Root strings, Booleans,
 null, and numbers use a JSON scalar heap reference supporting `encode` and JSON
 insertion, not object/array mutation.
 
-Number lexemes are retained exactly, including negative zero, exponent spelling,
-and numbers outside machine range. `number:` getters accept only integer-form
-signed-64-bit values through the existing language-owned checked parser; fractions,
-exponents, and overflow fail rather than round or saturate. This lexical policy
-deliberately differs from the native floating-point JSON backend: even `1e9999`
-is retained, not converted to a float. Floating-point canonicalization and native
-numeric parity remain open gates, not implied by the integer conformance fixture.
+Numbers use the pinned provider's canonical encoding: `-0` becomes `-0.0`,
+`1.00E+02` becomes `100.0`, and nonzero positive overflow such as `1e9999`
+reports a parser diagnostic. Integer values through u64 remain exact. `number:`
+getters accept only canonical integer-form signed-64-bit values through the
+language-owned checked parser; floating encodings and larger integers fail.
+The narrow `Json.numberEncoding` adapter returns an empty String for invalid or
+out-of-range numeric tokens. Resource failures remain failures rather than being
+converted to invalid-input results.
 
 Input and compact/materialized text are bounded in Unicode scalars, and the
 syntax pass counts aggregate item occurrences (including overwritten duplicates)
@@ -733,7 +803,7 @@ The driver is also a declared example source, so builds and installed bundles
 include its executable artifact and import dependency rather than leaving the
 example available only in the development checkout.
 
-Remaining Phase 2 work includes JSON numeric parity, typed failures, source
+Remaining Phase 2 work includes complete runtime conformance, typed failures, source
 traces, total allocation
 budgets, cancellation, and provider isolation. The compiler and representative
 site must eventually run through the language-owned runtime before the Rust VM

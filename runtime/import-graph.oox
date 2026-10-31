@@ -1,0 +1,380 @@
+import "json-string-codec.oox";
+
+class NativeImportGraph {
+    var states: Json;
+
+    var parents: Json;
+
+    var pending: Json;
+
+    var codec: JsonStringCodec;
+
+    var path: String;
+
+    var requested: String;
+
+    var action: String;
+
+    var error: String;
+
+    var depth: Number;
+
+    var count: Number;
+
+    var remaining: Number;
+
+    var maxDepth: Number;
+
+    var maxSources: Number;
+
+    var maxSourceBytes: Number;
+
+    var maxTotalBytes: Number;
+
+    var forest: Bool;
+
+    var declarations: Number;
+
+    var roots: String;
+
+    var reason: String;
+
+    init  {
+        self.action = "failed";
+        self.error = "import graph is not configured";
+        self.reason = "policy";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail message: &String {
+        self.action = "failed";
+        self.error = String.concat(message, "");
+        self.requested = "";
+        self.reason = "policy";
+    }
+
+    msg clearGraph depth: Number sources sources: Number sourceBytes sourceBytes: Number totalBytes totalBytes: Number {
+        self.states = Json.object();
+        self.parents = Json.object();
+        self.pending = Json.object();
+        self.codec = JsonStringCodec characters: 8388608;
+        self.path = "";
+        self.requested = "";
+        self.action = "ready";
+        self.error = "";
+        self.reason = "";
+        self.forest = false;
+        self.declarations = 0;
+        self.roots = "";
+        self.depth = 0;
+        self.count = 0;
+        self.remaining = totalBytes;
+        self.maxDepth = depth;
+        self.maxSources = sources;
+        self.maxSourceBytes = sourceBytes;
+        self.maxTotalBytes = totalBytes;
+        if Number.isPositive(Number.subtract(0, totalBytes)) {
+            [self fail: "invalid import graph limits"];
+            return;
+        }
+    }
+
+    msg configure root: &String depth depth: Number sources sources: Number sourceBytes sourceBytes: Number totalBytes totalBytes: Number {
+        [self clearGraph: depth sources: sources sourceBytes: sourceBytes totalBytes: totalBytes];
+        if [self not: String.equals(self.action, "failed")] {
+            [self enter: root];
+        }
+    }
+
+    msg configureForest roots: &TokenBuffer declarations declarations: Number depth depth: Number sources sources: Number sourceBytes sourceBytes: Number totalBytes totalBytes: Number {
+        [self clearGraph: depth sources: sources sourceBytes: sourceBytes totalBytes: totalBytes];
+        if String.equals(self.action, "failed") {
+            return;
+        }
+        self.forest = true;
+        self.declarations = declarations;
+        if Number.isPositive(Number.subtract(0, declarations)) {
+            [self fail: "invalid import declaration count"];
+            return;
+        }
+        let states = self.states;
+        let index = 0;
+        while Number.isPositive(Number.subtract(declarations, index)) {
+            [states setString: Number.toString(index) value: "new"];
+            index = Number.add(index, 1);
+        }
+        let codec = self.codec;
+        let queue = TokenBuffer.new();
+        [roots reset];
+        while [self not: [roots isEmpty]] {
+            let encoded = [codec quote: [roots next]];
+            if [self not: String.isEmpty([codec diagnostic])] {
+                [self fail: "invalid import root transport"];
+                return;
+            }
+            [queue append: encoded];
+        }
+        self.roots = [queue join];
+        [self nextRoot];
+    }
+
+    msg declared key: &String -> Bool {
+        let ordinal = Number.parse(key);
+        if [self not: String.equals(key, Number.toString(ordinal))] {
+            return false;
+        }
+        if Number.isPositive(Number.subtract(0, ordinal)) {
+            return false;
+        }
+        return Number.isPositive(Number.subtract(self.declarations, ordinal));
+    }
+
+    msg nextRoot {
+        self.path = "";
+        self.requested = "";
+        if String.isEmpty(self.roots) {
+            self.action = "done";
+            return;
+        }
+        let codec = self.codec;
+        self.requested = [codec decode: String.firstLine(self.roots)];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            [self fail: "invalid import root transport"];
+            return;
+        }
+        self.roots = String.afterFirstLine(self.roots);
+        self.action = "entry";
+    }
+
+    msg enter key: &String {
+        if String.isEmpty(key) {
+            [self fail: "invalid import source identity"];
+            return;
+        }
+        let states = self.states;
+        let state = "";
+        if self.forest {
+            if [self not: [self declared: key]] {
+                [self fail: "is not declared in this package boundary"];
+                self.reason = "import-boundary";
+                return;
+            }
+            state = [states string: key];
+        } else {
+            if [self not: String.equals(key, Number.toString(self.count))] {
+                let ordinal = Number.parse(key);
+                if [self not: String.equals(key, Number.toString(ordinal))] {
+                    [self fail: "invalid import source identity"];
+                    return;
+                }
+                if Number.isPositive(Number.subtract(0, ordinal)) {
+                    [self fail: "invalid import source identity"];
+                    return;
+                }
+                if [self not: Number.isPositive(Number.subtract(self.count, ordinal))] {
+                    [self fail: "invalid import source identity"];
+                    return;
+                }
+                state = [states string: key];
+            }
+        }
+        if String.equals(state, "done") {
+            if String.isEmpty(self.path) {
+                [self nextRoot];
+                return;
+            }
+            [self select];
+            return;
+        }
+        let parent = String.concat(self.path, "");
+        self.path = String.concat(key, "");
+        if String.equals(state, "active") {
+            [self fail: "import cycle"];
+            return;
+        }
+        if [self not: Number.isPositive(Number.subtract(self.maxDepth, self.depth))] {
+            if self.forest {
+                [self fail: String.concat("import graph exceeds ", String.concat(Number.toString(self.maxDepth), " active source depth limit"))];
+                return;
+            }
+            [self fail: String.concat("import depth limit exceeded (max ", String.concat(Number.toString(self.maxDepth), ")"))];
+            return;
+        }
+        if [self not: Number.isPositive(Number.subtract(self.maxSources, self.count))] {
+            if self.forest {
+                [self fail: String.concat("import graph exceeds ", String.concat(Number.toString(self.maxSources), " source file limit"))];
+                self.reason = "count";
+                return;
+            }
+            [self fail: String.concat("import source count limit exceeded (max ", String.concat(Number.toString(self.maxSources), ")"))];
+            return;
+        }
+        let parents = self.parents;
+        [parents setString: Number.toString(self.depth) value: parent];
+        [states setString: key value: "active"];
+        self.depth = Number.add(self.depth, 1);
+        self.count = Number.add(self.count, 1);
+        self.requested = "";
+        self.action = "load";
+    }
+
+    msg select {
+        let pending = self.pending;
+        let slot = Number.toString(self.depth);
+        let queue = [pending string: slot];
+        if String.isEmpty(queue) {
+            self.requested = "";
+            self.action = "emit";
+            return;
+        }
+        let codec = self.codec;
+        self.requested = [codec decode: String.firstLine(queue)];
+        if [self not: String.isEmpty([codec diagnostic])] {
+            [self fail: "invalid import edge transport"];
+            return;
+        }
+        [pending setString: slot value: String.afterFirstLine(queue)];
+        self.action = "resolve";
+    }
+
+    msg advance stage: &String identity key: &String bytes bytes: Number imports imports: &TokenBuffer {
+        if String.equals(self.action, "failed") {
+            return;
+        }
+        if [self not: String.equals(stage, self.action)] {
+            [self fail: "unexpected import graph observation"];
+            return;
+        }
+        if String.equals(stage, "entry") {
+            if [self not: String.equals(Number.toString(bytes), "0")] {
+                [self fail: "invalid import graph observation"];
+                return;
+            }
+            if Number.isPositive([imports count]) {
+                [self fail: "invalid import graph observation"];
+                return;
+            }
+            if [self not: [self declared: key]] {
+                [self fail: "entry is not declared in this package boundary"];
+                self.reason = "entry-boundary";
+                return;
+            }
+            self.path = "";
+            [self enter: key];
+            return;
+        }
+        if String.equals(stage, "resolve") {
+            if [self not: String.equals(Number.toString(bytes), "0")] {
+                [self fail: "invalid import graph observation"];
+                return;
+            }
+            if Number.isPositive([imports count]) {
+                [self fail: "invalid import graph observation"];
+                return;
+            }
+            [self enter: key];
+            return;
+        }
+        if [self not: String.equals(key, self.path)] {
+            [self fail: "unexpected import source identity"];
+            return;
+        }
+        if String.equals(stage, "load") {
+            if Number.isPositive(Number.subtract(0, bytes)) {
+                [self fail: "invalid import source size"];
+                return;
+            }
+            if Number.isPositive(Number.subtract(bytes, self.maxSourceBytes)) {
+                [self fail: String.concat("import source byte limit exceeded (max ", String.concat(Number.toString(self.maxSourceBytes), ")"))];
+                return;
+            }
+            if Number.isPositive(Number.subtract(bytes, self.remaining)) {
+                [self fail: String.concat("import total byte limit exceeded (max ", String.concat(Number.toString(self.maxTotalBytes), ")"))];
+                return;
+            }
+            let codec = self.codec;
+            let queue = TokenBuffer.new();
+            [imports reset];
+            while [self not: [imports isEmpty]] {
+                let encoded = [codec quote: [imports next]];
+                if [self not: String.isEmpty([codec diagnostic])] {
+                    [self fail: "invalid import edge transport"];
+                    return;
+                }
+                [queue append: encoded];
+            }
+            let pending = self.pending;
+            [pending setString: Number.toString(self.depth) value: [queue join]];
+            self.remaining = Number.subtract(self.remaining, bytes);
+            [self select];
+            return;
+        }
+        if String.equals(stage, "emit") {
+            if [self not: String.equals(Number.toString(bytes), "0")] {
+                [self fail: "invalid import graph observation"];
+                return;
+            }
+            if Number.isPositive([imports count]) {
+                [self fail: "invalid import graph observation"];
+                return;
+            }
+            let states = self.states;
+            [states setString: self.path value: "done"];
+            let parents = self.parents;
+            self.depth = Number.subtract(self.depth, 1);
+            self.path = [parents string: Number.toString(self.depth)];
+            if String.isEmpty(self.path) {
+                if self.forest {
+                    [self nextRoot];
+                    return;
+                }
+                self.action = "done";
+                self.requested = "";
+                return;
+            }
+            [self select];
+            return;
+        }
+        [self fail: "unexpected import graph observation"];
+    }
+
+    msg result -> String {
+        let report = Json.object();
+        [report setString: "kind" value: "native-import-graph-transition"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setString: "action" value: self.action];
+        [report setString: "identity" value: self.path];
+        [report setString: "requested" value: self.requested];
+        [report setString: "error" value: self.error];
+        [report setString: "reason" value: self.reason];
+        [report setNumber: "remainingBytes" value: self.remaining];
+        return [report encode];
+    }
+}
+
+fn nativeImportGraphNew(root: &String, depth: Number, sources: Number, sourceBytes: Number, totalBytes: Number) -> NativeImportGraph {
+    let graph = NativeImportGraph;
+    [graph configure: root depth: depth sources: sources sourceBytes: sourceBytes totalBytes: totalBytes];
+    return graph;
+}
+
+fn nativeImportForestNew(roots: &TokenBuffer, declarations: Number, depth: Number, sources: Number, sourceBytes: Number, totalBytes: Number) -> NativeImportGraph {
+    let graph = NativeImportGraph;
+    [graph configureForest: roots declarations: declarations depth: depth sources: sources sourceBytes: sourceBytes totalBytes: totalBytes];
+    return graph;
+}
+
+fn nativeImportGraphView(graph: &NativeImportGraph) -> String {
+    return [graph result];
+}
+
+fn nativeImportGraphAdvance(graph: &NativeImportGraph, stage: &String, identity: &String, bytes: Number, imports: &TokenBuffer) -> String {
+    [graph advance: stage identity: identity bytes: bytes imports: imports];
+    return [graph result];
+}

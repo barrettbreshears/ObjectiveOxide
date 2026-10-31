@@ -1,0 +1,50 @@
+import "auth-signature.oox";
+
+fn authSignatureCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("authentication signature assertion failed");
+    }
+}
+
+fn authSignatureRepeat(byte: Number, count: Number) -> Bytes {
+    let output = Bytes.empty();
+    let remaining = count;
+    while Number.isPositive(remaining) {
+        output = Bytes.concat(output, Bytes.fromByte(byte));
+        remaining = Number.subtract(remaining, 1);
+    }
+    return output;
+}
+
+fn main() {
+    let verifier = AuthSignature;
+    let key = authSignatureRepeat(11, 20);
+    let payload = Bytes.fromUtf8("Hi There");
+    let signature = "sDRMYdjbOFNcqK_OrwvxK4gdwgDJgz2nJuk3bC4yz_c";
+    let generated = Bytes.hmacSha256(key, payload);
+    authSignatureCheck(Bytes.verifyHmacSha256(key, payload, generated));
+    authSignatureCheck(String.equals(Bytes.sha256(generated), Bytes.sha256([verifier decode: signature])));
+    authSignatureCheck([verifier verify: signature key: key payload: payload]);
+    authSignatureCheck([verifier verify: "W9zBRr9gdU5qBCQmCJV1x1oAPwidJzmDnexYuWTsOEM" key: Bytes.fromUtf8("Jefe") payload: Bytes.fromUtf8("what do ya want for nothing?")]);
+    authSignatureCheck([verifier verify: "dz6pHjaADkaFTbjr0JGBpylZCYs--MEi2WNVFM7VZf4" key: authSignatureRepeat(170, 20) payload: authSignatureRepeat(221, 50)]);
+    authSignatureCheck([verifier verify: "YOQxWR7gtn8Niiaqy_W3f44LxiE3KMUUBUYEDw7jf1Q" key: authSignatureRepeat(170, 131) payload: Bytes.fromUtf8("Test Using Larger Than Block-Size Key - Hash Key First")]);
+    if [verifier verify: signature key: Bytes.fromUtf8("wrong") payload: payload] {
+        Runtime.fail("wrong authentication key accepted");
+    }
+    if [verifier verify: signature key: key payload: Bytes.fromUtf8("Hi There!")] {
+        Runtime.fail("wrong authentication payload accepted");
+    }
+    if [verifier verify: "tDRMYdjbOFNcqK_OrwvxK4gdwgDJgz2nJuk3bC4yz_c" key: key payload: payload] {
+        Runtime.fail("modified authentication signature accepted");
+    }
+    authSignatureCheck(String.equals(Number.toString(Bytes.length([verifier decode: signature])), "32"));
+    authSignatureCheck(String.equals(Number.toString(Bytes.length([verifier decode: "sDRMYdjbOFNcqK_OrwvxK4gdwgDJgz2nJuk3bC4yz_d"])), "0"));
+    authSignatureCheck(String.equals(Number.toString(Bytes.length([verifier decode: String.concat(signature, "=")])), "0"));
+    authSignatureCheck(String.equals(Number.toString(Bytes.length([verifier decode: "sDRMYdjbOFNcqK/OrwvxK4gdwgDJgz2nJuk3bC4yz/c"])), "0"));
+    if Bytes.verifyHmacSha256(key, payload, Bytes.empty()) {
+        Runtime.fail("empty authentication signature accepted");
+    }
+    println("authentication signature checks passed");
+}

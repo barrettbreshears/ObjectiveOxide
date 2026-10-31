@@ -1,0 +1,50 @@
+import "oox-captured-compiler.oox";
+
+import "runtime/native-compiler-backend.oox";
+
+fn main() -> String {
+    let mode = Config.get("compiler.mode");
+    let bytecode = "";
+    if String.equals(mode, "lower") {
+        bytecode = File.read(Config.get("native.input"));
+    } else {
+        let compiling = String.equals(mode, "compile");
+        if String.isEmpty(mode) {
+            compiling = true;
+        }
+        if String.equals(mode, "bytecode") {
+            compiling = true;
+        }
+        if compiling {
+
+        } else {
+            let diagnostic = "compiler-error\nunsupported staged compiler mode";
+            println(String.concat(diagnostic, ""));
+            return diagnostic;
+        }
+        let collector = NativeSourceCollector;
+        let entry = Config.get("compiler.input");
+        [collector collect: "project" entry: entry depth: collectorLimit("collector.depth", 128) sources: collectorLimit("collector.sources", 4096) sourceBytes: collectorLimit("collector.sourceBytes", 4194304) totalBytes: collectorLimit("collector.totalBytes", 8388608)];
+        let compiler = CapturedCompiler;
+        bytecode = [compiler compile: collector entry: entry];
+        if String.startsWith(bytecode, "oox-bytecode 1\n") {
+
+        } else {
+            println(String.concat(bytecode, ""));
+            return String.concat(bytecode, "");
+        }
+        if String.equals(mode, "bytecode") {
+            println(String.concat(bytecode, ""));
+            return String.concat(bytecode, "");
+        }
+    }
+    let backend = NativeCompilerBackend;
+    let source = [backend lower: bytecode timeout: collectorLimit("compiler.backend.timeout", 170000)];
+    if String.isEmpty(backend.error) {
+
+    } else {
+        Runtime.fail(backend.error);
+    }
+    println(String.concat(source, ""));
+    return source;
+}

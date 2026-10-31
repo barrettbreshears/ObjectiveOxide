@@ -7,13 +7,50 @@ function object(value) {
   assert.ok(value && Object.getPrototypeOf(value) === Object.prototype, 'expected JSON object');
   return value;
 }
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object') return `{${sorted(Object.keys(object(value))).map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
-  assert.ok(value === null || ['string','boolean'].includes(typeof value) || Number.isSafeInteger(value), 'invalid JSON value');
+const inventoryByteLimit = 2 * 1024 * 1024;
+const inventoryNodeLimit = 65536;
+function jsonString(value) {
+  assert.ok(Buffer.byteLength(value) <= inventoryByteLimit, 'inventory byte limit exceeded');
   return JSON.stringify(value);
 }
-export const entryInventoryDigest = inventory => sha(canonical(inventory));
+function* canonical(value, depth, state) {
+  assert.ok(depth <= 64, 'inventory depth limit exceeded');
+  assert.ok(++state.nodes <= inventoryNodeLimit, 'inventory node limit exceeded');
+  if (Array.isArray(value)) {
+    assert.ok(value.length <= inventoryNodeLimit - state.nodes, 'inventory node limit exceeded');
+    yield '[';
+    for (let index = 0; index < value.length; index++) {
+      if (index) yield ',';
+      yield* canonical(value[index], depth + 1, state);
+    }
+    yield ']';
+  } else if (value && typeof value === 'object') {
+    const names = Object.keys(object(value));
+    assert.ok(names.length <= inventoryNodeLimit - state.nodes, 'inventory node limit exceeded');
+    for (const name of names) assert.ok(Buffer.byteLength(name) <= inventoryByteLimit, 'inventory byte limit exceeded');
+    yield '{';
+    let index = 0;
+    for (const key of sorted(names)) {
+      if (index++) yield ',';
+      yield jsonString(key); yield ':';
+      yield* canonical(value[key], depth + 1, state);
+    }
+    yield '}';
+  } else {
+    assert.ok(value === null || ['string','boolean'].includes(typeof value) || Number.isSafeInteger(value), 'invalid JSON value');
+    yield typeof value === 'string' ? jsonString(value) : JSON.stringify(value);
+  }
+}
+export function entryInventoryDigest(inventory) {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for (const chunk of canonical(inventory, 0, { nodes: 0 })) {
+    bytes += Buffer.byteLength(chunk);
+    assert.ok(bytes <= inventoryByteLimit, 'inventory byte limit exceeded');
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
 function keys(value, expected, label) {
   assert.deepEqual(sorted(Object.keys(object(value))),sorted(expected), `${label} keys differ`);
 }
@@ -22,11 +59,14 @@ function paths(value, label) {
   assert.equal(new Set(value).size,value.length, `${label} contains duplicates`);
   for (const path of value) {
     assert.equal(typeof path,'string');
+    // JSON escapes can contain lone surrogates even in a valid UTF-8 capture.
     assert.ok(path.length > 0 && path.length <= 4096 && !/[\x00-\x1f\x7f:\\]/.test(path)
-      && path.split('/').every(part => part && part !== '.' && part !== '..'), 'unsafe logical source path');
+      && path.split('/').every(part => part && part !== '.' && part !== '..')
+      && Buffer.from(path, 'utf8').toString('utf8') === path, 'unsafe logical source path');
   }
   return value;
 }
+export { paths as validateSourcePaths };
 function admitted(report, kind) {
   object(report);
   assert.equal(report.kind,`native-package-${kind}-admission`);

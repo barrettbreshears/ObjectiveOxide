@@ -1,5 +1,10 @@
 # Native Clock And Identifiers
 
+Language `ScalarVm` can now use these providers through an explicitly bound
+callback adapter with independent VM grants. See
+[scoped language-VM time and identifiers](scalar-time-random.md); importing the
+core VM alone grants no OS provider access.
+
 The native backend supports the existing `Clock.now() -> Number` and
 `Id.new() -> String` APIs under compiler-emitted `capability time_random`.
 Both methods take zero arguments. Lowering rejects missing or duplicate

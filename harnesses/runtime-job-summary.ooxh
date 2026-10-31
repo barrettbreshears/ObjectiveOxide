@@ -1,0 +1,4 @@
+name "language-owned job summary"
+check conformance ../runtime/job-summary-driver.oox
+check bootstrap-vm ../runtime/job-summary-driver.oox
+expect-output "job summary checks passed"

@@ -1,0 +1,4 @@
+name "iterative authentication JSON nesting and recovery"
+check conformance ../runtime/auth-json-syntax-driver.oox
+check bootstrap-vm ../runtime/auth-json-syntax-driver.oox
+expect-output "iterative authentication JSON checks passed"

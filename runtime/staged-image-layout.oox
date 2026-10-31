@@ -1,0 +1,83 @@
+import "native-image-integrity.oox";
+
+class StagedImageLayout {
+    msg nonnegative text: &String -> Bool {
+        let value = Number.parseOr(text, Number.subtract(0, 1));
+        if String.equals(Number.toString(value), text) {
+            if String.equals(text, "0") { return true; }
+            return Number.isPositive(value);
+        }
+        return false;
+    }
+
+    msg fileMode path: &String mode mode: Number -> String {
+        let modes = "|384|420|256|292|";
+        if String.startsWith(path, "bin/") { modes = "|448|493|320|365|"; }
+        let marker = String.concat("|", String.concat(Number.toString(mode), "|"));
+        if String.contains(modes, marker) { return ""; }
+        return "invalid staged file permissions";
+    }
+
+    msg verify text: &String -> String {
+        let policy = NativeImageIntegrity;
+        let syntax = JsonSyntaxParser characters: 16384 items: 2048 depth: 4;
+        let compact = [syntax parseUnique: text];
+        if [policy not: String.isEmpty([syntax diagnostic])] { return "invalid staged layout JSON"; }
+        let document = [policy object: compact keys: "\nformatVersion\nentries\n" count: 2];
+        if [policy not: String.isEmpty([document string: "error"])] { return "invalid staged layout schema"; }
+        if [policy not: String.equals([document string: "formatVersion"], "1")] { return "invalid staged layout version"; }
+        let entries = [document string: "entries"];
+        if [policy not: String.startsWith(entries, "[")] { return "invalid staged layout entries"; }
+        let input = SourceCursor.new(entries);
+        [input next];
+        let directories = "\nbin\nshare\nsrc\nsrc/compiler\nsrc/runtime\n";
+        let allowed = String.concat(directories, String.concat("manifest.json\n", [policy pipelinePaths]));
+        let seen = "\n";
+        let count = 0;
+        while [policy not: String.equals([input peek], "]")] {
+            let parser = JsonSyntaxParser characters: 16384 items: 128 depth: 4;
+            let fragment = [parser value: input depth: 0];
+            let record = [policy object: fragment keys: "\npath\nkind\nmode\nlinks\nidentity\nbytes\nuid\ngid\nmtime\nctime\n" count: 10];
+            if [policy not: String.isEmpty([record string: "error"])] { return "invalid staged layout record"; }
+            if [policy not: String.startsWith([record string: "path"], "\"")] { return "invalid staged layout path"; }
+            let path = [policy decode: [record string: "path"]];
+            if String.contains(path, "\n") { return "invalid staged layout path"; }
+            let marker = String.concat("\n", String.concat(path, "\n"));
+            let directory = String.isEmpty(path);
+            if String.contains(directories, marker) { directory = true; }
+            if [policy not: directory] {
+                if [policy not: String.contains(allowed, marker)] { return "unexpected staged layout path"; }
+            }
+            if String.contains(seen, marker) { return "duplicate staged layout path"; }
+            seen = String.concat(seen, String.concat(path, "\n"));
+            let mode = String.concat("|", String.concat([record string: "mode"], "|"));
+            if directory {
+                if [policy not: [policy matches: record key: "kind" value: "directory"]] { return "invalid staged layout kind"; }
+                if [policy not: String.contains("|448|493|320|365|", mode)] { return "invalid staged directory permissions"; }
+                let links = Number.parseOr([record string: "links"], 0);
+                if [policy not: Number.isPositive(links)] { return "invalid staged directory links"; }
+            } else {
+                if [policy not: [policy matches: record key: "kind" value: "file"]] { return "invalid staged layout kind"; }
+                if [policy not: String.equals([record string: "links"], "1")] { return "invalid staged file links"; }
+                let modes = "|384|420|256|292|";
+                if String.startsWith(path, "bin/") { modes = "|448|493|320|365|"; }
+                if [policy not: String.contains(modes, mode)] { return "invalid staged file permissions"; }
+            }
+            let numbers = TokenCursor.new("bytes\nuid\ngid");
+            while [policy not: [numbers isEmpty]] {
+                if [policy not: [self nonnegative: [record string: [numbers next]]]] { return "invalid staged layout metadata"; }
+            }
+            let strings = TokenCursor.new("identity\nmtime\nctime");
+            while [policy not: [strings isEmpty]] {
+                let value = [record string: [strings next]];
+                if [policy not: String.startsWith(value, "\"")] { return "invalid staged layout metadata"; }
+                if String.isEmpty([policy decode: value]) { return "invalid staged layout metadata"; }
+            }
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 39)) { return "invalid staged layout inventory"; }
+            if String.equals([input peek], ",") { [input next]; }
+        }
+        if [policy not: String.equals(Number.toString(count), "39")] { return "invalid staged layout inventory"; }
+        return "";
+    }
+}

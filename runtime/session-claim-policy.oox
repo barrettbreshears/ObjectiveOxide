@@ -1,0 +1,238 @@
+class SessionIssuancePolicy {
+    msg normalize text: &String -> String {
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), 8192)) {
+            return "";
+        }
+        let input = SourceCursor.new(text);
+        if String.equals([input peek], "+") {
+            [input next];
+        }
+        let value = "";
+        while true {
+            if [input isEmpty] {
+                if String.isEmpty(value) {
+                    return "";
+                }
+                let policy = SessionClaimPolicy;
+                if [policy decimalGreater: value than: "18446744073709551615"] {
+                    return "";
+                }
+                return String.concat(value, "");
+            }
+            let character = [input next];
+            let digit = String.codepoint(character);
+            if Number.isPositive(Number.subtract(48, digit)) {
+                return "";
+            }
+            if Number.isPositive(Number.subtract(digit, 57)) {
+                return "";
+            }
+            let append = true;
+            if String.isEmpty(value) {
+                if String.equals(character, "0") {
+                    append = false;
+                }
+            }
+            if append {
+                value = String.concat(value, character);
+                if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(value)), 20)) {
+                    return "";
+                }
+            }
+        }
+    }
+
+    msg duration text: &String fallback fallback: &String -> String {
+        let defaultValue = [self normalize: fallback];
+        if String.isEmpty(defaultValue) {
+            Runtime.fail("invalid issuance TTL fallback");
+        }
+        let value = [self normalize: text];
+        if String.isEmpty(value) {
+            return String.concat(defaultValue, "");
+        }
+        return String.concat(value, "");
+    }
+
+    msg reversed text: &String -> String {
+        let result = "";
+        let input = SourceCursor.new(text);
+        while true {
+            if [input isEmpty] {
+                return String.concat(result, "");
+            }
+            result = String.concat([input next], result);
+        }
+    }
+
+    msg expiry now: Number ttl ttl: &String fallback fallback: &String -> String {
+        if Number.isPositive(Number.subtract(0, now)) {
+            Runtime.fail("invalid issuance clock");
+        }
+        let duration = [self duration: ttl fallback: fallback];
+        let first = SourceCursor.new([self reversed: Number.toString(now)]);
+        let second = SourceCursor.new([self reversed: duration]);
+        let carry = 0;
+        let result = "";
+        while true {
+            let digit = carry;
+            let more = false;
+            if [first isEmpty] {
+
+            } else {
+                digit = Number.add(digit, Number.subtract(String.codepoint([first next]), 48));
+                more = true;
+            }
+            if [second isEmpty] {
+
+            } else {
+                digit = Number.add(digit, Number.subtract(String.codepoint([second next]), 48));
+                more = true;
+            }
+            if more {
+
+            } else {
+                if Number.isPositive(carry) {
+
+                } else {
+                    let policy = SessionClaimPolicy;
+                    if [policy decimalGreater: result than: "18446744073709551615"] {
+                        return "18446744073709551615";
+                    }
+                    return String.concat(result, "");
+                }
+            }
+            carry = 0;
+            if Number.isPositive(Number.subtract(digit, 9)) {
+                digit = Number.subtract(digit, 10);
+                carry = 1;
+            }
+            result = String.concat(String.fromCodepoint(Number.add(48, digit)), result);
+        }
+    }
+}
+
+class SessionClaimPolicy {
+    msg decimalGreater left: &String than right: &String -> Bool {
+        let difference = Number.subtract(Bytes.length(Bytes.fromUtf8(left)), Bytes.length(Bytes.fromUtf8(right)));
+        if Number.isPositive(difference) {
+            return true;
+        }
+        if Number.isPositive(Number.subtract(0, difference)) {
+            return false;
+        }
+        let first = SourceCursor.new(left);
+        let second = SourceCursor.new(right);
+        while true {
+            if [first isEmpty] {
+                return false;
+            }
+            difference = Number.subtract(String.codepoint([first next]), String.codepoint([second next]));
+            if Number.isPositive(difference) {
+                return true;
+            }
+            if Number.isPositive(Number.subtract(0, difference)) {
+                return false;
+            }
+        }
+    }
+
+    msg future expiresAt: &String now now: Number -> Bool {
+        if Number.isPositive(Number.subtract(0, now)) {
+            return false;
+        }
+        let input = SourceCursor.new(expiresAt);
+        let count = 0;
+        while true {
+            if [input isEmpty] {
+                if Number.isPositive(count) {
+                    if [self decimalGreater: expiresAt than: "18446744073709551615"] {
+                        return false;
+                    }
+                    return [self decimalGreater: expiresAt than: Number.toString(now)];
+                }
+                return false;
+            }
+            count = Number.add(count, 1);
+            if Number.isPositive(Number.subtract(count, 20)) {
+                return false;
+            }
+            if Number.isPositive(Number.subtract(count, 1)) {
+                if String.startsWith(expiresAt, "0") {
+                    return false;
+                }
+            }
+            let digit = String.codepoint([input next]);
+            if Number.isPositive(Number.subtract(48, digit)) {
+                return false;
+            }
+            if Number.isPositive(Number.subtract(digit, 57)) {
+                return false;
+            }
+        }
+    }
+
+    msg role: &String -> Bool {
+        let length = Bytes.length(Bytes.fromUtf8(value));
+        if Number.isPositive(length) {
+            if Number.isPositive(Number.subtract(length, 64)) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        let input = SourceCursor.new(value);
+        while true {
+            if [input isEmpty] {
+                return true;
+            }
+            let digit = String.codepoint([input next]);
+            let allowed = String.equals(Number.toString(digit), "45");
+            if Number.isPositive(Number.subtract(digit, 47)) {
+                if Number.isPositive(Number.subtract(58, digit)) {
+                    allowed = true;
+                }
+            }
+            if Number.isPositive(Number.subtract(digit, 96)) {
+                if Number.isPositive(Number.subtract(123, digit)) {
+                    allowed = true;
+                }
+            }
+            if allowed {
+
+            } else {
+                return false;
+            }
+        }
+    }
+
+    msg validate subject: &String role role: &String expiresAt expiresAt: &String now now: Number -> Bool {
+        let length = Bytes.length(Bytes.fromUtf8(subject));
+        if Number.isPositive(length) {
+            if Number.isPositive(Number.subtract(length, 256)) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        if String.isEmpty(role) {
+
+        } else {
+            if [self role: role] {
+
+            } else {
+                return false;
+            }
+        }
+        return [self future: expiresAt now: now];
+    }
+
+    msg permits subject: &String role role: &String expiresAt expiresAt: &String now now: Number required required: &String -> Bool {
+        if [self validate: subject role: role expiresAt: expiresAt now: now] {
+            if [self role: required] {
+                return String.equals(role, required);
+            }
+        }
+        return false;
+    }
+}

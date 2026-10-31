@@ -1,10 +1,65 @@
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::{
-    Parser, Runtime, RuntimeOptions, Value, compiler_bytecode_for_host,
-    compiler_typecheck_sources_for_host, execute_bytecode_for_host_with_settings,
+    compiler_bytecode_for_host, compiler_typecheck_sources_for_host,
+    execute_bytecode_for_host_with_settings, Parser, Runtime, RuntimeOptions, Value,
 };
+
+const HARNESS_INPUT_MAX_BYTES: u64 = 8 * 1024 * 1024;
+const HARNESS_TYPECHECK_MAX_FILES: usize = 1024;
+const HARNESS_TYPECHECK_MAX_BYTES: u64 = 32 * 1024 * 1024;
+
+fn read_harness_text(path: &Path) -> Result<String, HarnessError> {
+    read_harness_text_with_allowance(path, HARNESS_INPUT_MAX_BYTES)
+}
+
+fn read_harness_text_with_allowance(path: &Path, allowance: u64) -> Result<String, HarnessError> {
+    let limit = HARNESS_INPUT_MAX_BYTES.min(allowance);
+    let read = || -> io::Result<String> {
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "harness input must be a regular file",
+            ));
+        }
+        if metadata.len() > limit {
+            return Err(harness_input_size_error(limit));
+        }
+        read_harness_text_with_limit(file, limit)
+    };
+    read().map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))
+}
+
+fn harness_input_size_error(limit: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("harness input exceeds {limit} byte limit"),
+    )
+}
+
+fn read_harness_text_with_limit(reader: impl Read, limit: u64) -> io::Result<String> {
+    let probe_limit = limit.checked_add(1).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "invalid harness input limit")
+    })?;
+    let mut bytes = Vec::new();
+    reader.take(probe_limit).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(harness_input_size_error(limit));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "harness input must be UTF-8"))
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HarnessReport {
@@ -100,8 +155,7 @@ struct HarnessDefinition {
 
 pub fn run_harness(path: impl AsRef<Path>) -> Result<HarnessReport, HarnessError> {
     let path = path.as_ref();
-    let source = fs::read_to_string(path)
-        .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+    let source = read_harness_text(path)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let definition = parse_harness(&source, base_dir)?;
 
@@ -126,13 +180,103 @@ pub fn run_harness(path: impl AsRef<Path>) -> Result<HarnessReport, HarnessError
 
 pub fn load_harness_context(path: impl AsRef<Path>) -> Result<HarnessContext, HarnessError> {
     let path = path.as_ref();
-    let source = fs::read_to_string(path)
-        .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+    let source = read_harness_text(path)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     Ok(parse_harness(&source, base_dir)?.context)
 }
 
+pub fn validate_contract_harness(path: impl AsRef<Path>) -> Result<(), HarnessError> {
+    let path = path.as_ref();
+    let source = read_harness_text(path)?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let definition = parse_harness(&source, base_dir)?;
+    if definition.checks.is_empty() {
+        return Err(HarnessError::new(
+            "contract harness must declare at least one check",
+        ));
+    }
+    Ok(())
+}
+
 fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, HarnessError> {
+    let report = crate::harness_admission_for_host(source).map_err(HarnessError::new)?;
+    decode_harness_admission(&report, base_dir)
+}
+
+fn decode_harness_admission(report: &serde_json::Value, base_dir: &Path) -> Result<HarnessDefinition, HarnessError> {
+    let invalid = || HarnessError::new("invalid harness admission result");
+    if report.get("kind").and_then(serde_json::Value::as_str) != Some("native-harness-admission")
+        || report.get("formatVersion").and_then(serde_json::Value::as_u64) != Some(1) {
+        return Err(invalid());
+    }
+    let error = report.get("error").and_then(serde_json::Value::as_str).ok_or_else(invalid)?;
+    match report.get("valid").and_then(serde_json::Value::as_bool) {
+        Some(false) if !error.is_empty() => return Err(HarnessError::new(error)),
+        Some(true) if error.is_empty() => {},
+        _ => return Err(invalid()),
+    }
+    let named = report.get("named").and_then(serde_json::Value::as_bool).ok_or_else(invalid)?;
+    let name = report.get("name").and_then(serde_json::Value::as_str).ok_or_else(invalid)?;
+    if !named && !name.is_empty() { return Err(invalid()); }
+    let settings = serde_json::from_value(report.get("settings").ok_or_else(invalid)?.clone()).map_err(|_| invalid())?;
+    let encoded = report.get("checks").and_then(serde_json::Value::as_str).ok_or_else(invalid)?;
+    struct WireCheck {
+        kind: String, paths: Vec<String>, output: String,
+        error: Option<String>, error_prefix: Option<String>,
+        source_error_prefix: Option<String>, bytecode_error_prefix: Option<String>,
+    }
+    fn field<T: serde::de::DeserializeOwned>(row: &serde_json::Value, key: &str) -> Result<T, HarnessError> {
+        serde_json::from_value(row.get(key).cloned().unwrap_or(serde_json::Value::Null))
+            .map_err(|_| HarnessError::new("invalid harness admission result"))
+    }
+    let mut checks = Vec::new();
+    for row in encoded.lines() {
+        let value: serde_json::Value = serde_json::from_str(row).map_err(|_| invalid())?;
+        if value.as_object().ok_or_else(invalid)?.keys().any(|key| !matches!(key.as_str(),
+            "kind" | "paths" | "output" | "error" | "errorPrefix" | "sourceErrorPrefix" | "bytecodeErrorPrefix")) { return Err(invalid()); }
+        let row = WireCheck { kind: field(&value, "kind")?, paths: field(&value, "paths")?, output: field(&value, "output")?,
+            error: field(&value, "error")?, error_prefix: field(&value, "errorPrefix")?,
+            source_error_prefix: field(&value, "sourceErrorPrefix")?, bytecode_error_prefix: field(&value, "bytecodeErrorPrefix")? };
+        if row.paths.is_empty() || (row.kind == "typecheck" && row.paths.len() > HARNESS_TYPECHECK_MAX_FILES)
+            || (row.kind != "typecheck" && row.paths.len() != 1) { return Err(invalid()); }
+        if (row.error.is_some() && row.kind != "conformance-error")
+            || (row.error_prefix.is_some() && row.kind != "bootstrap-vm-error")
+            || ((row.source_error_prefix.is_some() || row.bytecode_error_prefix.is_some()) && row.kind != "conformance-limit") {
+            return Err(invalid());
+        }
+        let mut expect_output = Vec::new();
+        for output in row.output.lines() {
+            let output: serde_json::Value = serde_json::from_str(output).map_err(|_| invalid())?;
+            if output.as_object().ok_or_else(invalid)?.len() != 2 { return Err(invalid()); }
+            let kind: String = field(&output, "kind")?;
+            let value: String = field(&output, "value")?;
+            expect_output.push(match kind.as_str() {
+                "expect-output" => OutputExpectation::Exact(value),
+                "expect-output-prefix" => OutputExpectation::Prefix(value),
+                _ => return Err(invalid()),
+            });
+        }
+        if !expect_output.is_empty() && !matches!(row.kind.as_str(), "run" | "vm" | "bootstrap-vm") { return Err(invalid()); }
+        let paths = row.paths.iter().map(|path| base_dir.join(path)).collect::<Vec<_>>();
+        let path = paths[0].clone();
+        checks.push(match row.kind.as_str() {
+            "parse" => Check::Parse { path },
+            "run" => Check::Run { path, expect_output },
+            "vm" => Check::Vm { path, expect_output },
+            "bootstrap-vm" => Check::BootstrapVm { path, expect_output },
+            "bootstrap-vm-error" => Check::BootstrapVmError { path, expect_error_prefix: row.error_prefix },
+            "conformance" => Check::Conformance { path },
+            "conformance-error" => Check::ConformanceError { path, expect_error: row.error },
+            "conformance-limit" => Check::ConformanceLimit { path, source_error_prefix: row.source_error_prefix, bytecode_error_prefix: row.bytecode_error_prefix },
+            "typecheck" => Check::Typecheck { paths },
+            _ => return Err(invalid()),
+        });
+    }
+    Ok(HarnessDefinition { context: HarnessContext { name: named.then(|| name.to_owned()), settings }, checks })
+}
+
+#[cfg(test)]
+fn parse_harness_legacy(source: &str, base_dir: &Path) -> Result<HarnessDefinition, HarnessError> {
     let mut context = HarnessContext::default();
     let mut checks = Vec::new();
     let mut current: Option<Check> = None;
@@ -152,6 +296,12 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
 
         match keyword {
             "name" => {
+                if context.name.is_some() {
+                    return Err(HarnessError::new(format!(
+                        "line {}: duplicate harness name",
+                        line_number + 1
+                    )));
+                }
                 context.name = Some(unquote(rest).ok_or_else(|| {
                     HarnessError::new(format!(
                         "line {}: expected quoted harness name",
@@ -166,8 +316,21 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
                         line_number + 1
                     )));
                 };
+                let key = key.trim();
+                if key.is_empty() {
+                    return Err(HarnessError::new(format!(
+                        "line {}: empty harness setting key",
+                        line_number + 1
+                    )));
+                }
+                if context.settings.contains_key(key) {
+                    return Err(HarnessError::new(format!(
+                        "line {}: duplicate harness setting",
+                        line_number + 1
+                    )));
+                }
                 context.settings.insert(
-                    key.trim().to_string(),
+                    key.to_string(),
                     unquote(value).ok_or_else(|| {
                         HarnessError::new(format!(
                             "line {}: expected quoted setting value",
@@ -315,12 +478,22 @@ fn parse_harness(source: &str, base_dir: &Path) -> Result<HarnessDefinition, Har
     Ok(HarnessDefinition { context, checks })
 }
 
+#[cfg(test)]
 fn parse_check(rest: &str, base_dir: &Path, line_number: usize) -> Result<Check, HarnessError> {
     let Some((kind, path_text)) = rest.split_once(' ') else {
         return Err(HarnessError::new(format!(
             "line {line_number}: expected `check <kind> <path>`"
         )));
     };
+    if kind == "typecheck"
+        && path_text
+            .split_whitespace()
+            .take(HARNESS_TYPECHECK_MAX_FILES + 1)
+            .count()
+            > HARNESS_TYPECHECK_MAX_FILES
+    {
+        return Err(HarnessError::new(format!("line {line_number}: harness typecheck exceeds {HARNESS_TYPECHECK_MAX_FILES} source entry limit")));
+    }
     let paths = path_text
         .split_whitespace()
         .map(|path| base_dir.join(path.trim()))
@@ -366,343 +539,159 @@ fn parse_check(rest: &str, base_dir: &Path, line_number: usize) -> Result<Check,
     }
 }
 
-fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError> {
-    match check {
-        Check::Parse { path } => {
-            parse_program(path)?;
-            Ok(())
-        }
-        Check::Run {
-            path,
-            expect_output,
-        } => {
-            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
-            let mut runtime =
-                Runtime::with_options(&program, context.clone().into_runtime_options());
-            runtime
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("runtime error: {error}")))?;
-            let output = flatten_output(runtime.take_output());
-            if !output_matches(expect_output, &output) {
-                return Err(HarnessError::new(format!(
-                    "expected output {}, got {:?}",
-                    render_expectations(expect_output),
-                    output
-                )));
-            }
-            Ok(())
-        }
-        Check::Vm {
-            path,
-            expect_output,
-        } => {
-            let source = fs::read_to_string(path)
-                .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
-            let bytecode = compiler_bytecode_for_host(&source)
-                .map_err(|error| HarnessError::new(format!("bytecode error: {error}")))?;
-            if !bytecode.lines().any(|line| line == "entry main") {
-                return Err(HarnessError::new("bytecode has no main entry"));
-            }
-            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
-            let mut runtime =
-                Runtime::with_options(&program, context.clone().into_runtime_options());
-            runtime
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("vm error: {error}")))?;
-            let output = flatten_output(runtime.take_output());
-            if !output_matches(expect_output, &output) {
-                return Err(HarnessError::new(format!(
-                    "expected output {}, got {:?}",
-                    render_expectations(expect_output),
-                    output
-                )));
-            }
-            Ok(())
-        }
-        Check::BootstrapVm {
-            path,
-            expect_output,
-        } => {
-            let program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context
-                .clone()
-                .into_runtime_options()
-                .for_compiler_invocation();
-            options.settings.insert(
-                "compiler.input".to_string(),
-                path.to_string_lossy().to_string(),
-            );
-            options
-                .settings
-                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
-            let mut compiler = Runtime::with_options(&program, options);
-            let bytecode = match compiler
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
-            {
-                Value::String(bytecode) => bytecode,
-                _ => {
-                    return Err(HarnessError::new(
-                        "bootstrap compiler returned a non-string result",
-                    ));
-                }
-            };
-            if bytecode.starts_with("compiler-error\n") {
-                return Err(HarnessError::new(bytecode));
-            }
-            let output =
-                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
-                    .map_err(|error| HarnessError::new(format!("bootstrap vm error: {error}")))?;
-            if !output_matches(expect_output, &output) {
-                return Err(HarnessError::new(format!(
-                    "expected output {}, got {:?}",
-                    render_expectations(expect_output),
-                    output
-                )));
-            }
-            Ok(())
-        }
-        Check::BootstrapVmError {
-            path,
-            expect_error_prefix,
-        } => {
-            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context
-                .clone()
-                .into_runtime_options()
-                .for_compiler_invocation();
-            options.settings.insert(
-                "compiler.input".to_string(),
-                path.to_string_lossy().to_string(),
-            );
-            options
-                .settings
-                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
-            let mut compiler = Runtime::with_options(&compiler_program, options);
-            let bytecode = match compiler
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
-            {
-                Value::String(bytecode) => bytecode,
-                _ => {
-                    return Err(HarnessError::new(
-                        "bootstrap compiler returned a non-string result",
-                    ));
-                }
-            };
-            if bytecode.starts_with("compiler-error\n") {
-                return Err(HarnessError::new(bytecode));
-            }
-            let error =
-                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
-                    .err()
-                    .ok_or_else(|| HarnessError::new("bootstrap vm unexpectedly succeeded"))?;
-            let prefix = expect_error_prefix.as_ref().ok_or_else(|| {
-                HarnessError::new("bootstrap-vm-error requires an `expect-error-prefix` directive")
-            })?;
-            if !error.starts_with(prefix) {
-                return Err(HarnessError::new(format!(
-                    "expected error prefix {prefix:?}, got {error:?}"
-                )));
-            }
-            Ok(())
-        }
-        Check::Conformance { path } => {
-            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
-            let mut runtime =
-                Runtime::with_options(&program, context.clone().into_runtime_options());
-            runtime
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("source runtime error: {error}")))?;
-            let source_output = runtime.take_output();
+struct HarnessObservation {
+    available: bool,
+    succeeded: bool,
+    output: Vec<String>,
+    error: String,
+    diagnostic: String,
+}
 
-            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context
-                .clone()
-                .into_runtime_options()
-                .for_compiler_invocation();
-            options.settings.insert(
-                "compiler.input".to_string(),
-                path.to_string_lossy().to_string(),
-            );
-            options
-                .settings
-                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
-            let mut compiler = Runtime::with_options(&compiler_program, options);
-            let bytecode = match compiler
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
-            {
-                Value::String(bytecode) => bytecode,
-                _ => {
-                    return Err(HarnessError::new(
-                        "bootstrap compiler returned a non-string result",
-                    ));
-                }
-            };
-            if bytecode.starts_with("compiler-error\n") {
-                return Err(HarnessError::new(bytecode));
-            }
-            let bytecode_output =
-                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
-                    .map_err(|error| HarnessError::new(format!("bootstrap vm error: {error}")))?;
-            if source_output != bytecode_output {
-                return Err(HarnessError::new(format!(
-                    "source output {:?} differs from bytecode output {:?}",
-                    source_output, bytecode_output
-                )));
-            }
-            Ok(())
-        }
-        Check::ConformanceError { path, expect_error } => {
-            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
-            let mut runtime =
-                Runtime::with_options(&program, context.clone().into_runtime_options());
-            let source_error = runtime
-                .run_main()
-                .err()
-                .ok_or_else(|| HarnessError::new("source runtime unexpectedly succeeded"))?
-                .message;
-
-            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context
-                .clone()
-                .into_runtime_options()
-                .for_compiler_invocation();
-            options.settings.insert(
-                "compiler.input".to_string(),
-                path.to_string_lossy().to_string(),
-            );
-            options
-                .settings
-                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
-            let mut compiler = Runtime::with_options(&compiler_program, options);
-            let bytecode = match compiler
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
-            {
-                Value::String(bytecode) => bytecode,
-                _ => {
-                    return Err(HarnessError::new(
-                        "bootstrap compiler returned a non-string result",
-                    ));
-                }
-            };
-            if bytecode.starts_with("compiler-error\n") {
-                return Err(HarnessError::new(bytecode));
-            }
-            let bytecode_error =
-                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
-                    .err()
-                    .ok_or_else(|| HarnessError::new("bootstrap vm unexpectedly succeeded"))?;
-            if source_error != bytecode_error {
-                return Err(HarnessError::new(format!(
-                    "source error {source_error:?} differs from bytecode error {bytecode_error:?}"
-                )));
-            }
-            let expected = expect_error.as_ref().ok_or_else(|| {
-                HarnessError::new("conformance-error requires an `expect-error` directive")
-            })?;
-            if &source_error != expected {
-                return Err(HarnessError::new(format!(
-                    "expected error {expected:?}, got {source_error:?}"
-                )));
-            }
-            Ok(())
-        }
-        Check::ConformanceLimit {
-            path,
-            source_error_prefix,
-            bytecode_error_prefix,
-        } => {
-            let program = crate::imports::load_import_program(path).map_err(HarnessError::new)?;
-            let mut runtime =
-                Runtime::with_options(&program, context.clone().into_runtime_options());
-            let source_error = runtime
-                .run_main()
-                .err()
-                .ok_or_else(|| HarnessError::new("source runtime unexpectedly succeeded"))?
-                .message;
-
-            let compiler_program = parse_program(Path::new("compiler/ooxc.oox"))?;
-            let mut options = context
-                .clone()
-                .into_runtime_options()
-                .for_compiler_invocation();
-            options.settings.insert(
-                "compiler.input".to_string(),
-                path.to_string_lossy().to_string(),
-            );
-            options
-                .settings
-                .insert("compiler.mode".to_string(), "bytecode-value".to_string());
-            let mut compiler = Runtime::with_options(&compiler_program, options);
-            let bytecode = match compiler
-                .run_main()
-                .map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?
-            {
-                Value::String(bytecode) => bytecode,
-                _ => {
-                    return Err(HarnessError::new(
-                        "bootstrap compiler returned a non-string result",
-                    ));
-                }
-            };
-            if bytecode.starts_with("compiler-error\n") {
-                return Err(HarnessError::new(bytecode));
-            }
-            let bytecode_error =
-                execute_bytecode_for_host_with_settings(&bytecode, context.settings.clone())
-                    .err()
-                    .ok_or_else(|| HarnessError::new("bootstrap vm unexpectedly succeeded"))?;
-            let source_prefix = source_error_prefix.as_ref().ok_or_else(|| {
-                HarnessError::new("conformance-limit requires `expect-source-error-prefix`")
-            })?;
-            let bytecode_prefix = bytecode_error_prefix.as_ref().ok_or_else(|| {
-                HarnessError::new("conformance-limit requires `expect-bytecode-error-prefix`")
-            })?;
-            if !source_error.starts_with(source_prefix) {
-                return Err(HarnessError::new(format!(
-                    "expected source error prefix {source_prefix:?}, got {source_error:?}"
-                )));
-            }
-            if !bytecode_error.starts_with(bytecode_prefix) {
-                return Err(HarnessError::new(format!(
-                    "expected bytecode error prefix {bytecode_prefix:?}, got {bytecode_error:?}"
-                )));
-            }
-            Ok(())
-        }
-        Check::Typecheck { paths } => {
-            let mut owned_sources = Vec::new();
-            for path in paths {
-                let source = fs::read_to_string(path)
-                    .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
-                owned_sources.push((path.display().to_string(), source));
-            }
-            let borrowed_sources = owned_sources
-                .iter()
-                .map(|(path, source)| (path.as_str(), source.as_str()))
-                .collect::<Vec<_>>();
-            compiler_typecheck_sources_for_host(&borrowed_sources)
-                .map_err(|error| HarnessError::new(format!("typecheck error: {error}")))?;
-            Ok(())
-        }
+impl HarnessObservation {
+    fn success(output: Vec<String>) -> Self {
+        Self { available: true, succeeded: true, output, error: String::new(), diagnostic: String::new() }
+    }
+    fn failure(error: HarnessError) -> Self {
+        Self { available: false, succeeded: false, output: Vec::new(), diagnostic: error.message.clone(), error: error.message }
+    }
+    fn result(result: Result<Vec<String>, HarnessError>) -> Self {
+        match result { Ok(output) => Self::success(output), Err(error) => Self::failure(error) }
     }
 }
 
-fn flatten_output(output: Vec<String>) -> Vec<String> {
-    output
-        .into_iter()
-        .flat_map(|line| {
-            line.lines()
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-                .into_iter()
-        })
-        .collect()
+fn run_check(check: &Check, context: &HarnessContext) -> Result<(), HarnessError> {
+    let (kind, path, paths, expected, error, source, bytecode):
+        (&str, Option<&PathBuf>, &[PathBuf], &[OutputExpectation], Option<&str>, Option<&str>, Option<&str>) = match check {
+        Check::Parse { path } => ("parse", Some(path), &[], &[], None, None, None),
+        Check::Run { path, expect_output } => ("run", Some(path), &[], expect_output, None, None, None),
+        Check::Vm { path, expect_output } => ("vm", Some(path), &[], expect_output, None, None, None),
+        Check::BootstrapVm { path, expect_output } => ("bootstrap-vm", Some(path), &[], expect_output, None, None, None),
+        Check::BootstrapVmError { path, expect_error_prefix } => ("bootstrap-vm-error", Some(path), &[], &[], expect_error_prefix.as_deref(), None, None),
+        Check::Conformance { path } => ("conformance", Some(path), &[], &[], None, None, None),
+        Check::ConformanceError { path, expect_error } => ("conformance-error", Some(path), &[], &[], expect_error.as_deref(), None, None),
+        Check::ConformanceLimit { path, source_error_prefix, bytecode_error_prefix } =>
+            ("conformance-limit", Some(path), &[], &[], None, source_error_prefix.as_deref(), bytecode_error_prefix.as_deref()),
+        Check::Typecheck { paths } => ("typecheck", None, paths, &[], None, None, None),
+    };
+    let mut expectations = Vec::new();
+    for expected in expected {
+        let (mode, value) = match expected { OutputExpectation::Exact(value) => ("exact", value), OutputExpectation::Prefix(value) => ("prefix", value) };
+        expectations.push((mode.to_owned(), value.clone()));
+    }
+    let mut controller = crate::HarnessController::new(kind, &expectations, error, source, bytecode).map_err(HarnessError::new)?;
+    let mut report = controller.current().map_err(HarnessError::new)?;
+    let mut artifact = None;
+    for _ in 0..8 {
+        let action = report["action"].as_str().ok_or_else(|| HarnessError::new("invalid harness action"))?;
+        match action {
+            "passed" => return Ok(()),
+            "failed" => return Err(HarnessError::new(report["error"].as_str().unwrap_or("invalid harness diagnostic"))),
+            _ => {},
+        }
+        let entry = || path.ok_or_else(|| HarnessError::new("harness action requires a source path"));
+        let observation = match action {
+            "parse" => HarnessObservation::result(parse_program(entry()?).map(|_| Vec::new())),
+            "typecheck" => {
+                let result = (|| {
+                    let sources = collect_harness_typecheck_sources(paths, HARNESS_TYPECHECK_MAX_FILES, HARNESS_TYPECHECK_MAX_BYTES)?;
+                    let borrowed = sources.iter().map(|(path, source)| (path.as_str(), source.as_str())).collect::<Vec<_>>();
+                    compiler_typecheck_sources_for_host(&borrowed).map_err(|error| HarnessError::new(format!("typecheck error: {error}")))?;
+                    Ok(Vec::new())
+                })();
+                HarnessObservation::result(result)
+            },
+            "compile-legacy" => {
+                let result = (|| {
+                    let source = read_harness_text(entry()?)?;
+                    let bytecode = compiler_bytecode_for_host(&source).map_err(|error| HarnessError::new(format!("bytecode error: {error}")))?;
+                    if !bytecode.lines().any(|line| line == "entry main") { return Err(HarnessError::new("bytecode has no main entry")); }
+                    Ok(Vec::new())
+                })();
+                HarnessObservation::result(result)
+            },
+            "compile-bootstrap" => {
+                let result = (|| {
+                    let compiler = parse_program(Path::new("compiler/ooxc.oox"))?;
+                    let mut options = context.clone().into_runtime_options().for_compiler_invocation();
+                    options.settings.insert("compiler.input".into(), entry()?.to_string_lossy().into_owned());
+                    options.settings.insert("compiler.mode".into(), "bytecode-value".into());
+                    let mut runtime = Runtime::with_options(&compiler, options);
+                    let result = runtime.run_main().map_err(|error| HarnessError::new(format!("bootstrap compiler error: {error}")))?;
+                    let Value::String(bytecode) = result else { return Err(HarnessError::new("bootstrap compiler returned a non-string result")); };
+                    if bytecode.starts_with("compiler-error\n") { return Err(HarnessError::new(bytecode)); }
+                    if !bytecode.starts_with("oox-bytecode 1\n") {
+                        return Err(HarnessError::new("bootstrap compiler returned unsupported bytecode"));
+                    }
+                    if !bytecode.lines().any(|line| line == "entry main") || !bytecode.lines().any(|line| line == "fn main") {
+                        return Err(HarnessError::new("bootstrap compiler returned invalid bytecode structure"));
+                    }
+                    crate::validate_bytecode_structure_for_host(&bytecode, true)
+                        .map_err(|_| HarnessError::new("bootstrap compiler returned invalid bytecode structure"))?;
+                    Ok(bytecode)
+                })();
+                match result {
+                    Ok(bytecode) => { artifact = Some(bytecode); HarnessObservation::success(Vec::new()) },
+                    Err(error) => HarnessObservation::failure(error),
+                }
+            },
+            "run-source" => {
+                match crate::imports::load_import_program(entry()?) {
+                    Err(error) => HarnessObservation::failure(HarnessError::new(error)),
+                    Ok(program) => {
+                        let mut runtime = Runtime::with_options(&program, context.clone().into_runtime_options());
+                        let result = runtime.run_main();
+                        let output = runtime.take_output();
+                        match result {
+                            Ok(_) => HarnessObservation::success(output),
+                            Err(error) => HarnessObservation { available: true, succeeded: false, output, diagnostic: error.to_string(), error: error.message },
+                        }
+                    },
+                }
+            },
+            "run-bytecode" => {
+                let bytecode = artifact.as_deref().ok_or_else(|| HarnessError::new("harness bytecode artifact is unavailable"))?;
+                match execute_bytecode_for_host_with_settings(bytecode, context.settings.clone()) {
+                    Ok(output) => HarnessObservation::success(output),
+                    Err(error) => HarnessObservation { available: true, succeeded: false, output: Vec::new(), diagnostic: format!("bootstrap vm error: {error}"), error },
+                }
+            },
+            _ => return Err(HarnessError::new("invalid harness execution action")),
+        };
+        report = controller.advance(action, observation.available, observation.succeeded, &observation.output, &observation.error, &observation.diagnostic)
+            .map_err(HarnessError::new)?;
+    }
+    Err(HarnessError::new("harness transition limit exceeded"))
+}
+fn collect_harness_typecheck_sources(
+    paths: &[PathBuf],
+    max_files: usize,
+    max_bytes: u64,
+) -> Result<Vec<(String, String)>, HarnessError> {
+    if paths.len() > max_files {
+        return Err(HarnessError::new(format!(
+            "harness typecheck exceeds {max_files} source entry limit"
+        )));
+    }
+    let mut sources = Vec::with_capacity(paths.len());
+    let mut total = 0u64;
+    for path in paths {
+        let remaining = max_bytes - total;
+        let source = read_harness_text_with_allowance(path, remaining).map_err(|error| {
+            if remaining < HARNESS_INPUT_MAX_BYTES {
+                HarnessError::new(format!(
+                    "harness typecheck source budget ({max_bytes} aggregate bytes): {error}"
+                ))
+            } else {
+                error
+            }
+        })?;
+        total += source.len() as u64;
+        sources.push((path.display().to_string(), source));
+    }
+    Ok(sources)
 }
 
+#[cfg(test)]
 fn output_matches(expectations: &[OutputExpectation], output: &[String]) -> bool {
     expectations.len() == output.len()
         && expectations
@@ -714,13 +703,8 @@ fn output_matches(expectations: &[OutputExpectation], output: &[String]) -> bool
             })
 }
 
-fn render_expectations(expectations: &[OutputExpectation]) -> String {
-    format!("{expectations:?}")
-}
-
 fn parse_program(path: &Path) -> Result<crate::ast::Program, HarnessError> {
-    let source = fs::read_to_string(path)
-        .map_err(|error| HarnessError::new(format!("{}: {error}", path.display())))?;
+    let source = read_harness_text(path)?;
     let mut parser = Parser::new(&source).map_err(|error| {
         HarnessError::new(format!(
             "{}:{}:{}: {}",
@@ -766,6 +750,7 @@ fn check_name(check: &Check) -> String {
     }
 }
 
+#[cfg(test)]
 fn unquote(value: &str) -> Option<String> {
     serde_json::from_str(value.trim()).ok()
 }
@@ -775,11 +760,282 @@ mod tests {
     use super::*;
 
     #[test]
+    fn language_admission_matches_legacy_repository_and_check_shapes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest = crate::package_manifest_for_host(&fs::read_to_string(root.join("oox.pkg")).unwrap()).unwrap();
+        for path in manifest["graph"]["harnesses"].as_array().unwrap() {
+            let path = root.join(path.as_str().unwrap());
+            let source = fs::read_to_string(&path).unwrap();
+            let base = path.parent().unwrap();
+            assert_eq!(parse_harness(&source, base).unwrap(), parse_harness_legacy(&source, base).unwrap(), "{}", path.display());
+        }
+        for source in [
+            "name \"\"\nset alpha\\t \"first\\nvalue\"\ncheck parse first.oox ignored.oox\n",
+            "check run a.oox\nexpect-output \"\"\nexpect-output-prefix \"雪\\n\\u0000\\\"\"\ncheck vm b.oox\nexpect-output \"ok\"\ncheck bootstrap-vm c.oox\nexpect-output-prefix \"yes\"\n",
+            "check bootstrap-vm-error a.oox\nexpect-error-prefix \"\"\ncheck conformance a.oox\ncheck conformance-error a.oox\nexpect-error \"exact\"\ncheck conformance-limit a.oox\nexpect-source-error-prefix \"source\"\nexpect-bytecode-error-prefix \"bytecode\"\ncheck typecheck a.oox b.oox\n",
+            "\u{2003}name \"unicode\"\u{2003}\r\n\u{2003}# comment\ncheck typecheck a.oox\t b.oox\u{2003}c.oox\n",
+        ] {
+            assert_eq!(parse_harness(source, Path::new("absent")).unwrap(), parse_harness_legacy(source, Path::new("absent")).unwrap());
+        }
+    }
+
+    #[test]
+    fn language_harness_decoder_refuses_forged_plans_without_opening_paths() {
+        let valid = crate::harness_admission_for_host("check run missing.oox\nexpect-output \"ok\"\n").unwrap();
+        assert!(decode_harness_admission(&valid, Path::new("absent")).is_ok());
+        for (key, value) in [("kind", serde_json::json!("other")), ("formatVersion", serde_json::json!(2)),
+            ("valid", serde_json::json!("true")), ("error", serde_json::json!("unexpected")),
+            ("named", serde_json::json!(false)), ("settings", serde_json::json!({"private":2})),
+            ("checks", serde_json::json!("{\"kind\":\"run\",\"paths\":[],\"output\":\"\"}")),
+            ("checks", serde_json::json!("{\"kind\":\"parse\",\"paths\":[\"missing\"],\"output\":\"\",\"error\":\"PRIVATE_CANARY\"}")),
+            ("checks", serde_json::json!("{\"kind\":\"unknown\",\"paths\":[\"missing\"],\"output\":\"\"}"))] {
+            let mut forged = valid.clone(); forged[key] = value;
+            if key == "named" { forged["name"] = serde_json::json!("unexpected"); }
+            let error = decode_harness_admission(&forged, Path::new("absent")).unwrap_err();
+            assert!(!error.message.contains("PRIVATE_CANARY"));
+        }
+    }
+
+    #[test]
+    fn contract_admission_requires_checks_but_does_not_execute_them() {
+        let root = std::env::temp_dir().join(format!(
+            "oox-contract-admission-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("contract.ooxh");
+        for source in ["", "# comment\n", "name \"context\"\nset local \"value\"\n"] {
+            fs::write(&path, source).unwrap();
+            assert!(load_harness_context(&path).is_ok());
+            assert_eq!(
+                validate_contract_harness(&path).unwrap_err().message,
+                "contract harness must declare at least one check"
+            );
+        }
+        for source in [
+            "check unknown missing.oox\n",
+            "check parse missing.oox\nname \"first\"\nname \"second\"\n",
+        ] {
+            fs::write(&path, source).unwrap();
+            assert!(validate_contract_harness(&path).is_err());
+        }
+        let valid = "name \"contract\"\ncheck parse must-not-be-opened.oox\n";
+        fs::write(&path, valid).unwrap();
+        assert!(validate_contract_harness(&path).is_ok());
+        assert!(!root.join("must-not-be-opened.oox").exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), valid);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn harness_context_refuses_duplicate_identity_and_settings_without_value_echo() {
+        for (source, expected) in [
+            (
+                "name \"sentinel-first\"\nname \"sentinel-first\"",
+                "duplicate harness name",
+            ),
+            (
+                "name \"sentinel-first\"\nname \"sentinel-second\"",
+                "duplicate harness name",
+            ),
+            (
+                "name \"\"\nname \"sentinel-second\"",
+                "duplicate harness name",
+            ),
+            (
+                "set hidden.key \"sentinel-first\"\nset hidden.key \"sentinel-first\"",
+                "duplicate harness setting",
+            ),
+            (
+                "set hidden.key \"sentinel-first\"\nset hidden.key \"sentinel-second\"",
+                "duplicate harness setting",
+            ),
+            (
+                "set hidden.key \"sentinel-first\"\nset hidden.key\t \"sentinel-second\"",
+                "duplicate harness setting",
+            ),
+        ] {
+            let error = parse_harness(source, Path::new(".")).unwrap_err();
+            assert_eq!(error.message, format!("line 2: {expected}"));
+            assert!(!error.message.contains("sentinel"));
+            assert!(!error.message.contains("hidden.key"));
+        }
+    }
+
+    #[test]
+    fn harness_context_refuses_empty_keys_and_retains_unique_case_sensitive_values() {
+        for source in ["set  \"sentinel\"", "set \t \"sentinel\""] {
+            assert_eq!(
+                parse_harness(source, Path::new(".")).unwrap_err().message,
+                "line 1: empty harness setting key"
+            );
+        }
+        let source = "name \"\"\nset alpha\t \"first\\nvalue\"\nset Alpha \"second\"\ncheck parse app.oox\ncheck parse app.oox\n";
+        let definition = parse_harness(source, Path::new(".")).unwrap();
+        assert_eq!(definition.context.name.as_deref(), Some(""));
+        assert_eq!(definition.context.settings.len(), 2);
+        assert_eq!(definition.context.settings["alpha"], "first\nvalue");
+        assert_eq!(definition.context.settings["Alpha"], "second");
+        assert_eq!(
+            definition.checks.len(),
+            2,
+            "repeated checks remain supported"
+        );
+        let options = definition.context.into_runtime_options();
+        assert_eq!(options.settings["alpha"], "first\nvalue");
+    }
+
+    #[test]
+    fn harness_typecheck_path_count_is_checked_before_path_collection() {
+        let exact = format!(
+            "check typecheck {}",
+            "empty.oox ".repeat(HARNESS_TYPECHECK_MAX_FILES)
+        );
+        let definition = parse_harness(&exact, Path::new("absent")).unwrap();
+        let Check::Typecheck { paths } = &definition.checks[0] else {
+            panic!("expected typecheck");
+        };
+        assert_eq!(paths.len(), HARNESS_TYPECHECK_MAX_FILES);
+        let error = parse_harness(&format!("{exact}extra.oox"), Path::new("absent")).unwrap_err();
+        assert!(error.message.contains("1024 source entry limit"));
+    }
+
+    #[test]
+    fn harness_typecheck_collection_bounds_entries_utf8_bytes_and_duplicate_occurrences() {
+        let root = std::env::temp_dir().join(format!(
+            "oxide-harness-typecheck-{:032x}",
+            rand::random::<u128>()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let paths = [
+            root.join("unicode.oox"),
+            root.join("ascii.oox"),
+            root.join("empty.oox"),
+        ];
+        fs::write(&paths[0], "\u{96ea}").unwrap();
+        fs::write(&paths[1], "a").unwrap();
+        fs::write(&paths[2], "").unwrap();
+        let exact = collect_harness_typecheck_sources(&paths, 3, 4).unwrap();
+        assert_eq!(exact.iter().map(|(_, text)| text.len()).sum::<usize>(), 4);
+        assert_eq!(exact[0].0, paths[0].display().to_string());
+        assert_eq!(exact[1].1, "a");
+        fs::write(&paths[2], "x").unwrap();
+        let error = collect_harness_typecheck_sources(&paths, 3, 4).unwrap_err();
+        assert!(error.message.contains("4 aggregate bytes"));
+        fs::write(&paths[2], "").unwrap();
+        assert!(collect_harness_typecheck_sources(&paths, 3, 4).is_ok());
+        let duplicate = [paths[0].clone(), paths[0].clone()];
+        assert!(collect_harness_typecheck_sources(&duplicate, 2, 5).is_err());
+        assert_eq!(
+            collect_harness_typecheck_sources(&duplicate, 2, 6)
+                .unwrap()
+                .len(),
+            2
+        );
+        let empty = [paths[2].clone(), paths[2].clone()];
+        assert_eq!(
+            collect_harness_typecheck_sources(&empty, 2, 0)
+                .unwrap()
+                .len(),
+            2
+        );
+        let missing = [root.join("missing"), root.join("also-missing")];
+        assert!(collect_harness_typecheck_sources(&missing, 1, 4)
+            .unwrap_err()
+            .message
+            .contains("1 source entry limit"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bounded_harness_reader_checks_actual_bytes_utf8_and_overflow_probe() {
+        let mut bytes = io::Cursor::new(b"abcdextra".to_vec());
+        assert!(read_harness_text_with_limit(&mut bytes, 4)
+            .unwrap_err()
+            .to_string()
+            .contains("exceeds 4 byte limit"));
+        assert_eq!(
+            bytes.position(),
+            5,
+            "read at most the allowance plus one probe byte"
+        );
+        assert_eq!(
+            read_harness_text_with_limit(io::Cursor::new("雪a"), 4).unwrap(),
+            "雪a"
+        );
+        assert!(read_harness_text_with_limit(io::Cursor::new([0xff]), 1)
+            .unwrap_err()
+            .to_string()
+            .contains("UTF-8"));
+        assert_eq!(read_harness_text_with_limit(io::empty(), 0).unwrap(), "");
+        assert!(read_harness_text_with_limit(io::repeat(b'x'), 0).is_err());
+        assert_eq!(
+            read_harness_text_with_limit(io::empty(), u64::MAX)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[test]
+    fn harness_definition_and_context_share_exact_file_limit_and_recovery() {
+        let root = std::env::temp_dir().join(format!(
+            "oxide-harness-input-{:032x}",
+            rand::random::<u128>()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("profile.ooxh");
+        let mut exact = "name \"bounded\"\n#".to_string();
+        exact.push_str(&"x".repeat(HARNESS_INPUT_MAX_BYTES as usize - exact.len()));
+        fs::write(&path, &exact).unwrap();
+        assert_eq!(
+            load_harness_context(&path).unwrap().name.as_deref(),
+            Some("bounded")
+        );
+        assert_eq!(
+            run_harness(&path).unwrap(),
+            HarnessReport {
+                passed: 0,
+                failed: 0
+            }
+        );
+        fs::write(&path, format!("{exact}x")).unwrap();
+        assert!(load_harness_context(&path)
+            .unwrap_err()
+            .message
+            .contains("exceeds 8388608 byte limit"));
+        assert!(run_harness(&path)
+            .unwrap_err()
+            .message
+            .contains("exceeds 8388608 byte limit"));
+        fs::write(&path, [0xff]).unwrap();
+        assert!(load_harness_context(&path)
+            .unwrap_err()
+            .message
+            .contains("UTF-8"));
+        assert!(run_harness(&path).unwrap_err().message.contains("UTF-8"));
+        fs::write(&path, "name \"recovered\"\n").unwrap();
+        assert_eq!(
+            load_harness_context(&path).unwrap().name.as_deref(),
+            Some("recovered")
+        );
+        assert_eq!(run_harness(&path).unwrap().failed, 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn quoted_expectations_decode_json_escapes_without_reinterpreting_backslashes() {
         assert_eq!(unquote(r#""\n""#), Some("\n".into()));
         assert_eq!(unquote(r#""\\n""#), Some("\\n".into()));
         assert_eq!(unquote(r#""\"\\u0000\"""#), Some("\"\\u0000\"".into()));
-        assert_eq!(unquote(r#""\u0000\ud83d\ude00""#), Some("\0\u{1f600}".into()));
+        assert_eq!(
+            unquote(r#""\u0000\ud83d\ude00""#),
+            Some("\0\u{1f600}".into())
+        );
         assert!(unquote(r#""\q""#).is_none());
         assert!(unquote(r#""unterminated"#).is_none());
         assert!(unquote(r#""one" "two""#).is_none());

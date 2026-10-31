@@ -1,0 +1,34 @@
+import "native-image-integrity.oox";
+
+class StagedBootstrapEvidence {
+    msg verify text: &String receipt receipt: &String inventory inventory: &String platform platform: &String architecture architecture: &String -> String {
+        let schema = NativeImageIntegrity;
+        let digest = ArtifactDigest;
+        if [digest validHash: receipt] {} else { return "invalid staged receipt pin"; }
+        if [digest validHash: inventory] {} else { return "invalid staged inventory pin"; }
+        let syntax = JsonSyntaxParser characters: 16384 items: 128 depth: 4;
+        let compact = [syntax parseUnique: text];
+        if String.isEmpty([syntax diagnostic]) {} else { return "invalid staged evidence JSON"; }
+        let tree = [schema object: compact keys: "\nformatVersion\nkind\nplatform\narchitecture\nbuildReceiptSha256\ncompilerInventorySha256\nstages\nchecks\nsecondGenerationExecuted\nexactReproduction\nphysicalResourceAcceptance\nproducerAuthenticated\ninstalled\ndeployed\nimageExported\nproductionAccepted\n" count: 16];
+        if String.isEmpty([tree string: "error"]) {} else { return "invalid staged evidence schema"; }
+        if String.equals([tree string: "formatVersion"], "1") {} else { return "invalid staged evidence version"; }
+        if [schema matches: tree key: "kind" value: "objective-oxide-staged-bootstrap"] {} else { return "invalid staged evidence kind"; }
+        if [schema matches: tree key: "platform" value: platform] {} else { return "staged evidence platform mismatch"; }
+        if [schema matches: tree key: "architecture" value: architecture] {} else { return "staged evidence architecture mismatch"; }
+        if [schema matches: tree key: "buildReceiptSha256" value: receipt] {} else { return "staged evidence receipt mismatch"; }
+        if [schema matches: tree key: "compilerInventorySha256" value: inventory] {} else { return "staged evidence inventory mismatch"; }
+        if String.equals([tree string: "stages"], "4") {} else { return "invalid staged evidence stage count"; }
+        if String.equals([tree string: "checks"], "84") {} else { return "invalid staged evidence check count"; }
+        let positive = TokenCursor.new("secondGenerationExecuted\nexactReproduction");
+        while [schema not: [positive isEmpty]] {
+            let key = [positive next];
+            if String.equals([tree string: key], "true") {} else { return "incomplete staged bootstrap proof"; }
+        }
+        let denied = TokenCursor.new("physicalResourceAcceptance\nproducerAuthenticated\ninstalled\ndeployed\nimageExported\nproductionAccepted");
+        while [schema not: [denied isEmpty]] {
+            let key = [denied next];
+            if String.equals([tree string: key], "false") {} else { return "invalid staged acceptance claim"; }
+        }
+        return "";
+    }
+}

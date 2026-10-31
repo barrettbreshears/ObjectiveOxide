@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseBootstrapProgram } from './native-bootstrap-program.mjs';
+import { parseBootstrapProgram, parseBootstrapCapture } from './native-bootstrap-program.mjs';
 import { bootstrapProgress } from './native-bootstrap-progress.mjs';
 import { buildBootstrapTool } from './native-bootstrap-tool-build.mjs';
 import { systemCompiler, systemStrip } from './native-system-compiler.mjs';
@@ -288,7 +288,7 @@ try {
     throw new Error(`bootstrap partial progress (not acceptance): ${JSON.stringify(bootstrapProgress(scratch, program.stages))}`,
       { cause: error });
   }
-  const records = JSON.parse(receipt.toString());
+  const records = parseBootstrapCapture(receipt);
   assert.ok(Array.isArray(records), 'invalid native bootstrap loop receipt');
   assert.equal(records.length, program.stages.length, 'native bootstrap receipt count mismatch');
   for (const [index, row] of program.stages.entries()) {
@@ -335,7 +335,7 @@ try {
     return ['--config', `bootstrap/${path}`, inputDigests.get(path),
       '--asset', `bootstrap/${path}`, snapshot];
   });
-  const report = JSON.parse(publisher.stageVerifier('emit-bootstrap-report', [
+  const report = parseBootstrapCapture(publisher.stageVerifier('emit-bootstrap-report', [
     '--source', 'bootstrap/build-optimization', optimizationPath,
     '--config', 'platform', process.platform, '--config', 'architecture', process.arch,
     '--source', 'report.resources', resourcePath, ...reportInputs,
@@ -343,7 +343,7 @@ try {
     '--asset', 'share/compiler.ooxbc', stageReferences.get('build/bytecode/oox-native.oox.ooxbc'),
     ...imageSources.filter(path => path !== 'runtime/native-driver.oox').flatMap(path =>
       ['--asset', `src/${path}`, sourceGrants.get(path)]),
-  ]).toString());
+  ]));
   if (exportPath) {
     assert.equal(run(processRunner, ['--resource-profile', 'compiler', '--config', 'operation', 'strip-image-entry',
       '--execute', 'build.strip', stripExecutable, '--execute-directory', 'bootstrap.work', scratch,

@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { imageSources, verifyCompilerImage, writeCompilerImage } from './native-compiler-image.mjs';
 import { archiveCompilerImage } from './archive-native-compiler-image.mjs';
 
@@ -238,6 +240,133 @@ test('local archiving cleans failed stages and never publishes partial tar outpu
     assert.equal(existsSync(archive), false);
     assert.equal(readdirSync(root).some(name => name.startsWith('.oxide-image-archive-')), false);
   }
+}));
+
+test('archive child runs with empty environment and pinned working directory', t => withImage(t, (image, root) => {
+  const key = 'TAR_OPTIONS', previous = process.env[key];
+  process.env[key] = '--deliberately-invalid-fixture-option';
+  try {
+    const archive = join(root, 'isolated.tar');
+    let called = false;
+    const result = archiveCompilerImage(image, archive, { run: (command, args, policy) => {
+      called = true;
+      assert.equal(command, '/usr/bin/tar');
+      assert.deepEqual(policy.env, {});
+      assert.equal(policy.cwd, args[3]);
+      assert.equal(policy.shell, false);
+      assert.equal(policy.timeout, 120000);
+      assert.equal(policy.maxBuffer, 65536);
+      assert.deepEqual(policy.stdio, ['ignore', 'pipe', 'pipe']);
+      return spawnSync(command, args, policy);
+    } });
+    assert.equal(called, true);
+    assert.equal(result.productionAccepted, false);
+    assert.equal(process.env[key], '--deliberately-invalid-fixture-option');
+    const restored = join(root, 'isolated-restored'); mkdirSync(restored);
+    const extracted = spawnSync('/usr/bin/tar', ['-xf', archive, '-C', restored], { env: {} });
+    assert.equal(extracted.status, 0, extracted.stderr?.toString());
+    assert.deepEqual(verifyCompilerImage(join(restored, 'image')), verifyCompilerImage(image));
+  } finally {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+}));
+
+test('archive refuses warning, noisy and incomplete child results without publication and recovers', t => withImage(t, (image, root) => {
+  const source = readFileSync(join(image, 'manifest.json'));
+  for (const changed of [
+    { stderr: Buffer.from('tar warning') }, { stdout: Buffer.from('unexpected output') },
+    { stdout: undefined }, { stderr: undefined }, { stdout: 'not a Buffer' },
+    { stderr: 'not a Buffer' }, { signal: 'SIGTERM' }, { error: new Error('spawn fixture failure') },
+  ]) {
+    const archive = join(root, 'refused.tar');
+    assert.throws(() => archiveCompilerImage(image, archive, { run: (_command, args) => {
+      writeFileSync(args[1], 'partial');
+      return { status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), ...changed };
+    } }));
+    assert.equal(existsSync(archive), false);
+    assert.equal(readdirSync(root).some(name => name.startsWith('.oxide-image-archive-')), false);
+    assert.deepEqual(readFileSync(join(image, 'manifest.json')), source);
+  }
+  const result = archiveCompilerImage(image, join(root, 'recovered.tar'));
+  assert.ok(result.bytes > 0);
+  assert.equal(result.productionAccepted, false);
+}));
+
+test('archive output admission refuses empty, oversized and unsafe stages before publication', t => {
+  for (const kind of ['empty', 'oversized', 'directory', 'symlink', 'hardlink', 'set-id', ...(process.platform === 'win32' ? [] : ['fifo'])]) {
+    withImage(t, (image, root) => {
+      const archive = join(root, 'refused.tar'), external = join(root, 'external');
+      writeFileSync(external, 'keep');
+      assert.throws(() => archiveCompilerImage(image, archive, { run: (_command, args) => {
+        const staged = args[1];
+        if (kind === 'directory') mkdirSync(staged);
+        else if (kind === 'symlink') symlinkSync(external, staged);
+        else if (kind === 'hardlink') fs.linkSync(external, staged);
+        else if (kind === 'fifo') {
+          const made = spawnSync('/usr/bin/mkfifo', [staged], { env: {}, timeout: 5000 });
+          assert.equal(made.status, 0, made.stderr?.toString());
+        } else {
+          writeFileSync(staged, kind === 'empty' ? '' : 'fixture');
+          if (kind === 'oversized') fs.truncateSync(staged, 1024 * 1024 * 1024);
+          if (kind === 'set-id') chmodSync(staged, 0o4600);
+        }
+        return { status: 0, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) };
+      } }), /invalid (evidence file|native image archive)/);
+      assert.equal(existsSync(archive), false);
+      assert.equal(readFileSync(external, 'utf8'), 'keep');
+      assert.equal(lstatSync(external).mode & 0o6000, 0);
+      assert.equal(readdirSync(root).some(name => name.startsWith('.oxide-image-archive-')), false);
+      assert.equal(verifyCompilerImage(image).installedRustCommandReplaced, false);
+    });
+  }
+});
+
+test('archive admits exact output byte ceiling and preserves a real padded tar round trip', t => withImage(t, (image, root) => {
+  const archive = join(root, 'ceiling.tar');
+  const result = archiveCompilerImage(image, archive, { run: (command, args, policy) => {
+    const child = spawnSync(command, args, policy);
+    assert.equal(child.status, 0, child.stderr?.toString());
+    fs.truncateSync(args[1], 16 * 1024 * 1024);
+    return child;
+  } });
+  assert.equal(result.bytes, 16 * 1024 * 1024);
+  assert.equal(result.productionAccepted, false);
+  const restored = join(root, 'ceiling-restored'); mkdirSync(restored);
+  const extracted = spawnSync('/usr/bin/tar', ['-xf', archive, '-C', restored], { env: {} });
+  assert.equal(extracted.status, 0, extracted.stderr?.toString());
+  assert.deepEqual(verifyCompilerImage(join(restored, 'image')), verifyCompilerImage(image));
+}));
+
+test('archive output checked read refuses same-inode mutation and cleans before recovery', t => withImage(t, (image, root) => {
+  let staged, descriptor, mutated = false;
+  const open = fs.openSync, read = fs.readSync;
+  t.mock.method(fs, 'openSync', (...args) => {
+    const fd = open(...args);
+    if (args[0] === staged && typeof args[1] === 'number') descriptor = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'readSync', (...args) => {
+    const count = read(...args);
+    if (args[0] === descriptor && !mutated) {
+      mutated = true;
+      const writer = open(staged, 'r+');
+      try { fs.writeSync(writer, Buffer.from('changed'), 0, 7, 0); }
+      finally { fs.closeSync(writer); }
+      fs.utimesSync(staged, 1, 1);
+    }
+    return count;
+  });
+  const archive = join(root, 'mutated.tar');
+  assert.throws(() => archiveCompilerImage(image, archive, { run: (command, args, policy) => {
+    const child = spawnSync(command, args, policy);
+    staged = args[1];
+    return child;
+  } }), /evidence changed during read/);
+  assert.equal(mutated, true);
+  assert.equal(existsSync(archive), false);
+  assert.equal(readdirSync(root).some(name => name.startsWith('.oxide-image-archive-')), false);
+  assert.ok(archiveCompilerImage(image, archive).bytes > 0);
 }));
 
 test('local archiving cannot overwrite a destination created during tar execution', t => withImage(t, (image, root) => {
@@ -624,6 +753,122 @@ test('publisher rejection removes only the owned export, including post-commit f
   assert.deepEqual(verifyCompilerImage(image), expected, 'external symlink target remains unchanged');
 }));
 
+test('published manifest accepts the exact 16 KiB ceiling without rewriting bytes', t => withImage(t, (image, root, payload) => {
+  const original = readFileSync(join(image, 'manifest.json'));
+  const encoded = Buffer.concat([original, Buffer.alloc(16384 - original.length, 0x20)]);
+  const output = join(root, 'exact-manifest');
+  const source = join(output, 'manifest.json'), read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (...args) => {
+    assert.notEqual(args[0], source, 'published manifest must never use unbounded pathname capture');
+    return read(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    writeCompilerImage(output, { ...payload, manifestPublisher: destination => {
+      publishFixtureFile(join(destination, 'manifest.json'), encoded, 0o600);
+    } });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readFileSync(join(output, 'manifest.json')), encoded);
+  assert.deepEqual(verifyCompilerImage(output), verifyCompilerImage(image));
+}));
+
+test('published manifest growth is bounded during capture and cleans the owned export', t => withImage(t, (image, root, payload) => {
+  const encoded = readFileSync(join(image, 'manifest.json'));
+  const output = join(root, 'growing-manifest'), source = join(output, 'manifest.json');
+  const open = fs.openSync, read = fs.readSync;
+  let targetDescriptor, mutated = false, captured = 0;
+  t.mock.method(fs, 'openSync', (...args) => {
+    const descriptor = open(...args);
+    if (args[0] === source && typeof args[1] === 'number') targetDescriptor = descriptor;
+    return descriptor;
+  });
+  t.mock.method(fs, 'readSync', (...args) => {
+    const count = read(...args);
+    if (args[0] === targetDescriptor) {
+      captured += count;
+      assert.ok(args[2] + args[3] <= encoded.length + 1, 'capture allocation exceeds admitted size plus sentinel');
+      if (!mutated) { mutated = true; fs.truncateSync(source, 1024 * 1024 * 1024); }
+    }
+    return count;
+  });
+  assert.throws(() => writeCompilerImage(output, { ...payload, manifestPublisher: destination => {
+    publishFixtureFile(join(destination, 'manifest.json'), encoded, 0o600);
+  } }), /evidence changed during read/);
+  assert.equal(mutated, true);
+  assert.ok(captured <= encoded.length + 1);
+  assert.equal(existsSync(output), false);
+  t.mock.restoreAll();
+  writeCompilerImage(output, { ...payload, manifestPublisher: destination => {
+    publishFixtureFile(join(destination, 'manifest.json'), encoded, 0o600);
+  } });
+  assert.deepEqual(readFileSync(source), encoded);
+}));
+
+test('published manifest replacement between admission and open refuses without success', t => withImage(t, (image, root, payload) => {
+  const encoded = readFileSync(join(image, 'manifest.json'));
+  const output = join(root, 'replaced-manifest'), source = join(output, 'manifest.json');
+  const open = fs.openSync;
+  let replaced = false;
+  t.mock.method(fs, 'openSync', (...args) => {
+    if (args[0] === source && typeof args[1] === 'number' && !replaced) {
+      replaced = true;
+      renameSync(source, join(output, 'old-manifest'));
+      publishFixtureFile(source, encoded, 0o600);
+    }
+    return open(...args);
+  });
+  assert.throws(() => writeCompilerImage(output, { ...payload, manifestPublisher: destination => {
+    publishFixtureFile(join(destination, 'manifest.json'), encoded, 0o600);
+  } }), /evidence changed before read/);
+  assert.equal(replaced, true);
+  assert.equal(existsSync(output), false);
+  assert.deepEqual(readFileSync(join(image, 'manifest.json')), encoded);
+}));
+
+test('published manifest hardlinks refuse before capture and preserve the external link', t => withImage(t, (image, root, payload) => {
+  const encoded = readFileSync(join(image, 'manifest.json'));
+  const output = join(root, 'linked-manifest'), source = join(output, 'manifest.json');
+  const external = join(root, 'linked-external'), open = fs.openSync;
+  let captured = false;
+  t.mock.method(fs, 'openSync', (...args) => {
+    if (args[0] === source && typeof args[1] === 'number') captured = true;
+    return open(...args);
+  });
+  assert.throws(() => writeCompilerImage(output, { ...payload, manifestPublisher: destination => {
+    publishFixtureFile(join(destination, 'manifest.json'), encoded, 0o600);
+    fs.linkSync(source, external);
+  } }), /invalid evidence file/);
+  assert.equal(captured, false);
+  assert.equal(existsSync(output), false);
+  assert.deepEqual(readFileSync(external), encoded);
+}));
+
+test('published manifest permissions are checked on the admitted snapshot before open', t => withImage(t, (image, root, payload) => {
+  const encoded = readFileSync(join(image, 'manifest.json'));
+  const output = join(root, 'permission-manifest'), source = join(output, 'manifest.json');
+  const inspect = fs.lstatSync, open = fs.openSync;
+  let changed = false, captured = false;
+  t.mock.method(fs, 'lstatSync', (...args) => {
+    if (args[0] === source && args[1]?.bigint && !changed) {
+      changed = true; chmodSync(source, 0o644);
+    }
+    return inspect(...args);
+  });
+  t.mock.method(fs, 'openSync', (...args) => {
+    if (args[0] === source && typeof args[1] === 'number') captured = true;
+    return open(...args);
+  });
+  assert.throws(() => writeCompilerImage(output, { ...payload, manifestPublisher: destination => {
+    publishFixtureFile(join(destination, 'manifest.json'), encoded, 0o600);
+  } }), /invalid published manifest permissions/);
+  assert.equal(changed, true);
+  assert.equal(captured, false);
+  assert.equal(existsSync(output), false);
+}));
+
 test('ambiguous or invalid publication adapters fail before creating an export', t => withImage(t, (image, root, payload) => {
   for (const [name, adapters, diagnostic] of [
     ['ambiguous', { manifestWriter: () => {}, manifestPublisher: () => {} }, /ambiguous manifest adapter/],
@@ -728,6 +973,68 @@ test('image manifest shape and escaped unknown keys are refused', t => withImage
   assert.throws(() => verifyCompilerImage(image), /unexpected\/missing image manifest keys/);
   writeFileSync(path, original);
   verifyCompilerImage(image);
+}));
+
+test('image manifest duplicate decoded keys refuse in verification and CLI without rewriting', t => withImage(t, (image) => {
+  const path = join(image, 'manifest.json');
+  const original = readFileSync(path), manifest = JSON.parse(original);
+  const clean = JSON.stringify(manifest);
+  for (const text of [
+    clean.replace('"installedRustCommandReplaced":false', '"installedRustCommandReplaced":true,"installedRustCommandReplaced":false'),
+    clean.replace('"bytes":', '"bytes":0,"bytes":'),
+    clean.replace('"path":', '"pa\\u0074h":"wrong","path":'),
+  ]) {
+    assert.deepEqual(JSON.parse(text), manifest);
+    writeFileSync(path, text);
+    assert.throws(() => verifyCompilerImage(image), /duplicate JSON object key/);
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('./native-compiler-image.mjs', import.meta.url)), 'verify', image],
+      { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /duplicate JSON object key/);
+    assert.equal(readFileSync(path, 'utf8'), text);
+  }
+  writeFileSync(path, original);
+  assert.deepEqual(verifyCompilerImage(image), manifest);
+}));
+
+test('self-consistently rehashed bootstrap reports cannot shadow verification or resource fields', t => withImage(t, image => {
+  const relative = 'share/bootstrap-verification.json', path = join(image, relative);
+  const original = readFileSync(path), report = JSON.parse(original);
+  const clean = JSON.stringify(report);
+  for (const text of [
+    clean.replace('"exactNativeRegeneration":true', '"exactNativeRegeneration":false,"exactNativeRegeneration":true'),
+    clean.replace('"exitCode":0', '"exitCode":1,"exitCode":0'),
+    clean.replace('"timedOut":false', '"timed\\u004fut":true,"timedOut":false'),
+  ]) {
+    assert.deepEqual(JSON.parse(text), report);
+    writeFileSync(path, text);
+    rehash(image, relative);
+    assert.throws(() => verifyCompilerImage(image), /duplicate JSON object key/);
+    assert.equal(readFileSync(path, 'utf8'), text);
+  }
+  writeFileSync(path, original);
+  rehash(image, relative);
+  assert.equal(verifyCompilerImage(image).installedRustCommandReplaced, false);
+}));
+
+test('duplicate native manifest adapters refuse and clean only owned exports before recovery', t => withImage(t, (image, root, payload) => {
+  const original = readFileSync(join(image, 'manifest.json'));
+  const expected = JSON.parse(original);
+  const duplicate = Buffer.from(JSON.stringify(expected).replace('"formatVersion":3', '"formatVersion":0,"formatVersion":3'));
+  assert.deepEqual(JSON.parse(duplicate), expected);
+  for (const kind of ['manifestWriter', 'manifestPublisher']) {
+    const output = join(root, `duplicate-${kind}`);
+    const adapter = bytes => kind === 'manifestWriter' ? () => bytes : destination => {
+      publishFixtureFile(join(destination, 'manifest.json'), bytes, 0o600);
+    };
+    assert.throws(() => writeCompilerImage(output, { ...payload, [kind]: adapter(duplicate) }), /duplicate JSON object key/);
+    assert.equal(existsSync(output), false);
+    assert.deepEqual(readFileSync(join(image, 'manifest.json')), original);
+    writeCompilerImage(output, { ...payload, [kind]: adapter(original) });
+    assert.deepEqual(verifyCompilerImage(output), expected);
+    assert.deepEqual(readFileSync(join(output, 'manifest.json')), original);
+  }
 }));
 
 test('self-consistently rehashed image text must still be valid UTF-8', t => {

@@ -1,0 +1,17 @@
+import "job-list.oox";
+
+fn main() {
+    let metadata = "1\n-1\npending\n18446744073709551615\n0\nrunning\n0\n9223372036854775807\ncomplete\n2\n-1\npending";
+    let all = jobListSelection(metadata, "", "200", "200");
+    let filtered = jobListSelection(metadata, "pending", "1", "200");
+    let minimum = jobListSelection(metadata, "", "0", "0");
+    if String.equals(all, "2\n1\n3\n0") {
+        if String.equals(filtered, "3") {
+            if String.equals(minimum, "2") {
+                println("job list selection checks passed");
+                return;
+            }
+        }
+    }
+    Runtime.fail("job list selection checks failed");
+}

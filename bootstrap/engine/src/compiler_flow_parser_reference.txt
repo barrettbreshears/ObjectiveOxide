@@ -1,0 +1,242 @@
+class CompilerLocalFlow {
+    var operations: Json;
+
+    var operands: Json;
+
+    var labels: Json;
+
+    var states: Json;
+
+    var queue: TokenBuffer;
+
+    var order: String;
+
+    var seen: Json;
+
+    var labelNames: String;
+
+    var error: String;
+
+    var count: Number;
+
+    var updates: Number;
+
+    var normalizedOrder: String;
+
+    var normalizedState: String;
+
+    init {
+        self.seen = Json.object();
+        self.normalizedOrder = "";
+        self.normalizedState = "";
+    }
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg has name: &String entries entries: &String -> Bool {
+        let suffix = String.concat(name, "\n");
+        if String.startsWith(entries, suffix) {
+            return true;
+        }
+        return String.contains(entries, String.concat("\n", suffix));
+    }
+
+    msg word cursor: &SourceCursor -> String {
+        while String.isWhitespace([cursor peek]) {
+            [cursor next];
+        }
+        if [cursor isEmpty] {
+            return "";
+        }
+        let first = [cursor takeAsciiWhile: "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"];
+        if String.isEmpty(first) {} else {
+            if [cursor isEmpty] { return String.concat(first, ""); }
+            if String.isWhitespace([cursor peek]) { return String.concat(first, ""); }
+        }
+        let output = TokenBuffer.new();
+        if String.isEmpty(first) {} else { [output append: first]; }
+        while true {
+            let plain = [cursor takeAsciiWhile: "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"];
+            if String.isEmpty(plain) { [output append: [cursor next]]; } else { [output append: plain]; }
+            if [cursor isEmpty] {
+                return [output text];
+            }
+            if String.isWhitespace([cursor peek]) {
+                return [output text];
+            }
+        }
+    }
+
+    msg meet left: &String right right: &String -> String {
+        let names = TokenCursor.new(self.order);
+        let result = TokenBuffer.new();
+        while true {
+            if [names isEmpty] {
+                if [result isEmpty] {
+                    return "";
+                }
+                return String.concat([result join], "\n");
+            }
+            let name = [names next];
+            if [self has: name entries: left] {
+                if [self has: name entries: right] {
+                    [result append: name];
+                }
+            }
+        }
+    }
+
+    msg offer index: Number state state: &String {
+        if Number.isPositive(Number.subtract(0, index)) {
+            return;
+        }
+        if Number.isPositive(Number.subtract(self.count, index)) {
+            let key = Number.toString(index);
+            let next = "";
+            if [self.seen bool: key] {
+                let previous = [self.states string: key];
+                if String.equals(previous, state) {
+                    return;
+                }
+                next = [self meet: previous right: state];
+                if String.equals(previous, next) {
+                    return;
+                }
+            } else {
+                let cached = String.equals(self.order, self.normalizedOrder);
+                if cached {
+                    cached = String.equals(state, self.normalizedState);
+                }
+                if cached {
+                    next = String.concat(state, "");
+                } else {
+                    next = [self meet: state right: self.order];
+                    self.normalizedOrder = String.concat(self.order, "");
+                    self.normalizedState = String.concat(next, "");
+                }
+                [self.seen setBool: key value: true];
+            }
+            self.updates = Number.add(self.updates, 1);
+            if Number.isPositive(Number.subtract(self.updates, 16384)) {
+                self.error = "linked local flow update budget exceeded";
+                return;
+            }
+            [self.states setString: key value: next];
+            [self.queue append: key];
+        }
+    }
+
+    msg check body: &String initial initialized: &String names names: &String -> String {
+        self.operations = Json.object();
+        self.operands = Json.object();
+        self.labels = Json.object();
+        self.states = Json.object();
+        self.queue = TokenBuffer.new();
+        self.order = String.concat(names, "");
+        self.normalizedOrder = String.concat(names, "");
+        self.normalizedState = "";
+        self.seen = Json.object();
+        self.labelNames = "";
+        self.error = "";
+        self.count = 0;
+        self.updates = 0;
+        let input = TokenCursor.new(body);
+        let words = SourceCursor.new("");
+        while [self not: [input isEmpty]] {
+            [words resetTo: [input next]];
+            let operation = [self word: words];
+            let operand = "";
+            if String.contains("ljs", String.firstChar(operation)) {
+                if String.equals(operation, "load_const") {} else {
+                    operand = [self word: words];
+                }
+            }
+            let key = Number.toString(self.count);
+            if Number.isPositive(Number.subtract(self.count, 4095)) {
+                return "linked local flow instruction budget exceeded";
+            }
+            [self.operations setString: key value: operation];
+            [self.operands setString: key value: operand];
+            [self.seen setBool: key value: false];
+            if String.equals(operation, "label") {
+                if [self has: operand entries: self.labelNames] {
+                    return "duplicate linked local flow label";
+                }
+                self.labelNames = String.concat(self.labelNames, String.concat(operand, "\n"));
+                [self.labels setNumber: operand value: self.count];
+            }
+            self.count = Number.add(self.count, 1);
+        }
+        let index = 0;
+        while Number.isPositive(Number.subtract(self.count, index)) {
+            let key = Number.toString(index);
+            let operation = [self.operations string: key];
+            let jump = String.equals(operation, "jump");
+            if String.startsWith(operation, "jump_if_") {
+                jump = true;
+            }
+            if jump {
+                if [self not: [self has: [self.operands string: key] entries: self.labelNames]] {
+                    return "unknown linked local flow label";
+                }
+            }
+            index = Number.add(index, 1);
+        }
+        [self offer: 0 state: initialized];
+        while [self not: [self.queue isEmpty]] {
+            let key = [self.queue next];
+            let operation = [self.operations string: key];
+            let operand = [self.operands string: key];
+            let state = [self.states string: key];
+            if String.equals(operation, "store_local") {
+                if [self not: [self has: operand entries: state]] {
+                    state = String.concat(state, String.concat(operand, "\n"));
+                }
+            }
+            let terminal = String.equals(operation, "return_value");
+            if String.equals(operation, "return_unit") {
+                terminal = true;
+            }
+            let jump = String.equals(operation, "jump");
+            if jump {
+                [self offer: [self.labels number: operand] state: state];
+            }
+            if String.startsWith(operation, "jump_if_") {
+                [self offer: [self.labels number: operand] state: state];
+            }
+            if [self not: terminal] {
+                if [self not: jump] {
+                    [self offer: Number.add(Number.parseOr(key, 0), 1) state: state];
+                }
+            }
+            if [self not: String.isEmpty(self.error)] {
+                return String.concat(self.error, "");
+            }
+        }
+        index = 0;
+        while Number.isPositive(Number.subtract(self.count, index)) {
+            let key = Number.toString(index);
+            if [self.seen bool: key] {
+                let operation = [self.operations string: key];
+                let read = String.equals(operation, "load_local");
+                if String.equals(operation, "send_local") {
+                    read = true;
+                }
+                if read {
+                    let name = [self.operands string: key];
+                    if [self not: [self has: name entries: [self.states string: key]]] {
+                        return String.concat("linked local may be uninitialized ", name);
+                    }
+                }
+            }
+            index = Number.add(index, 1);
+        }
+        return "";
+    }
+}
+

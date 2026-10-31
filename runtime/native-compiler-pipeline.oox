@@ -1,0 +1,119 @@
+import "compiler-stage-receipt.oox";
+import "source-path.oox";
+import "native-compiler-backend.oox";
+
+class NativeCompilerPipeline {
+    msg publish text: &String key key: &String {
+        let result = File.publishBytes(key, Bytes.fromUtf8(text));
+        if String.equals(Number.toString(result), "1") {} else { Runtime.fail("compiler pipeline publication not acknowledged"); }
+    }
+
+    msg child result: &Json stage stage: &String -> String {
+        let failed = "";
+        if String.equals(Number.toString([result number: "exitCode"]), "0") {} else { failed = stage; }
+        if String.equals(Number.toString([result number: "signal"]), "0") {} else { failed = stage; }
+        if String.equals(Number.toString([result number: "cancelledSignal"]), "0") {} else { failed = stage; }
+        if [result bool: "timedOut"] { failed = stage; }
+        if String.isEmpty([result string: "stderr"]) {} else { failed = stage; }
+        if String.isEmpty(failed) {} else { Runtime.fail(String.concat("compiler pipeline stage failed: ", failed)); }
+        return [result string: "stdout"];
+    }
+
+    msg text output: &String -> String {
+        if String.contains(output, "\r") { Runtime.fail("invalid compiler pipeline output framing"); }
+        let bytes = Bytes.fromUtf8(output);
+        if Number.isPositive(Bytes.length(bytes)) {} else { Runtime.fail("invalid compiler pipeline output framing"); }
+        if String.equals(Number.toString(Bytes.at(bytes, Number.subtract(Bytes.length(bytes), 1))), "10") {} else { Runtime.fail("invalid compiler pipeline output framing"); }
+        let lines = TokenCursor.new(output);
+        return [lines remaining];
+    }
+
+    msg limit key: &String fallback fallback: Number minimum minimum: Number maximum maximum: Number -> String {
+        let text = "";
+        if Config.has(String.concat(key, "")) { text = Config.get(String.concat(key, "")); }
+        if String.isEmpty(text) { return Number.toString(fallback); }
+        let value = Number.parseOr(text, Number.subtract(0, 1));
+        if String.equals(Number.toString(value), text) {} else { Runtime.fail("invalid native import limit setting"); }
+        if Number.isPositive(Number.subtract(minimum, value)) { Runtime.fail("invalid native import limit setting"); }
+        if Number.isPositive(Number.subtract(value, maximum)) { Runtime.fail("invalid native import limit setting"); }
+        return Number.toString(value);
+    }
+
+    msg captureArguments -> Json {
+        let arguments = Json.array();
+        [arguments appendString: "--resource-profile"]; [arguments appendString: "compiler"];
+        [arguments appendString: "--config"]; [arguments appendString: "collector.depth"]; [arguments appendString: [self limit: "collector.depth" fallback: 128 minimum: 1 maximum: 128]];
+        [arguments appendString: "--config"]; [arguments appendString: "collector.sources"]; [arguments appendString: [self limit: "collector.sources" fallback: 4096 minimum: 1 maximum: 4096]];
+        [arguments appendString: "--config"]; [arguments appendString: "collector.sourceBytes"]; [arguments appendString: [self limit: "collector.sourceBytes" fallback: 4194304 minimum: 0 maximum: 4194304]];
+        [arguments appendString: "--config"]; [arguments appendString: "collector.totalBytes"]; [arguments appendString: [self limit: "collector.totalBytes" fallback: 8388608 minimum: 0 maximum: 8388608]];
+        [arguments appendString: "--artifact"]; [arguments appendString: "compiler.input.entry"]; [arguments appendString: "compiler-entry.txt"];
+        [arguments appendString: "--output"]; [arguments appendString: "compiler.capture.lexical"]; [arguments appendString: "compiler.lexical"];
+        [arguments appendString: "--output"]; [arguments appendString: "compiler.capture.discovery"]; [arguments appendString: "compiler.discovery"];
+        [arguments appendString: "--output"]; [arguments appendString: "compiler.capture.debug"]; [arguments appendString: "compiler.debug"];
+        return arguments;
+    }
+
+    msg bodyArguments digest: &String mode mode: &String -> Json {
+        let arguments = Json.array();
+        [arguments appendString: "--resource-profile"]; [arguments appendString: "compiler"];
+        [arguments appendString: "--config"]; [arguments appendString: "compiler.mode"];
+        let bodyMode = "stage";
+        if String.equals(mode, "bytecode") { bodyMode = "bytecode"; }
+        if String.equals(mode, "receipt") { bodyMode = "receipt"; }
+        if String.equals(mode, "publish") { bodyMode = "publish"; }
+        [arguments appendString: bodyMode];
+        [arguments appendString: "--config"]; [arguments appendString: "compiler.capture.expected_sha256"]; [arguments appendString: digest];
+        [arguments appendString: "--artifact"]; [arguments appendString: "compiler.capture.receipt"]; [arguments appendString: "compiler-capture.json"];
+        [arguments appendString: "--artifact"]; [arguments appendString: "compiler.capture.lexical"]; [arguments appendString: "compiler.lexical"];
+        [arguments appendString: "--artifact"]; [arguments appendString: "compiler.capture.discovery"]; [arguments appendString: "compiler.discovery"];
+        [arguments appendString: "--artifact"]; [arguments appendString: "compiler.capture.debug"]; [arguments appendString: "compiler.debug"];
+        if String.equals(bodyMode, "stage") {
+            [arguments appendString: "--output"]; [arguments appendString: "compiler.body.bytecode"]; [arguments appendString: "compiler-input.ooxbc"];
+        }
+        if String.equals(bodyMode, "publish") {
+            [arguments appendString: "--output"]; [arguments appendString: "compiler.body.bytecode"]; [arguments appendString: Config.get("compiler.artifact.output")];
+        }
+        return arguments;
+    }
+
+    msg compile entry: &String mode mode: &String -> String {
+        if String.equals(mode, "bytecode") {} else {
+            if String.equals(mode, "compile") {} else {
+                if String.equals(mode, "receipt") {} else {
+                    if String.equals(mode, "publish") {} else { Runtime.fail("unsupported compiler pipeline mode"); }
+                }
+            }
+        }
+        let paths = SourcePath;
+        let error = [paths validate: entry];
+        if String.isEmpty(error) {} else { Runtime.fail(error); }
+        [self publish: entry key: "compiler.pipeline.entry"];
+        let captureChild = Process.runTextWithSourceDirectory("compiler.pipeline.capture", [self captureArguments], "compiler.lowering.work", 170000, 65536, "project", "project");
+        let capture = [self child: captureChild stage: "capture"];
+        let schema = CompilerStageReceipt;
+        [schema capture: capture entry: entry];
+        let digest = Bytes.sha256(Bytes.fromUtf8(capture));
+        [self publish: capture key: "compiler.pipeline.receipt"];
+        let outputLimit = 2097152;
+        if String.equals(mode, "receipt") { outputLimit = 65536; }
+        if String.equals(mode, "publish") { outputLimit = 65536; }
+        let bodyChild = Process.runText("compiler.pipeline.body", [self bodyArguments: digest mode: mode], "compiler.lowering.work", 170000, outputLimit);
+        let body = [self child: bodyChild stage: "body"];
+        if String.startsWith(body, "compiler-error\n") { return [self text: body]; }
+        if String.equals(mode, "bytecode") {
+            if String.startsWith(body, "oox-bytecode 1\n") {} else { Runtime.fail("invalid compiler pipeline bytecode output"); }
+            return [self text: body];
+        }
+        let metadata = [schema body: body entry: entry];
+        if String.equals(mode, "receipt") { return String.concat(body, ""); }
+        if String.equals(mode, "publish") { return String.concat(body, ""); }
+        let backend = NativeCompilerBackend;
+        let source = [backend lowerPublished: [metadata string: "sha256"] timeout: 170000];
+        if String.isEmpty(backend.error) {} else { Runtime.fail(backend.error); }
+        return source;
+    }
+}
+
+fn main() {
+    println("native compiler pipeline contract");
+}

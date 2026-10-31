@@ -1,0 +1,238 @@
+import "json-syntax-parser.oox";
+
+import "auth-json-number.oox";
+
+class AuthJsonSyntax {
+    var error: String;
+
+    var mode: String;
+
+    var keys: String;
+
+    var stack: String;
+
+    var depth: Number;
+
+    var maxBytes: Number;
+
+    init  {
+        self.error = "";
+        self.mode = "done";
+        self.keys = "\n";
+        self.stack = "";
+        self.depth = 0;
+        self.maxBytes = 4096;
+    }
+
+    msg diagnostic -> String {
+        return self.error;
+    }
+
+    msg reject -> String {
+        self.error = "invalid authentication JSON";
+        return "";
+    }
+
+    msg value input: &SourceCursor output output: &TokenBuffer {
+        let syntax = JsonSyntaxParser characters: self.maxBytes items: self.maxBytes depth: 64;
+        [syntax whitespace: input];
+        let character = [input peek];
+        let container = String.equals(character, "{");
+        if String.equals(character, "[") {
+            container = true;
+        }
+        if container {
+            let codec = JsonStringCodec characters: 16384;
+            let frame = String.concat(self.mode, String.concat("\n", String.concat([codec quote: self.keys], "\n")));
+            self.stack = String.concat(frame, self.stack);
+            self.keys = "\n";
+            self.depth = Number.add(self.depth, 1);
+            if Number.isPositive(Number.subtract(self.depth, 127)) {
+                [self reject];
+                return;
+            }
+            self.mode = "array-first";
+            if String.equals(character, "{") {
+                self.mode = "object-first";
+            }
+            [output append: [input next]];
+        } else {
+            let scalar = [syntax value: input depth: 0];
+            if String.isEmpty([syntax diagnostic]) {
+                let numeric = String.equals(character, "-");
+                if [syntax digit: character] {
+                    numeric = true;
+                }
+                if numeric {
+                    let number = AuthJsonNumber;
+                    if [number accepts: scalar limit: self.maxBytes] {
+
+                    } else {
+                        [self reject];
+                        return;
+                    }
+                }
+                [output append: scalar];
+            } else {
+                [self reject];
+            }
+        }
+    }
+
+    msg close input: &SourceCursor output output: &TokenBuffer {
+        [output append: [input next]];
+        self.mode = String.firstLine(self.stack);
+        self.stack = String.afterFirstLine(self.stack);
+        let codec = JsonStringCodec characters: 16384;
+        let frame = SourceCursor.new(String.firstLine(self.stack));
+        self.keys = [codec read: frame];
+        self.stack = String.afterFirstLine(self.stack);
+        self.depth = Number.subtract(self.depth, 1);
+    }
+
+    msg parse text: &String -> String {
+        return [self parse: text limit: 4096];
+    }
+
+    msg parse text: &String limit limit: Number -> String {
+        self.error = "";
+        self.mode = "done";
+        self.keys = "\n";
+        self.stack = "";
+        self.depth = 0;
+        self.maxBytes = 4096;
+        if Number.isPositive(limit) {
+            if Number.isPositive(Number.subtract(limit, 8192)) {
+                return [self reject];
+            }
+        } else {
+            return [self reject];
+        }
+        self.maxBytes = limit;
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), limit)) {
+            return [self reject];
+        }
+        let input = SourceCursor.new(text);
+        let output = TokenBuffer.new();
+        let syntax = JsonSyntaxParser characters: limit items: limit depth: 64;
+        [self value: input output: output];
+        while String.isEmpty(self.error) {
+            [syntax whitespace: input];
+            let character = [input peek];
+            if String.equals(self.mode, "done") {
+                if [input isEmpty] {
+                    return [output text];
+                }
+                return [self reject];
+            }
+            let object = String.startsWith(self.mode, "object-");
+            let closing = "]";
+            let after = "array-after";
+            if object {
+                closing = "}";
+                after = "object-after";
+            }
+            if String.equals(self.mode, after) {
+                if String.equals(character, closing) {
+                    [self close: input output: output];
+                } else {
+                    if String.equals(character, ",") {
+                        [output append: [input next]];
+                        self.mode = "array-next";
+                        if object {
+                            self.mode = "object-next";
+                        }
+                    } else {
+                        return [self reject];
+                    }
+                }
+            } else {
+                let first = String.equals(self.mode, "object-first");
+                if String.equals(self.mode, "array-first") {
+                    first = true;
+                }
+                if first {
+                    if String.equals(character, closing) {
+                        [self close: input output: output];
+                    } else {
+                        self.mode = "array-next";
+                        if object {
+                            self.mode = "object-next";
+                        }
+                    }
+                } else {
+                    if object {
+                        if String.equals(character, "\"") {
+
+                        } else {
+                            return [self reject];
+                        }
+                        let key = [syntax string: input];
+                        let marker = String.concat("\n", String.concat(key, "\n"));
+                        if String.contains(self.keys, marker) {
+                            return [self reject];
+                        }
+                        self.keys = String.concat(self.keys, String.concat(key, "\n"));
+                        [output append: key];
+                        [syntax whitespace: input];
+                        if String.equals([input next], ":") {
+                            [output append: ":"];
+                        } else {
+                            return [self reject];
+                        }
+                    }
+                    if String.isEmpty([syntax diagnostic]) {
+
+                    } else {
+                        return [self reject];
+                    }
+                    self.mode = after;
+                    [self value: input output: output];
+                }
+            }
+        }
+        return "";
+    }
+
+    msg skipValidated input: &SourceCursor {
+        let syntax = JsonSyntaxParser characters: self.maxBytes items: self.maxBytes depth: 64;
+        let depth = 0;
+        while true {
+            let character = [input peek];
+            if [input isEmpty] {
+                return;
+            }
+            if String.equals(character, "\"") {
+                [syntax string: input];
+                if String.equals(Number.toString(depth), "0") {
+                    return;
+                }
+            } else {
+                let opening = String.equals(character, "{");
+                if String.equals(character, "[") {
+                    opening = true;
+                }
+                if opening {
+                    depth = Number.add(depth, 1);
+                } else {
+                    let closing = String.equals(character, "}");
+                    if String.equals(character, "]") {
+                        closing = true;
+                    }
+                    if closing {
+                        depth = Number.subtract(depth, 1);
+                    } else {
+                        if String.equals(Number.toString(depth), "0") {
+                            [syntax value: input depth: 0];
+                            return;
+                        }
+                    }
+                }
+                [input next];
+                if String.equals(Number.toString(depth), "0") {
+                    return;
+                }
+            }
+        }
+    }
+}

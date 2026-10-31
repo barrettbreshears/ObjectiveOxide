@@ -84,7 +84,7 @@ validate_serve_options() {
                 listener=$((listener + 1))
                 shift 3
                 ;;
-                --config|--source|--asset|--output|--output-executable|--directory-new|--connection-bytes|--time-random)
+                --config|--source|--asset|--output|--output-executable|--directory-new|--source-directory|--connection-bytes|--time-random)
                 [ "$#" -ge 3 ] || { usage >&2; exit 64; }
                 shift 3
                 ;;

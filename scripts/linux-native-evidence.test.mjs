@@ -236,6 +236,21 @@ test('completion accepts matching O1 and O2 bootstrap policy but rejects mixed o
   }
 });
 
+test('receipt snapshots reject duplicate decoded keys in every report without mutation', () => {
+  for (const name of reports) {
+    for (const prefix of ['"shadow":false,"shadow":true,', '"ignored":{"token":0,"to\\u006ben":1},']) {
+      const bytes = snapshots();
+      bytes[name] = Buffer.from(bytes[name].toString().replace('{', `{${prefix}`));
+      const before = Buffer.from(bytes[name]);
+      assert.throws(() => createEvidenceReceipt(bytes, digest), /duplicate JSON object key/);
+      assert.deepEqual(bytes[name], before);
+    }
+  }
+  const receipt = createEvidenceReceipt(snapshots(), digest);
+  assert.equal(receipt.gateSequenceCompleted, true);
+  assert.equal(receipt.productionAccepted, false);
+});
+
 function snapshots(evidence = fixture()) {
   return Object.fromEntries(reports.map(name => [name, Buffer.from(JSON.stringify(evidence[name]))]));
 }
@@ -300,6 +315,51 @@ test('completion checks every descriptor sample against the configured ceiling',
       assert.equal(createEvidenceReceipt(snapshots(evidence), digest).gateSequenceCompleted, true);
     }
   }
+});
+
+test('completion accepts matching optional CPU policies without upgrading production acceptance', () => {
+  const baseline = createEvidenceReceipt(snapshots(fixture()), digest);
+  for (const limit of [1, 3, 190]) {
+    const evidence = fixture();
+    for (const name of ['concurrent-soak', 'queued-shutdown']) Object.assign(evidence[name], {
+      cpuSecondsRequested: limit, cpuLimitPolicy: 'child-only-never-raise-inherited-soft-or-hard',
+      cpuEnforcement: 'kernel-rlimit-cpu', addressSpaceMiBRequested: 64,
+      addressSpacePolicy: 'linux-child-only-never-raise-inherited-soft-or-hard',
+      descriptorLimitRequested: 32, descriptorLimitPolicy: 'child-only-never-raise-inherited-soft-or-hard',
+    });
+    const original = structuredClone(evidence);
+    const receipt = createEvidenceReceipt(snapshots(evidence), digest);
+    assert.equal(receipt.formatVersion, 8);
+    assert.equal(receipt.gateSequenceCompleted, true);
+    assert.equal(receipt.productionAccepted, false);
+    assert.equal(receipt.hostedRunnerAccepted, false);
+    for (const name of ['concurrent-soak', 'queued-shutdown']) {
+      assert.notEqual(receipt.reportSha256[name], baseline.reportSha256[name]);
+    }
+    assert.deepEqual(evidence, original);
+  }
+});
+
+test('completion rejects partial malformed non-Linux and mixed CPU policies', () => {
+  const fields = { cpuSecondsRequested: 3, cpuLimitPolicy: 'child-only-never-raise-inherited-soft-or-hard', cpuEnforcement: 'kernel-rlimit-cpu' };
+  for (const name of ['concurrent-soak', 'queued-shutdown']) {
+    const changes = [
+      ...Object.keys(fields).map(key => Object.fromEntries(Object.entries(fields).filter(([field]) => field !== key))),
+      ...[null, '3', 0, 191, 3.5, false].map(cpuSecondsRequested => ({ ...fields, cpuSecondsRequested })),
+      ...[null, 'aggregate', ''].map(cpuLimitPolicy => ({ ...fields, cpuLimitPolicy })),
+      ...[null, 'darwin-owned-leader-sampling-10ms-and-rlimit-cpu', ''].map(cpuEnforcement => ({ ...fields, cpuEnforcement })),
+      fields,
+    ];
+    for (const change of changes) {
+      const evidence = fixture();
+      Object.assign(evidence[name], change);
+      assert.throws(() => createEvidenceReceipt(snapshots(evidence), digest), /CPU/);
+    }
+  }
+  const evidence = fixture();
+  for (const name of ['concurrent-soak', 'queued-shutdown']) Object.assign(evidence[name], fields);
+  evidence['queued-shutdown'].cpuSecondsRequested = 4;
+  assert.throws(() => createEvidenceReceipt(snapshots(evidence), digest), /mixed soak CPU limits/);
 });
 
 test('completion accepts paired address-space policies without upgrading acceptance', () => {

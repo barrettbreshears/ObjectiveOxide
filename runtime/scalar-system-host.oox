@@ -1,0 +1,48 @@
+import "scalar-configured-vm.oox";
+
+import "scalar-system-time-random.oox";
+
+fn scalarSystemGrant(key: &String) -> String {
+    if Config.has(String.concat(key, "")) {
+        return Config.get(String.concat(key, ""));
+    }
+    return "none";
+}
+
+fn scalarValidSystemGrant(value: &String) -> Bool {
+    if String.equals(value, "system") {
+        return true;
+    }
+    return String.equals(value, "none");
+}
+
+fn scalarSystemRun() -> String {
+    let clock = scalarSystemGrant("scalar.clock");
+    let random = scalarSystemGrant("scalar.random");
+    if scalarValidSystemGrant(clock) {
+
+    } else {
+        return "runtime-error\ninvalid scalar.clock grant";
+    }
+    if scalarValidSystemGrant(random) {
+
+    } else {
+        return "runtime-error\ninvalid scalar.random grant";
+    }
+    if Config.has("scalar.input") {
+
+    } else {
+        return "runtime-error\nscalar.input is required";
+    }
+    if String.isEmpty(Config.get("scalar.input")) {
+        return "runtime-error\nscalar.input is required";
+    }
+    let vm = scalarConfiguredVm();
+    let context = Json.object();
+    [vm timeRandom: scalarSystemClock identifiers: scalarSystemIdentifier context: context clock: String.equals(clock, "system") random: String.equals(random, "system")];
+    return [vm execute: File.read(Config.get("scalar.input"))];
+}
+
+fn main() {
+    println(scalarSystemRun());
+}

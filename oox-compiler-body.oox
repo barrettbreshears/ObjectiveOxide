@@ -1,0 +1,67 @@
+import "oox-captured-bytecode.oox";
+
+fn main() -> String {
+    let mode = Config.get("compiler.mode");
+    if String.equals(mode, "bytecode") {
+
+    } else {
+        if String.equals(mode, "publish") {
+
+        } else {
+            if String.equals(mode, "stage") {} else {
+                if String.equals(mode, "receipt") {} else { Runtime.fail("unsupported compiler body mode"); }
+            }
+        }
+    }
+    let compiler = CapturedBytecodeCompiler;
+    let capture = File.readArtifact("compiler.capture.receipt");
+    let bound = Config.has("compiler.capture.expected_sha256");
+    if bound {
+        let schema = CompilerStageReceipt;
+        let expected = [schema hash: Config.get("compiler.capture.expected_sha256") diagnostic: "invalid compiler capture digest"];
+        if String.equals(Bytes.sha256(Bytes.fromUtf8(capture)), expected) {} else { Runtime.fail("compiler capture input digest mismatch"); }
+    }
+    let entry = "";
+    if Config.has("compiler.input") {
+        entry = Config.get("compiler.input");
+    } else {
+        if bound {} else { Runtime.fail("compiler body expected entry required"); }
+        let metadata = [compiler receiptMetadata: capture];
+        entry = [metadata string: "entry"];
+    }
+    let bytecode = [compiler compileCapture: capture entry: entry lexical: File.readArtifact("compiler.capture.lexical") discovery: File.readArtifact("compiler.capture.discovery") debug: File.readArtifact("compiler.capture.debug")];
+    if String.equals(mode, "bytecode") {
+        println(String.concat(bytecode, ""));
+        return String.concat(bytecode, "");
+    }
+    if String.startsWith(bytecode, "oox-bytecode 1\n") {
+
+    } else {
+        if String.equals(mode, "stage") {
+            println(String.concat(bytecode, ""));
+            return String.concat(bytecode, "");
+        }
+        Runtime.fail("compiler body compilation failed");
+    }
+    let bytes = Bytes.fromUtf8(bytecode);
+    if String.equals(mode, "receipt") {} else {
+        let published = 0;
+        if String.equals(mode, "publish") {
+            published = File.publishNewBytes("compiler.body.bytecode", bytes);
+        } else {
+            published = File.publishBytes("compiler.body.bytecode", bytes);
+        }
+        if String.equals(Number.toString(published), "1") {} else {
+            Runtime.fail("compiler body publication not acknowledged");
+        }
+    }
+    let receipt = Json.object();
+    [receipt setString: "kind" value: "oox-compiler-body"];
+    [receipt setNumber: "formatVersion" value: 1];
+    [receipt setString: "entry" value: entry];
+    [receipt setString: "sha256" value: Bytes.sha256(bytes)];
+    [receipt setNumber: "bytes" value: Bytes.length(bytes)];
+    let result = [receipt encode];
+    println(String.concat(result, ""));
+    return result;
+}

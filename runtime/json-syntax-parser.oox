@@ -154,11 +154,16 @@ class JsonSyntaxParser {
     }
 
     msg container input: &SourceCursor depth depth: Number object object: Bool -> String {
+        return [self container: input depth: depth object: object unique: false];
+    }
+
+    msg container input: &SourceCursor depth depth: Number object object: Bool unique unique: Bool -> String {
         if Number.isPositive(Number.subtract(depth, self.maxDepth)) {
             [self fail: "JSON syntax depth budget exceeded"];
             return "";
         }
         let output = TokenBuffer.new();
+        let keys = "\n";
         [output append: [input next]];
         let closing = "]";
         if object {
@@ -180,10 +185,19 @@ class JsonSyntaxParser {
                     [self fail: "JSON object requires a quoted key"];
                     return "";
                 }
-                [output append: [self string: input]];
+                let key = [self string: input];
                 if [self not: String.isEmpty(self.error)] {
                     return "";
                 }
+                if unique {
+                    let marker = String.concat("\n", String.concat(key, "\n"));
+                    if String.contains(keys, marker) {
+                        [self fail: "duplicate JSON object key"];
+                        return "";
+                    }
+                    keys = String.concat(keys, String.concat(key, "\n"));
+                }
+                [output append: key];
                 [self whitespace: input];
                 if [self not: String.equals([input next], ":")] {
                     [self fail: "JSON object requires a colon"];
@@ -191,7 +205,7 @@ class JsonSyntaxParser {
                 }
                 [output append: ":"];
             }
-            [output append: [self value: input depth: depth]];
+            [output append: [self value: input depth: depth unique: unique]];
             if [self not: String.isEmpty(self.error)] {
                 return "";
             }
@@ -216,13 +230,17 @@ class JsonSyntaxParser {
     }
 
     msg value input: &SourceCursor depth depth: Number -> String {
+        return [self value: input depth: depth unique: false];
+    }
+
+    msg value input: &SourceCursor depth depth: Number unique unique: Bool -> String {
         [self whitespace: input];
         let character = [input peek];
         if String.equals(character, "{") {
-            return [self container: input depth: Number.add(depth, 1) object: true];
+            return [self container: input depth: Number.add(depth, 1) object: true unique: unique];
         }
         if String.equals(character, "[") {
-            return [self container: input depth: Number.add(depth, 1) object: false];
+            return [self container: input depth: Number.add(depth, 1) object: false unique: unique];
         }
         if String.equals(character, "\"") {
             return [self string: input];
@@ -247,6 +265,14 @@ class JsonSyntaxParser {
     }
 
     msg parse text: &String -> String {
+        return [self parse: text unique: false];
+    }
+
+    msg parseUnique text: &String -> String {
+        return [self parse: text unique: true];
+    }
+
+    msg parse text: &String unique unique: Bool -> String {
         self.error = "";
         self.items = 0;
         if [self not: Number.isPositive(self.maxCharacters)] {
@@ -276,7 +302,7 @@ class JsonSyntaxParser {
             }
         }
         let input = SourceCursor.new(text);
-        let result = [self value: input depth: 0];
+        let result = [self value: input depth: 0 unique: unique];
         if [self not: String.isEmpty(self.error)] {
             return "";
         }

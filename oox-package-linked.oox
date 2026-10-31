@@ -1,4 +1,5 @@
 import "oox-package-imports.oox";
+import "compiler-message-returns.oox";
 
 class NativePackageLinked {
     var error: String;
@@ -50,6 +51,10 @@ class NativePackageLinked {
             count = Number.add(count, 1);
         }
         self.error = [compiler checkLinkedTokens: [merged join]];
+        if String.isEmpty(self.error) {
+            let returns = NativeMessageReturnCheck;
+            self.error = [returns check: [merged join] compiler: compiler];
+        }
         if [self not: String.isEmpty(self.error)] {
             return Json.object();
         }

@@ -1,0 +1,120 @@
+class NativeCompilerBackend {
+    var error: String;
+
+    msg lower bytecode: &String timeout timeout: Number -> String {
+        self.error = "";
+        if String.equals(String.firstLine(bytecode), "oox-bytecode 1") {
+
+        } else {
+            self.error = "native backend requires bytecode version 1";
+            return "";
+        }
+        if Number.isPositive(timeout) {
+
+        } else {
+            self.error = "invalid native backend deadline";
+            return "";
+        }
+        if Number.isPositive(Number.subtract(timeout, 170000)) {
+            self.error = "invalid native backend deadline";
+            return "";
+        }
+        let bytes = Bytes.fromUtf8(bytecode);
+        let digest = Bytes.sha256(bytes);
+        let published = File.publishBytes("compiler.lowering.bytecode", bytes);
+        if String.equals(Number.toString(published), "1") {
+
+        } else {
+            self.error = "native backend input publication failed";
+            return "";
+        }
+        return [self lowerPublished: digest timeout: timeout];
+    }
+
+    msg lowerPublished digest: &String timeout timeout: Number -> String {
+        self.error = "";
+        if Number.isPositive(timeout) {} else {
+            self.error = "invalid native backend deadline";
+            return "";
+        }
+        if Number.isPositive(Number.subtract(timeout, 170000)) {
+            self.error = "invalid native backend deadline";
+            return "";
+        }
+        let characters = SourceCursor.new(digest);
+        [characters takeAsciiWhile: "0123456789abcdef"];
+        if String.equals(Number.toString([characters position]), "64") {} else {
+            self.error = "invalid native backend input digest";
+            return "";
+        }
+        if [characters isEmpty] {} else {
+            self.error = "invalid native backend input digest";
+            return "";
+        }
+        let arguments = Json.array();
+        [arguments appendString: "--resource-profile"];
+        [arguments appendString: "compiler"];
+        [arguments appendString: "--config"];
+        [arguments appendString: "native.input"];
+        [arguments appendString: "compiler-input.ooxbc"];
+        [arguments appendString: "--source"];
+        [arguments appendString: "compiler-input.ooxbc"];
+        [arguments appendString: "compiler-input.ooxbc"];
+        [arguments appendString: "--config"];
+        [arguments appendString: "native.expected_sha256"];
+        [arguments appendString: digest];
+        let child = Process.runText("compiler.lowering.backend", arguments, "compiler.lowering.work", timeout, 2097152);
+        if String.equals(Number.toString([child number: "cancelledSignal"]), "0") {
+
+        } else {
+            self.error = "native backend cancelled";
+            return "";
+        }
+        if [child bool: "timedOut"] {
+            self.error = "native backend timed out";
+            return "";
+        }
+        if String.equals(Number.toString([child number: "signal"]), "0") {
+
+        } else {
+            self.error = "native backend signalled";
+            return "";
+        }
+        if String.equals(Number.toString([child number: "exitCode"]), "0") {
+
+        } else {
+            self.error = "native backend failed";
+            return "";
+        }
+        if String.isEmpty([child string: "stderr"]) {
+
+        } else {
+            self.error = "native backend diagnostics";
+            return "";
+        }
+        let source = [child string: "stdout"];
+        if String.startsWith(source, "#define _POSIX_C_SOURCE 200809L\n") {
+
+        } else {
+            self.error = "invalid native backend output";
+            return "";
+        }
+        if String.contains(source, "\r") {
+            self.error = "invalid native backend framing";
+            return "";
+        }
+        let output = Bytes.fromUtf8(source);
+        if String.equals(Number.toString(Bytes.at(output, Number.subtract(Bytes.length(output), 1))), "10") {
+
+        } else {
+            self.error = "invalid native backend framing";
+            return "";
+        }
+        let lines = TokenCursor.new(source);
+        return [lines prefix: 9223372036854775807];
+    }
+}
+
+fn main() {
+    println("native compiler backend contract");
+}

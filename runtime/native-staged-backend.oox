@@ -1,0 +1,16 @@
+import "native-c.oox";
+
+fn main() -> String {
+    let bytecode = File.read(Config.get("native.input"));
+    let expected = Config.get("native.expected_sha256");
+    let actual = Bytes.sha256(Bytes.fromUtf8(bytecode));
+    if String.equals(expected, actual) {
+
+    } else {
+        Runtime.fail("native backend input digest mismatch");
+    }
+    let backend = NativeC;
+    let source = [backend lower: bytecode];
+    println(String.concat(source, ""));
+    return source;
+}

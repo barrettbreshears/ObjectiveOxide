@@ -1,4 +1,5 @@
 name "native bootstrap evidence policy"
+set runtime.max_call_depth "256"
 check conformance ../runtime/native-bootstrap-evidence-policy-driver.oox
 check bootstrap-vm ../runtime/native-bootstrap-evidence-policy-driver.oox
 expect-output "bootstrap evidence policy checks passed"

@@ -1,0 +1,42 @@
+    msg checkLexicalInstructions code: &String locals visible: &String declared declared: &String condition conditionOnly: Bool -> String {
+        let lines = TokenCursor.new(code);
+        let words = SourceCursor.new("");
+        while [self packagePlanHasLine: lines] {
+            [words resetTo: [lines next]];
+            let operation = [self packagePlanWord: words];
+            if conditionOnly {
+                if String.startsWith(operation, "jump_if_") {
+                    return "";
+                }
+            }
+            let read = String.equals(operation, "load_local");
+            if String.equals(operation, "send_local") {
+                read = true;
+            }
+            let write = String.equals(operation, "store_local");
+            if read {
+                [words next];
+                let name = [self packagePlanWord: words];
+                if [self hasDeclaredName: name records: visible] {
+
+                } else {
+                    return String.concat("unknown linked local ", name);
+                }
+            }
+            if write {
+                [words next];
+                let name = [self packagePlanWord: words];
+                if String.equals(name, declared) {
+
+                } else {
+                    if [self hasDeclaredName: name records: visible] {
+
+                    } else {
+                        return String.concat("assignment to undeclared linked local ", name);
+                    }
+                }
+            }
+        }
+        return "";
+    }
+

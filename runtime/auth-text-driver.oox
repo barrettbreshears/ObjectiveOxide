@@ -1,0 +1,38 @@
+import "auth-text.oox";
+
+import "auth-envelope.oox";
+
+import "json-syntax-parser.oox";
+
+fn authTextCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("authentication text assertion failed");
+    }
+}
+
+fn main() {
+    let decoder = AuthText;
+    let bytes = Bytes.concat(Bytes.fromByte(195), Bytes.fromByte(169));
+    authTextCheck(String.equals(Bytes.sha256(Bytes.fromUtf8([decoder decode: bytes])), Bytes.sha256(bytes)));
+    authTextCheck(String.isEmpty([decoder diagnostic]));
+    [decoder decode: Bytes.concat(Bytes.fromByte(192), Bytes.fromByte(128))];
+    authTextCheck(String.equals([decoder diagnostic], "invalid authentication payload UTF-8"));
+    authTextCheck(String.equals([decoder decode: Bytes.fromUtf8("recovered")], "recovered"));
+    let parser = JsonSyntaxParser characters: 8192 items: 1024 depth: 32;
+    [parser parseUnique: "{\"subject\":\"a\",\"\\u0073ubject\":\"b\"}"];
+    authTextCheck(String.equals([parser diagnostic], "duplicate JSON object key"));
+    [parser parseUnique: "{\"extra\":[{\"x\":1,\"x\":2}]}"];
+    authTextCheck(String.equals([parser diagnostic], "duplicate JSON object key"));
+    authTextCheck(String.equals([parser parse: "{\"x\":1,\"x\":2}"], "{\"x\":1,\"x\":2}"));
+    authTextCheck(String.isEmpty([parser diagnostic]));
+    authTextCheck(String.equals([parser parseUnique: "{\"subject\":\"buyer\"}"], "{\"subject\":\"buyer\"}"));
+    let envelope = AuthEnvelope limit: 4096;
+    authTextCheck([envelope verify: "eyJzdWJqZWN0IjoiYnV5ZXIiLCJleHBpcmVzQXQiOjE4NDQ2NzQ0MDczNzA5NTUxNjE1fQ.HNq5-xW9pOJ-LI9MyXzf6WaLIYoECkc3UeUB2Rkswlc" key: Bytes.fromUtf8("0123456789abcdef0123456789abcdef")]);
+    let text = [decoder decode: [envelope payload]];
+    authTextCheck(String.isEmpty([decoder diagnostic]));
+    authTextCheck(String.equals([parser parseUnique: text], "{\"subject\":\"buyer\",\"expiresAt\":18446744073709551615}"));
+    authTextCheck(String.isEmpty([parser diagnostic]));
+    println("authentication text checks passed");
+}

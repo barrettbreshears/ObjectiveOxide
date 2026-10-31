@@ -33,9 +33,6 @@ class NativeBootstrapEvidence {
         if String.startsWith(stage, "execute:") {
             return "default";
         }
-        if String.startsWith(stage, "compile-and-lower:") {
-            return "default";
-        }
         if String.startsWith(stage, "reject:") {
             return "default";
         }
@@ -506,16 +503,7 @@ class NativeBootstrapEvidence {
             if [self not: [schema matches: row key: "generation" value: generation]] {
                 return "bootstrap stage generation mismatch";
             }
-            let profile = "compiler";
-            if String.startsWith(stage, "execute:") {
-                profile = "default";
-            }
-            if String.startsWith(stage, "compile-and-lower:") {
-                profile = "default";
-            }
-            if String.startsWith(stage, "reject:") {
-                profile = "default";
-            }
+            let profile = [self stageProfile: stage];
             if [self not: [schema matches: row key: "resourceProfile" value: profile]] {
                 return "bootstrap stage profile mismatch";
             }

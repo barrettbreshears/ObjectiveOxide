@@ -4,6 +4,9 @@ set compiler.input "examples/commerce-webhook.oox"
 set compiler.mode "bytecode"
 
 check typecheck ../examples/commerce-webhook.oox
-check run ../compiler/ooxc.oox
-expect-output "compiler-error"
-expect-output "unsupported bootstrap bytecode static call emission"
+check run ../media/compiler-bootstrap-commerce-admission.oox
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"
+expect-output "true"

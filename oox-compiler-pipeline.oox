@@ -1,0 +1,52 @@
+import "runtime/native-compiler-pipeline.oox";
+import "runtime/native-pipeline-build.oox";
+
+fn main() -> String {
+    let mode = Config.get("compiler.mode");
+    if Config.has("compiler.artifact.output_identity") {
+        if String.equals(mode, "publish") {} else { Runtime.fail("artifact directory identity requires publication mode"); }
+        if String.equals(Directory.snapshotIdentity("compiler.artifact.directory"), Config.get("compiler.artifact.output_identity")) {} else { Runtime.fail("artifact output directory identity differs"); }
+        if String.equals(Number.toString(Directory.snapshotMode("compiler.artifact.directory")), "448") {} else { Runtime.fail("artifact output directory permissions differ"); }
+    }
+    if String.isEmpty(mode) { mode = "compile"; }
+    let builder = NativePipelineBuild;
+    if String.equals(mode, "create-build-destination") {
+        [builder createDestination];
+        return "";
+    }
+    if String.equals(mode, "publish-build-destination") {
+        [builder publishDestination];
+        return "";
+    }
+    let output = "";
+    let lowering = String.equals(mode, "lower");
+    if String.equals(mode, "build-bytecode") { lowering = true; }
+    if lowering {
+        let backend = NativeCompilerBackend;
+        output = [backend lower: File.read(Config.get("native.input")) timeout: 170000];
+        if String.isEmpty(backend.error) {} else { Runtime.fail(backend.error); }
+    } else {
+        if String.equals(mode, "compile") {} else {
+            if String.equals(mode, "bytecode") {} else {
+                if String.equals(mode, "build") {} else {
+                    if String.equals(mode, "receipt") {} else {
+                        if String.equals(mode, "publish") {} else { Runtime.fail("unsupported compiler pipeline mode"); }
+                    }
+                }
+            }
+        }
+        let pipeline = NativeCompilerPipeline;
+        let compileMode = String.concat(mode, "");
+        if String.equals(mode, "build") { compileMode = "compile"; }
+        output = [pipeline compile: Config.get("compiler.input") mode: compileMode];
+    }
+    let building = String.equals(mode, "build");
+    if String.equals(mode, "build-bytecode") { building = true; }
+    if building {
+        if String.startsWith(output, "compiler-error\n") { Runtime.fail("native build source compilation failed"); }
+        [builder run: output];
+        return "";
+    }
+    println(String.concat(output, ""));
+    return output;
+}

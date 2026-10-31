@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { profileNativeBuilds } from './native-build-profile.mjs';
 import { verifyCompilerImage } from './native-compiler-image.mjs';
+import { readCheckedFile } from './checked-file-read.mjs';
+import { parseUniqueJson } from './unique-json.mjs';
 
 // Diagnostic projections for the current fixed bootstrap schedule, not acceptance.
 export function projectBootstrapCost(profile) {
@@ -34,12 +35,21 @@ export function projectBootstrapCost(profile) {
 }
 
 export function verifyCostInputs(image, compilerC, backendC) {
-  verifyCompilerImage(image);
-  const report = JSON.parse(readFileSync(join(image, 'share/bootstrap-verification.json')));
+  const manifest = verifyCompilerImage(image);
+  const record = manifest.files.find(file => file.path === 'share/bootstrap-verification.json');
+  const bytes = readCheckedFile(join(image, record.path), record.bytes);
+  assert.equal(bytes.length, record.bytes, 'diagnostic report size differs from image evidence');
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), record.sha256,
+    'diagnostic report differs from image evidence');
+  const report = parseUniqueJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   const paths = [compilerC, backendC, join(image, 'share/native-entry.c')];
   const digests = ['compilerCSha256', 'driverCSha256', 'entryCSha256'].map(field => report[field]);
+  for (const digest of digests) assert.match(digest, /^[a-f0-9]{64}$/, 'invalid image C digest');
   for (const [index, field] of ['compilerCSha256', 'driverCSha256', 'entryCSha256'].entries()) {
-    assert.equal(createHash('sha256').update(readFileSync(paths[index])).digest('hex'), report[field],
+    const source = readCheckedFile(paths[index], 16 * 1024 * 1024, stat => {
+      assert.ok(stat.size > 0n, 'invalid diagnostic C source size');
+    });
+    assert.equal(createHash('sha256').update(source).digest('hex'), report[field],
       `diagnostic C differs from image evidence: ${field}`);
   }
   return { paths, digests };

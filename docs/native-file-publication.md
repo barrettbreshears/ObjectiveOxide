@@ -44,6 +44,49 @@ macOS `F_FULLFSYNC`, hardware caches, filesystem recovery and crash testing rema
 separate gates. See the upstream [rename](https://man7.org/linux/man-pages/man2/rename.2.html)
 and [fsync](https://man7.org/linux/man-pages/man2/fsync.2.html) contracts.
 
+## Exclusive Creation
+
+`File.publishNewBytes(path: &String, body: &Bytes) -> Number` publishes only when
+the destination is absent at commit. It uses an ordinary `--output` grant, not an
+executable or read-only grant. Source and bootstrap VM execution refuse ambient
+writes with `File.publishNewBytes requires native output grants`.
+
+The temporary file follows the same 8 MiB, 0600, partial-write and file-sync
+rules. Commit uses descriptor-relative `linkat` rather than replacement rename;
+an existing destination, including a filesystem-equivalent alias, is never
+replaced by this operation. After committing the new name, the runtime removes
+the temporary name and syncs the pinned directory. Successful completion leaves
+one link to the published file. There is no check-then-replace fallback.
+
+The result is `-1` for an uncommitted local-filesystem failure, `1` when commit,
+temporary removal and sync are acknowledged, and `0` when commit occurred but
+temporary removal or directory sync was not acknowledged. On temporary-removal
+failure, the next valid publication first resolves the pending temporary rather
+than overwriting its cleanup record; failure to remove it is fatal. Exit cleanup
+also retries removing that temporary. The published destination is not rolled
+back. A crash can leave an additional temporary link. Callers must
+not treat `0` as proof that no new file exists or automatically replace it.
+
+This is an operation guarantee, not a new restricted grant kind: an ordinary
+output grant still authorizes replacement through `File.publishBytes`. Package
+body mode `publish` now deliberately uses `publishNewBytes`; intermediate `stage`
+outputs retain their existing replacement behavior. Existing file/executable
+replacement APIs are unchanged.
+
+The trusted-parent and local POSIX-filesystem assumptions still apply. This is
+not producer authentication, directory-wide transactionality, crash recovery,
+network-filesystem acceptance or physical durability acceptance.
+
+The focused native tests execute optimized and ASan/UBSan code for absent and
+existing files, unchanged existing bytes/inodes/modes, hardlinks, empty/all-octet
+and exact-8-MiB payloads, authority separation and a competing creator at the
+commit boundary. Injected link, file-sync, post-commit unlink and directory-sync
+failures distinguish noncommit from committed/unacknowledged outcomes and check
+temporary cleanup. Case and Unicode-normalization aliases are tested when the
+filesystem exposes them; both alias cases were observed and preserved on this
+macOS host in both profiles. The wider native source/artifact regression group
+passes all 16 tests. Linux execution is not inferred.
+
 ## Authority And Bounds
 
 At startup, at most 64 grants pin their parent directories using directory

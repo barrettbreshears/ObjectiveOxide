@@ -1,0 +1,37 @@
+import "scalar-vm.oox";
+
+fn scalarConfiguredNumber(key: &String, fallback: Number) -> Number {
+    if Config.has(String.concat(key, "")) {
+        return Number.parseOr(Config.get(String.concat(key, "")), fallback);
+    }
+    return fallback;
+}
+
+fn scalarConfiguredVm() -> ScalarVm {
+    let vm = ScalarVm limit: scalarConfiguredNumber("scalar.max_instruction_steps", 10000);
+    [vm stackLimits: scalarConfiguredNumber("scalar.max_stack_values", 1024) characters: scalarConfiguredNumber("scalar.max_stack_characters", 262144)];
+    [vm localLimits: scalarConfiguredNumber("scalar.max_local_bindings", 1024) characters: scalarConfiguredNumber("scalar.max_local_characters", 65536)];
+    [vm depthLimit: scalarConfiguredNumber("scalar.max_call_depth", 64)];
+    [vm objectLimit: scalarConfiguredNumber("scalar.max_objects", 1024)];
+    [vm outputLimit: scalarConfiguredNumber("scalar.max_output_characters", 65536)];
+    [vm bufferLimits: scalarConfiguredNumber("scalar.max_buffers", 1024) characters: scalarConfiguredNumber("scalar.max_buffer_characters", 65536)];
+    [vm cursorLimits: scalarConfiguredNumber("scalar.max_cursors", 1024) characters: scalarConfiguredNumber("scalar.max_cursor_characters", 65536)];
+    [vm jsonLimits: scalarConfiguredNumber("scalar.max_json_items", 1024) characters: scalarConfiguredNumber("scalar.max_json_characters", 65536) depth: scalarConfiguredNumber("scalar.max_json_depth", 32)];
+    [vm jsonAllocationLimit: scalarConfiguredNumber("scalar.max_json_allocations", 1024)];
+    return vm;
+}
+
+fn scalarConfiguredRun() -> String {
+    if Config.has("scalar.input") {
+        if String.isEmpty(Config.get("scalar.input")) {
+            return "runtime-error\nscalar.input is required";
+        }
+        let vm = scalarConfiguredVm();
+        return [vm execute: File.read(Config.get("scalar.input"))];
+    }
+    return "runtime-error\nscalar.input is required";
+}
+
+fn main() {
+    println(scalarConfiguredRun());
+}

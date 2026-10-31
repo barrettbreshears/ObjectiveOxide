@@ -1,0 +1,34 @@
+import "verified-session-claims.oox";
+
+fn verifiedClaimsCheck(valid: Bool) {
+    if valid {
+
+    } else {
+        Runtime.fail("verified session claims assertion failed");
+    }
+}
+
+fn verifiedClaimsNot(value: Bool) -> Bool {
+    if value {
+        return false;
+    }
+    return true;
+}
+
+fn main() {
+    let claims = VerifiedSessionClaims;
+    let key = Bytes.fromUtf8("0123456789abcdef0123456789abcdef");
+    let token = "eyJzdWJqZWN0IjoiYnV5ZXIiLCJleHBpcmVzQXQiOjE4NDQ2NzQ0MDczNzA5NTUxNjE1fQ.HNq5-xW9pOJ-LI9MyXzf6WaLIYoECkc3UeUB2Rkswlc";
+    verifiedClaimsCheck([claims verify: token key: key now: 1000]);
+    verifiedClaimsCheck(String.equals([claims subject], "buyer"));
+    verifiedClaimsCheck(String.isEmpty([claims role]));
+    verifiedClaimsCheck(String.equals([claims expiresAt], "18446744073709551615"));
+    verifiedClaimsCheck(verifiedClaimsNot([claims permits: "admin" now: 1000]));
+    verifiedClaimsCheck(verifiedClaimsNot([claims verify: String.concat(token, "x") key: key now: 1000]));
+    verifiedClaimsCheck(String.isEmpty([claims subject]));
+    verifiedClaimsCheck(String.isEmpty([claims role]));
+    verifiedClaimsCheck(String.isEmpty([claims expiresAt]));
+    verifiedClaimsCheck([claims verify: token key: key now: 1000]);
+    verifiedClaimsCheck(String.isEmpty([claims diagnostic]));
+    println("verified session claims checks passed");
+}

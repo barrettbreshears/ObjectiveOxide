@@ -1,0 +1,159 @@
+class NativePackageAnalysis {
+    var roles: TokenBuffer;
+
+    var core: Bool;
+
+    var index: Number;
+
+    var files: Number;
+
+    var remaining: Number;
+
+    var symbols: Number;
+
+    var allowance: Number;
+
+    var action: String;
+
+    var reason: String;
+
+    msg not: Bool -> Bool {
+        if value {
+            return false;
+        }
+        return true;
+    }
+
+    msg fail reason: &String {
+        self.action = "failed";
+        self.reason = String.concat(reason, "");
+        self.allowance = 0;
+    }
+
+    msg configure roles: &TokenBuffer core core: Bool {
+        self.roles = TokenBuffer.new();
+        let owned = self.roles;
+        [roles reset];
+        while [self not: [roles isEmpty]] {
+            [owned append: [roles next]];
+        }
+        [owned reset];
+        self.core = core;
+        self.index = 0;
+        self.files = 0;
+        self.remaining = 33554432;
+        self.symbols = 0;
+        self.action = "ready";
+        self.reason = "";
+        [self nextSource];
+    }
+
+    msg nextSource {
+        let roles = self.roles;
+        while true {
+            if [roles isEmpty] {
+                self.action = "done";
+                self.allowance = 0;
+                return;
+            }
+            let role = [roles next];
+            let selected = true;
+            if self.core {
+                selected = false;
+                if String.equals(role, "library") {
+                    selected = true;
+                }
+                if String.equals(role, "compiler") {
+                    selected = true;
+                }
+            }
+            if selected {
+                if Number.isPositive(Number.subtract(self.files, 1023)) {
+                    [self fail: "files"];
+                    return;
+                }
+                self.allowance = self.remaining;
+                if Number.isPositive(Number.subtract(self.allowance, 8388608)) {
+                    self.allowance = 8388608;
+                }
+                self.action = "load";
+                return;
+            }
+            self.index = Number.add(self.index, 1);
+        }
+    }
+
+    msg advance index: Number bytes bytes: Number symbols symbols: Number {
+        if String.equals(self.action, "failed") {
+            return;
+        }
+        if String.equals(self.action, "load") {
+
+        } else {
+            [self fail: "policy"];
+            return;
+        }
+        if String.equals(Number.toString(index), Number.toString(self.index)) {
+
+        } else {
+            [self fail: "policy"];
+            return;
+        }
+        if Number.isPositive(Number.subtract(0, bytes)) {
+            [self fail: "policy"];
+            return;
+        }
+        if Number.isPositive(Number.subtract(bytes, self.allowance)) {
+            [self fail: "bytes"];
+            return;
+        }
+        if Number.isPositive(Number.subtract(0, symbols)) {
+            [self fail: "policy"];
+            return;
+        }
+        if self.core {
+            if Number.isPositive(symbols) {
+                [self fail: "policy"];
+                return;
+            }
+        }
+        if Number.isPositive(Number.subtract(Number.add(self.symbols, symbols), 4096)) {
+            [self fail: "symbols"];
+            return;
+        }
+        self.remaining = Number.subtract(self.remaining, bytes);
+        self.symbols = Number.add(self.symbols, symbols);
+        self.files = Number.add(self.files, 1);
+        self.index = Number.add(self.index, 1);
+        [self nextSource];
+    }
+
+    msg result -> String {
+        let report = Json.object();
+        [report setString: "kind" value: "native-package-analysis-transition"];
+        [report setNumber: "formatVersion" value: 1];
+        [report setString: "action" value: self.action];
+        [report setString: "reason" value: self.reason];
+        [report setNumber: "index" value: self.index];
+        [report setNumber: "remainingBytes" value: self.remaining];
+        [report setNumber: "allowance" value: self.allowance];
+        [report setNumber: "symbols" value: self.symbols];
+        [report setNumber: "files" value: self.files];
+        return [report encode];
+    }
+}
+
+fn nativePackageAnalysisNew(roles: &TokenBuffer, core: Bool) -> NativePackageAnalysis {
+    let analysis = NativePackageAnalysis;
+    [analysis configure: roles core: core];
+    return analysis;
+}
+
+fn nativePackageAnalysisView(analysis: &NativePackageAnalysis) -> String {
+    return [analysis result];
+}
+
+fn nativePackageAnalysisAdvance(analysis: &NativePackageAnalysis, index: Number, bytes: Number, symbols: Number) -> String {
+    [analysis advance: index bytes: bytes symbols: symbols];
+    return [analysis result];
+}

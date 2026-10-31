@@ -1,0 +1,4 @@
+name "timestamped webhook signature verification"
+check conformance ../runtime/webhook-signature-driver.oox
+check bootstrap-vm ../runtime/webhook-signature-driver.oox
+expect-output "timestamped webhook signature checks passed"
