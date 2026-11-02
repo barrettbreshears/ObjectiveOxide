@@ -1,0 +1,10 @@
+[
+  [
+    "        self.validationFunctionSource = String.concat(tokens, \"\");\n        let nodes = Json.array();",
+    "        self.validationFunctionSource = String.concat(tokens, \"\");\n        if self.declarationMetadataOnly {\n            if String.equals(tokens, self.argumentFieldSource) {} else {\n                self.argumentFieldSource = String.concat(tokens, \"\");\n                self.argumentFieldTypes = Json.object();\n                self.argumentFieldCount = 0;\n                self.argumentPositionClass = \"\";\n            }\n        }\n        let nodes = Json.array();"
+  ],
+  [
+    "            [self registerMember: \"field\" name: normalized];\n            [self appendNode: members kind: \"field\" name: normalized returnType: \"\" valueType: valueType];",
+    "            [self registerMember: \"field\" name: normalized];\n            if self.declarationMetadataOnly {\n                if String.equals(self.currentContainerKind, \"class\") {\n                    if [self hasDeclaredName: self.currentContainer records: self.declaredNames] {} else {\n                        if Number.isPositive(Number.subtract(512, self.argumentFieldCount)) {\n                            let key = String.concat(self.currentContainer, String.concat(\"\\n\", normalized));\n                            if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(key)), 128)) {} else {\n                                if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(valueType)), 256)) {} else {\n                                    if [self.argumentFieldTypes has: key] {} else {\n                                        [self.argumentFieldTypes setString: key value: String.concat(\"cached\\n\", valueType)];\n                                        self.argumentFieldCount = Number.add(self.argumentFieldCount, 1);\n                                    }\n                                }\n                            }\n                        }\n                    }\n                }\n            }\n            [self appendNode: members kind: \"field\" name: normalized returnType: \"\" valueType: valueType];"
+  ]
+]

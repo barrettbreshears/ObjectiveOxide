@@ -1,0 +1,22 @@
+    msg returnTypeFrom tokens: &String -> String {
+        let remaining = String.concat(tokens, "");
+        let scanning = true;
+        while scanning {
+            if String.isEmpty(remaining) {
+                return "";
+            }
+            let token = String.firstLine(remaining);
+            remaining = String.afterFirstLine(remaining);
+            if String.equals(token, "arrow") {
+                let typeToken = String.firstLine(remaining);
+                if String.startsWith(typeToken, "ident ") {
+                    return [self identifierName: typeToken];
+                }
+                return "";
+            }
+            if [self hasDeclaredName: token records: "lbrace\nsemicolon\n"] {
+                return "";
+            }
+        }
+        return "";
+    }

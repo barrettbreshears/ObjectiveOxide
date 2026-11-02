@@ -128,25 +128,28 @@ class CompilerLocalFlow {
     }
 
     msg prepareBits initialized: &String -> Bool {
-        if Number.isPositive(Number.subtract(32, self.count)) { return false; }
+        if Number.isPositive(Number.subtract(8, self.count)) { return false; }
         if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(self.order)), 8192)) { return false; }
         if String.contains(self.order, "\r") { return false; }
         let names = TokenCursor.new(self.order);
-        if String.isEmpty([names tokenAt: 3]) { return false; }
+        if String.isEmpty([names tokenAt: 0]) { return false; }
         self.bits = Json.object();
         self.initialBits = 0;
         let bit = 1;
         let count = 0;
-        while [self not: [names isEmpty]] {
+        while true {
+            if [names isEmpty] { return true; }
             let name = [names next];
             if String.isEmpty(name) { return false; }
             count = Number.add(count, 1);
             if Number.isPositive(Number.subtract(count, 63)) { return false; }
             let cursor = SourceCursor.new(name);
             [cursor takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"];
-            if [self not: [cursor isEmpty]] { return false; }
+            if [cursor isEmpty] {} else { return false; }
             if [self.bits has: name] { return false; }
-            if [self not: [self has: name entries: self.order]] { return false; }
+            if [names isEmpty] {
+                if [self has: name entries: self.order] {} else { return false; }
+            }
             [self.bits setNumber: name value: bit];
             if [self has: name entries: initialized] { self.initialBits = Number.add(self.initialBits, bit); }
             if Number.isPositive(Number.subtract(63, count)) { bit = Number.add(bit, bit); }
@@ -167,7 +170,7 @@ class CompilerLocalFlow {
             if [self.seen bool: bitKey] {
                 let previous = [self.states number: bitKey];
                 next = Number.bitAnd(previous, state);
-                if [self not: Number.isPositive(Number.subtract(previous, next))] { return; }
+                if Number.isPositive(Number.subtract(previous, next)) {} else { return; }
             }
             self.updates = Number.add(self.updates, 1);
             if Number.isPositive(Number.subtract(self.updates, 16384)) {
@@ -182,15 +185,16 @@ class CompilerLocalFlow {
 
     msg solveBits -> String {
         [self offerBits: 0 state: self.initialBits];
-        if [self not: String.isEmpty(self.error)] { return String.concat(self.error, ""); }
-        while [self not: [self.queue isEmpty]] {
+        if String.isEmpty(self.error) {} else { return String.concat(self.error, ""); }
+        while true {
+            if [self.queue isEmpty] { return [self diagnoseBits]; }
             let bitKey = [self.queue next];
             let operation = [self.operations string: bitKey];
             let operand = [self.operands string: bitKey];
             let state = [self.states number: bitKey];
             if String.equals(operation, "store_local") {
                 let bit = [self localBit: operand];
-                if [self not: Number.isPositive(Number.bitAnd(state, bit))] { state = Number.add(state, bit); }
+                if Number.isPositive(Number.bitAnd(state, bit)) {} else { state = Number.add(state, bit); }
             }
             let terminal = String.equals(operation, "return_value");
             if String.equals(operation, "return_unit") { terminal = true; }
@@ -202,8 +206,11 @@ class CompilerLocalFlow {
                     [self offerBits: Number.add(Number.parseOr(bitKey, 0), 1) state: state];
                 }
             }
-            if [self not: String.isEmpty(self.error)] { return String.concat(self.error, ""); }
+            if String.isEmpty(self.error) {} else { return String.concat(self.error, ""); }
         }
+    }
+
+    msg diagnoseBits -> String {
         let index = 0;
         while Number.isPositive(Number.subtract(self.count, index)) {
             let bitKey = Number.toString(index);
@@ -213,7 +220,7 @@ class CompilerLocalFlow {
                 if String.equals(operation, "send_local") { read = true; }
                 if read {
                     let name = [self.operands string: bitKey];
-                    if [self not: Number.isPositive(Number.bitAnd([self.states number: bitKey], [self localBit: name]))] {
+                    if Number.isPositive(Number.bitAnd([self.states number: bitKey], [self localBit: name])) {} else {
                         return String.concat("linked local may be uninitialized ", name);
                     }
                 }
@@ -303,6 +310,16 @@ class CompilerLocalFlow {
         let words = SourceCursor.new("");
         let originalCount = 0;
         let jumpTargets = TokenBuffer.new();
+        let retainedOperations = Json.object();
+        if project {
+            [retainedOperations setBool: "load_local" value: true];
+            [retainedOperations setBool: "send_local" value: true];
+            [retainedOperations setBool: "store_local" value: true];
+            [retainedOperations setBool: "label" value: true];
+            [retainedOperations setBool: "jump" value: true];
+            [retainedOperations setBool: "return_value" value: true];
+            [retainedOperations setBool: "return_unit" value: true];
+        }
         while [self not: [input isEmpty]] {
             [words resetTo: [input next]];
             let operation = [words takeAsciiWhile: "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"];
@@ -316,22 +333,22 @@ class CompilerLocalFlow {
                     }
                 }
             }
-            let operand = "";
-            if String.contains("ljs", String.firstChar(operation)) {
-                if String.equals(operation, "load_const") {} else {
-                    operand = [self word: words];
-                }
-            }
             if Number.isPositive(Number.subtract(originalCount, 4095)) {
                 return "linked local flow instruction budget exceeded";
             }
             originalCount = Number.add(originalCount, 1);
             let retain = true;
             if project {
-                retain = String.contains("\nload_local\nsend_local\nstore_local\nlabel\njump\nreturn_value\nreturn_unit\n", String.concat("\n", String.concat(operation, "\n")));
+                retain = [retainedOperations has: operation];
                 if String.startsWith(operation, "jump_if_") { retain = true; }
             }
             if retain {
+            let operand = "";
+            if String.contains("ljs", String.firstChar(operation)) {
+                if String.equals(operation, "load_const") {} else {
+                    operand = [self word: words];
+                }
+            }
             let key = Number.toString(self.count);
             [self.operations setString: key value: operation];
             [self.operands setString: key value: operand];
@@ -340,7 +357,7 @@ class CompilerLocalFlow {
             if String.startsWith(operation, "jump_if_") { jump = true; }
             if jump { [jumpTargets append: key]; }
             if String.equals(operation, "label") {
-                if [self has: operand entries: self.labelNames] {
+                if [self.labels has: operand] {
                     return "duplicate linked local flow label";
                 }
                 self.labelNames = String.concat(self.labelNames, String.concat(operand, "\n"));
@@ -350,22 +367,22 @@ class CompilerLocalFlow {
             }
         }
         while [self not: [jumpTargets isEmpty]] {
-            if [self not: [self has: [self.operands string: [jumpTargets next]] entries: self.labelNames]] {
+            if [self.labels has: [self.operands string: [jumpTargets next]]] {} else {
                 return "unknown linked local flow label";
             }
         }
-        let index = 0;
         if self.preferBits {
             if [self prepareBits: initialized] { return [self solveBits]; }
         }
         [self offer: 0 state: initialized];
-        while [self not: [self.queue isEmpty]] {
+        while true {
+            if [self.queue isEmpty] { return [self diagnoseLocals]; }
             let key = [self.queue next];
             let operation = [self.operations string: key];
             let operand = [self.operands string: key];
             let state = [self.states string: key];
             if String.equals(operation, "store_local") {
-                if [self not: [self has: operand entries: state]] {
+                if [self has: operand entries: state] {} else {
                     state = String.concat(state, String.concat(operand, "\n"));
                 }
             }
@@ -381,11 +398,14 @@ class CompilerLocalFlow {
                     [self offer: Number.add(Number.parseOr(key, 0), 1) state: state];
                 }
             }
-            if [self not: String.isEmpty(self.error)] {
+            if String.isEmpty(self.error) {} else {
                 return String.concat(self.error, "");
             }
         }
-        index = 0;
+    }
+
+    msg diagnoseLocals -> String {
+        let index = 0;
         while Number.isPositive(Number.subtract(self.count, index)) {
             let key = Number.toString(index);
             if [self.seen bool: key] {
@@ -396,7 +416,7 @@ class CompilerLocalFlow {
                 }
                 if read {
                     let name = [self.operands string: key];
-                    if [self not: [self has: name entries: [self.states string: key]]] {
+                    if [self has: name entries: [self.states string: key]] {} else {
                         return String.concat("linked local may be uninitialized ", name);
                     }
                 }
@@ -1165,44 +1185,7 @@ class OxCompiler: CompilerBootstrap {
                 }
             }
         }
-        let calls = TokenCursor.new(tokens);
-        checking = true;
-        while checking {
-            [calls advanceUntil: "" prefix: "ident "];
-            let previous = [calls previous];
-            if [calls isEmpty] {
-                checking = false;
-            } else {
-                let token = [calls next];
-                if String.startsWith(token, "ident ") {
-                    if String.equals([calls peek], "lparen") {
-                        let invocation = true;
-                        if String.equals(previous, "fn") {
-                            invocation = false;
-                        }
-                        if String.equals(previous, "dot") {
-                            invocation = false;
-                        }
-                        if invocation {
-                            let name = [self identifierName: token];
-                            let known = [self hasDeclaredName: name records: self.bytecodeFunctionNames];
-                            if [self hasDeclaredName: name records: self.bytecodeClassNames] {
-                                known = true;
-                            }
-                            if String.equals(name, "println") {
-                                known = true;
-                            }
-                            if known {
-
-                            } else {
-                                return String.concat("unknown linked function ", name);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let unsupported = [self bytecodeUnsupportedTokens: tokens];
+        let unsupported = [self linkedCallPolicy: tokens];
         if String.isEmpty(unsupported) {
 
         } else {
@@ -1255,6 +1238,13 @@ class OxCompiler: CompilerBootstrap {
                 let frame = TokenBuffer.new();
                 let reads = TokenBuffer.new();
                 let initialized = String.concat(names, "");
+                let known = Json.object();
+                let knownCount = 0;
+                let indexed = true;
+                if String.isEmpty(names) {} else {
+                    [known setBool: "self" value: true];
+                    knownCount = 1;
+                }
                 let ended = false;
                 let scanning = true;
                 while scanning {
@@ -1267,32 +1257,53 @@ class OxCompiler: CompilerBootstrap {
                             scanning = false;
                         } else {
                             [frame append: instruction];
-                            [words resetTo: instruction];
-                            let operation = [self packagePlanWord: words];
-                            let read = String.equals(operation, "load_local");
-                            if String.equals(operation, "send_local") { read = true; }
-                            if read {
-                                [words next];
-                                [reads append: String.concat("|", [self packagePlanWord: words])];
-                            }
-                            let parameter = String.equals(operation, "param");
-                            let declaring = String.equals(operation, "store_local");
-                            if parameter {
-                                declaring = true;
-                            }
-                            if declaring {
-                                [words next];
-                                let name = [self packagePlanWord: words];
-                                if [self hasDeclaredName: name records: names] {
-
-                                } else {
-                                    names = String.concat(names, String.concat(name, "\n"));
+                            let relevant = String.startsWith(instruction, "load_local");
+                            if relevant {} else {
+                                relevant = String.startsWith(instruction, "send_local");
+                                if relevant {} else {
+                                    relevant = String.startsWith(instruction, "store_local");
+                                    if relevant {} else { relevant = String.startsWith(instruction, "param"); }
                                 }
+                            }
+                            if relevant {
+                                [words resetTo: instruction];
+                                let operation = [self packagePlanWord: words];
+                                let read = String.equals(operation, "load_local");
+                                if String.equals(operation, "send_local") { read = true; }
+                                if read {
+                                    [words next];
+                                    [reads append: String.concat("|", [self packagePlanWord: words])];
+                                }
+                                let parameter = String.equals(operation, "param");
+                                let declaring = String.equals(operation, "store_local");
                                 if parameter {
-                                    if [self hasDeclaredName: name records: initialized] {
+                                    declaring = true;
+                                }
+                                if declaring {
+                                    [words next];
+                                    let name = [self packagePlanWord: words];
+                                    if indexed {
+                                        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(name)), 128)) { indexed = false; }
+                                    }
+                                    let present = false;
+                                    if indexed { present = [known has: name]; } else { present = [self hasDeclaredName: name records: names]; }
+                                    if present {
 
                                     } else {
-                                        initialized = String.concat(initialized, String.concat(name, "\n"));
+                                        names = String.concat(names, String.concat(name, "\n"));
+                                        if indexed {
+                                            if Number.isPositive(Number.subtract(512, knownCount)) {
+                                                [known setBool: name value: true];
+                                                knownCount = Number.add(knownCount, 1);
+                                            } else { indexed = false; }
+                                        }
+                                    }
+                                    if parameter {
+                                        if [self hasDeclaredName: name records: initialized] {
+
+                                        } else {
+                                            initialized = String.concat(initialized, String.concat(name, "\n"));
+                                        }
                                     }
                                 }
                             }
@@ -1310,7 +1321,9 @@ class OxCompiler: CompilerBootstrap {
                         reading = false;
                     } else {
                         let name = String.afterFirstChar([reads next]);
-                        if [self hasDeclaredName: name records: names] {
+                        let present = false;
+                        if indexed { present = [known has: name]; } else { present = [self hasDeclaredName: name records: names]; }
+                        if present {
 
                         } else {
                             return String.concat("unknown linked local ", name);
@@ -2092,40 +2105,6 @@ class OxCompiler: CompilerBootstrap {
                 return;
             }
             let token = [cursor next];
-            if conditions {
-                let isCondition = String.equals(token, "if");
-                if String.equals(token, "while") { isCondition = true; }
-                if isCondition {
-                    let callError = String.concat(self.unknownType, "");
-                    self.unknownType = String.concat(conditionError, "");
-                    [conditionCursor advance: Number.subtract([cursor position], [conditionCursor position])];
-                    let condition = [conditionCursor next];
-                    let conditionTail = [self conditionTailAt: conditionCursor];
-                    let needsScope = false;
-                    if String.startsWith(condition, "ident ") {
-                        if String.equals(String.firstLine(conditionTail), "dot") {} else { needsScope = true; }
-                    }
-                    if needsScope {
-                        if scopeReady {} else {
-                            scopeOffset = [self validationScopeFor: declarationKind cursor: conditionCursor position: scopeBegin scope: scopeCursor captured: scopeOffset source: tokens];
-                            scopeReady = true;
-                        }
-                    }
-                    if String.equals(String.firstLine(conditionTail), "lparen") {
-                        [self validateIfConditionCall: condition tokens: conditionTail source: sourceTokens];
-                    }
-                    let actualType = [self ifConditionType: condition tokens: conditionTail source: sourceTokens];
-                    if String.isEmpty(actualType) {} else {
-                        if String.equals(actualType, "Bool") {} else {
-                            if String.isEmpty(self.unknownType) {
-                                self.unknownType = String.concat(token, String.concat(" condition expects Bool but got ", actualType));
-                            }
-                        }
-                    }
-                    conditionError = String.concat(self.unknownType, "");
-                    self.unknownType = String.concat(callError, "");
-                }
-            }
             if String.startsWith(token, "ident ") {
                 if staticChecks {
                 let dot = [cursor tokenAt: 0];
@@ -2267,6 +2246,40 @@ class OxCompiler: CompilerBootstrap {
                 }
                 }
             } else {
+                if conditions {
+                    let isCondition = String.equals(token, "if");
+                    if String.equals(token, "while") { isCondition = true; }
+                    if isCondition {
+                        let callError = String.concat(self.unknownType, "");
+                        self.unknownType = String.concat(conditionError, "");
+                        [conditionCursor advance: Number.subtract([cursor position], [conditionCursor position])];
+                        let condition = [conditionCursor next];
+                        let conditionTail = [self conditionTailAt: conditionCursor];
+                        let needsScope = false;
+                        if String.startsWith(condition, "ident ") {
+                            if String.equals(String.firstLine(conditionTail), "dot") {} else { needsScope = true; }
+                        }
+                        if needsScope {
+                            if scopeReady {} else {
+                                scopeOffset = [self validationScopeFor: declarationKind cursor: conditionCursor position: scopeBegin scope: scopeCursor captured: scopeOffset source: tokens];
+                                scopeReady = true;
+                            }
+                        }
+                        if String.equals(String.firstLine(conditionTail), "lparen") {
+                            [self validateIfConditionCall: condition tokens: conditionTail source: sourceTokens];
+                        }
+                        let actualType = [self ifConditionType: condition tokens: conditionTail source: sourceTokens];
+                        if String.isEmpty(actualType) {} else {
+                            if String.equals(actualType, "Bool") {} else {
+                                if String.isEmpty(self.unknownType) {
+                                    self.unknownType = String.concat(token, String.concat(" condition expects Bool but got ", actualType));
+                                }
+                            }
+                        }
+                        conditionError = String.concat(self.unknownType, "");
+                        self.unknownType = String.concat(callError, "");
+                    }
+                }
                 let declaration = false;
                 if String.contains("fn\nmsg\ninit", token) {
                     declaration = String.equals(token, "fn");
@@ -2321,6 +2334,7 @@ class OxCompiler: CompilerBootstrap {
         let cursor = TokenCursor.new(tokens);
         let scanning = true;
         while scanning {
+            [cursor advanceUntil: "fn"];
             if [cursor isEmpty] {
                 return;
             }
@@ -2345,6 +2359,7 @@ class OxCompiler: CompilerBootstrap {
         let target = String.concat("ident ", targetName);
         let scanning = true;
         while scanning {
+            [cursor advanceUntil: "fn"];
             if [cursor isEmpty] {
                 return "";
             }
@@ -2532,11 +2547,88 @@ class OxCompiler: CompilerBootstrap {
         }
     }
 
+    msg linkedCallPolicy tokens: &String -> String {
+        let unsupported = "";
+        let staticEnd = 0;
+        let calls = TokenCursor.new(tokens);
+        let checking = true;
+        while checking {
+            [calls advanceUntil: "" prefix: "ident "];
+            let previous = [calls previous];
+            if [calls isEmpty] {
+                checking = false;
+            } else {
+                let token = [calls next];
+                if String.startsWith(token, "ident ") {
+                    let next = [calls peek];
+                    if String.equals(next, "lparen") {
+                        let invocation = true;
+                        if String.equals(previous, "fn") {
+                            invocation = false;
+                        }
+                        if String.equals(previous, "dot") {
+                            invocation = false;
+                        }
+                        if invocation {
+                            let name = [self identifierName: token];
+                            let known = [self hasDeclaredName: name records: self.bytecodeFunctionNames];
+                            if [self hasDeclaredName: name records: self.bytecodeClassNames] {
+                                known = true;
+                            }
+                            if String.equals(name, "println") {
+                                known = true;
+                            }
+                            if known {
+
+                            } else {
+                                return String.concat("unknown linked function ", name);
+                            }
+                        }
+                    }
+                    if String.isEmpty(unsupported) {
+                        if String.equals(next, "dot") {
+                            let receiver = [self identifierName: token];
+                            [calls next];
+                            let member = [calls next];
+                            let after = [calls peek];
+                            if String.equals(receiver, "self") {} else {
+                                if String.startsWith(member, "ident ") {
+                                    if String.equals(after, "lparen") {
+                                        if [self bytecodeAllowedStaticCall: receiver member: [self identifierName: member]] {} else { unsupported = "unsupported bootstrap bytecode static call"; }
+                                    } else {
+                                        let chained = true;
+                                        while chained {
+                                            if String.equals([calls peek], "dot") {
+                                                [calls next];
+                                                let field = [calls next];
+                                                if String.startsWith(field, "ident ") {} else { unsupported = "field read expects field name"; chained = false; }
+                                            } else { chained = false; }
+                                        }
+                                        after = [calls peek];
+                                        if String.isEmpty(unsupported) {
+                                            if String.equals(after, "lparen") { unsupported = "unsupported bootstrap bytecode field call"; }
+                                        }
+                                    }
+                                } else { unsupported = "unsupported bootstrap bytecode static call"; }
+                            }
+                            if String.isEmpty(unsupported) {} else { staticEnd = [calls position]; }
+                        }
+                    }
+                }
+            }
+        }
+        if String.isEmpty(unsupported) { staticEnd = [calls position]; }
+        self.tokenCursor = TokenCursor.new(tokens);
+        [self.tokenCursor advance: staticEnd];
+        return unsupported;
+    }
+
     msg bytecodeUnsupportedTokens tokens: &String -> String {
         self.tokenCursor = TokenCursor.new(tokens);
         let cursor = self.tokenCursor;
         let scanning = true;
         while scanning {
+            [cursor advanceUntil: "" prefix: "ident "];
             if [cursor isEmpty] {
                 return "";
             }
@@ -4508,6 +4600,14 @@ class OxCompiler: CompilerBootstrap {
 
     msg parseTopLevelJson tokens: String -> Json {
         self.validationFunctionSource = String.concat(tokens, "");
+        if self.declarationMetadataOnly {
+            if String.equals(tokens, self.argumentFieldSource) {} else {
+                self.argumentFieldSource = String.concat(tokens, "");
+                self.argumentFieldTypes = Json.object();
+                self.argumentFieldCount = 0;
+                self.argumentPositionClass = "";
+            }
+        }
         let nodes = Json.array();
         let protocolTokens = String.concat(tokens, "");
         self.cursor = tokens;
@@ -4674,6 +4774,8 @@ class OxCompiler: CompilerBootstrap {
         let canonical = true;
         if String.isEmpty(name) {
             canonical = false;
+        } else {
+            if String.equals(name, String.firstLine(entries)) { return true; }
         }
         if String.contains(name, "\n") {
             canonical = false;
@@ -4685,10 +4787,15 @@ class OxCompiler: CompilerBootstrap {
             canonical = false;
         }
         if canonical {
-            let terminated = String.concat(entries, "\n");
-            let record = String.concat(name, "\n");
-            if String.startsWith(terminated, record) { return true; }
-            return String.contains(terminated, String.concat("\n", record));
+            let framed = String.concat("\n", String.concat(name, "\n"));
+            let bytes = Bytes.fromUtf8(entries);
+            let length = Bytes.length(bytes);
+            if Number.isPositive(length) {
+                if String.equals(Number.toString(Bytes.at(bytes, Number.subtract(length, 1))), "10") {
+                    return String.contains(entries, framed);
+                }
+            }
+            return String.contains(String.concat(entries, "\n"), framed);
         }
         let records = TokenCursor.new(entries);
         let scanning = true;
@@ -5026,6 +5133,23 @@ class OxCompiler: CompilerBootstrap {
             let valueType = [self fieldTypeFrom: self.cursor];
             [self validateType: valueType];
             [self registerMember: "field" name: normalized];
+            if self.declarationMetadataOnly {
+                if String.equals(self.currentContainerKind, "class") {
+                    if [self hasDeclaredName: self.currentContainer records: self.declaredNames] {} else {
+                        if Number.isPositive(Number.subtract(512, self.argumentFieldCount)) {
+                            let key = String.concat(self.currentContainer, String.concat("\n", normalized));
+                            if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(key)), 128)) {} else {
+                                if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(valueType)), 256)) {} else {
+                                    if [self.argumentFieldTypes has: key] {} else {
+                                        [self.argumentFieldTypes setString: key value: String.concat("cached\n", valueType)];
+                                        self.argumentFieldCount = Number.add(self.argumentFieldCount, 1);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             [self appendNode: members kind: "field" name: normalized returnType: "" valueType: valueType];
         }
         [self skipDeclarationEnd];
@@ -5369,23 +5493,12 @@ class OxCompiler: CompilerBootstrap {
     }
 
     msg returnTypeFrom tokens: &String -> String {
-        let remaining = String.concat(tokens, "");
-        let scanning = true;
-        while scanning {
-            if String.isEmpty(remaining) {
-                return "";
-            }
-            let token = String.firstLine(remaining);
-            remaining = String.afterFirstLine(remaining);
-            if String.equals(token, "arrow") {
-                let typeToken = String.firstLine(remaining);
-                if String.startsWith(typeToken, "ident ") {
-                    return [self identifierName: typeToken];
-                }
-                return "";
-            }
-            if [self hasDeclaredName: token records: "lbrace\nsemicolon\n"] {
-                return "";
+        let cursor = TokenCursor.new(tokens);
+        [cursor advanceUntil: "arrow\nlbrace\nsemicolon"];
+        if String.equals([cursor next], "arrow") {
+            let typeToken = [cursor next];
+            if String.startsWith(typeToken, "ident ") {
+                return [self identifierName: typeToken];
             }
         }
         return "";
@@ -6394,7 +6507,17 @@ class OxCompiler: CompilerBootstrap {
 
             } else {
                 let expected = "";
-                if [self hasDeclaredName: selectorText records: self.bytecodeClassArityBucketNames] {
+                let canonical = true;
+                if String.contains(selectorText, "\n") { canonical = false; }
+                if String.contains(selectorText, "\r") { canonical = false; }
+                let present = false;
+                if canonical {
+                    present = [self.bytecodeClassArityBuckets has: selectorText];
+                }
+                if present {} else {
+                    present = [self hasDeclaredName: selectorText records: self.bytecodeClassArityBucketNames];
+                }
+                if present {
                     expected = [self.bytecodeClassArityBuckets string: selectorText];
                 } else {
                     let cursor = TokenCursor.new(self.bytecodeClassArityBucketNames);
@@ -7451,19 +7574,17 @@ class OxCompiler: CompilerBootstrap {
             }
             let token = [cursor next];
             [tokens append: token];
-            if String.contains("lbrace\nrbrace", token) {
-                if String.equals(token, "lbrace") {
-                    depth = Number.add(depth, 1);
-                    entered = true;
-                } else {
-                    if String.equals(token, "rbrace") {
-                        if entered {
-                            depth = Number.subtract(depth, 1);
-                            if Number.isPositive(depth) {
+            if String.equals(token, "lbrace") {
+                depth = Number.add(depth, 1);
+                entered = true;
+            } else {
+                if String.equals(token, "rbrace") {
+                    if entered {
+                        depth = Number.subtract(depth, 1);
+                        if Number.isPositive(depth) {
 
-                            } else {
-                                return;
-                            }
+                        } else {
+                            return;
                         }
                     }
                 }
@@ -8274,19 +8395,17 @@ class OxCompiler: CompilerBootstrap {
                 return;
             }
             let token = [cursor next];
-            if String.contains("lbrace\nrbrace", token) {
-                if String.equals(token, "lbrace") {
-                    depth = Number.add(depth, 1);
-                    entered = true;
-                }
-                if String.equals(token, "rbrace") {
-                    if entered {
-                        depth = Number.subtract(depth, 1);
-                        if Number.isPositive(depth) {
+            if String.equals(token, "lbrace") {
+                depth = Number.add(depth, 1);
+                entered = true;
+            }
+            if String.equals(token, "rbrace") {
+                if entered {
+                    depth = Number.subtract(depth, 1);
+                    if Number.isPositive(depth) {
 
-                        } else {
-                            return;
-                        }
+                    } else {
+                        return;
                     }
                 }
             }
@@ -9855,42 +9974,40 @@ class OxCompiler: CompilerBootstrap {
                 return Number.subtract(0, 1);
             }
             let token = [cursor next];
-            if String.contains("class\nvar\nlbrace\nrbrace", token) {
-                if String.equals(token, "class") {
-                    if String.equals(Number.toString(depth), "0") {
-                        selected = String.equals([cursor next], declaration);
+            if String.equals(token, "class") {
+                if String.equals(Number.toString(depth), "0") {
+                    selected = String.equals([cursor next], declaration);
+                }
+            }
+            if selected {
+                if String.equals(token, "var") {
+                    if String.equals(Number.toString(depth), "1") {
+                        let name = [cursor next];
+                        let position = [cursor position];
+                        if [self.argumentPositions has: name] {} else {
+                            if Number.isPositive(Number.subtract(512, self.argumentPositionCount)) {
+                                [self.argumentPositions setNumber: name value: position];
+                                self.argumentPositionCount = Number.add(self.argumentPositionCount, 1);
+                            } else {
+                                self.argumentPositionOverflow = true;
+                                return Number.subtract(0, 2);
+                            }
+                        }
+                        if String.equals(name, field) {
+                            self.argumentPositionSelected = selected;
+                            self.argumentPositionDepth = depth;
+                            return [self.argumentPositions number: name];
+                        }
                     }
                 }
+            }
+            if String.equals(token, "lbrace") { depth = Number.add(depth, 1); }
+            if String.equals(token, "rbrace") {
+                depth = Number.subtract(depth, 1);
                 if selected {
-                    if String.equals(token, "var") {
-                        if String.equals(Number.toString(depth), "1") {
-                            let name = [cursor next];
-                            let position = [cursor position];
-                            if [self.argumentPositions has: name] {} else {
-                                if Number.isPositive(Number.subtract(512, self.argumentPositionCount)) {
-                                    [self.argumentPositions setNumber: name value: position];
-                                    self.argumentPositionCount = Number.add(self.argumentPositionCount, 1);
-                                } else {
-                                    self.argumentPositionOverflow = true;
-                                    return Number.subtract(0, 2);
-                                }
-                            }
-                            if String.equals(name, field) {
-                                self.argumentPositionSelected = selected;
-                                self.argumentPositionDepth = depth;
-                                return [self.argumentPositions number: name];
-                            }
-                        }
-                    }
-                }
-                if String.equals(token, "lbrace") { depth = Number.add(depth, 1); }
-                if String.equals(token, "rbrace") {
-                    depth = Number.subtract(depth, 1);
-                    if selected {
-                        if String.equals(Number.toString(depth), "0") {
-                            self.argumentPositionDone = true;
-                            return Number.subtract(0, 1);
-                        }
+                    if String.equals(Number.toString(depth), "0") {
+                        self.argumentPositionDone = true;
+                        return Number.subtract(0, 1);
                     }
                 }
             }
@@ -9935,35 +10052,33 @@ class OxCompiler: CompilerBootstrap {
                 return "";
             }
             let token = [cursor next];
-            if String.contains("class\nvar\nlbrace\nrbrace", token) {
-                if String.equals(token, "class") {
-                    if String.equals(Number.toString(depth), "0") {
-                        selected = String.equals([cursor next], declaration);
-                        if selected {
-                            self.argumentClassSource = String.concat(sourceTokens, "");
-                            self.argumentClassName = String.concat(className, "");
-                            self.argumentClassTail = [cursor remaining];
-                        }
-                    }
-                }
-                if selected {
-                    if String.equals(token, "var") {
-                        if String.equals(Number.toString(depth), "1") {
-                            if String.equals([cursor next], String.concat("ident ", fieldName)) {
-                                return [self fieldTypeFrom: [cursor remaining]];
-                            }
-                        }
-                    }
-                }
-                if String.equals(token, "lbrace") {
-                    depth = Number.add(depth, 1);
-                }
-                if String.equals(token, "rbrace") {
-                    depth = Number.subtract(depth, 1);
+            if String.equals(token, "class") {
+                if String.equals(Number.toString(depth), "0") {
+                    selected = String.equals([cursor next], declaration);
                     if selected {
-                        if String.equals(Number.toString(depth), "0") {
-                            return "";
+                        self.argumentClassSource = String.concat(sourceTokens, "");
+                        self.argumentClassName = String.concat(className, "");
+                        self.argumentClassTail = [cursor remaining];
+                    }
+                }
+            }
+            if selected {
+                if String.equals(token, "var") {
+                    if String.equals(Number.toString(depth), "1") {
+                        if String.equals([cursor next], String.concat("ident ", fieldName)) {
+                            return [self fieldTypeFrom: [cursor remaining]];
                         }
+                    }
+                }
+            }
+            if String.equals(token, "lbrace") {
+                depth = Number.add(depth, 1);
+            }
+            if String.equals(token, "rbrace") {
+                depth = Number.subtract(depth, 1);
+                if selected {
+                    if String.equals(Number.toString(depth), "0") {
+                        return "";
                     }
                 }
             }
@@ -10386,6 +10501,43 @@ class OxCompiler: CompilerBootstrap {
         return [self validationScopeFor: token cursor: cursor position: position scope: scope captured: captured];
     }
 
+    msg validationMessageScopeAt scopeCursor: &TokenCursor -> Number {
+        self.validationLocalTypes = Json.object();
+        self.validationLocalTypeNames = "";
+        self.validationLocalInitializers = Json.object();
+        self.validationLocalInitializerNames = "";
+        let scope = TokenBuffer.new();
+        let start = [scopeCursor position];
+        let depth = 0;
+        let opened = false;
+        while true {
+            let begin = [scopeCursor position];
+            let ordinary = [scopeCursor takeUntil: "lbrace\nrbrace"];
+            if Number.isPositive(Number.subtract([scopeCursor position], begin)) {
+                [scope append: ordinary];
+            }
+            if [scopeCursor isEmpty] {
+                self.validationLocalScope = "";
+                return Number.subtract([scopeCursor position], start);
+            }
+            let token = [scopeCursor next];
+            [scope append: token];
+            if String.equals(token, "lbrace") {
+                opened = true;
+                depth = Number.add(depth, 1);
+            }
+            if String.equals(token, "rbrace") {
+                depth = Number.subtract(depth, 1);
+                if opened {
+                    if Number.isPositive(depth) {} else {
+                        self.validationLocalScope = [scope join];
+                        return Number.subtract([scopeCursor position], start);
+                    }
+                }
+            }
+        }
+    }
+
     msg validationScopeTokenAt token: &String cursor scopeCursor: &TokenCursor -> Number {
         if String.equals(token, "fn") {
 
@@ -10421,48 +10573,46 @@ class OxCompiler: CompilerBootstrap {
             }
             let scopeToken = [scopeCursor next];
             [scope append: scopeToken];
-            if String.contains("let\nlbrace\nrbrace", scopeToken) {
-                if String.equals(scopeToken, "let") {
-                    let candidate = [scopeCursor tokenAt: 0];
-                    if String.startsWith(candidate, "ident ") {
-                        if String.equals([scopeCursor tokenAt: 1], "eq") {
-                            let name = [self identifierName: candidate];
-                            if [self.validationLocalInitializers has: name] {
-                                [self.validationLocalInitializers setString: name value: ""];
-                            } else {
-                                let prefix = TokenBuffer.new();
-                                [prefix append: [scopeCursor tokenAt: 2]];
-                                [prefix append: [scopeCursor tokenAt: 3]];
-                                [prefix append: [scopeCursor tokenAt: 4]];
-                                [prefix append: [scopeCursor tokenAt: 5]];
-                                let initializer = [prefix join];
-                                if String.startsWith(initializer, "ident Function\ndot\n") {
-                                    if String.startsWith(initializer, "ident Function\ndot\nident invokeAs\nlparen") {
-                                        initializer = String.concat("ident Function\ndot\nident invokeAs\n", [scopeCursor callTokensAfter: 5]);
-                                    }
-                                    if String.startsWith(initializer, "ident Function\ndot\nident invokeAsElse\nlparen") {
-                                        initializer = String.concat("ident Function\ndot\nident invokeAsElse\n", [scopeCursor callTokensAfter: 5]);
-                                    }
+            if String.equals(scopeToken, "let") {
+                let candidate = [scopeCursor tokenAt: 0];
+                if String.startsWith(candidate, "ident ") {
+                    if String.equals([scopeCursor tokenAt: 1], "eq") {
+                        let name = [self identifierName: candidate];
+                        if [self.validationLocalInitializers has: name] {
+                            [self.validationLocalInitializers setString: name value: ""];
+                        } else {
+                            let prefix = TokenBuffer.new();
+                            [prefix append: [scopeCursor tokenAt: 2]];
+                            [prefix append: [scopeCursor tokenAt: 3]];
+                            [prefix append: [scopeCursor tokenAt: 4]];
+                            [prefix append: [scopeCursor tokenAt: 5]];
+                            let initializer = [prefix join];
+                            if String.startsWith(initializer, "ident Function\ndot\n") {
+                                if String.startsWith(initializer, "ident Function\ndot\nident invokeAs\nlparen") {
+                                    initializer = String.concat("ident Function\ndot\nident invokeAs\n", [scopeCursor callTokensAfter: 5]);
                                 }
-                                [self.validationLocalInitializers setString: name value: initializer];
-                                self.validationLocalInitializerNames = String.concat(self.validationLocalInitializerNames, String.concat(name, "\n"));
+                                if String.startsWith(initializer, "ident Function\ndot\nident invokeAsElse\nlparen") {
+                                    initializer = String.concat("ident Function\ndot\nident invokeAsElse\n", [scopeCursor callTokensAfter: 5]);
+                                }
                             }
+                            [self.validationLocalInitializers setString: name value: initializer];
+                            self.validationLocalInitializerNames = String.concat(self.validationLocalInitializerNames, String.concat(name, "\n"));
                         }
                     }
                 }
-                if String.equals(scopeToken, "lbrace") {
-                    opened = true;
-                    depth = Number.add(depth, 1);
-                }
-                if String.equals(scopeToken, "rbrace") {
-                    depth = Number.subtract(depth, 1);
-                    if opened {
-                        if Number.isPositive(depth) {
+            }
+            if String.equals(scopeToken, "lbrace") {
+                opened = true;
+                depth = Number.add(depth, 1);
+            }
+            if String.equals(scopeToken, "rbrace") {
+                depth = Number.subtract(depth, 1);
+                if opened {
+                    if Number.isPositive(depth) {
 
-                        } else {
-                            self.validationLocalScope = [scope join];
-                            return Number.subtract([scopeCursor position], start);
-                        }
+                    } else {
+                        self.validationLocalScope = [scope join];
+                        return Number.subtract([scopeCursor position], start);
                     }
                 }
             }
@@ -10879,6 +11029,7 @@ class OxCompiler: CompilerBootstrap {
         let cursor = self.tokenCursor;
         let scanning = true;
         while scanning {
+            [cursor advanceUntil: "fn\nclass\nprotocol\nmsg\nimport\nvar\nunterminated_string" prefix: "unexpected "];
             if [cursor isEmpty] {
                 return "";
             }

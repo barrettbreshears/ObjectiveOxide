@@ -3,7 +3,16 @@ use super::*;
 #[test]
 fn compiler_linked_call_scan_preserves_predecessors_and_diagnostic_priority() {
     thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
-        let source=include_str!("../../../compiler/ooxc.oox");
+        let integrated_source=include_str!("../../../compiler/ooxc.oox");
+        // Keep the earlier standalone-scan cost/cursor regression and compare
+        // its frozen behavior with the current fused production path below.
+        let patches: Vec<(String,String)> = serde_json::from_str(include_str!("compiler_primed_fused_candidate.json")).unwrap();
+        let mut standalone_source=integrated_source.to_owned();
+        for (before,after) in patches.into_iter().skip(2).rev() {
+            assert_eq!(standalone_source.matches(&after).count(),1);
+            standalone_source=standalone_source.replace(&after,&before);
+        }
+        let source=standalone_source.as_str();
         let start=source.find("        let calls = TokenCursor.new(tokens);").unwrap();
         let end=start+source[start..].find("        let unsupported =").unwrap();
         let current=&source[start..end];
@@ -46,7 +55,7 @@ fn compiler_linked_call_scan_preserves_predecessors_and_diagnostic_priority() {
             }
             assert_eq!(snapshots[0],snapshots[1],"tokens={tokens:?}");
         } }
-        let mut vms=[reference.as_str(),source].map(|text|BytecodeVm::parse(&compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()),HashMap::new()).unwrap());
+        let mut vms=[reference.as_str(),integrated_source].map(|text|BytecodeVm::parse(&compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()),HashMap::new()).unwrap());
         for v in &mut vms {v.max_call_depth=256;}
         let mut inputs=Vec::new();
         for call in ["known();","missing();","Box();","println(\"ok\");","String.concat(\"a\",\"b\");","missing(); other();"] {

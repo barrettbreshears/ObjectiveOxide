@@ -16,17 +16,725 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
+Current runtime/compiler change: [deferred JSON ordering](native-json-deferred-order.md)
+passes 2,304 reference comparisons per native profile, exact 65,536-field capacity
+and next-entry refusals, and all ten native JSON regression tests. Local compiler/
+backend self-reproduction passes. Promoted-source confirmation measures
+84,553,953 instructions, saving 798,185 and leaving 4,553,953 above the unchanged
+limit. The current pipeline passes 112 checks and eight retained executions.
+Build passes for 243 sources/four models; native package verification reproduces
+all artifacts (30,845,674 bytes/profile), both publication profiles and ten refusal
+checks pass. Fresh admission remains 141/146 with the same five budget failures.
+Producer: `build/verified-pipeline-dTcl3s`, receipt
+`dfc988a86dd1ff069cbc87cf6a1063930a49d932c262ce4291bf63507d993436`.
+Package tests and the read-only audit are pending. Older retained producers below
+cannot qualify this changed backend. No production gate closes.
+
+Last qualified change: [fixed flow-operation lookup](compiler-flow-operation-index.md)
+passes 1,108 graph/state comparisons and 554 comparisons in each native profile,
+including long keys. Exact local compiler/backend self-reproduction passes.
+The full diagnostic measures 85,352,138, saving 290,868 against the qualified
+checkpoint below; the confirmed gap is 5,352,138 above the unchanged limit.
+The current-source pipeline passes 112 checks and eight retained executions.
+Build passes for 243 sources/four models; native package verification reproduces
+all artifacts (30,842,509 bytes/profile), both publication profiles and ten refusal
+checks pass. Fresh admission improves to 141/146: the compiler import-lexer driver
+now passes, leaving five budget failures. Producer: `build/verified-pipeline-1ULRff`,
+receipt `0c59cf9253454ff96ba22bd5990c896ede331f025dc63dd9db900eb78f5469ad`.
+All 413 package tests pass. The read-only audit remains 19/29 with the same ten
+failures; compiler self-reproduction and package artifact checks pass. Evidence:
+`build/verification/compiler-flow-operation-index/`. The retained producers below
+predate this compiler change. No production gate closes.
+
+Last qualified compiler change: [exact-stop dispatch and final-row bitset guards](compiler-stop-dispatch.md)
+passes 265 scanner comparisons in both native profiles, 678 preparation/state
+comparisons and all ten flow regression tests. Exact local compiler/backend
+self-reproduction passes. Its full diagnostic measures 85,643,006, saving 377,709
+against the last qualified checkpoint. The current pipeline passes 112 checks
+and eight retained executions. Build passes for 243 sources/four models; native
+package verification reproduces all artifacts (30,830,299 bytes/profile), both
+publication profiles and ten refusal checks pass. Fresh admission improves to
+140/146: compiler lexer-chunks and return-scan drivers now pass; six budget
+failures remain. Producer: `build/verified-pipeline-cM34Mg`, receipt
+`394f4d8242ab21a7efe9a3eae3a850ae04546e0cd0eafbdf3dfa02daa06a5349`.
+All 413 package tests pass. The current read-only audit remains 19/29 with the
+same ten failures; compiler self-reproduction and all package artifact checks
+pass. Earlier retained producers below cannot qualify this changed compiler.
+Evidence: `build/verification/compiler-stop-dispatch/`. No production gate closes.
+
+Last fully qualified checkpoint: [bounded short-string character membership](native-short-members.md)
+passes 266,000 frozen-reference/oracle comparisons in both native profiles and
+exact local compiler/backend self-reproduction. Its disposable full workload
+probe saves 540,015 instructions; promoted-source confirmation measures
+86,020,715, saving 539,033 and leaving 6,020,715 above the existing limit.
+The current-source pipeline passes 112 checks plus eight retained executions.
+Build passes for 243 sources/four models; all 413 package tests pass. Native
+package verification reproduces all 243 artifacts (30,839,644 bytes/profile),
+both publication profiles and ten refusal checks pass. Fresh admission is still
+138/146 with the same eight budget failures. Producer:
+`build/verified-pipeline-PPMAn2`, receipt
+`342da041078bce14f7d3d3cc228d9f581970274d4629c4582a15b310c6130e7e`.
+The early flow-row projection experiment was rejected after a full-workload
+regression despite improving its isolated pressure case. No production gate closes.
+
+The preceding canonical language-VM signature validation checkpoint passes
+659 reference comparisons and 28 loader/refusal/reset cases across source,
+bytecode and both native profiles. See [signature validation](scalar-signatures.md).
+The new helper adds a package source, but no executable entry. Current-source
+requalification passes the 243-source/four-model build, 112 compiler pipeline
+checks, eight retained executions and native package reproduction/publication in
+both profiles (30,834,734 artifact bytes each, ten refusal checks). Fresh entry
+admission remains 138/146 with the same eight budget failures. The producer is
+`build/verified-pipeline-QjZg5q`, receipt
+`d68058aa73fe6f3e8ad8cf8dba36645b8b327069020ee8f39f805ab8d105584c`.
+All 413 package tests pass with zero failures.
+Checked callback dispatch and value guards remain open; no delivery gate closes.
+The new read-only audit is 19/29: the prior seven failures remain, and the old
+release manifest still records 242 sources/IR/bytecode artifacts rather than
+243. These three additional stale inventory checks are not new runtime failures.
+No release refresh, installation or deployment was performed.
+
+Feature expansion is frozen. Work proceeds in this order:
+
+1. Clear the five remaining native compiler admission failures at the existing budget,
+   then finish semantic/ownership conformance and actual application execution.
+   Recheck the current package before relying on earlier acceptance counts.
+2. Close the existing runtime/provider contracts needed by the declared package;
+   include checked callbacks, private-provider integration and failure recovery.
+   Do not add unrelated language or product features.
+3. Make normal build/run/test/serve and package commands use that verified
+   zero-Rust path, and prove this on a host without the Rust engine.
+4. Qualify current Linux/macOS bundles, clean-host operation, upgrade/rollback
+   and recovery. Installation/deployment remain excluded by existing authority.
+
+The current release audit is 19/29: seven source-bound report/boundary/installation
+checks fail, and the release manifest has three stale source/artifact counts.
+The preceding fully refreshed audit was 28/29. Neither count represents
+a percentage of the zero-Rust product completed. All four delivery gates below
+remain open. Reports should be regenerated together after the compiler work
+stabilizes, rather than treating metadata refresh as closing a product gate.
+The current compiler task is native admission. Earlier rejected experiments
+are [historical evidence](compiler-experiment-history.md), not the active queue.
+
+The earlier [native cursor stop-list cache](native-cursor-stop-cache.md) checkpoint
+completed qualification. Frozen-reference tests pass 687,500 membership
+comparisons and cursor-state checks in optimized and sanitizer profiles. Paired
+O2 diagnostics with inlining disabled complete at 87,520,191 for the control and
+86,559,748 for the current implementation, saving 960,443 instructions. These are not the
+older ordinary-build baseline. Generated-function prototypes also now prevent
+C inlining: a compiler-body build that timed out at normal O2 completes in 29
+seconds with those boundaries. Exact compiler/backend bytecode and C reproduction
+passes with local O0 bootstrap executables; O2 compiler/backend output matches it.
+The isolated normal pipeline passes 112 checks and eight retained executions.
+Build passes for 242 sources/four models and all 413 package tests pass. Fresh
+admission remains 138/146 with the same eight budget failures; the diagnostic
+gap is 6,559,748 instructions over the unchanged 80-million limit. Isolated native
+package verification passes both profiles, both publication checks and ten refusal
+checks, reproducing 242 bytecode artifacts (30,654,951 bytes per profile). Its first
+concurrent attempt timed out during sanitizer publication; the failed report is
+retained. No production gate has closed.
+
 | Gate | Deliverable | Exit evidence | Current state |
 | --- | --- | --- | --- |
-| 1. Finish the compiler | A self-reproducing compiler with complete required semantics that can compile/check the real package within existing limits | Exact executable bootstrap; 146/146 entry checks without failures; compiler semantic/ownership/diagnostic conformance; all required application artifacts actually lower and execute | Executable bootstrap passes locally. Entry acceptance is 138/146 with 8 budget failures. Existing entry checks are partial policy, not complete typechecking. Bytecode parity alone does not prove native execution. |
+| 1. Finish the compiler | A self-reproducing compiler with complete required semantics that can compile/check the real package within existing limits | Exact executable bootstrap; 146/146 entry checks without failures; compiler semantic/ownership/diagnostic conformance; all required application artifacts actually lower and execute | Executable bootstrap passes locally. Entry acceptance is 141/146 with 5 budget failures. Existing entry checks are partial policy, not complete typechecking. Bytecode parity alone does not prove native execution. |
 | 2. Finish runtime and providers | Objective Oxide implementations of existing runtime/application contracts, with narrow audited native adapters | Operation-by-operation source/reference/native conformance, refusal/recovery/cancellation/resource tests; no Rust fallback; current Linux/macOS evidence | Incomplete. Native Config.set, language-VM Config/Secret dispatch and explicitly granted Clock.now/Id.new now work. Standalone configured/system VM hosts execute natively with independent child and OS grants. Default CLI provider/private-broker integration and platform/profile evidence remain open, as do other ABI families. |
 | 3. Make zero-Rust the normal product | Default build/run/test/serve and package/configuration/model/job/media/cluster lifecycles use the verified implementation | Normal commands on an isolated host without the Rust engine; complete package harness execution; assets/configuration/capabilities preserved; tampering fails closed | Default `bin/oox` still uses Rust. Compiler-only opt-in execution is implemented. |
-| 4. Qualify the release | Reproducible supported-platform bundles with verified operations and recovery | Current-source clean-host installation, service/load/soak and fault tests; upgrade/rollback; provenance/SBOM; all release audit checks pass | Release audit is 21/29. Six stale metadata fields, runtime-boundary evidence and installation consistency fail. Platform/operational qualification is incomplete. |
+| 4. Qualify the release | Reproducible supported-platform bundles with verified operations and recovery | Current-source clean-host installation, service/load/soak and fault tests; upgrade/rollback; provenance/SBOM; all release audit checks pass | Current audit is 19/29: source-bound digest/reports, installation consistency and three stale artifact inventory counts fail. Last fully refreshed audit was 28/29. Platform/operational qualification and zero-Rust migration remain incomplete. |
 
-These are four delivery gates, not four small tasks. All must pass. Clearing the
-eight audit failures does not by itself complete the migration.
+All four delivery gates must pass. The local release audit is one part of Gate 4.
 
-## Current compiler checkpoint: flow dispatch and update refusals
+## Earlier native cursor stop-list checkpoint
+
+The bounded stop-list cache and generated-function boundaries are documented in
+[native cursor stop-list caching](native-cursor-stop-cache.md). Frozen-reference
+tests pass 687,500 membership comparisons plus cursor-state and lifetime cases in
+both native profiles; 26 profiler tests pass. The fresh producer is
+`build/verified-pipeline-SJ7kyd`, receipt
+`71d6438b0ecd51970333536c33c6768a44ddee999a807b018dcc42bc9cfb1a56`.
+Compiler `.oox` source is unchanged at SHA-256
+`247aa4d544e51bcf57ee83b2ef6b0b9204c5c7f6e6c7312b301b1876e362a1c1`.
+Native C backend source SHA-256:
+`010b8f5da2dca31fe1e4e5c17df892aeeb2322e0c7fa107244f64a003724d11d`.
+Evidence: `build/verification/native-cursor-stop-cache/`.
+Normal compilation and sanitizer publication timed out during concurrent runs;
+the isolated pipeline and isolated native package verification both pass under
+unchanged deadlines. Package verification does not lower and execute every
+application artifact. No installation, deployment or live-provider
+call occurred. All four production gates remain open.
+
+## Earlier compiler checkpoint: batched return headers and positive receiver-index hits
+
+Return-type discovery now advances directly to `arrow`, `lbrace` or `semicolon`
+with the existing token cursor, then reads the same type token. It replaces the
+row-by-row loop and repeated two-name membership checks. Receiver validation
+uses positive hits from its existing class-arity JSON table for canonical
+selectors. Index misses and CR/LF selectors still use the original name-list
+path, preserving prefix fallback, duplicate publication and malformed-table
+failure behavior. No new cache, native primitive or capacity limit was added.
+
+Frozen return-header tests pass 484 cases and 20 cases in each optimized and
+sanitizer native profile. Receiver tests pass 672 queries, including eight fatal
+outcomes, with 40 native queries plus matching fatal executions in each profile.
+The compiler run passes 307 tests; its one old return-scan fixture initially
+expects the removed loop text. That fixture now compares the frozen old loop
+against production and its independent expected-value model; all 513 cases pass
+on rerun, including the long-header work-reduction check. There are 23 existing
+ignored compiler tests. Exact executable bytecode/C self-reproduction, all 112
+pipeline checks and eight retained executions pass. Build passes for 242
+sources/four models, and all 413 package tests pass. Optimized/sanitizer package
+profiles each reproduce 242 artifacts (30,647,086 bytes), with ten refusals.
+The fresh release audit remains 22/29: source-bound reports and the release
+digest need refresh, and installation consistency fails. They were not
+regenerated merely to improve that metadata count during admission work.
+
+The ordinary fresh-producer diagnostic measures **87,523,798 instructions**,
+saving **1,637,052** against 89,160,850. Admission remains **138/146**, with the
+same eight budget failures. The unchanged 80,000,000 limit still leaves a
+diagnostic gap of **7,523,798** instructions. All four production gates remain
+open, including full compiler semantics and default zero-Rust operation.
+
+An optional [caller profiler](native-caller-profiling.md) now locates expensive
+helper callers; its 26 tests cover native/sanitizer attribution and strict
+accounting. It is not used for resource comparisons: extra profiling literals
+can shift pointer-hashed native cache collisions. The ordinary control reproduced
+the previous qualified count exactly. Evidence is retained separately under
+`build/verification/native-caller-profile/`.
+
+Current producer: `build/verified-pipeline-5PS37b`, receipt
+`dc7087b5b3ffca81a221d595da14f78720f39fea85a43eb9371e21c08ddff628`.
+Compiler source SHA-256:
+`247aa4d544e51bcf57ee83b2ef6b0b9204c5c7f6e6c7312b301b1876e362a1c1`.
+Evidence: `build/verification/return-receiver/`.
+No installation, deployment, live-provider call or image export occurred.
+
+## Earlier compiler checkpoint: direct flow conditions and queue completion
+
+Flow analysis now branches directly on the existing Boolean predicates instead
+of calling its separate negation method for those conditions. The bitset and
+string-state solver loops call their final read checks when their queues become
+empty, and bitset preparation returns directly after its name cursor empties.
+Graph construction, diagnostic priority, state publication and the original
+instruction/update limits are preserved. The negation method remains available
+for the other existing callers. No new native primitive or cache was added.
+
+Frozen graph/diagnostic comparisons pass 1,580 cases. Optimized and sanitizer
+native profiles pass 36 comparisons each, including bitset/string states and
+Unicode whitespace. The full compiler run passes 304 tests; two checks initially
+fail because their shared fixture expects a local index declaration before the
+solver. The fixture now compares the current queue layout with its frozen old
+scan, and both affected reruns pass, including 312 collected-target cases.
+There are 23 existing ignored compiler tests. Exact executable bytecode/C
+self-reproduction, 112 pipeline checks and eight retained executions pass.
+Build passes for 242 sources/four models, and all 413 package tests pass.
+Both native package profiles reproduce all 242 artifacts, with ten refusals.
+The current release audit remains 22/29: the release digest and source-bound
+reports need refresh, and installation consistency fails. Reports were not
+regenerated merely to improve that count during compiler admission work.
+
+Fresh full-workload cost is **89,160,850 instructions**, saving **282,502**
+against 89,443,352. Admission remains **138/146**, with the same eight budget
+failures. The unchanged 80,000,000 limit still requires **9,160,850** instructions
+to be removed. All four zero-Rust production gates remain open. The punctuation
+scanner and extra row-prefix filter were rejected after measuring regressions;
+their evidence is recorded in [experiment history](compiler-experiment-history.md).
+
+Current producer: `build/verified-pipeline-Lc8knl`, receipt
+`3238ba0cd2af6ed85c78948181dd9f135c2f081614d39d66bb069dc9f3f79076`.
+Compiler source SHA-256:
+`fb328deb74cce47c240d7ecef28c57214eff49a7c589f3e3da765f3bab816edc`.
+Evidence: `build/verification/flow-direct-conditions/`.
+No installation, deployment, live-provider call or image export occurred.
+
+## Earlier compiler checkpoint: reuse the existing flow label index
+
+Flow graph construction and jump-target validation now query `self.labels`,
+the index already populated for every label, instead of scanning `labelNames`.
+Label-name records, graph fields, diagnostic priority and all instruction/update
+limits are preserved. No cache, new capacity limit or host primitive was added.
+
+Frozen comparisons pass 696 diagnostic/graph-state cases, including repeated
+objects, unusual whitespace, Unicode/NUL labels, duplicate/missing targets and
+instruction boundaries. Optimized and sanitizer native comparisons each pass
+26 cases. The complete compiler run passes 302 tests; two tests initially fail
+because their shared fixture expects the old target-lookup expression. The
+fixture now recognizes the new expression while retaining its frozen old scan;
+both reruns pass (312 collected-target cases and the operand-filter regression).
+There are 23 existing ignored compiler tests. Exact executable bytecode/C
+self-reproduction, 112 pipeline checks and eight retained executions pass.
+Package build passes for 242 sources/four models, and all 413 package tests pass.
+Native optimized/sanitizer profiles each reproduce 242 artifacts, with ten
+refusal checks. The current release audit remains 22/29: source-bound reports
+and the release digest need refresh, and installation consistency still fails.
+Reports were not regenerated merely to improve that metadata count during
+ongoing compiler admission work.
+
+Fresh full-workload cost is **89,443,352 instructions**, saving **599,967**
+against 90,043,319. Admission remains **138/146**, with the same eight budget
+failures. The unchanged 80,000,000 limit still requires **9,443,352** instructions
+to be removed. All four zero-Rust production gates remain open.
+
+Current producer: `build/verified-pipeline-cWryhP`, receipt
+`47ed582431d674eaa926a394c8b12da9de2867450eec580ace8bef77b0244a4b`.
+Compiler source SHA-256:
+`0415411472cf38ea7b390be968b8cc26392c8b3a1f32b6a564f43fa3862e65a4`.
+The compiler's two whitespace-only diff errors are fixed; broader formatting
+qualification remains open. Evidence: `build/verification/flow-label-index/`.
+No installation, deployment, live-provider call or image export occurred.
+
+## Earlier compiler checkpoint: message scope capture without unused initializers
+
+Message-return validation now uses a dedicated `validationMessageScopeAt:`
+capture. It clears scratch local state and retains exactly the same scope and
+cursor endpoint, but batches ordinary tokens through `let` declarations instead
+of building an initializer index that return validation discards before querying
+expressions. The general `validationScopeTokenAt:cursor:` contract is unchanged.
+
+The complete compiler filter passes **302 tests, zero failures**, with 23
+existing ignored tests. Frozen comparisons cover 87 scope/cursor cases and 538
+return-check observations across shadowing, assignments, nested scopes and object
+reuse. Independent native comparisons pass 30 source cases in each optimized
+and sanitizer profile, with assertions requiring both accepted and rejected
+cases to reach return checking. Exact executable bytecode/C self-reproduction,
+112 pipeline checks and eight retained executions pass.
+
+Fresh full-workload cost is **90,043,319 instructions**, saving **269,882**
+against 90,313,201. This modest gain still leaves **10,043,319** instructions
+above the unchanged 80,000,000 production limit. The fresh sweep remains
+138/146, with the same eight budget failures. It is not an admission pass.
+Package build passes for 242 sources and four models; all 413 package tests
+pass. Optimized and sanitizer native profiles each reproduce all 242 package
+artifacts, with ten refusal checks. Package verification is recorded separately
+under `build/verification/message-scope/`. The current release audit passes
+22/29, failing `release_package_digest`, `bench_report`, `load_report`,
+`security_report`, `runtime_boundary`, `install_manifest` and `lsp_info`.
+The previous 28/29 audit is historical until reports are refreshed for this
+source; all four zero-Rust production gates remain open.
+
+Current producer: `build/verified-pipeline-g7jIPx`, receipt
+`a1ee706c35d674947f4b83678a977fc27aade0a665b32bca190ef9d1027514ac`.
+Compiler source SHA-256:
+`a674b131ab292b905ff4c9c13a7461c0db7af22608874ccee312047bdce21d36`.
+No installation, deployment, live-provider call or image export occurred.
+
+## Earlier compiler checkpoint: declaration field reuse and linked policy fusion
+
+The compiler now primes its existing source-bound field-type memo while parsing
+declarations, rather than rescanning class bodies for the first field lookup.
+Retention remains bounded to 512 entries, 128-byte keys and 256-byte types;
+overflow uses the unchanged lazy scanner. First-class/first-field behavior,
+source replacement and CRLF token input are covered by frozen comparisons.
+Unknown-function discovery and unsupported-call checking now share one cursor,
+while preserving unknown-function diagnostic priority and the old cursor endpoint.
+
+Fresh native measurement is **90,313,201 instructions**, saving **3,623,720**
+against the previous qualified compiler. The unchanged production limit is
+80,000,000, leaving **10,313,201** instructions to remove. Fresh admission is
+still **138/146** with the same eight budget failures. This closes no production
+gate; the four-gate critical path above is unchanged.
+
+Exact executable bytecode/C self-reproduction and all 112 pipeline checks plus
+eight retained executions pass. Focused tests pass 500 field observations,
+480 native comparisons in each optimized/sanitizer profile, 588 fused-policy
+cursor cases and 20 combined diagnostic observations. The broader compiler run
+passed 299 tests with 23 existing ignores; one legacy test initially failed
+because it extracted the removed standalone scan by source location. Its frozen
+standalone oracle now compares against the production fused path, and its rerun
+passes 1,316 cursor cases and 27 integrated diagnostic cases. Package build
+passes for 242 sources and four models, and all 413 package tests pass. Native
+optimized/sanitizer package profiles each reproduce 242 artifacts (30,607,567
+bytes), with ten refusal checks. Native hosts pass 108 checks and 14 refusals.
+Benchmarks, security, editor metadata and six localhost requests pass. Verified
+local release evidence refresh passes; the fresh release audit remains 28/29,
+with only `install_manifest` failing. This audit result does not close any of
+the four zero-Rust production gates. Evidence
+is recorded in `build/verification/declaration-field-priming/`.
+
+Current producer: `build/verified-pipeline-L1qRCK`, receipt
+`156aeb4a85f8956a953a8ff42b52ff664511231d96ce9ba892a7a9e636bccb42`.
+Compiler source SHA-256:
+`187df61c7977ce1f8347335f32868dbb0eab69684006f997c181e8fdbcac42f9`.
+No installation, deployment, live-provider call or image export occurred.
+
+## Earlier compiler checkpoint: bounded frame names and smaller bitsets
+
+The previously deferred frame-local name index, opcode parsing filter and
+smaller-frame bitset selection are now integrated and verified together. The
+name index is complete only up to 512 names of at most 128 UTF-8 bytes each;
+overflow switches the entire frame back to the original membership lookup.
+All original instruction rows still reach flow validation. Bitsets now select
+canonical eligible frames from eight retained instructions and one name, with
+the existing 63-name/8,192-byte bounds. Instruction/update limits are unchanged.
+
+Frozen comparisons pass 190 name/frame cases and 784 bitset diagnostics. An
+independent native frozen-reference test passes all 190 cases in each optimized
+and sanitizer profile. The complete compiler filter passes 295 tests (23 existing
+ignored cases); the additional native test passes separately. Exact executable
+bytecode/C self-reproduction and a fresh pipeline pass 112 checks plus eight
+retained executions. Build passes for 242 sources/four models, and all 413
+package tests pass. Both native package profiles reproduce 242 artifacts
+(30,525,637 bytes each), with ten refusals. Native hosts pass 108 checks and 14
+refusals through the new producer.
+
+Current-source cost is 93,936,921 instructions, saving 1,392,947 against the
+previous qualified 95,329,868. Admission remains 138/146, with the same eight
+budget failures and no regressions. The remaining gap is 13,936,921 instructions;
+profiling and admission are separate evidence. Full semantic/platform gates
+remain open. Benchmarks, six local requests, security and editor checks pass.
+Verified release refresh completes; a fresh audit remains 28/29 with only the
+installation consistency failure. All 619 installed files remain unchanged.
+Formatting qualification also remains open; diff hygiene flags two whitespace-only
+lines in the frozen compiler candidate. No formatting-clean claim is made here.
+Evidence: `build/verification/release-focus/`; producer
+`build/verified-pipeline-w1CgKm`, receipt
+`b768a5d1324c71604b69d942e43be9cf9186cbd72191453e4e479ed90c11ea14`.
+
+## Release checkpoint: verified local evidence refresh, 28/29
+
+`bin/oox release-refresh` now separates local evidence regeneration from
+installation. It verifies current compiler self-reproduction, all package
+artifacts and existing source-bound reports before rewriting the six stale
+package/count fields and runtime-boundary record. Existing release identity and
+status must already pass, and unknown/future failed gates block writes. Package
+digests before/after verification must agree. No audit criteria were relaxed.
+
+All 25 release regression tests pass. The local command executable was rebuilt;
+refresh completed successfully. A fresh unchanged 29-check audit now passes
+28 checks; its sole failure is `install_manifest`: the installed command is not
+the current host, bundled assets/package contents are stale, and source/harness/
+asset counts are stale. All 619 installed files have identical before/after
+hashes. No installation/deployment occurred. The new release record reflects
+242 sources, 259 harnesses and 22 assets, replacing 173/238/19.
+
+This improves local evidence consistency; it does not close any zero-Rust
+production gate. The default host is still Rust-backed, and the remaining
+installation gate is preserved. The unfinished signature-parser experiment was
+archived under `build/verification/deferred-signature-parser/`; qualified runtime
+source was restored exactly before this refresh. See
+[refresh command](release-refresh.md) and `build/verification/release-refresh/`.
+
+## Runtime checkpoint: child function values and invocation selectors
+
+`ScalarVm` now loads declared function references, displays them, reports their
+signature metadata and implements ordinary/borrowed invocation selectors.
+Arguments retain source order and reference identity through the existing frame
+lifecycle. Borrowed invocation rejects absent signatures or owned parameters
+before the callback body. Checked `Function.invokeAs/invokeAsElse` contracts and
+explicit-failure-only fallback recovery remain open work.
+
+All 58 runtime fixtures and reuse recovery pass in source, reference bytecode,
+optimized native and sanitizer profiles. All 80 scalar tests pass without
+ignored cases, including the unchanged dispatch-cost bound. An initial placement
+of function-reference dispatch before jumps exceeded that bound; the new branch
+now follows existing primitive value instructions instead. The failed and final
+passing reports are retained. The `.oox`-compiled host smoke passes 108 checks
+and 14 refusals. Build passes for 242 sources/four models, all 413 package tests
+pass, and both native package profiles reproduce 242 artifacts (30,487,132 bytes
+each), with ten refusal checks. Benchmarks, six local requests, 29 security
+checks and editor metadata pass. Release audit remains 21/29 with eight failures:
+six stale metadata fields, runtime-boundary evidence and installation consistency.
+All four production gates remain open; compiler source/producer are unchanged.
+See [function values](scalar-functions.md) and
+`build/verification/scalar-functions/`. No installation/deployment occurred.
+
+## Runtime checkpoint: child Result values and try propagation
+
+`ScalarVm` now implements child `Result.ok/err`, `isOk/isErr`, `valueOr:/errorOr:`
+and `try_unwrap_or_return`. Payloads preserve binary values and mutable reference
+identity. Wrapping uses raw nested value records, checks stack capacity before
+composition, retains the native value byte boundary and caps nesting at 32.
+Successful try unwraps; an error uses existing call-frame cleanup to return its
+original Result. This does not add direct native-backend Result lowering.
+
+The 46-fixture group passes source, reference-bytecode, optimized-native and
+sanitizer execution plus reuse recovery. The complete scalar group passes 80
+tests without ignored cases. The `.oox`-compiled configured/system host smoke
+passes 104 checks and 14 refusals, including try propagation and stack refusal.
+Build passes for 242 sources/four models; all 413 package tests pass. Both native
+package profiles reproduce 242 artifacts (30,324,757 bytes each), with ten
+refusal checks. Benchmarks, six local requests, security and editor checks pass.
+Release audit remains 21/29 with eight failures: six stale metadata fields,
+runtime-boundary evidence and installation consistency. All four production
+gates remain open; compiler source/producer are unchanged.
+See [Result contract](scalar-results.md) and
+`build/verification/scalar-results/`. No installation/deployment occurred.
+
+## Runtime checkpoint: child integer fallback parsing
+
+`ScalarVm` now dispatches the existing `Number.parseOr` operation for child
+programs, sharing its language-owned signed integer parser with strict
+`Number.parse`. Invalid integer text falls back; type/stack/resource failures
+remain errors. All 63 signed-boundary/fallback comparisons and five type/stack
+refusals pass within the 35-fixture binary/runtime group, with reuse recovery in
+source, reference bytecode, optimized native and sanitizer profiles. The broader
+scalar group passes 80 tests without ignored cases.
+
+The `.oox` compiler/native backend separately compile and execute the child in
+configured/system VM hosts: 96 checks and 14 refusals pass across six profiles.
+Build passes for 242 sources/four models; all 413 package tests pass. Optimized
+and sanitizer native package coordination each reproduce 242 artifacts
+(30,142,857 bytes), with ten refusal checks. Benchmarks, six local load requests,
+29 security checks and editor metadata pass. Release audit remains 21/29: six
+stale metadata fields, runtime-boundary evidence and installation consistency.
+Compiler source/producer remain unchanged; all four production gates remain
+open. See [integer parsing](scalar-numbers.md) and
+`build/verification/scalar-parse-or/`. No installation/deployment occurred.
+
+## Earlier compiler checkpoint: condition dispatch and first-row names
+
+The experiment records below describe the period before integration in the
+current compiler checkpoint above; they are not the active work queue.
+
+Rejected flow-row filter: checking each projected row's first character before
+operation parsing preserves all 204 graph/state/refusal comparisons, but raises
+the combined workload from 93,928,807 to 94,722,553 instructions (793,746 worse).
+The additional row dispatch outweighs avoided parsing. Candidate and focused
+test were removed from active sources; evidence remains in
+`build/verification/rejected-flow-row-filter/`. Do not repeat this per-row
+first-character filter from component-cost assumptions.
+
+A further deferred experiment expands existing bitset selection from at least
+32 retained instructions/four names to eight instructions/one name. Canonical
+name checks, 63-name and 8,192-byte bounds, instruction/update limits and string
+fallback remain intact. All 784 diagnostic comparisons pass; retained-label
+padding proves selection actually changes (20 reference versus 216 candidate
+bitset executions). Earlier discarded padding was projected out and did not
+prove the new path. Combined with the frame-local index below, native cost is
+93,928,807 instructions, 320,111 fewer than the index candidate but still
+13,928,807 over admission. It remains unpromoted pending a larger combined
+reduction, native semantic qualification and exact self-reproduction. Evidence:
+`build/verification/small-frame-bitsets/`. Production compiler/package sources
+are unchanged by these experiments; the last package/release checks remain
+413/413 and 21/29 respectively.
+
+Deferred experiment (not a qualified compiler change): a bounded frame-local name
+index plus a local-operation parsing filter matches 190 diagnostic comparisons,
+including empty/NUL/Unicode names, implicit self, overflow fallback, whitespace,
+unterminated frames and 4095/4096/4097 instruction boundaries. The index-only
+variant measures 94,828,161 instructions (501,707 fewer than the qualified
+95,329,868). The combined candidate measures 94,248,918 instructions, saving
+1,080,950 (1.13%), but remains 14,248,918 over ordinary admission. Two attempts
+reached the 170-second C build deadline. The completed serial retry used a
+diagnostic that now allows ten minutes for C builds
+only; entry execution deadlines and instruction budgets are unchanged. Candidate,
+test output, complete cost report and timeout evidence are retained in
+`build/verification/frame-local-index/`. All 28 diagnostic-tool tests and all
+413 package tests pass; release audit remains 21/29 with the same eight failures.
+Reuse this candidate when combining a larger measured pass reduction; do not
+promote without native semantic and self-reproduction evidence. The default compiler remains at
+the qualified checkpoint below.
+
+Condition-keyword handling now runs only for non-identifiers, and nonempty name
+queries compare the first logical row before canonical-record predicates. The
+focused frozen comparisons pass 197 call-analysis cases and 1,800 name-boundary
+cases. The combined pilot measures 95,329,868 instructions versus 95,984,397,
+saving 654,529 (0.68%); ordinary admission remains unproven. Exact executable
+bytecode/C self-reproduction and fresh pipeline bootstrap pass (112 checks plus
+eight retained executable runs). Build passes for 242 sources and four models.
+Compiler verification has 293 active passes across the suite and targeted reruns
+(23 ignored). Initial process-group stress runs exceeded a one-second launch
+budget; identical fixture bytecode and unchanged native adapter source ruled out
+changed fixture compilation. Independent final checks completed sequentially: the fresh
+producer matches 95,329,868 instructions; entry acceptance stays 138/146; native
+message checks pass 434/434, native hosts pass 92 checks and 14 refusals, and both
+native package profiles reproduce 242 artifacts (30,096,807 bytes) with ten
+refusals. All 413 package tests, benchmarks, security/editor checks and six local
+requests pass. Release audit remains 21/29.
+
+Phase diagnostics locate a 1.35-second delay before fork returned, with the child
+still before setup. The runtime correctly withheld exec and terminated it. The
+group-race fixture now uses a five-second configured budget and passes all 1,000
+measured successes and refusal profiles. A new deterministic one-second test
+forces fork return 1.1 seconds late and verifies timeout, no payload execution,
+closed barriers and reaping in optimized and sanitizer profiles. No production
+deadline range or instruction limit changed; one-second startup/API-return
+latency is not claimed. See [dispatch and name lookup](compiler-dispatch-name.md)
+and [process semantics](native-process.md). All production gates remain open.
+
+## Previous qualified compiler checkpoint: parameter-index batches
+
+The function-parameter index and uncached lookup now skip to exact `fn` tokens.
+All 4,608 repeated lookup/cache/cursor comparisons match. The isolated native
+pilot saves 858,873 instructions (0.89%), from 96,843,270 to 95,984,397, still
+15,984,397 above ordinary admission. Exact executable self-reproduction passes
+for bytecode and generated C. Fresh pipeline bootstrap passes 112 checks and
+eight retained executable runs; build passes for 242 sources and four models.
+Compiler verification has 292 active passes across the suite and targeted reruns
+(23 ignored). Historical cache/exhaustion performance tests retain unbatched
+setups. The process-isolation stress fixture is prewarmed and now diagnoses
+timeout/signal metadata; its 1,000 measured launches retain the original
+one-second deadline. Cold-start latency remains outside that fixture's proof.
+Final checks ran sequentially. The fresh producer matches the pilot at
+95,984,397 instructions. Entry acceptance remains 138/146 with eight instruction
+budget failures; all 434 native message checks pass. Native hosts pass 92 checks
+and 14 refusals. Both native package profiles reproduce all 242 artifacts
+(30,096,282 bytes), with ten refusal checks. All 413 package tests, benchmarks,
+security, editor metadata and six local requests pass. Release audit remains
+21/29: six stale release metadata fields, runtime-boundary evidence and
+installation consistency fail. See [parameter batches](compiler-parameter-batches.md)
+and `build/verification/compiler-parameter-batches/`. All four production gates
+remain open. No installation, deployment or live-provider call occurred.
+
+## Previous qualified compiler checkpoint: unsupported-call batches
+
+The unsupported-call scanner now skips non-identifier token runs. All 649
+refusal/cursor comparisons match; its pilot saves 516,901 instructions (0.53%),
+measuring 96,843,270 against the prior 97,360,171 checkpoint. Exact executable
+self-reproduction and fresh pipeline bootstrap pass (112 checks plus eight
+retained runs). The local build passes for 242 sources and four models.
+
+Compiler regressions have 283 passes plus eight deadline failures under heavy
+host load; all eight pass serial reruns with unchanged deadlines (291 active
+checks; 23 ignored). The fresh cost run initially hit the system C compiler
+timeout while building its instrumented checker. An isolated retry under the
+same limits passes and matches the pilot exactly at 96,843,270 instructions,
+still 16,843,270 above ordinary admission. Entry acceptance stays 138/146 with
+the same eight budget failures; 434 native message checks pass. See
+[unsupported-call batches](compiler-unsupported-batches.md) and
+`build/verification/compiler-unsupported-batches/`.
+
+All 413 package tests, benchmarks, security, editor metadata and six local
+requests pass. Native hosts pass 92 checks and 14 refusals. Both native package
+profiles reproduce all 242 artifacts (30,094,032 bytes), with ten refusal
+checks. Release audit remains 21/29: six stale release metadata fields,
+runtime-boundary evidence and installation consistency fail. All four production
+gates remain open. No installation, deployment or live-provider call occurred.
+
+## Previous qualified compiler checkpoint: syntax token batches
+
+Syntax diagnostic scanning skips irrelevant token runs through the existing
+cursor operation. All 883 frozen diagnostic/cursor comparisons match. The fresh
+self-reproduced producer measures 97,360,171 instructions, saving 1,369,583
+(1.39%) from 98,729,754, still 17,360,171 above the ordinary limit. Entry
+acceptance remains 138/146 with the same eight budget failures. Exact pipeline
+bootstrap passes 112 checks and eight retained executable runs; native message
+checks pass 434/434. See [syntax batches](compiler-syntax-batches.md).
+
+Compiler verification has 289 active passes across the full suite and corrected
+historical-filter retest (23 ignored). All 413 package tests pass. Both native
+package profiles reproduce 242 artifacts (30,092,217 bytes), with ten refusal
+checks; native hosts pass 92 checks and 14 refusals. Build, security, editor
+metadata and six local requests pass. Benchmarks pass on retry after an initial
+30-second deadline under concurrent qualification load; no deadline was raised.
+The final release audit remains 21/29: six stale release metadata fields,
+runtime-boundary evidence and installation consistency fail. All four production
+gates remain open.
+
+Evidence is retained in `build/verification/compiler-syntax-batches/`. No
+installation, deployment, live-provider call or persistent image export occurred.
+
+## Previous runtime checkpoint: explicit configuration forwarding
+
+Configured/system hosts now accept explicit public and private name selections,
+stage both snapshots before publishing, and refuse private-to-public forwarding,
+duplicates and missing bindings. The source/bytecode regression passes eight
+selection and rollback scenarios; all 80 scalar/runtime tests pass. Actual `.oox`
+compiled native hosts pass the extended fixture checks in optimized and sanitizer
+profiles (92 checks and 14 refusals). See [forwarding contract](scalar-forwarding.md).
+Build (242 sources/four models), all 413 package tests, benchmarks, security,
+editor metadata and six local requests pass. Both native package profiles
+reproduce all 242 artifacts (30,089,457 bytes), with ten refusal checks.
+The refreshed release audit remains 21/29: six stale release metadata fields,
+runtime-boundary evidence and installation consistency fail. The compiler
+measurements below remain the prior checkpoint.
+Default CLI migration and all four production gates remain open.
+
+## Previous runtime checkpoint: binary file snapshots
+
+ScalarVm supports `File.readBytes`/`File.existsBytes` through explicit text/raw
+snapshots. Raw data retains all octets; text reads cannot consume raw grants, and
+parent filesystem grants are not inherited by a child. Binding limits are shared
+across snapshot modes, raw payload retention is bounded, and replacement leaves
+earlier read values immutable. All 79 scalar/runtime tests pass. The `.oox`
+compiler/backend also build and run the file-forwarding fixture alongside both VM
+hosts: six native profiles pass 72 checks and 14 refusals. See
+[binary file snapshots](scalar-byte-files.md) for limits and verification scope.
+
+Current compiler-body measurement is 98,725,845 instructions, still 18,725,845
+above the ordinary limit. Entry acceptance remains 138/146. Default CLI broker
+integration and supported-platform/resource qualification remain open. No
+production gate is closed by this runtime milestone.
+
+Package verification passes 413 tests. Both native profiles reproduce all 242
+artifacts (30,073,520 bytes), with ten refusal checks. Build, benchmarks, security,
+editor metadata and six local requests pass. Release audit remains 21/29 and
+formatting retains nineteen existing failures. No installation/deployment occurred.
+
+## Previous runtime checkpoint: immutable binary bytes
+
+ScalarVm implements the nine existing Bytes operations, including binary HMAC
+signing/verification, with bounded language-owned storage. All 29 binary/display fixtures
+and a real envelope sign/verify child pass optimized and sanitized native
+execution under the ordinary runtime limit. Decoder arithmetic and indexed cursor
+metadata remove the integration's former budget failure. Storage reclamation,
+broader application/resource coverage and supported-platform qualification remain
+open. See [language VM bytes](scalar-bytes.md). This does not migrate the default
+CLI or close a production gate.
+
+The measured sign/verify integration falls from 94,029,940 to 25,789,362
+instructions (72.6%), within the unchanged 50-million native runtime limit.
+All 76 scalar/runtime tests pass; authentication and HMAC regression groups also
+pass their active cases. Existing ignored profiles remain explicit open evidence.
+Both VM hosts and their children also compile through the verified `.oox`
+compiler/backend and pass 66 execution checks plus 12 refusals across four native
+profiles. This proves the local executable path, not default CLI migration.
+
+The current whole-repository compiler-body measurement is 98,720,909, still
+18,720,909 above the ordinary compiler limit. The generated checker, six-source
+inventory and named function ticks are unchanged; the extra 9,677 setup ticks
+exactly match 9,677 added repository source bytes. Entry acceptance remains
+138/146. Runtime progress does not waive this compiler gate.
+
+Final package verification passes 413 tests; both native profiles reproduce all
+242 artifacts (29,866,070 bytes), with ten refusal checks. Benchmarks, security,
+editor metadata and six local requests pass. Release audit remains 21/29 and
+formatting retains nineteen existing failures. No installation/deployment occurred.
+
+## Compiler checkpoint before runtime expansion: projected flow operands
+
+Flow analysis parses operands only for retained graph instructions. The fresh
+self-reproduced compiler matches the pilot at 98,711,232 instructions, saving
+350,186 (0.35%) from the prior checkpoint. It remains 18,711,232 above the ordinary
+limit; entry acceptance stays 138/146. All 286 active compiler tests pass (23
+ignored), including 142 full graph/refusal comparisons. All 413 package tests,
+build, benchmarks, security/editor checks and six local server requests pass.
+Exact bootstrap passes 112 checks plus eight retained executable runs. See
+[projected flow operands](compiler-projected-operands.md). All four gates remain open.
+
+Final native checks pass 434 messages and reproduce all 242 package artifacts in
+optimized/sanitizer profiles, with ten refusal checks. Release audit remains
+21/29 and formatting retains nineteen existing failures. No deployment occurred.
+
+## Previous compiler checkpoint: canonical name views and UTF-8 VM dispatch
+
+Canonical name lookup reuses terminated record buffers and compares the first row
+directly. The fresh self-reproduced compiler uses 99,061,418 instructions, saving
+821,763 (0.82%) from the previous checkpoint; it remains 19,061,418 above the
+ordinary limit. Entry acceptance remains 138/146. All 285 active compiler tests
+pass (23 ignored), including the compiler-artifact roundtrip that exposed and now
+verifies missing ScalarVm UTF-8 byte dispatch. Native message checks pass 434/434;
+exact bootstrap passes 112 checks plus eight retained runs. See
+[canonical name views](compiler-name-view.md). All four gates remain open.
+
+## Previous compiler checkpoint: linked-call discovery scanning
+
+The early linked-call pass skips ordinary token rows through the existing prefix
+cursor and reads the immediate predecessor before each candidate. Declaration and
+member-call exclusions, name membership and diagnostic ordering remain unchanged.
+All 1,316 raw-token/cursor comparisons and 27 full linked checks match the former
+loop. Full native compiler-body work falls from 100,745,470 to 99,883,181
+instructions, saving 862,289 (0.86%); the fresh producer matches the virtual pilot's
+generated C exactly. It remains 19,883,181 above the ordinary limit. Entry
+acceptance stays 138/146 with eight budget failures. See
+[linked-call scanning](compiler-linked-call-scan.md) and
+`build/verification/compiler-linked-call-scan/`. All four gates remain open.
+
+All 282 active compiler tests, 413 package tests and 434 native message checks pass.
+Fresh bootstrap passes 112 checks plus eight retained runs with exact bytecode/C
+reproduction. Both native package profiles reproduce 242 artifacts with ten
+refusal checks. Build, benchmarks, security, editor metadata and six local requests
+pass. Release audit remains 21/29; formatting reports nineteen files.
+
+## Previous compiler checkpoint: flow dispatch and update refusals
 
 Flow dispatch removes redundant pure predicates while preserving target-before-
 fall-through scheduling. More importantly, over-budget updates now leave the
@@ -1147,9 +1855,12 @@ authorization remains in effect. Live-provider calls require separate authority.
 The configuration operation rows are now recorded in
 [native-configuration.md](native-configuration.md). Native `Config.set` is locally
 qualified; language-VM `Config.has` now has scoped native-execution coverage.
-The `Secret.bound/require` rows remain explicit implementation gaps. Close those existing contracts without waiting
-for unrelated compiler micro-optimizations, and keep profile/platform
-qualification separate from operation implementation.
+The `Secret.bound/require` rows are implemented for explicit private snapshots;
+default CLI broker integration and platform qualification remain open, as recorded
+in that operation table. Keep those integration requirements separate from local
+operation implementation. The bounded Bytes family is now recorded in
+[language VM bytes](scalar-bytes.md), including its retention limits and remaining
+qualification work.
 
 ## Work rules to reduce wasted time
 

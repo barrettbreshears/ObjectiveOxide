@@ -21,12 +21,81 @@ fn scalarConfiguredVm() -> ScalarVm {
     return vm;
 }
 
+fn scalarForwardName(name: &String) -> Bool {
+    if String.isEmpty(name) { return false; }
+    if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(name)), 128)) { return false; }
+    let input = SourceCursor.new(name);
+    while true {
+        if [input isEmpty] { return true; }
+        let point = String.codepoint([input next]);
+        if String.equals(Number.toString(point), "0") { return false; }
+        if String.equals(Number.toString(point), "10") { return false; }
+        if String.equals(Number.toString(point), "13") { return false; }
+    }
+}
+
+fn scalarForwardNames(selector: &String, role: &String, requested: &mut StringSettings, names: &mut TokenBuffer) -> String {
+    if Config.has(String.concat(selector, "")) {} else { return ""; }
+    let text = Config.get(String.concat(selector, ""));
+    if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), 8192)) {
+        return "runtime-error\nscalar forwarding selector limit exceeded";
+    }
+    let rows = TokenCursor.new(text);
+    while true {
+        if [rows isEmpty] { return ""; }
+        let name = [rows next];
+        if scalarForwardName(name) {} else { return "runtime-error\ninvalid scalar forwarding name"; }
+        if [requested has: name] { return "runtime-error\nduplicate scalar forwarding name"; }
+        let diagnostic = [requested set: name value: role];
+        if String.isEmpty(diagnostic) {} else { return "runtime-error\nscalar forwarding metadata limit exceeded"; }
+        [names append: name];
+    }
+}
+
+fn scalarConfiguredForward(vm: &mut ScalarVm) -> String {
+    let selected = Config.has("scalar.settings");
+    if Config.has("scalar.secrets") { selected = true; }
+    if selected {} else { return ""; }
+    let requested = StringSettings bindings: 64 characters: 8192;
+    let names = TokenBuffer.new();
+    let diagnostic = scalarForwardNames("scalar.secrets", "secret", requested, names);
+    if String.isEmpty(diagnostic) {} else { return diagnostic; }
+    diagnostic = scalarForwardNames("scalar.settings", "setting", requested, names);
+    if String.isEmpty(diagnostic) {} else { return diagnostic; }
+    let public = StringSettings bindings: vm.settingsSeed.maxBindings characters: vm.settingsSeed.maxCharacters;
+    let private = StringSettings bindings: vm.secretSeed.maxBindings characters: vm.secretSeed.maxCharacters;
+    let resolving = true;
+    while resolving {
+        if [names isEmpty] {
+            resolving = false;
+        } else {
+        let name = [names next];
+        if String.equals([requested get: name], "secret") {
+            if Secret.bound(String.concat(name, "")) {} else { return "runtime-error\nscalar secret grant is unavailable"; }
+            diagnostic = [private set: name value: String.concat("bound\n", Secret.require(String.concat(name, "")))];
+            if String.isEmpty(diagnostic) {} else { return "runtime-error\nscalar private forwarding limit exceeded"; }
+        } else {
+            if Secret.bound(String.concat(name, "")) { return "runtime-error\nprivate binding cannot be forwarded as public configuration"; }
+            if [vm reservedConfigKey: name] { return "runtime-error\nprivate binding cannot be forwarded as public configuration"; }
+            if Config.has(String.concat(name, "")) {} else { return "runtime-error\nscalar setting grant is unavailable"; }
+            diagnostic = [public set: name value: Config.get(String.concat(name, ""))];
+            if String.isEmpty(diagnostic) {} else { return "runtime-error\nscalar public forwarding limit exceeded"; }
+        }
+        }
+    }
+    vm.settingsSeed = public;
+    vm.secretSeed = private;
+    return "";
+}
+
 fn scalarConfiguredRun() -> String {
     if Config.has("scalar.input") {
         if String.isEmpty(Config.get("scalar.input")) {
             return "runtime-error\nscalar.input is required";
         }
         let vm = scalarConfiguredVm();
+        let diagnostic = scalarConfiguredForward(vm);
+        if String.isEmpty(diagnostic) {} else { return diagnostic; }
         return [vm execute: File.read(Config.get("scalar.input"))];
     }
     return "runtime-error\nscalar.input is required";

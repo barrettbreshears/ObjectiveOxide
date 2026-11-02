@@ -1,6 +1,171 @@
 use super::*;
 
 #[test]
+fn compiler_primed_fused_policy_preserves_linked_diagnostic_priority() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let patches: Vec<(String,String)> = serde_json::from_str(include_str!("compiler_primed_fused_candidate.json")).unwrap();
+    let mut reference = source.to_owned();
+    for (before,after) in patches.into_iter().rev() { assert_eq!(reference.matches(&after).count(),1); reference=reference.replace(&after,&before); }
+    let inputs = [
+        "class A { var a: Number; } fn main() { let value = A; println(Number.add(value.a, 1)); }",
+        "class A { var a: Bool; } fn main() { let value = A; println(Number.add(value.a, 1)); }",
+        "class A { var a: String; } fn main() { let value = A; println(String.concat(value.a, \"x\")); }",
+        "class A { var a: Number; } fn main() { let value = A; println(String.concat(value.a, \"x\")); }",
+        "class A { var a: Bool; var a: Number; } fn main() { missing(); Number.wrong(); }",
+        "class A { var a: String; } class A { var b: Number; } fn main() { missing(); }",
+        "fn main() { Number.wrong(); missing(); }",
+        "fn main() { missing(); Number.wrong(); }",
+        "class A { var a: Bool; msg value -> Number { return Number.add(self.a, 1); } } fn main() {}",
+        "class A { var a: Number; msg value -> Number { return Number.add(self.a, 1); } } fn main() {}",
+    ];
+    let mut snapshots=Vec::new();
+    for text in [reference.as_str(),source] {
+        let program=Parser::new(text).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+        // This interpreter runs the compiler as a correctness oracle; native
+        // production admission keeps its existing resource profile.
+        let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::from([("runtime.max_call_depth".into(),"128".into())])).unwrap();
+        let compiler=vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values=Vec::new();
+        for input in inputs {
+            vm.instruction_steps=0;vm.execution_started_at=Instant::now();
+            let tokens=vm.send_bytecode_message(compiler.clone(),"lex:",vec![BytecodeValue::String(input.into())]).unwrap();
+            values.push(vm.send_bytecode_message(compiler.clone(),"checkLinkedTokens:",vec![tokens]).unwrap());
+            values.push(vm.bytecode_object_field(compiler.clone(),"unknownType").unwrap());
+        }
+        snapshots.push(values);
+    }
+    assert_eq!(snapshots[0],snapshots[1]);
+    assert!(snapshots[0].iter().any(|v| matches!(v,BytecodeValue::String(s) if !s.is_empty())),"fixtures must exercise real refusals");
+    eprintln!("combined linked-policy observations={}",snapshots[0].len());
+}
+
+#[test]
+fn compiler_declaration_field_priming_matches_lazy_queries_across_sources() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let mut reference = source.to_owned();
+    let patches: Vec<(String,String)> = serde_json::from_str(include_str!("compiler_primed_fields_candidate.json")).unwrap();
+    for (before,after) in patches.into_iter().rev() { assert_eq!(reference.matches(&after).count(),1); reference = reference.replace(&after,&before); }
+    let (inputs,long_name) = field_priming_inputs();
+    let mut snapshots = Vec::new();
+    let mut costs = Vec::new();
+    for text in [reference.as_str(),source] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap(); typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values = Vec::new(); let mut work = 0;
+        for input in &inputs {
+            vm.instruction_steps=0; vm.execution_started_at=Instant::now();
+            let BytecodeValue::String(tokens) = vm.send_bytecode_message(compiler.clone(),"lex:",vec![BytecodeValue::String(input.clone())]).unwrap() else { panic!("expected tokens"); };
+            for tokens in [tokens.clone(),tokens.replace("\n","\r\n")] {
+            vm.instruction_steps=0; vm.execution_started_at=Instant::now();
+            vm.set_bytecode_object_field(compiler.clone(),"declarationMetadataOnly",BytecodeValue::Bool(true)).unwrap();
+            vm.send_bytecode_message(compiler.clone(),"parseTopLevelJson:",vec![BytecodeValue::String(tokens.clone())]).unwrap();
+            let BytecodeValue::Number(retained) = vm.bytecode_object_field(compiler.clone(),"argumentFieldCount").unwrap() else { panic!("expected count"); };
+            assert!(retained<=512,"field retention exceeded its existing limit");
+            vm.set_bytecode_object_field(compiler.clone(),"declarationMetadataOnly",BytecodeValue::Bool(false)).unwrap();
+            values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeDiagnostic:",vec![BytecodeValue::String(String::new())]).unwrap());
+            for class in ["A","B","雪"] { for field in ["a","b","flag","missing","f0","f511","f512",long_name.as_str()] {
+                values.push(vm.send_bytecode_message(compiler.clone(),"argumentFieldType:field:source:",vec![BytecodeValue::String(class.into()),BytecodeValue::String(field.into()),BytecodeValue::String(tokens.clone())]).unwrap());
+            }}
+            work += vm.instruction_steps;
+            }
+        }
+        snapshots.push(values); costs.push(work);
+    }
+    assert_eq!(snapshots[0],snapshots[1]);
+    eprintln!("field priming observations={} work={costs:?}",snapshots[0].len());
+}
+
+#[test]
+fn compiler_declaration_field_priming_native_profiles_match_uncached_scanner() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let mut program = Parser::new(&source).unwrap().parse_program().unwrap();
+        program.items.retain(|item| !matches!(item,Item::Function(f) if f.name=="main"));
+        let driver = r#"fn main() {
+            let compiler = OxCompiler target: "oox-ir";
+            let tokens = File.read(Config.get("input"));
+            compiler.declarationMetadataOnly = true;
+            [compiler parseTopLevelJson: String.concat(tokens, "")];
+            compiler.declarationMetadataOnly = false;
+            let classes = TokenCursor.new("A\nB\n雪");
+            let checking = true;
+            while checking {
+                if [classes isEmpty] { checking = false; } else {
+                    let name = [classes next];
+                    let fields = TokenCursor.new("a\nb\nflag\nmissing\nf0\nf511\nf512\n__LONG_FIELD__");
+                    let scanning = true;
+                    while scanning {
+                        if [fields isEmpty] { scanning = false; } else {
+                            let field = [fields next];
+                            let cached = [compiler argumentFieldType: name field: field source: tokens];
+                            let reference = [compiler argumentFieldTypeUncached: name field: field source: tokens];
+                            if String.equals(cached, reference) {} else { Runtime.fail("primed field mismatch"); }
+                        }
+                    }
+                }
+            }
+            println("ok");
+        }"#.replace("__LONG_FIELD__",&"a".repeat(129));
+        program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        // Protocol conformance is checked above; the language compiler erases
+        // these compile-time-only records before native lowering as well.
+        program.items.retain(|item| !matches!(item,Item::Protocol(_)));
+        let summary = compiler_bytecode_summary(&program);
+        let bytecode = format!("oox-bytecode 1\nmodule field-priming.oox\ncapability filesystem\ncapability configuration\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let backend = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();
+        let emitter = vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+        let BytecodeValue::String(code) = vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else { panic!("expected C"); };
+        assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");
+        drop(vm);
+        let mut lexer = BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+        let compiler = lexer.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut tokens = Vec::new();
+        for input in field_priming_inputs().0 {
+            lexer.instruction_steps=0; lexer.execution_started_at=Instant::now();
+            let BytecodeValue::String(text) = lexer.send_bytecode_message(compiler.clone(),"lex:",vec![BytecodeValue::String(input)]).unwrap() else { panic!("expected tokens"); };
+            tokens.push(text.clone()); tokens.push(text.replace("\n","\r\n"));
+        }
+        let dir = env::temp_dir().join(format!("oxide-field-priming-{}-{}",std::process::id(),now_epoch_ms()));fs::create_dir(&dir).unwrap();fs::write(dir.join("test.c"),&code).unwrap();
+        for sanitized in [false,true] {
+            let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
+            if sanitized { cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]); }
+            if cfg!(target_os="linux") && code.contains("#define OOX_LINK_CRYPTO 1\n") {cc.arg("-lcrypto");}
+            let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+            for (index,input) in tokens.iter().enumerate() {
+                fs::write(dir.join("input"),input).unwrap();
+                let result=std::process::Command::new(&binary).args(["--resource-profile","compiler","--config","input","input","--source","input"]).arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();
+                assert!(result.status.success(),"case {index}: {}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n","case {index}");
+            }
+            eprintln!("native field priming sanitized={sanitized} cases={} comparisons={}",tokens.len(),tokens.len()*24);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }).unwrap().join().unwrap();
+}
+
+fn field_priming_inputs() -> (Vec<String>,String) {
+    let fields = (0..513).map(|i|format!("var f{i}: Number; ")).collect::<String>();
+    let long_name = "a".repeat(129);
+    let long_type = "T".repeat(257);
+    let mut inputs = vec![
+        "class A { var a: String; var b: Number; var flag: Bool = true; }".to_owned(),
+        "class A { var a: Bool; } class B { var b: String; }".into(),
+        "class A { var a: Result<String, Number>; var b: Result<Result<Bytes, String>, Bool>; }".into(),
+        "class A { var a: String; } class A { var b: Number; }".into(),
+        "class A { var a: String; var a: Number; var b: Bool; }".into(),
+        "class 雪 { var a: String; } protocol P { msg a -> String; }".into(),
+        format!("class A {{ {fields} }}"),
+        format!("class A {{ var {long_name}: String; }}"),
+        format!("class {long_type} {{ }} class A {{ var a: {long_type}; }}"),
+    ];
+    inputs.push(inputs[0].clone());
+    (inputs,long_name)
+}
+
+#[test]
 fn compiler_field_position_index_reduces_distinct_field_traversals() {
     let source = include_str!("../../../compiler/ooxc.oox");
     let start = source.find("        let value = \"\";\n        let indexed = String.equals(className, self.argumentClassName);").unwrap();

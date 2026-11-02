@@ -1,12 +1,96 @@
 use super::*;
+#[test]
+fn compiler_flow_presence_set_preserves_graph_results() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let candidate = source.replace("            [self.seen setBool: key value: false];\n", "").replace("[self.seen bool:", "[self.seen has:");
+    let mut inputs = vec![String::new(), "return_unit\nload_local b\n".into(), "jump missing\n".into(), "label a\nlabel a\n".into(), "label loop\njump loop\n".into(), "send x\n".repeat(4096), "send x\n".repeat(4097)];
+    for head in ["", "store_local a\n", "jump end\n", "jump_if_false end\n"] {
+        for tail in ["load_local a\n", "load_local b\n", "store_local b\nload_local b\n", "return_value\nload_local b\n"] { inputs.push(format!("{head}{tail}label end\nload_local a\n")); }
+    }
+    let mut snapshots = Vec::new();
+    for text in [source, candidate.as_str()] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let flow = vm.construct_bytecode_object("CompilerLocalFlow", vec![]).unwrap();
+        let mut values = Vec::new();
+        for body in &inputs { for project in [false, true] { for bits in [false, true] {
+            vm.set_bytecode_object_field(flow.clone(), "preferBits", BytecodeValue::Bool(bits)).unwrap();
+            vm.instruction_steps = 0; vm.execution_started_at = Instant::now();
+            values.push(vm.send_bytecode_message(flow.clone(), "checkBody:initial:names:project:", vec![BytecodeValue::String(body.clone()),BytecodeValue::String("a\n".into()),BytecodeValue::String("a\nb\n".into()),BytecodeValue::Bool(project)]).unwrap());
+            for field in ["operations", "operands", "labels", "states", "seen"] {
+                let BytecodeValue::Json(object) = vm.bytecode_object_field(flow.clone(),field).unwrap() else { panic!("expected JSON"); };
+                let mut snapshot = object.borrow().clone();
+                if field == "seen" { snapshot.as_object_mut().unwrap().retain(|_, value| value == &JsonValue::Bool(true)); }
+                values.push(BytecodeValue::Json(Rc::new(RefCell::new(snapshot))));
+            }
+            for field in ["count", "updates", "labelNames", "error"] { values.push(vm.bytecode_object_field(flow.clone(),field).unwrap()); }
+        }}}
+        snapshots.push(values);
+    }
+    assert_eq!(snapshots[0], snapshots[1]);
+}
+
+#[test]
+fn compiler_flow_projected_operands_preserve_graph_and_refusal_order() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let operand = r#"            let operand = "";
+            if String.contains("ljs", String.firstChar(operation)) {
+                if String.equals(operation, "load_const") {} else {
+                    operand = [self word: words];
+                }
+            }
+"#;
+    assert_eq!(source.matches(operand).count(), 1);
+    let stripped = source.replace(operand, "");
+    let guard = "            if Number.isPositive(Number.subtract(originalCount, 4095)) {";
+    let reference = stripped.replace(guard, &format!("{operand}{guard}"));
+    let candidate = stripped.replace("            if retain {\n            let key = Number.toString(self.count);", &format!("            if retain {{\n{operand}            let key = Number.toString(self.count);"));
+    assert_ne!(reference, candidate);
+    let pressure = "send receiver ignored\n".repeat(4096);
+    let mut inputs = vec![String::new(), pressure.clone(), "send receiver ignored\n".repeat(4097)];
+    for operation in ["load_local", "send_local", "store_local", "label", "jump", "jump_if_false", "return_value", "return_unit", "send", "load_field", "store_field", "load_const", "load_local雪", "jump\0", "", "雪"] {
+        for whitespace in [" ", "\t", "\r", "\u{2003}"] {
+            inputs.push(format!("store_local a\n{whitespace}{operation}{whitespace}b\nlabel b\nload_local a\n"));
+        }
+    }
+    inputs.extend(["jump missing\nlabel a\nlabel a\n".into(), "return_unit\nload_local b\n".into(), "label a\njump a\n".into(), "store_local\nload_local\n".into()]);
+    let mut snapshots = Vec::new();
+    let mut costs = Vec::new();
+    for text in [&reference, &candidate] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let flow = vm.construct_bytecode_object("CompilerLocalFlow", vec![]).unwrap();
+        let mut values = Vec::new();
+        let mut cost = 0;
+        for body in &inputs {
+            for project in [false, true] {
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                values.push(vm.send_bytecode_message(flow.clone(), "checkBody:initial:names:project:", vec![BytecodeValue::String(body.clone()), BytecodeValue::String("a\n".into()), BytecodeValue::String("a\nb\n".into()), BytecodeValue::Bool(project)]).unwrap());
+                if body == &pressure && project { cost = vm.instruction_steps; }
+                for field in ["operations", "operands", "labels", "states", "seen"] {
+                    let BytecodeValue::Json(object) = vm.bytecode_object_field(flow.clone(), field).unwrap() else { panic!("expected graph JSON"); };
+                    values.push(BytecodeValue::Json(Rc::new(RefCell::new(object.borrow().clone()))));
+                }
+                for field in ["count", "updates", "labelNames", "error"] { values.push(vm.bytecode_object_field(flow.clone(), field).unwrap()); }
+            }
+        }
+        snapshots.push(values);
+        costs.push(cost);
+    }
+    assert_eq!(snapshots[0], snapshots[1]);
+    assert!(costs[1] < costs[0], "{costs:?}");
+    eprintln!("projected operand comparisons={} reference={} candidate={}", inputs.len() * 2, costs[0], costs[1]);
+}
 
 pub(super) fn without_collected_jump_targets(source: &str) -> String {
         let collected = r#"        while [self not: [jumpTargets isEmpty]] {
-            if [self not: [self has: [self.operands string: [jumpTargets next]] entries: self.labelNames]] {
+            if [self.labels has: [self.operands string: [jumpTargets next]]] {} else {
                 return "unknown linked local flow label";
             }
         }
-        let index = 0;
 "#;
         let original = r#"        let index = 0;
         while Number.isPositive(Number.subtract(self.count, index)) {
@@ -35,7 +119,8 @@ pub(super) fn without_collected_jump_targets(source: &str) -> String {
 #[test]
 fn compiler_flow_projection_and_operation_scan_preserve_graph_and_limits() {
     thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
-        let source = include_str!("../../../compiler/ooxc.oox");
+        let historical = super::compiler_flow_operation_index_tests::historical_operation_membership(include_str!("../../../compiler/ooxc.oox"));
+        let source = historical.as_str();
         let inline = r#"                retain = String.contains("\nload_local\nsend_local\nstore_local\nlabel\njump\nreturn_value\nreturn_unit\n", String.concat("\n", String.concat(operation, "\n")));"#;
         let legacy = r#"                retain = [self has: operation entries: "load_local\nsend_local\nstore_local\nlabel\njump\nreturn_value\nreturn_unit\n"];"#;
         let parser = r##"            let operation = [words takeAsciiWhile: "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"];

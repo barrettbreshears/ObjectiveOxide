@@ -242,6 +242,13 @@ fn main() {
         return;
     }
 
+    if command == "release-refresh" {
+        if args.len() != 1 { print_usage(); process::exit(2); }
+        let package = load_package_or_exit();
+        refresh_release_evidence(&package);
+        return;
+    }
+
     if command == "release-audit" {
         let json = args.get(1).is_some_and(|arg| arg == "--json");
         if args.len() > 2 || (args.len() == 2 && !json) {
@@ -2474,6 +2481,31 @@ fn release_audit_package(package: &PackageManifest, json: bool) {
     if !json {
         println!("release audit complete: ok");
     }
+}
+
+fn release_refresh_blockers(checks: &[ReleaseAuditCheck]) -> Vec<&str> {
+    checks.iter().filter(|check| !check.ok && !matches!(check.id,
+        "release_package_digest" | "release_sources" | "release_assets" |
+        "release_harnesses" | "release_ir_artifacts" | "release_bytecode_artifacts" |
+        "runtime_boundary" | "install_manifest"
+    )).map(|check| check.id).collect()
+}
+
+fn refresh_release_evidence(package: &PackageManifest) {
+    // Refresh an existing release record only after its current compiler,
+    // artifacts and reports pass. Installation remains an independent audit gate.
+    let before = package_source_digest(package).unwrap_or_else(|error| { eprintln!("{error}"); process::exit(1); });
+    let checks = release_audit_checks(package);
+    let blockers = release_refresh_blockers(&checks);
+    if !blockers.is_empty() {
+        eprintln!("release evidence refresh blocked: {}", blockers.join(", "));
+        process::exit(1);
+    }
+    let after = package_source_digest(package).unwrap_or_else(|error| { eprintln!("{error}"); process::exit(1); });
+    if before != after { eprintln!("package changed during release evidence verification"); process::exit(1); }
+    write_runtime_boundary(package);
+    write_release_manifest(package);
+    println!("local release evidence refreshed; installation unchanged; production readiness unverified");
 }
 
 fn release_audit_checks(package: &PackageManifest) -> Vec<ReleaseAuditCheck> {
@@ -5793,7 +5825,7 @@ fn write_release_manifest(package: &PackageManifest) {
         eprintln!("failed to write {}: {error}", output.display());
         process::exit(1);
     }
-    println!("release ready: {}", output.display());
+    println!("release record written: {}", output.display());
 }
 
 fn release_manifest_body_for_digest(package: &PackageManifest, package_digest: &str) -> String {
@@ -6341,6 +6373,7 @@ fn print_usage() {
     eprintln!("  objective-oxide install");
     eprintln!("  objective-oxide security-audit");
     eprintln!("  objective-oxide release-audit [--json]");
+    eprintln!("  objective-oxide release-refresh");
     eprintln!("  objective-oxide bench");
     eprintln!("  objective-oxide load-test");
     eprintln!("  objective-oxide staging-audit <evidence-dir>");
@@ -6360,6 +6393,25 @@ fn print_usage() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn release_refresh_only_allows_stale_records_and_leaves_installation_auditable() {
+        let stale = ["release_package_digest", "release_sources", "release_assets",
+            "release_harnesses", "release_ir_artifacts", "release_bytecode_artifacts",
+            "runtime_boundary", "install_manifest"];
+        let checks = stale.iter().map(|id| release_check(id, false, "stale".into())).collect::<Vec<_>>();
+        assert!(release_refresh_blockers(&checks).is_empty());
+        for id in ["release_manifest", "release_status", "release_name", "release_version",
+            "compiler_self_reproduction", "compiler_package_artifacts", "bench_report",
+            "load_report", "security_report", "lsp_info", "symbol_index", "future_gate"] {
+            let mut guarded = stale.iter().map(|id| release_check(id, false, "stale".into())).collect::<Vec<_>>();
+            guarded.push(release_check(id, false, "failed".into()));
+            assert_eq!(release_refresh_blockers(&guarded), vec![id]);
+            guarded.last_mut().unwrap().ok = true;
+            assert!(release_refresh_blockers(&guarded).is_empty());
+        }
+        assert!(checks.iter().all(|check| !check.ok));
+    }
+
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 

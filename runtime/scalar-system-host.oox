@@ -38,6 +38,8 @@ fn scalarSystemRun() -> String {
         return "runtime-error\nscalar.input is required";
     }
     let vm = scalarConfiguredVm();
+    let diagnostic = scalarConfiguredForward(vm);
+    if String.isEmpty(diagnostic) {} else { return diagnostic; }
     let context = Json.object();
     [vm timeRandom: scalarSystemClock identifiers: scalarSystemIdentifier context: context clock: String.equals(clock, "system") random: String.equals(random, "system")];
     return [vm execute: File.read(Config.get("scalar.input"))];

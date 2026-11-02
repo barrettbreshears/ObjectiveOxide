@@ -8,7 +8,15 @@ fn native_json_index_preserves_collisions_clones_gc_and_reduces_lookup_work() {
         let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
         let backend=vm.construct_bytecode_object("NativeC",vec![]).unwrap();
         let BytecodeValue::String(code)=vm.send_bytecode_message(backend,"lower:",vec![BytecodeValue::String("oox-bytecode 1\nmodule indexed-json\nentry main\nfn main\nend\n".into())]).unwrap() else {panic!("expected C")};
-        let code=code.replace("int main(int argc,char **argv)","int generated_main(int argc,char **argv)");
+        let mut code=code.replace("int main(int argc,char **argv)","int generated_main(int argc,char **argv)");
+        // Isolate the historical lookup/recent-insertion optimization from
+        // deferred ordering, which has separate current-kernel coverage.
+        if code.contains("static void json_order(Json *j)") {
+            let start=code.rfind("static V json_set(V receiver,").unwrap();
+            let end=code[start..].find("static V json_append(").unwrap()+start;
+            let historical=include_str!("native_json_order_reference.c").replace("static V reference_json_set(","static V json_set(");
+            code.replace_range(start..end,&historical);
+        }
         let start=code.find("static V json_get(").unwrap();
         let end=start+code[start..].find('\n').unwrap();
         let legacy=r#"static V json_get(V receiver,V key,int kind){key=string(key);Json *j=json(receiver);for(unsigned e=j->head;e;e=json_entries[e].next){tick();if(j->kind==8&&equal(json_entries[e].key,key).number){V value=json_entries[e].value;if(value.kind!=kind)die("JSON field kind mismatch");if(kind==8)return clone_json(value,1);if(kind==9)return json_encode(value);return value;}}die("JSON field missing");return val(0,0);}"#;

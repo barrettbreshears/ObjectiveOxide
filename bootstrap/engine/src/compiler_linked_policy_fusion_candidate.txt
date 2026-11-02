@@ -1,0 +1,117 @@
+    msg linkedCallPolicy tokens: &String -> String {
+        let unsupported = "";
+        let staticEnd = 0;
+        let calls = TokenCursor.new(tokens);
+        let checking = true;
+        while checking {
+            [calls advanceUntil: "" prefix: "ident "];
+            let previous = [calls previous];
+            if [calls isEmpty] {
+                checking = false;
+            } else {
+                let token = [calls next];
+                if String.startsWith(token, "ident ") {
+                    let next = [calls peek];
+                    if String.equals(next, "lparen") {
+                        let invocation = true;
+                        if String.equals(previous, "fn") {
+                            invocation = false;
+                        }
+                        if String.equals(previous, "dot") {
+                            invocation = false;
+                        }
+                        if invocation {
+                            let name = [self identifierName: token];
+                            let known = [self hasDeclaredName: name records: self.bytecodeFunctionNames];
+                            if [self hasDeclaredName: name records: self.bytecodeClassNames] {
+                                known = true;
+                            }
+                            if String.equals(name, "println") {
+                                known = true;
+                            }
+                            if known {
+
+                            } else {
+                                return String.concat("unknown linked function ", name);
+                            }
+                        }
+                    }
+                    if String.isEmpty(unsupported) {
+                        if String.equals(next, "dot") {
+                            let receiver = [self identifierName: token];
+                            [calls next];
+                            let member = [calls next];
+                            let after = [calls peek];
+                            if String.equals(receiver, "self") {} else {
+                                if String.startsWith(member, "ident ") {
+                                    if String.equals(after, "lparen") {
+                                        if [self bytecodeAllowedStaticCall: receiver member: [self identifierName: member]] {} else { unsupported = "unsupported bootstrap bytecode static call"; }
+                                    } else {
+                                        let chained = true;
+                                        while chained {
+                                            if String.equals([calls peek], "dot") {
+                                                [calls next];
+                                                let field = [calls next];
+                                                if String.startsWith(field, "ident ") {} else { unsupported = "field read expects field name"; chained = false; }
+                                            } else { chained = false; }
+                                        }
+                                        after = [calls peek];
+                                        if String.isEmpty(unsupported) {
+                                            if String.equals(after, "lparen") { unsupported = "unsupported bootstrap bytecode field call"; }
+                                        }
+                                    }
+                                } else { unsupported = "unsupported bootstrap bytecode static call"; }
+                            }
+                            if String.isEmpty(unsupported) {} else { staticEnd = [calls position]; }
+                        }
+                    }
+                }
+            }
+        }
+        if String.isEmpty(unsupported) { staticEnd = [calls position]; }
+        self.tokenCursor = TokenCursor.new(tokens);
+        [self.tokenCursor advance: staticEnd];
+        return unsupported;
+    }
+
+    msg referenceLinkedPolicy tokens: &String -> String {
+        let calls = TokenCursor.new(tokens);
+        let checking = true;
+        while checking {
+            [calls advanceUntil: "" prefix: "ident "];
+            let previous = [calls previous];
+            if [calls isEmpty] {
+                checking = false;
+            } else {
+                let token = [calls next];
+                if String.startsWith(token, "ident ") {
+                    if String.equals([calls peek], "lparen") {
+                        let invocation = true;
+                        if String.equals(previous, "fn") {
+                            invocation = false;
+                        }
+                        if String.equals(previous, "dot") {
+                            invocation = false;
+                        }
+                        if invocation {
+                            let name = [self identifierName: token];
+                            let known = [self hasDeclaredName: name records: self.bytecodeFunctionNames];
+                            if [self hasDeclaredName: name records: self.bytecodeClassNames] {
+                                known = true;
+                            }
+                            if String.equals(name, "println") {
+                                known = true;
+                            }
+                            if known {
+
+                            } else {
+                                return String.concat("unknown linked function ", name);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let unsupported = [self bytecodeUnsupportedTokens: tokens];
+        return unsupported;
+    }

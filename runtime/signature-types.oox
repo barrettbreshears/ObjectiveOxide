@@ -1,0 +1,77 @@
+class ScalarSignatureTypes {
+    var error: String;
+
+    init {
+        self.error = "";
+    }
+
+    msg diagnostic -> String {
+        return String.concat(self.error, "");
+    }
+
+    msg invalid -> Bool {
+        if String.isEmpty(self.error) {
+            self.error = "invalid scalar function signature type";
+        }
+        return false;
+    }
+
+    msg valid text: &String -> Bool {
+        self.error = "";
+        if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(text)), 4096)) {
+            self.error = "scalar function signature type byte limit exceeded";
+            return false;
+        }
+        let cursor = SourceCursor.new(text);
+        let depth = 0;
+        let expecting = true;
+        while true {
+            if expecting {
+                let borrowed = false;
+                if String.equals([cursor peek], "&") {
+                    [cursor next];
+                    borrowed = true;
+                }
+                if String.isIdentifierStart([cursor peek]) {} else { return [self invalid]; }
+                let name = String.concat([cursor next], [cursor takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"]);
+                if borrowed {
+                    if String.equals(name, "mut") {
+                        if String.equals([cursor next], " ") {} else { return [self invalid]; }
+                        if String.isIdentifierStart([cursor peek]) {} else { return [self invalid]; }
+                        name = String.concat([cursor next], [cursor takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"]);
+                    }
+                }
+                let keyword = String.concat("\n", String.concat(name, "\n"));
+                if String.contains("\nimport\nfn\nclass\nprotocol\nvar\ninit\nmsg\nlet\ntry\nif\nelse\nwhile\nreturn\ntrue\nfalse\nmut\n", keyword) {
+                    return [self invalid];
+                }
+                if String.equals([cursor peek], "<") {
+                    [cursor next];
+                    depth = Number.add(depth, 1);
+                    if Number.isPositive(Number.subtract(depth, 32)) {
+                        self.error = "scalar function signature type depth exceeded";
+                        return false;
+                    }
+                } else {
+                    expecting = false;
+                }
+            } else {
+                if Number.isPositive(depth) {
+                    if String.equals([cursor peek], ",") {
+                        [cursor next];
+                        if String.equals([cursor next], " ") {} else { return [self invalid]; }
+                        expecting = true;
+                    } else {
+                        if String.equals([cursor next], ">") {} else { return [self invalid]; }
+                        depth = Number.subtract(depth, 1);
+                    }
+                } else {
+                    if [cursor isEmpty] { return true; }
+                    return [self invalid];
+                }
+            }
+        }
+    }
+}
+
+fn main() {}

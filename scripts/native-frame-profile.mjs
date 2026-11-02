@@ -99,6 +99,58 @@ export function nativeFunctionNames(artifact) {
   return names;
 }
 
+// Exclusive selected-callee ticks, attributed through anonymous provider frames.
+// This is opt-in instrumentation of a disposable diagnostic executable only.
+// Added literals can change pointer-hashed native cache collisions: use the
+// ordinary diagnostic, not this layout, for resource comparisons.
+export function instrumentNativeCallerTicks(source, artifact, targetFunction) {
+  const names = nativeFunctionNames(artifact), target = names.indexOf(targetFunction);
+  assert.ok(target >= 0, 'unknown caller-profile target');
+  let traced = instrumentNativeFrames(source);
+  const functions = [...generatedCode(traced).matchAll(/static V f(\d+)\(V \*a,int n\)\{ Frame q=\{0\};/g)];
+  assert.equal(functions.length, names.length, 'caller-profile function inventory differs');
+  const declaration = `static uint64_t profile_ticks[${names.length + 1}];`;
+  traced = replaceCodeOnce(traced, declaration,
+    declaration + `static uint64_t profile_caller_ticks[${names.length + 1}];`);
+  const charge = `++profile_ticks[profile&&profile->profile_id<=${names.length}?profile->profile_id:0];`;
+  traced = replaceCodeOnce(traced, charge, charge
+    + `if(profile&&profile->profile_id==${target + 1}){Frame *caller=profile->parent;unsigned hops=0;while(caller&&!caller->profile_id&&hops++<256)caller=caller->parent;++profile_caller_ticks[caller&&caller->profile_id<=${names.length}?caller->profile_id:0];}`);
+  const dump = `for(unsigned i=1;i<=${names.length};++i)`;
+  return replaceCodeOnce(traced, dump,
+    `fprintf(stderr,"native-caller-profile selected=f${target}\\n");for(unsigned c=0;c<=${names.length};++c){if(profile_caller_ticks[c])fprintf(stderr,"native-caller-profile target=f${target} caller=%u ticks=%" PRIu64 "\\n",c,profile_caller_ticks[c]);}` + dump);
+}
+
+export function readNativeCallerProfile(artifact, stderr, profile, targetFunction) {
+  const names = nativeFunctionNames(artifact), target = names.indexOf(targetFunction);
+  assert.ok(target >= 0, 'unknown caller-profile target');
+  const rows = stderr.split('\n').filter(line => line.startsWith('native-caller-profile'));
+  assert.equal(rows.filter(line => line === `native-caller-profile selected=f${target}`).length, 1,
+    'missing or duplicate caller-profile selection');
+  const seen = new Set(), callers = [];
+  for (const row of rows) {
+    if (row === `native-caller-profile selected=f${target}`) continue;
+    const match = /^native-caller-profile target=f(\d+) caller=(\d+) ticks=(\d+)$/.exec(row);
+    assert.ok(match && Number(match[1]) === target, 'malformed or mismatched caller-profile row');
+    const caller = Number(match[2]), ticks = Number(match[3]);
+    assert.ok(Number.isSafeInteger(caller) && caller <= names.length && !seen.has(caller),
+      'unknown or duplicate caller');
+    assert.ok(Number.isSafeInteger(ticks) && ticks > 0, 'invalid caller tick count');
+    seen.add(caller);
+    callers.push({generatedFunction: caller ? `f${caller - 1}` : null,
+      function: caller ? names[caller - 1] : null, ticks});
+  }
+  const selected = profile.functionTicks.filter(row => row.generatedFunction === `f${target}`);
+  assert.ok(selected.length <= 1, 'duplicate selected function ticks');
+  if (selected.length) assert.equal(selected[0].function, targetFunction, 'selected function name differs');
+  const ticks = selected[0]?.ticks ?? 0;
+  assert.ok(Number.isSafeInteger(ticks) && ticks >= 0, 'invalid selected function ticks');
+  const accountedTicks = callers.reduce((total, row) => total + row.ticks, 0);
+  assert.ok(Number.isSafeInteger(accountedTicks) && accountedTicks === ticks, 'caller ticks do not reconcile');
+  callers.sort((a, b) => b.ticks - a.ticks || String(a.generatedFunction).localeCompare(String(b.generatedFunction)));
+  return {target: {generatedFunction: `f${target}`, function: targetFunction, ticks}, callers, accountedTicks,
+    diagnosticOnly: true, resourceComparison: 'requires-control-without-caller-profiling'};
+}
+
 export function readNativeFrameProfile(source, artifact, stderr) {
   const lines = stderr.split('\n');
   const headers = lines.filter(line => line.startsWith('native-frame-profile steps='));

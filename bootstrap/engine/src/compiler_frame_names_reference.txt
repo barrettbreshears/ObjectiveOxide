@@ -1,0 +1,97 @@
+    msg checkLinkedLocalNames body: &String -> String {
+        let lines = TokenCursor.new(body);
+        let words = SourceCursor.new("");
+        while [self packagePlanHasLine: lines] {
+            let line = [lines next];
+            let closing = "";
+            let names = "";
+            if String.startsWith(line, "fn ") {
+                closing = "end";
+            }
+            if String.startsWith(line, "msg ") {
+                closing = "end_msg";
+                names = "self\n";
+            }
+            if String.equals(line, "init") {
+                closing = "end_init";
+                names = "self\n";
+            }
+            if String.isEmpty(closing) {
+
+            } else {
+                let frame = TokenBuffer.new();
+                let reads = TokenBuffer.new();
+                let initialized = String.concat(names, "");
+                let ended = false;
+                let scanning = true;
+                while scanning {
+                    if [lines isEmpty] {
+                        scanning = false;
+                    } else {
+                        let instruction = [lines next];
+                        if String.equals(instruction, closing) {
+                            ended = true;
+                            scanning = false;
+                        } else {
+                            [frame append: instruction];
+                            [words resetTo: instruction];
+                            let operation = [self packagePlanWord: words];
+                            let read = String.equals(operation, "load_local");
+                            if String.equals(operation, "send_local") { read = true; }
+                            if read {
+                                [words next];
+                                [reads append: String.concat("|", [self packagePlanWord: words])];
+                            }
+                            let parameter = String.equals(operation, "param");
+                            let declaring = String.equals(operation, "store_local");
+                            if parameter {
+                                declaring = true;
+                            }
+                            if declaring {
+                                [words next];
+                                let name = [self packagePlanWord: words];
+                                if [self hasDeclaredName: name records: names] {
+
+                                } else {
+                                    names = String.concat(names, String.concat(name, "\n"));
+                                }
+                                if parameter {
+                                    if [self hasDeclaredName: name records: initialized] {
+
+                                    } else {
+                                        initialized = String.concat(initialized, String.concat(name, "\n"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if ended {
+
+                } else {
+                    return "unterminated linked bytecode frame";
+                }
+                let reading = true;
+                while reading {
+                    if [reads isEmpty] {
+                        reading = false;
+                    } else {
+                        let name = String.afterFirstChar([reads next]);
+                        if [self hasDeclaredName: name records: names] {
+
+                        } else {
+                            return String.concat("unknown linked local ", name);
+                        }
+                    }
+                }
+                let flow = CompilerLocalFlow;
+                let diagnostic = [flow checkCompact: [frame join] initial: initialized names: names];
+                if String.isEmpty(diagnostic) {
+
+                } else {
+                    return diagnostic;
+                }
+            }
+        }
+        return "";
+    }

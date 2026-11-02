@@ -1,10 +1,126 @@
 use super::*;
 
 #[test]
+fn compiler_message_scope_native_profiles_preserve_return_diagnostics_and_reuse() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program=crate::imports::load_import_program(&root.join("compiler-message-returns.oox")).unwrap();
+        let reference=include_str!("../../../compiler-message-returns.oox").replace("import \"compiler/ooxc.oox\";", "").replace("class NativeMessageReturnCheck", "class ScopeReference").replace("[compiler validationMessageScopeAt: cursor]", "[compiler validationScopeTokenAt: token cursor: cursor]");
+        program.items.extend(Parser::new(&reference).unwrap().parse_program().unwrap().items);
+        let driver=r#"fn main() {
+            let compiler = OxCompiler target: "oox-ir";
+            let baseline = OxCompiler target: "oox-ir";
+            let current = NativeMessageReturnCheck;
+            let reference = ScopeReference;
+            let inputs = Json.parse(File.read(Config.get("input")));
+            let index = 0;
+            let accepted = 0;
+            let refused = 0;
+            while Number.isPositive(Number.subtract(30, index)) {
+                let source = [inputs string: Number.toString(index)];
+                let tokens = [compiler lex: String.concat(source, "")];
+                let oldTokens = [baseline lex: String.concat(source, "")];
+                let initial = [compiler checkLinkedTokens: String.concat(tokens, "")];
+                let oldInitial = [baseline checkLinkedTokens: String.concat(oldTokens, "")];
+                if String.equals(initial, oldInitial) {} else {Runtime.fail("linked diagnostic mismatch");}
+                if String.isEmpty(initial) {
+                    let diagnostic = [current check: tokens compiler: compiler];
+                    let oldDiagnostic = [reference check: oldTokens compiler: baseline];
+                    if String.equals(diagnostic, oldDiagnostic) {} else {Runtime.fail("return diagnostic mismatch");}
+                    if String.isEmpty(diagnostic) {accepted = Number.add(accepted, 1);} else {refused = Number.add(refused, 1);}
+                    if String.equals(compiler.validationLocalTypeNames, baseline.validationLocalTypeNames) {} else {Runtime.fail("local bindings mismatch");}
+                    if String.equals(compiler.validationLocalInitializerNames, baseline.validationLocalInitializerNames) {} else {Runtime.fail("initializer names mismatch");}
+                } else {Runtime.fail("fixture did not reach return checking");}
+                index = Number.add(index, 1);
+            }
+            if Number.isPositive(accepted) {} else {Runtime.fail("no accepted fixture");}
+            if Number.isPositive(refused) {} else {Runtime.fail("no refused fixture");}
+            println("ok");
+        }"#;
+        program.items.retain(|item| !matches!(item,Item::Function(f) if f.name=="main"));
+        program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        program.items.retain(|item| !matches!(item,Item::Protocol(_)));
+        let summary=compiler_bytecode_summary(&program);
+        let bytecode=format!("oox-bytecode 1\nmodule message-scope.oox\ncapability filesystem\ncapability configuration\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+        let backend=crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+        let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();
+        let emitter=vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+        let BytecodeValue::String(code)=vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else {panic!("expected C")};
+        assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");drop(vm);
+        let mut cases=Vec::new();
+        for value in ["1","true","\"text\""] {for result in ["Number","Bool","String"] {for body in ["let x=VALUE; return x;","let x=VALUE; if true {let x=false;} return x;","let x=VALUE; let alias=x; x=VALUE; return alias;"] {
+            cases.push(format!("class C {{msg value -> {result} {{{}}}}}",body.replace("VALUE",value)));
+        }}}
+        cases.push("class C {msg value -> Number {let x=1; return x;}}".into());
+        cases.push("class C {msg value -> Number {let x=1; return x;}}".into());
+        cases.push("class C {msg value -> Number {let x=true; return x;}}".into());
+        assert_eq!(cases.len(),30);
+        let input=cases.iter().enumerate().map(|(index,value)|(index.to_string(),serde_json::Value::String(value.clone()))).collect::<serde_json::Map<String,serde_json::Value>>();
+        let dir=env::temp_dir().join(format!("oxide-message-scope-{}-{}",std::process::id(),now_epoch_ms()));fs::create_dir(&dir).unwrap();fs::write(dir.join("test.c"),&code).unwrap();fs::write(dir.join("input"),serde_json::to_vec(&input).unwrap()).unwrap();
+        for sanitized in [false,true] {
+            let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
+            if sanitized {cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]);}
+            if cfg!(target_os="linux") && code.contains("#define OOX_LINK_CRYPTO 1\n") {cc.arg("-lcrypto");}
+            let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+            let result=std::process::Command::new(&binary).args(["--resource-profile","compiler","--config","input","input","--source","input"]).arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();
+            assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n");
+            eprintln!("native message scope sanitized={sanitized} source_cases={}",cases.len());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn compiler_message_scope_capture_matches_general_scope_without_initializer_index() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let source=include_str!("../../../compiler/ooxc.oox");
+        let program=Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+        let compiler=vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut inputs=vec![String::new(),"\n\r\n\0\n雪".into(),"rbrace\nlbrace\nrbrace".into(),"lbrace\nlet\nident x\neq\nnumber 1\n".into()];
+        for text in [
+            "msg value -> Number {let x=1; if true {let x=false;} return x;}",
+            "msg value -> Number {let x=Function.invokeAs(witness, handler, context); return x;}",
+            "msg value -> Number {let x=Function.invokeAsElse(witness, handler, fallback, context); return x;}",
+            "msg value -> Number {let x=1; let x=false; while true {let y=2;} return x;}",
+        ] {
+            let BytecodeValue::String(tokens)=vm.send_bytecode_message(compiler.clone(),"lex:",vec![BytecodeValue::String(text.into())]).unwrap() else {panic!("expected tokens")};
+            inputs.push(tokens.clone());inputs.push(tokens.replace('\n',"\r\n"));
+            for count in [1,3,7,11] {inputs.push(tokens.lines().take(count).collect::<Vec<_>>().join("\n"));}
+        }
+        let pressure=format!("lbrace\n{}rbrace\nident after", "let\nident x\neq\nnumber 1\nsemicolon\n".repeat(256));
+        inputs.push(pressure.clone());
+        let mut costs=[0,0];let mut cases=0;
+        for input in &inputs {for skip in [0,1,3] {
+            let mut snapshots=Vec::new();
+            for side in 0..2 {
+                let cursor=BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue {tokens:input.lines().map(str::to_owned).collect(),cursor:0})));
+                vm.send_bytecode_message(cursor.clone(),"advance:",vec![BytecodeValue::Number(skip)]).unwrap();
+                vm.instruction_steps=0;vm.execution_started_at=Instant::now();
+                let result=if side==0 {vm.send_bytecode_message(compiler.clone(),"validationScopeTokenAt:cursor:",vec![BytecodeValue::String("msg".into()),cursor.clone()])} else {vm.send_bytecode_message(compiler.clone(),"validationMessageScopeAt:",vec![cursor.clone()])}.unwrap();
+                if input==&pressure && skip==0 {costs[side]=vm.instruction_steps;}
+                snapshots.push(vec![result,vm.send_bytecode_message(cursor.clone(),"position",vec![]).unwrap(),vm.send_bytecode_message(cursor.clone(),"remaining",vec![]).unwrap(),vm.send_bytecode_message(cursor,"previous",vec![]).unwrap(),vm.bytecode_object_field(compiler.clone(),"validationLocalScope").unwrap()]);
+                if side==1 {
+                    assert_eq!(vm.bytecode_object_field(compiler.clone(),"validationLocalInitializerNames").unwrap(),BytecodeValue::String(String::new()));
+                    let BytecodeValue::Json(index)=vm.bytecode_object_field(compiler.clone(),"validationLocalInitializers").unwrap() else {panic!("expected object")};
+                    assert_eq!(*index.borrow(),serde_json::json!({}));
+                }
+            }
+            assert_eq!(snapshots[0],snapshots[1],"skip={skip} tokens={input:?}");cases+=1;
+        }}
+        assert!(costs[1]*2<costs[0],"scope costs={costs:?}");
+        eprintln!("message scope cases={cases} costs={costs:?}");
+    }).unwrap().join().unwrap();
+}
+
+#[test]
 fn compiler_message_local_refresh_cache_preserves_diagnostics_scopes_and_reuse() {
     thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
         let text=include_str!("../../../compiler-message-returns.oox");
         let mut reference=text.replace("import \"compiler/ooxc.oox\";\n","").replace("class NativeMessageReturnCheck", "class RefreshReference");
+        reference=reference.replace("[compiler validationMessageScopeAt: cursor]", "[compiler validationScopeTokenAt: token cursor: cursor]");
         // Freeze the former row-by-row walks as well as the uncached refresh.
         // This compares diagnostics and local state across scope and object reuse.
         reference=reference.replace("            [cursor advanceUntil: \"class\\nprotocol\\nmsg\"];\n", "");

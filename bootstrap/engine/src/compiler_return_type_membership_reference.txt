@@ -1,0 +1,40 @@
+    msg hasDeclaredName name: &String records entries: &String -> Bool {
+        let canonical = true;
+        if String.isEmpty(name) {
+            canonical = false;
+        } else {
+            if String.equals(name, String.firstLine(entries)) { return true; }
+        }
+        if String.contains(name, "\n") {
+            canonical = false;
+        }
+        if String.contains(name, "\r") {
+            canonical = false;
+        }
+        if String.contains(entries, "\r") {
+            canonical = false;
+        }
+        if canonical {
+            let framed = String.concat("\n", String.concat(name, "\n"));
+            let bytes = Bytes.fromUtf8(entries);
+            let length = Bytes.length(bytes);
+            if Number.isPositive(length) {
+                if String.equals(Number.toString(Bytes.at(bytes, Number.subtract(length, 1))), "10") {
+                    return String.contains(entries, framed);
+                }
+            }
+            return String.contains(String.concat(entries, "\n"), framed);
+        }
+        let records = TokenCursor.new(entries);
+        let scanning = true;
+        while scanning {
+            if [records isEmpty] {
+                return false;
+            }
+            let candidate = [records next];
+            if String.equals(name, candidate) {
+                return true;
+            }
+        }
+        return false;
+    }

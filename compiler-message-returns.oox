@@ -50,7 +50,7 @@ class NativeMessageReturnCheck {
             }
             if String.equals(token, "msg") {
                 let name = [compiler identifierName: [cursor next]];
-                [compiler validationScopeTokenAt: token cursor: cursor];
+                [compiler validationMessageScopeAt: cursor];
                 let scope = String.concat(compiler.validationLocalScope, "");
                 if String.isEmpty(scope) {} else {
                     let expected = [compiler returnTypeFrom: scope];

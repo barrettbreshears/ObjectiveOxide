@@ -14,9 +14,87 @@ import "call-frames.oox";
 
 import "value-sizes.oox";
 
+import "signature-types.oox";
+
 fn scalarTimeRandomUnavailable(context: &mut Json, value: &mut Json) {}
 
+class ScalarByteEntry {
+    var id: Number;
+    var value0: Bytes;
+    var value1: Bytes;
+    var value2: Bytes;
+    var value3: Bytes;
+    var value4: Bytes;
+    var value5: Bytes;
+    var value6: Bytes;
+    var value7: Bytes;
+    var previous: ScalarByteEntry;
+
+    init id: Number {
+        self.id = id;
+        self.value0 = Bytes.empty();
+        self.value1 = Bytes.empty();
+        self.value2 = Bytes.empty();
+        self.value3 = Bytes.empty();
+        self.value4 = Bytes.empty();
+        self.value5 = Bytes.empty();
+        self.value6 = Bytes.empty();
+        self.value7 = Bytes.empty();
+    }
+
+    msg put slot: Number value value: &Bytes {
+        let key = Number.toString(slot);
+        if String.equals(key, "0") { self.value0 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "1") { self.value1 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "2") { self.value2 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "3") { self.value3 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "4") { self.value4 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "5") { self.value5 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "6") { self.value6 = Bytes.concat(value, Bytes.empty()); }
+        if String.equals(key, "7") { self.value7 = Bytes.concat(value, Bytes.empty()); }
+    }
+
+    msg get slot: Number -> Bytes {
+        let key = Number.toString(slot);
+        if String.equals(key, "0") { return self.value0; }
+        if String.equals(key, "1") { return self.value1; }
+        if String.equals(key, "2") { return self.value2; }
+        if String.equals(key, "3") { return self.value3; }
+        if String.equals(key, "4") { return self.value4; }
+        if String.equals(key, "5") { return self.value5; }
+        if String.equals(key, "6") { return self.value6; }
+        return self.value7;
+    }
+
+    msg link previous: ScalarByteEntry {
+        self.previous = previous;
+    }
+}
+
+class ScalarByteFile {
+    var path: String;
+    var content: Bytes;
+    var previous: ScalarByteFile;
+    var linked: Bool = false;
+
+    init path: &String, content: &Bytes {
+        self.path = String.concat(path, "");
+        self.content = Bytes.concat(content, Bytes.empty());
+    }
+
+    msg link previous: ScalarByteFile {
+        self.previous = previous;
+        self.linked = true;
+    }
+}
+
 class ScalarVm {
+    var byteFiles: ScalarByteFile;
+    var byteFileCount: Number;
+    var byteFileBytes: Number;
+    var byteValues: ScalarByteEntry;
+    var byteRecords: Number;
+    var byteCharacters: Number;
     var clockProvider: Function;
 
     var identifierProvider: Function;
@@ -152,7 +230,7 @@ class ScalarVm {
 
     var maxBufferCharacters: Number;
 
-    var cursors: String;
+    var cursors: Json;
 
     var sourceCursorHead: SourceCursorEntry;
 
@@ -175,6 +253,12 @@ class ScalarVm {
     var maxJsonArrays: Number;
 
     init limit: Number {
+        self.byteFiles = ScalarByteFile path: "" content: Bytes.empty();
+        self.byteFileCount = 0;
+        self.byteFileBytes = 0;
+        self.byteValues = ScalarByteEntry id: 0;
+        self.byteRecords = 0;
+        self.byteCharacters = 0;
         self.clockProvider = scalarTimeRandomUnavailable;
         self.identifierProvider = scalarTimeRandomUnavailable;
         self.timeRandomContext = Json.object();
@@ -243,7 +327,7 @@ class ScalarVm {
         self.nextBuffer = 1;
         self.maxBuffers = 1024;
         self.maxBufferCharacters = 65536;
-        self.cursors = "";
+        self.cursors = Json.object();
         self.sourceCursorHead = SourceCursorEntry id: 0 source: "";
         self.nextCursor = 1;
         self.maxCursors = 1024;
@@ -791,6 +875,9 @@ class ScalarVm {
     msg display: &String -> String {
         let record = Json.parse(value);
         let kind = [record string: "kind"];
+        if String.equals(kind, "result_ok") { return "<Result.ok>"; }
+        if String.equals(kind, "result_err") { return "<Result.err>"; }
+        if String.equals(kind, "function") { return String.concat("<Function ", String.concat([record string: "name"], ">")); }
         if String.equals(kind, "json_scalar") {
             let scalar = Json.parse([self jsonRecord: value]);
             return [scalar string: "fragment"];
@@ -814,6 +901,12 @@ class ScalarVm {
                 return "true";
             }
             return "false";
+        }
+        let byteValue = String.equals(kind, "bytes_utf8");
+        if String.equals(kind, "bytes") { byteValue = true; }
+        if byteValue {
+            let bytes = [self byteValue: record target: "Bytes.display"];
+            return String.concat("<Bytes ", String.concat(Number.toString(Bytes.length(bytes)), ">"));
         }
         if String.equals(kind, "object") {
             return String.concat("<Object #", String.concat(Number.toString([record number: "id"]), ">"));
@@ -842,7 +935,175 @@ class ScalarVm {
         return "{\"kind\":\"unit\"}";
     }
 
+    msg byteHead -> ScalarByteEntry {
+        return self.byteValues;
+    }
+
+    msg byteValue operand: &Json target target: &String -> Bytes {
+        if String.equals([operand string: "kind"], "bytes_utf8") {
+            return Bytes.fromUtf8([operand string: "value"]);
+        }
+        if String.equals([operand string: "kind"], "bytes") {
+            let id = [operand number: "id"];
+            if [self not: Number.isPositive(id)] {
+                [self fail: "scalar Bytes reference is unavailable"];
+                return Bytes.empty();
+            }
+            if Number.isPositive(Number.subtract(id, self.byteRecords)) {
+                [self fail: "scalar Bytes reference is unavailable"];
+                return Bytes.empty();
+            }
+            let entry = [self byteHead];
+            while Number.isPositive(entry.id) {
+                if [self not: Number.isPositive(Number.subtract(entry.id, id))] {
+                    return [entry get: Number.subtract(id, entry.id)];
+                }
+                entry = entry.previous;
+            }
+            [self fail: "scalar Bytes reference is unavailable"];
+        } else {
+            [self fail: String.concat("scalar ", String.concat(target, " expected Bytes argument"))];
+        }
+        return Bytes.empty();
+    }
+
+    msg pushBytes value: &Bytes {
+        if [self not: String.isEmpty(self.error)] { return; }
+        if Number.isPositive(Number.subtract(self.byteRecords, 1023)) {
+            [self fail: "scalar Bytes record budget exceeded"];
+            return;
+        }
+        let size = Bytes.length(value);
+        if Number.isPositive(Number.subtract(size, Number.subtract(8388608, self.byteCharacters))) {
+            [self fail: "scalar Bytes retained byte budget exceeded"];
+            return;
+        }
+        let id = Number.add(self.byteRecords, 1);
+        let reference = Json.object();
+        [reference setString: "kind" value: "bytes"];
+        [reference setNumber: "id" value: id];
+        [self push: [reference encode]];
+        if [self not: String.isEmpty(self.error)] { return; }
+        let slot = Number.bitAnd(self.byteRecords, 7);
+        if String.equals(Number.toString(slot), "0") {
+            let entry = ScalarByteEntry id: id;
+            [entry link: [self byteHead]];
+            [entry put: slot value: value];
+            self.byteValues = entry;
+        } else {
+            let entry = [self byteHead];
+            [entry put: slot value: value];
+        }
+        self.byteRecords = id;
+        self.byteCharacters = Number.add(self.byteCharacters, size);
+    }
+
+    msg callBytes target: &String {
+        if String.equals(target, "Bytes.empty 0") {
+            [self pushBytes: Bytes.empty()];
+            return;
+        }
+        if String.equals(target, "Bytes.fromByte 1") {
+            let operand = Json.parse([self pop]);
+            if String.equals([operand string: "kind"], "number") {
+                let byte = [operand number: "value"];
+                let valid = Number.isPositive(byte);
+                if String.equals(Number.toString(byte), "0") { valid = true; }
+                if valid {
+                    if Number.isPositive(Number.subtract(byte, 255)) { valid = false; }
+                }
+                if valid { [self pushBytes: Bytes.fromByte(byte)]; }
+                else { [self fail: "scalar Bytes.fromByte requires 0..255"]; }
+            } else { [self fail: "scalar Bytes.fromByte expected Number argument"]; }
+            return;
+        }
+        if String.equals(target, "Bytes.sha256 1") {
+            let operand = Json.parse([self pop]);
+            let bytes = [self byteValue: operand target: "Bytes.sha256"];
+            if String.isEmpty(self.error) { [self push: [self stringValue: Bytes.sha256(bytes)]]; }
+            return;
+        }
+        let bytePair = String.equals(target, "Bytes.concat 2");
+        if String.equals(target, "Bytes.hmacSha256 2") { bytePair = true; }
+        let byteVerify = String.equals(target, "Bytes.verifyHmacSha256 3");
+        if byteVerify { bytePair = true; }
+        if bytePair {
+            let signature = Bytes.empty();
+            if byteVerify {
+                let operand = Json.parse([self pop]);
+                signature = [self byteValue: operand target: "Bytes.verifyHmacSha256"];
+            }
+            let rightOperand = Json.parse([self pop]);
+            let leftOperand = Json.parse([self pop]);
+            let name = "Bytes.concat";
+            if String.equals(target, "Bytes.hmacSha256 2") { name = "Bytes.hmacSha256"; }
+            if byteVerify { name = "Bytes.verifyHmacSha256"; }
+            let right = [self byteValue: rightOperand target: name];
+            let left = [self byteValue: leftOperand target: name];
+            if String.isEmpty(self.error) {
+                if byteVerify { [self pushBool: Bytes.verifyHmacSha256(left, right, signature)]; }
+                else {
+                    if String.equals(target, "Bytes.concat 2") {
+                        if Number.isPositive(Number.subtract(Bytes.length(right), Number.subtract(8388608, Bytes.length(left)))) {
+                            [self fail: "scalar Bytes composition byte budget exceeded"];
+                        } else { [self pushBytes: Bytes.concat(left, right)]; }
+                    } else { [self pushBytes: Bytes.hmacSha256(left, right)]; }
+                }
+            }
+            return;
+        }
+        if String.equals(target, "Bytes.fromUtf8 1") {
+            let operand = Json.parse([self pop]);
+            if String.equals([operand string: "kind"], "string") {
+                [operand setString: "kind" value: "bytes_utf8"];
+                [self push: [operand encode]];
+            } else {
+                [self fail: "scalar Bytes.fromUtf8 expected String argument"];
+            }
+            return;
+        }
+        if String.equals(target, "Bytes.length 1") {
+            let operand = Json.parse([self pop]);
+            let bytes = [self byteValue: operand target: "Bytes.length"];
+            if String.isEmpty(self.error) { [self pushNumber: Bytes.length(bytes)]; }
+            return;
+        }
+        if String.equals(target, "Bytes.at 2") {
+            let index = Json.parse([self pop]);
+            let operand = Json.parse([self pop]);
+            let bytes = [self byteValue: operand target: "Bytes.at"];
+            if String.isEmpty(self.error) {
+                if String.equals([index string: "kind"], "number") {
+                    let position = [index number: "value"];
+                    let nonnegative = Number.isPositive(position);
+                    if String.equals(Number.toString(position), "0") {
+                        nonnegative = true;
+                    }
+                    if nonnegative {
+                        if Number.isPositive(Number.subtract(Bytes.length(bytes), position)) {
+                            [self pushNumber: Bytes.at(bytes, position)];
+                            return;
+                        }
+                    }
+                    [self fail: "scalar Bytes.at index out of bounds"];
+                } else {
+                    [self fail: "scalar Bytes.at expected Number index"];
+                }
+            } else {
+                [self fail: "scalar Bytes.at expected Bytes argument"];
+            }
+            return;
+        }
+        [self fail: String.concat("unsupported scalar call: ", target)];
+    }
+
     msg call target: &String {
+        if String.equals(target, "Result.ok 1") { [self wrapResult: true]; return; }
+        if String.equals(target, "Result.err 1") { [self wrapResult: false]; return; }
+        if String.startsWith(target, "Bytes.") {
+            [self callBytes: target];
+            return;
+        }
         if String.equals(target, "Runtime.fail 1") {
             let operand = Json.parse([self pop]);
             if String.isEmpty(self.error) {
@@ -889,6 +1150,14 @@ class ScalarVm {
         }
         if String.equals(target, "File.read 1") {
             [self fileCall: true];
+            return;
+        }
+        if String.equals(target, "File.readBytes 1") {
+            [self fileBytesCall: true];
+            return;
+        }
+        if String.equals(target, "File.existsBytes 1") {
+            [self fileBytesCall: false];
             return;
         }
         if String.equals(target, "File.readArtifact 1") {
@@ -949,6 +1218,10 @@ class ScalarVm {
         }
         if String.equals(target, "Number.parse 1") {
             [self parseNumber];
+            return;
+        }
+        if String.equals(target, "Number.parseOr 2") {
+            [self parseNumberOr];
             return;
         }
         if String.equals(target, "Number.toString 1") {
@@ -1109,6 +1382,27 @@ class ScalarVm {
         [self fail: String.concat("unsupported scalar call: ", target)];
     }
 
+    msg wrapResult success: Bool {
+        let payload = [self pop];
+        if [self not: String.isEmpty(self.error)] { return; }
+        let record = Json.parse(payload);
+        let kind = [record string: "kind"];
+        let depth = 1;
+        if String.equals(kind, "result_ok") { depth = Number.add([record number: "depth"], 1); }
+        if String.equals(kind, "result_err") { depth = Number.add([record number: "depth"], 1); }
+        if Number.isPositive(Number.subtract(depth, 32)) { [self fail: "scalar Result nesting budget exceeded"]; return; }
+        let tag = "result_err";
+        if success { tag = "result_ok"; }
+        let prefix = String.concat("{\"kind\":\"", String.concat(tag, String.concat("\",\"depth\":", String.concat(Number.toString(depth), ",\"value\":"))));
+        let overhead = Number.add(Bytes.length(Bytes.fromUtf8(prefix)), 2);
+        let available = Number.subtract(self.maxStackCharacters, self.totalStackCharacters);
+        let size = [self.valueSizes measure: payload ceiling: Number.subtract(available, overhead)];
+        if Number.isPositive(Number.subtract(0, size)) { [self fail: "scalar stack character budget exceeded"]; return; }
+        let bytes = Number.add(Number.subtract(overhead, 1), Bytes.length(Bytes.fromUtf8(payload)));
+        if Number.isPositive(Number.subtract(bytes, 8388608)) { [self fail: "scalar Result byte budget exceeded"]; return; }
+        [self pushSized: String.concat(prefix, String.concat(payload, "}")) characters: Number.add(size, overhead)];
+    }
+
     msg decimalDigit character: &String -> Number {
         let digits = SourceCursor.new("0123456789");
         let value = 0;
@@ -1130,7 +1424,31 @@ class ScalarVm {
             [self fail: "scalar Number.parse expected String argument"];
             return;
         }
-        let input = SourceCursor.new([operand string: "value"]);
+        [self parseInteger: [operand string: "value"] fallback: 0 tolerant: false];
+    }
+
+    msg parseNumberOr {
+        let fallback = Json.parse([self pop]);
+        let operand = Json.parse([self pop]);
+        if [self not: String.isEmpty(self.error)] { return; }
+        if [self not: String.equals([operand string: "kind"], "string")] {
+            [self fail: "scalar Number.parseOr expected String source"];
+            return;
+        }
+        if [self not: String.equals([fallback string: "kind"], "number")] {
+            [self fail: "scalar Number.parseOr expected Number fallback"];
+            return;
+        }
+        [self parseInteger: [operand string: "value"] fallback: [fallback number: "value"] tolerant: true];
+    }
+
+    msg invalidInteger fallback: Number tolerant tolerant: Bool {
+        if tolerant { [self pushNumber: fallback]; }
+        else { [self fail: "scalar Number.parse requires an integer string"]; }
+    }
+
+    msg parseInteger text: &String fallback fallback: Number tolerant tolerant: Bool {
+        let input = SourceCursor.new(text);
         let negative = false;
         if String.equals([input peek], "-") {
             negative = true;
@@ -1141,7 +1459,7 @@ class ScalarVm {
             }
         }
         if [input isEmpty] {
-            [self fail: "scalar Number.parse requires an integer string"];
+            [self invalidInteger: fallback tolerant: tolerant];
             return;
         }
         let significant = TokenBuffer.new();
@@ -1150,13 +1468,13 @@ class ScalarVm {
             let character = [input next];
             let digit = [self decimalDigit: character];
             if Number.isPositive(Number.subtract(0, digit)) {
-                [self fail: "scalar Number.parse requires an integer string"];
+                [self invalidInteger: fallback tolerant: tolerant];
                 return;
             }
             if Number.isPositive(Number.add(count, digit)) {
                 count = Number.add(count, 1);
                 if Number.isPositive(Number.subtract(count, 19)) {
-                    [self fail: "scalar Number.parse requires an integer string"];
+                    [self invalidInteger: fallback tolerant: tolerant];
                     return;
                 }
                 [significant append: character];
@@ -1186,7 +1504,7 @@ class ScalarVm {
                 }
             }
             if Number.isPositive(comparison) {
-                [self fail: "scalar Number.parse requires an integer string"];
+                [self invalidInteger: fallback tolerant: tolerant];
                 return;
             }
         }
@@ -1505,7 +1823,68 @@ class ScalarVm {
     }
 
     msg source path: &String content content: &String -> String {
+        if Number.isPositive(self.byteFileCount) {
+            let diagnostic = [self.sourceFiles validate: path];
+            if [self not: String.isEmpty(diagnostic)] { return diagnostic; }
+            let previous = [self byteFile: path];
+            if previous.linked { return "duplicate source grant"; }
+            if [self.sourceFiles exists: path] {} else {
+                let limit = self.sourceFiles.entries.maxBindings;
+                if Number.isPositive(limit) {
+                    if [self not: Number.isPositive(Number.subtract(limit, Number.add(self.sourceFiles.entries.count, self.byteFileCount)))] {
+                        return "settings binding budget exceeded";
+                    }
+                }
+            }
+        }
         return [self.sourceFiles grant: path content: content];
+    }
+
+    msg byteFileHead -> ScalarByteFile {
+        return self.byteFiles;
+    }
+
+    msg byteFile path: &String -> ScalarByteFile {
+        let entry = [self byteFileHead];
+        let searching = true;
+        while searching {
+            if entry.linked {
+                if String.equals(entry.path, path) { searching = false; }
+                else { entry = entry.previous; }
+            } else { searching = false; }
+        }
+        return entry;
+    }
+
+    msg sourceBytes path: &String content content: &Bytes -> String {
+        let diagnostic = [self.sourceFiles validate: path];
+        if [self not: String.isEmpty(diagnostic)] { return diagnostic; }
+        if [self.sourceFiles exists: path] { return "duplicate source grant"; }
+        let limit = self.sourceFiles.entries.maxBindings;
+        if [self not: Number.isPositive(limit)] { return "settings binding limit must be positive"; }
+        let previous = [self byteFile: path];
+        let oldBytes = 0;
+        if previous.linked { oldBytes = Bytes.length(previous.content); }
+        else {
+            if [self not: Number.isPositive(Number.subtract(limit, Number.add(self.sourceFiles.entries.count, self.byteFileCount)))] {
+                return "settings binding budget exceeded";
+            }
+        }
+        let retained = Number.subtract(self.byteFileBytes, oldBytes);
+        let size = Bytes.length(content);
+        if Number.isPositive(Number.subtract(size, Number.subtract(8388608, retained))) {
+            return "source byte budget exceeded";
+        }
+        if previous.linked {
+            previous.content = Bytes.concat(content, Bytes.empty());
+        } else {
+            let entry = ScalarByteFile path: path content: content;
+            [entry link: [self byteFileHead]];
+            self.byteFiles = entry;
+            self.byteFileCount = Number.add(self.byteFileCount, 1);
+        }
+        self.byteFileBytes = Number.add(retained, size);
+        return "";
     }
 
     msg sourceLimits files: Number characters characters: Number {
@@ -1561,6 +1940,11 @@ class ScalarVm {
         let result = "";
         let present = false;
         if reading {
+            let raw = [self byteFile: path];
+            if raw.linked {
+                [self fail: "scalar File: source grant is not text"];
+                return;
+            }
             result = [self.sourceFiles read: path];
         } else {
             present = [self.sourceFiles exists: path];
@@ -1575,6 +1959,33 @@ class ScalarVm {
         } else {
             [self pushBool: present];
         }
+    }
+
+    msg fileBytesCall reading: Bool {
+        let operand = Json.parse([self pop]);
+        if [self not: String.isEmpty(self.error)] { return; }
+        if [self not: String.equals([operand string: "kind"], "string")] {
+            [self fail: "scalar File expected String path"];
+            return;
+        }
+        let path = [operand string: "value"];
+        let diagnostic = [self.sourceFiles validate: path];
+        if [self not: String.isEmpty(diagnostic)] {
+            [self fail: String.concat("scalar File: ", diagnostic)];
+            return;
+        }
+        let raw = [self byteFile: path];
+        if raw.linked {
+            if reading { [self pushBytes: raw.content]; }
+            else { [self pushBool: true]; }
+            return;
+        }
+        if reading {
+            let content = [self.sourceFiles read: path];
+            diagnostic = [self.sourceFiles diagnostic];
+            if String.isEmpty(diagnostic) { [self pushBytes: Bytes.fromUtf8(content)]; }
+            else { [self fail: String.concat("scalar File: ", diagnostic)]; }
+        } else { [self pushBool: [self.sourceFiles exists: path]]; }
     }
 
     msg configurationLimits bindings: Number characters characters: Number {
@@ -1801,6 +2212,20 @@ class ScalarVm {
             [self finishSized: returnedValue characters: returnedCharacters];
             return;
         }
+        if String.equals(line, "try_unwrap_or_return") {
+            let value = [self pop];
+            if [self not: String.isEmpty(self.error)] { return; }
+            let record = Json.parse(value);
+            let kind = [record string: "kind"];
+            if String.equals(kind, "result_ok") {
+                let payload = [record object: "value"];
+                [self push: [payload encode]];
+            } else {
+                if String.equals(kind, "result_err") { [self finish: value]; }
+                else { [self fail: "scalar try_unwrap_or_return expected Result"]; }
+            }
+            return;
+        }
         if String.equals(line, "return_unit") {
             [self finishSized: "{\"kind\":\"unit\"}" characters: 16];
             return;
@@ -1835,6 +2260,15 @@ class ScalarVm {
         }
         if String.startsWith(line, "push_string ") {
             [self push: [self scalar: "string" literal: [self instructionAfterTwelve: line]]];
+            return;
+        }
+        if String.startsWith(line, "push_function ") {
+            let name = [self tail: line];
+            if String.isEmpty([self functionRecord: name]) { [self fail: String.concat("unknown scalar function: ", name)]; return; }
+            let value = Json.object();
+            [value setString: "kind" value: "function"];
+            [value setString: "name" value: name];
+            [self push: [value encode]];
             return;
         }
         if String.startsWith(line, "load_const ") {
@@ -2228,6 +2662,48 @@ class ScalarVm {
         }
     }
 
+    msg functionMessage target: &String receiver receiver: &Json arguments arguments: &String {
+        let declarationText = [self functionRecord: [receiver string: "name"]];
+        if String.isEmpty(declarationText) { [self fail: "unknown scalar function reference"]; return; }
+        let declaration = Json.parse(declarationText);
+        let signature = "";
+        if [declaration has: "signature"] { signature = [declaration string: "signature"]; }
+        if String.isEmpty(signature) {} else { let metadata = Json.parse(signature); signature = [metadata encode]; }
+        if String.equals(target, "signature 0") { [self push: [self stringValue: signature]]; return; }
+        let selector = SourceCursor.new([self head: target]);
+        let initial = [selector takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+        let borrowed = String.equals(initial, "invokeBorrowed");
+        let valid = String.equals(initial, "invoke");
+        if borrowed { valid = true; }
+        let count = 0;
+        if [selector isEmpty] {} else {
+            if String.equals([selector next], ":") { count = 1; } else { valid = false; }
+            while [self not: [selector isEmpty]] {
+                if String.equals([selector takeAsciiWhile: "with"], "with") {} else { valid = false; }
+                if String.equals([selector next], ":") {} else { valid = false; }
+                count = Number.add(count, 1);
+            }
+        }
+        if valid {} else { [self fail: "unsupported scalar Function selector"]; return; }
+        if String.equals(Number.toString(count), [self tail: target]) {} else { [self fail: "scalar Function invocation arity mismatch"]; return; }
+        if borrowed {
+            if String.isEmpty(signature) { [self fail: "scalar Function borrowed invocation requires declared signature"]; return; }
+            let metadata = Json.parse(signature);
+            let types = TokenCursor.new([metadata string: "parameters"]);
+            while [self not: [types isEmpty]] {
+                if String.startsWith([types next], "&") {} else { [self fail: "scalar Function borrowed invocation requires borrowed parameters"]; return; }
+            }
+        }
+        let values = TokenCursor.new(arguments);
+        let index = count;
+        while Number.isPositive(index) {
+            index = Number.subtract(index, 1);
+            [self push: [values tokenAt: index]];
+            if [self not: String.isEmpty(self.error)] { return; }
+        }
+        [self invoke: declarationText arity: Number.toString(count)];
+    }
+
     msg send target: &String receiver suppliedReceiver: &String {
         let arityText = [self tail: target];
         let arity = Number.parseOr(arityText, Number.subtract(0, 1));
@@ -2253,6 +2729,28 @@ class ScalarVm {
             receiver = [self pop];
         }
         let reference = Json.parse(receiver);
+        if String.equals([reference string: "kind"], "function") {
+            [self functionMessage: target receiver: reference arguments: [arguments join]];
+            return;
+        }
+        let resultKind = [reference string: "kind"];
+        let resultValue = String.equals(resultKind, "result_ok");
+        if String.equals(resultKind, "result_err") { resultValue = true; }
+        if resultValue {
+            let selector = [self head: target];
+            if String.equals(target, "isOk 0") { [self pushBool: String.equals(resultKind, "result_ok")]; return; }
+            if String.equals(target, "isErr 0") { [self pushBool: String.equals(resultKind, "result_err")]; return; }
+            let selected = String.equals(target, "valueOr: 1");
+            if String.equals(target, "errorOr: 1") { selected = true; }
+            if selected {
+                let useValue = String.equals(selector, "valueOr:");
+                let matching = String.equals(resultKind, "result_ok");
+                if useValue {} else { matching = String.equals(resultKind, "result_err"); }
+                if matching { let payload = [reference object: "value"]; [self push: [payload encode]]; }
+                else { [self push: String.firstLine([arguments join])]; }
+            } else { [self fail: String.concat("unsupported scalar Result selector: ", target)]; }
+            return;
+        }
         if String.equals([reference string: "kind"], "json_scalar") {
             if String.equals([self head: target], "has:") {
                 [self fail: "scalar JSON key presence requires object"];
@@ -2886,14 +3384,14 @@ class ScalarVm {
         let reference = Json.object();
         [reference setString: "kind" value: kind];
         [reference setNumber: "id" value: self.nextCursor];
-        self.cursors = String.concat(Number.toString(self.nextCursor), String.concat("\n", String.concat([cursor encode], String.concat("\n", self.cursors))));
+        [self.cursors setString: Number.toString(self.nextCursor) value: [cursor encode]];
         self.nextCursor = Number.add(self.nextCursor, 1);
         [self push: [reference encode]];
     }
 
     msg cursorRecord referenceText: &String -> String {
         let reference = Json.parse(referenceText);
-        let record = [self lookup: Number.toString([reference number: "id"]) records: self.cursors];
+        let record = [self.cursors string: Number.toString([reference number: "id"])];
         if String.isEmpty(record) {
             [self fail: "unknown scalar cursor"];
             return "{\"items\":\"\",\"count\":0,\"cursor\":0}";
@@ -3076,7 +3574,7 @@ class ScalarVm {
             [entry.cursor resetTo: replacement];
             [cursor setNumber: "cursor" value: 0];
             [cursor setNumber: "count" value: characterCount];
-            self.cursors = [self replaceRecord: id records: self.cursors value: [cursor encode]];
+            [self.cursors setString: id value: [cursor encode]];
             [self pushUnit];
             return;
         }
@@ -3105,7 +3603,7 @@ class ScalarVm {
             }
             let result = [entry.cursor takeAsciiWhile: alphabet];
             [cursor setNumber: "cursor" value: [entry.cursor position]];
-            self.cursors = [self replaceRecord: id records: self.cursors value: [cursor encode]];
+            [self.cursors setString: id value: [cursor encode]];
             [self push: [self stringValue: result]];
             return;
         }
@@ -3150,7 +3648,7 @@ class ScalarVm {
                 } else { scanning = false; }
             }
             [cursor setNumber: "cursor" value: position];
-            self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            [self.cursors setString: Number.toString([reference number: "id"]) value: [cursor encode]];
             [self pushNumber: Number.subtract(position, start)];
             return;
         }
@@ -3180,7 +3678,7 @@ class ScalarVm {
                 } else { scanning = false; }
             }
             [cursor setNumber: "cursor" value: position];
-            self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            [self.cursors setString: Number.toString([reference number: "id"]) value: [cursor encode]];
             [self push: [self stringValue: [captured join]]];
             return;
         }
@@ -3206,7 +3704,7 @@ class ScalarVm {
                 } else { scanning = false; }
             }
             [cursor setNumber: "cursor" value: position];
-            self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+            [self.cursors setString: Number.toString([reference number: "id"]) value: [cursor encode]];
             [self pushNumber: Number.subtract(position, start)];
             return;
         }
@@ -3229,7 +3727,7 @@ class ScalarVm {
             }
             if Number.isPositive(offset) {
                 [cursor setNumber: "cursor" value: Number.add(position, offset)];
-                self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+                [self.cursors setString: Number.toString([reference number: "id"]) value: [cursor encode]];
             }
             [self pushNumber: offset];
             return;
@@ -3254,7 +3752,7 @@ class ScalarVm {
             if String.equals(selector, "next") {
                 if Number.isPositive(Number.subtract(count, position)) {
                     [cursor setNumber: "cursor" value: Number.add(position, 1)];
-                    self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+                    [self.cursors setString: Number.toString([reference number: "id"]) value: [cursor encode]];
                 }
             }
             [self pushSourceCharacter: character];
@@ -3271,7 +3769,7 @@ class ScalarVm {
         if String.equals(selector, "next") {
             if Number.isPositive(Number.subtract(count, position)) {
                 [cursor setNumber: "cursor" value: Number.add(position, 1)];
-                self.cursors = [self replaceRecord: Number.toString([reference number: "id"]) records: self.cursors value: [cursor encode]];
+                [self.cursors setString: Number.toString([reference number: "id"]) value: [cursor encode]];
             }
             [self push: value];
             return;
@@ -3627,6 +4125,10 @@ class ScalarVm {
                     return;
                 }
                 signature = [self tail: bodyLine];
+                if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(signature)), 32768)) {
+                    [self fail: "scalar function signature metadata limit exceeded"];
+                    return;
+                }
                 let metadata = Json.parse(signature);
                 let types = [metadata string: "parameters"];
                 let result = [metadata string: "result"];
@@ -3641,13 +4143,41 @@ class ScalarVm {
                     [self fail: "empty scalar function result type"];
                     return;
                 }
-                let typeCursor = TokenCursor.new(types);
-                while [self not: [typeCursor isEmpty]] {
-                    if String.isEmpty([typeCursor next]) {
+                let signatureTypes = ScalarSignatureTypes;
+                if String.contains(types, "\r") {
+                    [self fail: "invalid scalar function signature type"];
+                    return;
+                }
+                let typeBytes = Bytes.fromUtf8(types);
+                let typeLength = Bytes.length(typeBytes);
+                if Number.isPositive(typeLength) {
+                    if String.equals(Number.toString(Bytes.at(typeBytes, Number.subtract(typeLength, 1))), "10") {
                         [self fail: "empty scalar function parameter type"];
                         return;
                     }
+                }
+                let typeCursor = TokenCursor.new(types);
+                while [self not: [typeCursor isEmpty]] {
+                    let parameterType = [typeCursor next];
+                    if String.isEmpty(parameterType) {
+                        [self fail: "empty scalar function parameter type"];
+                        return;
+                    }
+                    if [signatureTypes valid: parameterType] {} else {
+                        [self fail: [signatureTypes diagnostic]];
+                        return;
+                    }
                     signatureArity = Number.add(signatureArity, 1);
+                    if Number.isPositive(Number.subtract(signatureArity, 256)) {
+                        [self fail: "scalar function signature parameter limit exceeded"];
+                        return;
+                    }
+                }
+                if String.equals(result, "()") {} else {
+                    if [signatureTypes valid: result] {} else {
+                        [self fail: [signatureTypes diagnostic]];
+                        return;
+                    }
                 }
                 bodyLine = "";
             }
@@ -3734,6 +4264,9 @@ class ScalarVm {
 
     msg execute module: &String -> String {
         [self discardFrames];
+        self.byteValues = ScalarByteEntry id: 0;
+        self.byteRecords = 0;
+        self.byteCharacters = 0;
         self.valueSizes = ValueSizes;
         self.programRecords = 0;
         self.programCharacters = 0;
@@ -3777,7 +4310,7 @@ class ScalarVm {
         self.buffers = ScalarBufferEntry id: 0 record: "";
         self.bufferIndex = ScalarBufferIndex;
         self.nextBuffer = 1;
-        self.cursors = "";
+        self.cursors = Json.object();
         self.sourceCursorHead = SourceCursorEntry id: 0 source: "";
         self.nextCursor = 1;
         self.jsonArrays = "";

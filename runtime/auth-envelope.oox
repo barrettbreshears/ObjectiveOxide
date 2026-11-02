@@ -31,6 +31,7 @@ class AuthPayload {
         }
         let alphabet = TokenCursor.new("A\nB\nC\nD\nE\nF\nG\nH\nI\nJ\nK\nL\nM\nN\nO\nP\nQ\nR\nS\nT\nU\nV\nW\nX\nY\nZ\na\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\nr\ns\nt\nu\nv\nw\nx\ny\nz\n0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n-\n_");
         let output = TokenBuffer.new();
+        let arithmetic = AuthSignature;
         let index = 0;
         let count = 0;
         let carry = 0;
@@ -56,11 +57,8 @@ class AuthPayload {
                 if String.equals(Number.toString(bits), "6") {
                     unit = 64;
                 }
-                let digit = 0;
-                while Number.isPositive(Number.subtract(carry, Number.subtract(unit, 1))) {
-                    carry = Number.subtract(carry, unit);
-                    digit = Number.add(digit, 1);
-                }
+                let digit = [arithmetic byteQuotient: carry unit: unit];
+                carry = Number.bitAnd(carry, Number.subtract(unit, 1));
                 count = Number.add(count, 1);
                 if Number.isPositive(Number.subtract(count, self.limit)) {
                     self.error = "authentication payload byte limit exceeded";
@@ -151,11 +149,8 @@ class AuthPayload {
                     byte = Number.add(byte, byte);
                     byte = Number.add(byte, byte);
                 }
-                carry = digit;
-                while Number.isPositive(Number.subtract(carry, Number.subtract(unit, 1))) {
-                    carry = Number.subtract(carry, unit);
-                    byte = Number.add(byte, 1);
-                }
+                byte = Number.add(byte, [alphabet byteQuotient: digit unit: unit]);
+                carry = Number.bitAnd(digit, Number.subtract(unit, 1));
                 output = Bytes.concat(output, Bytes.fromByte(byte));
                 phase = Number.add(phase, 1);
                 if String.equals(Number.toString(phase), "4") {

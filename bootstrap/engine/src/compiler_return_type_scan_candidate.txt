@@ -1,0 +1,11 @@
+    msg returnTypeFrom tokens: &String -> String {
+        let cursor = TokenCursor.new(tokens);
+        [cursor advanceUntil: "arrow\nlbrace\nsemicolon"];
+        if String.equals([cursor next], "arrow") {
+            let typeToken = [cursor next];
+            if String.startsWith(typeToken, "ident ") {
+                return [self identifierName: typeToken];
+            }
+        }
+        return "";
+    }

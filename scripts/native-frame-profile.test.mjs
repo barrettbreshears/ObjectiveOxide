@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { instrumentNativeFrames, nativeFunctionNames, readNativeFrameProfile } from './native-frame-profile.mjs';
+import { instrumentNativeFrames, instrumentNativeCallerTicks, nativeFunctionNames, readNativeFrameProfile, readNativeCallerProfile } from './native-frame-profile.mjs';
 
 const source = 'typedef struct Frame { unsigned size,locals,slots[256]; struct Frame *parent; } Frame;\n#define T tick\nstatic void die(const char *message){exit(1);}static void tick(void){if(++steps>instruction_limit)die("budget");}\nstatic V f0(V *a,int n){ Frame q={0};\nT();return finish(&q,val(0,0));\n }\n';
 const artifact = 'oox-bytecode 1\nmodule test\nentry main\nfn main\nreturn_unit\nend\n';
@@ -153,9 +153,11 @@ int main(int argc,char **argv){if(argc>1)instruction_limit=5;f0(NULL,0);return 0
   const scratch = mkdtempSync(join(tmpdir(), 'oxide-native-ticks-'));
   try {
     for (const sanitized of [false, true]) {
-      for (const profiled of [false, true]) {
+      for (const profiled of [false, true, 'caller', 'caller-root']) {
         const path = join(scratch, 'fixture.c'), binary = join(scratch, 'fixture');
-        const generated = profiled ? instrumentNativeFrames(fixture) : fixture;
+        const generated = typeof profiled === 'string'
+          ? instrumentNativeCallerTicks(fixture, twoArtifacts, profiled === 'caller' ? 'helper' : 'main')
+          : profiled ? instrumentNativeFrames(fixture) : fixture;
         writeFileSync(path, generated);
         const build = spawnSync('/usr/bin/cc', ['-std=c11', ...(sanitized
           ? ['-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all'] : ['-O2']), path, '-o', binary],
@@ -178,10 +180,38 @@ int main(int argc,char **argv){if(argc>1)instruction_limit=5;f0(NULL,0);return 0
           const report = readNativeFrameProfile(generated, twoArtifacts, stderr);
           assert.equal(report.accountedTicks, 5);
           assert.equal(report.frames[0].function, 'main');
+          if (typeof profiled === 'string') {
+            const target = profiled === 'caller' ? 'helper' : 'main';
+            const callers = readNativeCallerProfile(twoArtifacts, stderr, report, target);
+            assert.equal(callers.accountedTicks, profiled === 'caller' ? 1 : 3);
+            assert.deepEqual(callers.callers, profiled === 'caller'
+              ? [{generatedFunction:'f0', function:'main', ticks:1}]
+              : [{generatedFunction:null, function:null, ticks:3}]);
+          }
         } else assert.equal(stderr, 'native-error: instruction budget exceeded\n');
       }
     }
   } finally { rmSync(scratch, { recursive: true, force: true }); }
+});
+
+test('caller profiling rejects unknown targets and mismatched source inventories', () => {
+  assert.throws(() => instrumentNativeCallerTicks(source, artifact, 'missing'), /unknown caller-profile target/);
+  assert.throws(() => instrumentNativeCallerTicks(source, twoArtifacts, 'helper'), /inventory differs/);
+  assert.ok(instrumentNativeCallerTicks(source, artifact, 'main').includes('if(++steps>instruction_limit)'));
+});
+
+test('caller profile reader reconciles exclusive ticks and refuses malformed evidence', () => {
+  const profile={functionTicks:[{generatedFunction:'f1',function:'helper',ticks:4}]};
+  const text='native-caller-profile selected=f1\nnative-caller-profile target=f1 caller=1 ticks=3\nnative-caller-profile target=f1 caller=0 ticks=1\n';
+  assert.equal(readNativeCallerProfile(twoArtifacts,text,profile,'helper').accountedTicks,4);
+  for(const invalid of [
+    '', text.replace('selected=f1','selected=f0'), text+ 'native-caller-profile selected=f1\n',
+    text.replace('target=f1','target=f0'), text.replace('caller=1','caller=3'),
+    text.replace('ticks=3','ticks=0'), text.replace('ticks=3','ticks=4'),
+    text.replace('ticks=3','ticks=9007199254740992'), text.replace('caller=0','caller=1'),
+    text+'native-caller-profile malformed\n',
+  ]) assert.throws(() => readNativeCallerProfile(twoArtifacts,invalid,profile,'helper'));
+  assert.deepEqual(readNativeCallerProfile(artifact,'native-caller-profile selected=f0\n',{functionTicks:[]},'main').callers,[]);
 });
 
 test('native frame reader rejects incomplete, ambiguous and out-of-range diagnostics', () => {

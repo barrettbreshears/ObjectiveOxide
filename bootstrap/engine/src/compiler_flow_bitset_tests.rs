@@ -1,6 +1,255 @@
 use super::*;
 
 #[test]
+fn compiler_flow_bit_order_final_row_guard_preserves_preparation() {
+    let current = include_str!("../../../compiler/ooxc.oox");
+    let before = "            if [self has: name entries: self.order] {} else { return false; }";
+    let after = "            if [names isEmpty] {\n                if [self has: name entries: self.order] {} else { return false; }\n            }";
+    let reference = current.replace(after, before);
+    let source = reference.as_str();
+    assert_eq!(source.matches(before).count(), 1);
+    let candidate = source.replace(before, after);
+    let mut inputs = vec![String::new()];
+    for first in ["a", "_", "1", "", "雪", "a\rb", "a\0b"] {
+        for separator in ["\n", "\r\n"] {
+            for tail in ["", "a", "b", "b\n", "b\n\n", "\n", "a\n"] {
+                inputs.push(format!("{first}{separator}{tail}"));
+            }
+        }
+    }
+    for count in [1, 7, 8, 62, 63, 64] {
+        let names = (0..count).map(|index| format!("local{index}\n")).collect::<String>();
+        inputs.push(names.clone()); inputs.push(names.trim_end().to_owned());
+    }
+    inputs.push(format!("{}\n", "a".repeat(8191)));
+    inputs.push(format!("{}\n", "a".repeat(8192)));
+    let mut outputs = Vec::new();
+    let mut pressure = Vec::new();
+    for text in [source, candidate.as_str()] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let flow = vm.construct_bytecode_object("CompilerLocalFlow", vec![]).unwrap();
+        let mut results = Vec::new();
+        for names in &inputs { for initial in ["", "a\n", "local0\nlocal62\n"] { for count in [7, 8] {
+            vm.set_bytecode_object_field(flow.clone(), "order", BytecodeValue::String(names.clone())).unwrap();
+            vm.set_bytecode_object_field(flow.clone(), "count", BytecodeValue::Number(count)).unwrap();
+            vm.instruction_steps = 0; vm.execution_started_at = Instant::now();
+            results.push(vm.send_bytecode_message(flow.clone(), "prepareBits:", vec![BytecodeValue::String(initial.into())]).unwrap());
+            if names.starts_with("local0\n") && names.lines().count() == 63 && names.ends_with('\n') && initial.is_empty() && count == 8 { pressure.push(vm.instruction_steps); }
+            for field in ["bits", "initialBits"] {
+                let value = vm.bytecode_object_field(flow.clone(), field).unwrap();
+                results.push(match value { BytecodeValue::Json(value) => BytecodeValue::Json(Rc::new(RefCell::new(value.borrow().clone()))), other => other });
+            }
+        }}}
+        outputs.push(results);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+    assert!(pressure[1] < pressure[0], "{pressure:?}");
+    eprintln!("bit order comparisons={} pressure={pressure:?}", inputs.len()*6);
+}
+
+fn flow_direct_condition_reference(flow: &str) -> String {
+    let mut reference=flow.to_owned();
+    let patches:Vec<(String,String)>=serde_json::from_str(include_str!("compiler_flow_direct_conditions_candidate.json")).unwrap();
+    for (before,after) in patches.into_iter().rev() {
+        assert!(reference.contains(&after));
+        reference=reference.replace(&after,&before);
+    }
+    reference
+}
+
+#[test]
+fn compiler_flow_direct_conditions_candidate_native_profiles_match() {
+    let source=include_str!("../../../compiler/ooxc.oox");
+    let flow=&source[source.find("class CompilerLocalFlow {").unwrap()..source.find("class OxCompiler:").unwrap()];
+    let historical=super::compiler_flow_operation_index_tests::historical_operation_membership(flow);
+    let flow=historical.as_str();
+    let reference=flow_direct_condition_reference(flow);
+    let indexed=flow.replace("class CompilerLocalFlow", "class IndexedLabelFlow");
+    let mut driver=String::from("fn main() { let reference=CompilerLocalFlow; let candidate=IndexedLabelFlow; ");
+    let mut cases=vec!["jump a\nlabel a".to_owned(),"label a\nlabel a".into(),"jump missing".into(),"label\nlabel".into(),"jump\nlabel".into(),"load_local x\njump missing".into(),"label 雪\njump_if_false 雪\nreturn_unit".into(),"jump a\r\nlabel a\r\n".into(),"jump\t a\nlabel a".into(),"return_unit\njump missing".into()];
+    cases.extend([" \tstore_local x\nload_local x\nreturn_unit".into(),"\u{2003}store_local x\nload_local x".into(),"\u{2003}push_number 1\nreturn_unit".into()]);
+    let padding=(0..8).map(|index|format!("label pad{index}\n")).collect::<String>();
+    cases.push(format!("{padding}store_local x\nload_local x\njump_if_false pad0\nreturn_unit"));
+    cases.push(format!("{padding}jump_if_false done\nstore_local x\nlabel done\nload_local x"));
+    for count in [4095,4096,4097] {cases.push(format!("{}label a\nlabel a", "push_unit\n".repeat(count)));}
+    for body in &cases {for selector in ["check","checkCompact"] {
+        let text=serde_json::to_string(body).unwrap();
+        driver.push_str(&format!("let a=[reference {selector}: {text} initial: \"\" names: \"x\\n\"]; let b=[candidate {selector}: {text} initial: \"\" names: \"x\\n\"]; if String.equals(a,b) {{}} else {{Runtime.fail(\"label diagnostic mismatch\");}} if String.equals(reference.labelNames,candidate.labelNames) {{}} else {{Runtime.fail(\"label state mismatch\");}} "));
+    }}
+    driver.push_str("println(\"ok\"); }");
+    let program=Parser::new(&format!("{reference}\n{indexed}\n{driver}")).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+    let summary=compiler_bytecode_summary(&program);
+    let bytecode=format!("oox-bytecode 1\nmodule label-index.oox\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+    let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let backend=crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+    let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();
+    let emitter=vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+    let BytecodeValue::String(code)=vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else {panic!("expected C")};assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");drop(vm);
+    let dir=env::temp_dir().join(format!("oxide-direct-conditions-{}-{}",std::process::id(),now_epoch_ms()));fs::create_dir(&dir).unwrap();fs::write(dir.join("test.c"),&code).unwrap();
+    for sanitized in [false,true] {
+        let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
+        if sanitized {cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]);}
+        let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+        let result=std::process::Command::new(&binary).args(["--resource-profile","compiler"]).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n");
+        eprintln!("native direct conditions sanitized={sanitized} comparisons={}",cases.len()*2);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+
+#[test]
+fn compiler_flow_direct_conditions_candidate_preserves_graphs_and_diagnostics() {
+    let source=include_str!("../../../compiler/ooxc.oox");
+    let flow=&source[source.find("class CompilerLocalFlow {").unwrap()..source.find("class OxCompiler:").unwrap()];
+    let historical=super::compiler_flow_operation_index_tests::historical_operation_membership(flow);
+    let flow=historical.as_str();
+    let reference=flow_direct_condition_reference(flow);
+    let direct=flow.replace("class CompilerLocalFlow", "class DirectConditionFlow");
+    let program=Parser::new(&format!("{reference}\n{direct}\nfn main() {{}}")).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+    let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+    let objects=["CompilerLocalFlow","DirectConditionFlow"].map(|name|vm.construct_bytecode_object(name,vec![]).unwrap());
+    let mut inputs=Vec::new();
+    for prefix in ["","store_local a\n","load_local a\n","return_unit\n"] {for tail in ["","load_local a\n","store_local b\nload_local b\n","jump done\nload_local missing\nlabel done\n","jump_if_false done\nstore_local a\nlabel done\nload_local a\n","label loop\nstore_local a\njump_if_true loop\nreturn_value\n","jump missing\n","label x\nlabel x\n","send_local a go 0\n"] {
+        inputs.push(format!("{prefix}{tail}"));
+    }}
+    inputs.extend(["\tstore_local\u{2003}a\nload_local a".into(),"jump\nlabel\nreturn_unit".into(),"store_local 雪\nload_local 雪".into()]);
+    for operation in ["push_number 1","load_const 0","call f 0","send take: 1","store_field field","send_localx a","return_unitx","雪","\0",""] {
+        for prefix in [""," ","\t","\u{2003}"] {inputs.push(format!("{prefix}{operation}\nstore_local a\nload_local a\nreturn_unit\n"));}
+    }
+    let mut cases=0;
+    for body in &inputs {for names in ["","a\n","a\nb\n","a\r\n","雪\n"] {for initial in ["","a\n"] {for selector in ["check:initial:names:","checkCompact:initial:names:"] {
+        let mut snapshots=Vec::new();
+        for object in &objects {
+            vm.instruction_steps=0;vm.execution_started_at=Instant::now();
+            let result=vm.send_bytecode_message(object.clone(),selector,vec![BytecodeValue::String(body.clone()),BytecodeValue::String(initial.into()),BytecodeValue::String(names.into())]).unwrap();
+            let mut snapshot=vec![format_bytecode_value(&result)];
+            for name in ["operations","operands","labels","states","seen","count","updates","labelNames","error"] {snapshot.push(format_bytecode_value(&vm.bytecode_object_field(object.clone(),name).unwrap()));}
+            snapshots.push(snapshot);
+        }
+        assert_eq!(snapshots[0],snapshots[1],"selector={selector} names={names:?} initial={initial:?} body={body:?}");cases+=1;
+    }}}}
+    eprintln!("direct condition graph comparisons={cases}");
+}
+
+#[test]
+fn compiler_flow_label_index_candidate_native_profiles_match() {
+    let source=include_str!("../../../compiler/ooxc.oox");
+    let flow=&source[source.find("class CompilerLocalFlow {").unwrap()..source.find("class OxCompiler:").unwrap()];
+    let reference=flow.replace("[self.labels has: operand]", "[self has: operand entries: self.labelNames]")
+        .replace("[self.labels has: [self.operands string: [jumpTargets next]]]", "[self has: [self.operands string: [jumpTargets next]] entries: self.labelNames]");
+    assert_ne!(flow,reference);
+    let indexed=flow.replace("class CompilerLocalFlow", "class IndexedLabelFlow");
+    let mut driver=String::from("fn main() { let reference=CompilerLocalFlow; let candidate=IndexedLabelFlow; ");
+    let mut cases=vec!["jump a\nlabel a".to_owned(),"label a\nlabel a".into(),"jump missing".into(),"label\nlabel".into(),"jump\nlabel".into(),"load_local x\njump missing".into(),"label 雪\njump_if_false 雪\nreturn_unit".into(),"jump a\r\nlabel a\r\n".into(),"jump\t a\nlabel a".into(),"return_unit\njump missing".into()];
+    for count in [4095,4096,4097] {cases.push(format!("{}label a\nlabel a", "push_unit\n".repeat(count)));}
+    for body in &cases {for selector in ["check","checkCompact"] {
+        let text=serde_json::to_string(body).unwrap();
+        driver.push_str(&format!("let a=[reference {selector}: {text} initial: \"\" names: \"x\\n\"]; let b=[candidate {selector}: {text} initial: \"\" names: \"x\\n\"]; if String.equals(a,b) {{}} else {{Runtime.fail(\"label diagnostic mismatch\");}} if String.equals(reference.labelNames,candidate.labelNames) {{}} else {{Runtime.fail(\"label state mismatch\");}} "));
+    }}
+    driver.push_str("println(\"ok\"); }");
+    let program=Parser::new(&format!("{reference}\n{indexed}\n{driver}")).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+    let summary=compiler_bytecode_summary(&program);
+    let bytecode=format!("oox-bytecode 1\nmodule label-index.oox\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+    let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let backend=crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+    let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();
+    let emitter=vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+    let BytecodeValue::String(code)=vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else {panic!("expected C")};assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");drop(vm);
+    let dir=env::temp_dir().join(format!("oxide-label-index-{}-{}",std::process::id(),now_epoch_ms()));fs::create_dir(&dir).unwrap();fs::write(dir.join("test.c"),&code).unwrap();
+    for sanitized in [false,true] {
+        let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
+        if sanitized {cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]);}
+        let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+        let result=std::process::Command::new(&binary).args(["--resource-profile","compiler"]).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n");
+        eprintln!("native label index sanitized={sanitized} comparisons={}",cases.len()*2);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn compiler_flow_label_index_candidate_preserves_diagnostics_and_graph_state() {
+    let source=include_str!("../../../compiler/ooxc.oox");
+    let end=source.find("class OxCompiler:").unwrap();
+    let flow=&source[source.find("class CompilerLocalFlow {").unwrap()..end];
+    let reference=flow.replace("[self.labels has: operand]", "[self has: operand entries: self.labelNames]")
+        .replace("[self.labels has: [self.operands string: [jumpTargets next]]]", "[self has: [self.operands string: [jumpTargets next]] entries: self.labelNames]");
+    assert_ne!(flow,reference);
+    let indexed=flow.replace("class CompilerLocalFlow", "class IndexedLabelFlow");
+    let program=Parser::new(&format!("{reference}\n{indexed}\nfn main() {{}}")).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+    let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+    let objects=["CompilerLocalFlow","IndexedLabelFlow"].map(|name|vm.construct_bytecode_object(name,vec![]).unwrap());
+    let mut bodies=Vec::new();
+    for label in ["", "a", "ab", "雪", "\0", "a\rb", "a\nb"] {
+        for gap in [" ","\t","\u{2003}"] {for suffix in ["", "\n"] {
+            bodies.push(format!("jump{gap}{label}\nlabel{gap}{label}{suffix}"));
+            bodies.push(format!("label{gap}{label}\nlabel{gap}{label}{suffix}"));
+            bodies.push(format!("jump missing\nlabel{gap}{label}{suffix}"));
+            bodies.push(format!("load_local x\njump{gap}{label}\nlabel{gap}{label}{suffix}"));
+        }}
+    }
+    bodies.extend(["label a\njump_if_false a\nreturn_unit".into(),"jump b\nlabel a\nlabel b\nload_local x".into(),"return_unit\njump missing".into()]);
+    for count in [4095,4096,4097] {bodies.push(format!("{}label x\nlabel x\n", "push_unit\n".repeat(count)));}
+    let mut cases=0;
+    for _ in 0..2 {for body in &bodies {for selector in ["check:initial:names:","checkCompact:initial:names:"] {
+        let mut snapshots=Vec::new();
+        for object in &objects {
+            vm.instruction_steps=0;vm.execution_started_at=Instant::now();
+            let result=vm.send_bytecode_message(object.clone(),selector,vec![BytecodeValue::String(body.clone()),BytecodeValue::String(String::new()),BytecodeValue::String("x\n".into())]).unwrap();
+            let mut snapshot=vec![format_bytecode_value(&result)];
+            for name in ["operations","operands","labels","states","seen","count","updates","labelNames","error"] {snapshot.push(format_bytecode_value(&vm.bytecode_object_field(object.clone(),name).unwrap()));}
+            snapshots.push(snapshot);
+        }
+        assert_eq!(snapshots[0],snapshots[1],"selector={selector} body={body:?}");cases+=1;
+    }}}
+    eprintln!("label index diagnostic and graph comparisons={cases}");
+}
+
+#[test]
+fn compiler_small_frame_bitset_selection_matches_string_solver() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let reference = source.replace("Number.subtract(8, self.count)", "Number.subtract(32, self.count)")
+        .replace("String.isEmpty([names tokenAt: 0])", "String.isEmpty([names tokenAt: 3])");
+    assert_ne!(source, reference);
+    let mut inputs = Vec::new();
+    for names in ["", "a\n", "a\nb\n", "a\nb\nc\n", "a\nb\nc\nd\n", "a\na\n", "雪\n", "a\r\n"] {
+        for padding in [0, 4, 7, 8, 15, 31, 32] {
+            for tail in ["load_local a\n", "store_local a\nload_local a\n", "jump done\nload_local a\nlabel done\n", "jump_if_false done\nstore_local a\nlabel done\nload_local a\n", "label loop\nstore_local a\njump_if_false loop\nload_local a\n", "jump missing\n", "label x\nlabel x\n"] {
+                let labels = (0..padding).map(|i| format!("label pad{i}\n")).collect::<String>();
+                inputs.push((format!("{labels}{tail}"), names.to_owned()));
+            }
+        }
+    }
+    let mut results = Vec::new();
+    let mut bitset_selections = Vec::new();
+    for text in [reference.as_str(), source] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let flow = vm.construct_bytecode_object("CompilerLocalFlow", vec![]).unwrap();
+        let mut values = Vec::new();
+        let mut selected = 0;
+        for (body, names) in &inputs {
+            for initial in ["", "a\n"] {
+                vm.instruction_steps = 0;
+                vm.execution_started_at = Instant::now();
+                values.push(vm.send_bytecode_message(flow.clone(), "checkCompact:initial:names:", vec![BytecodeValue::String(body.clone()), BytecodeValue::String(initial.into()), BytecodeValue::String(names.clone())]).unwrap());
+                let BytecodeValue::Json(states) = vm.bytecode_object_field(flow.clone(), "states").unwrap() else { panic!("expected states"); };
+                if states.borrow().as_object().unwrap().values().any(|value| value.is_number()) { selected += 1; }
+            }
+        }
+        results.push(values);
+        bitset_selections.push(selected);
+    }
+    for (index, (reference, candidate)) in results[0].iter().zip(&results[1]).enumerate() {
+        assert_eq!(reference, candidate, "case {}: {:?}", index, inputs[index / 2]);
+    }
+    assert!(bitset_selections[1] > bitset_selections[0], "new solver selection must actually execute: {bitset_selections:?}");
+    eprintln!("small frame bitset diagnostic comparisons={} selections={bitset_selections:?}", results[0].len());
+}
+
+#[test]
 fn compiler_flow_budget_refusal_native_profiles_preserve_state() {
     thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
         let source=include_str!("../../../compiler/ooxc.oox");
@@ -201,8 +450,8 @@ fn compiler_flow_bitset_matches_string_solver() {
             }
         }
         for (nodes, names, eligible) in [
-            (31, "a\nb\nc\nd\n".to_owned(), false),
-            (32, "a\nb\nc\nd\n".to_owned(), true),
+            (7, "a\nb\nc\nd\n".to_owned(), false),
+            (8, "a\nb\nc\nd\n".to_owned(), true),
             (32, format!("{}\nb\nc\nd\n", "a".repeat(8185)), true),
             (32, format!("{}\nb\nc\nd\n", "a".repeat(8186)), false),
         ] {

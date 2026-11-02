@@ -1,0 +1,154 @@
+# Earlier compiler experiments
+
+## Early flow-row projection
+
+Discarding rows beginning `p`, `c`, `g`, `n` or `b` before parsing their operation
+preserves 1,788 bytecode graph/diagnostic comparisons and reduces the isolated
+4,096-row pressure case from 278,647 to 159,863 instructions. Full compiler-body
+measurement instead increases to 86,853,516, a 293,768 regression against the
+86,559,748 control with identical build settings. It is rejected and unpromoted.
+Native-profile test scaffolding was drafted but not run; it is not qualification.
+Evidence: `build/verification/rejected-early-flow-projection/`.
+
+These are historical measurements, not the current release work queue.
+
+## Larger JSON buckets and a direct flow input loop
+
+A disposable native JSON index expansion from 64 to 256 buckets completes the
+full target at 86,356,534 instructions, saving 203,214 against the qualified
+86,559,748 control. It adds roughly 769 KiB of static container storage. It was
+not promoted or semantically qualified; the small gain does not justify that
+memory cost by itself.
+
+Replacing the flow parser's per-row negation-method call with a local scanning
+flag passes 1,580 graph/diagnostic comparisons and 36 comparisons in each native
+profile. The isolated interpreter pressure case drops from 248,189 to 236,195
+instructions, but the full target saves only 73,332 (86,486,416 total). It remains
+unpromoted; the compiler source is unchanged. Candidate sources, tests and
+diagnostics are retained in `build/verification/deferred-small-index-and-loop/`.
+Do not repeat either experiment from isolated cost assumptions.
+
+## Member registration indexes
+
+A per-record JSON index raises the complete native entry workload from
+87,523,798 to 87,751,000 instructions (227,202 worse). It is rejected and
+not promoted. A subsequent source-coherence correction was not measured;
+the measured result must not be attributed to that corrected variant.
+
+A length-bucket variant could not be measured: compiling its instrumented
+diagnostic C exceeded the existing 600-second native build deadline. This is
+an inconclusive experiment, not an admission failure or a performance result.
+Neither candidate received semantic/native conformance qualification. The
+qualified compiler remains unchanged at SHA-256
+`247aa4d544e51bcf57ee83b2ef6b0b9204c5c7f6e6c7312b301b1876e362a1c1`.
+Do not repeat these index constructions without a materially different design.
+Candidate sources, measurement and timeout evidence are retained under
+`build/verification/rejected-member-index/`. The diagnostic/profile test suite
+passes all 26 tests. No package or release qualification is claimed for these
+unpromoted experiments.
+
+## Early row-prefix filtering in flow graph parsing
+
+Adding an opcode-first-character filter before parsing projected instruction
+rows preserves 1,580 graph comparisons and optimized/sanitizer native results.
+It nevertheless raises full native work from the direct-condition/queue
+candidate's 89,160,850 to 89,664,357 instructions, a 503,507 regression.
+This extra filter is rejected and not promoted. The existing local-name scan's
+separate prefix filter is unchanged. Evidence:
+`build/verification/rejected-flow-row-prefix/`.
+
+## Punctuation-driven call scanning
+
+Scanning call punctuation instead of all identifiers preserves 3,456 observations
+across diagnostic flags, scope state, cursor positions and predecessors. Full
+native work nevertheless increases from 89,443,352 to 90,958,666 instructions,
+a 1,515,314 regression. The extra cursor tracking outweighs skipped identifiers.
+This candidate is rejected and not promoted. Evidence:
+`build/verification/rejected-punctuation-scan/`.
+
+## Straight-line local-flow specialization
+
+A separate path for branch-free frames increased the full workload from
+90,043,319 to 90,488,885 instructions. An independent comparison first caught a
+missing JSON-key guard for unknown local reads. The corrected path passes 2,360
+diagnostic/resource-boundary comparisons; it has not been measured in native
+profiles or promoted. The initial regression does not justify adding this path
+to the compiler. Evidence: `build/verification/rejected-linear-flow/`.
+
+## Always append a terminator for canonical name lookup
+
+Removing the existing trailing-LF byte-view check simplifies the lookup but
+increases full native work from 90,043,319 to 90,570,050 instructions, a
+526,731-instruction regression. The isolated candidate completed successfully
+but is rejected and was not promoted. Evidence:
+`build/verification/rejected-name-framing/`.
+
+## Linked-call policy consolidation
+
+A look-ahead/offset version of combined unknown-function and unsupported-call
+scanning matches 588 diagnostic/cursor comparisons but raises native work from
+93,936,921 to 94,519,239 instructions (582,318 worse). It is rejected; evidence:
+`build/verification/rejected-linked-policy-lookahead/`.
+
+A single-cursor version consumes dotted members directly: those identifiers
+are excluded from unknown-function detection by their preceding dot. It retains
+unknown-function diagnostic priority and restores the original unsupported-pass
+cursor endpoint. All 588 comparisons match, including simultaneous failures,
+malformed members, predecessor keywords, CRLF and NUL/Unicode tokens. Complete
+native work falls to 93,735,099 (201,822 fewer), still 13,735,099 over admission.
+This candidate is deferred for combined work, not promoted or self-reproduction
+qualified. Its focused test and frozen two-pass oracle remain available;
+evidence is in `build/verification/deferred-linked-policy-fusion/`.
+
+## Scope span instead of collection
+
+Replacing whole-scope TokenBuffer collection with an immutable TokenCursor view,
+`advanceUntil` and a final consumed-prefix capture preserves all 468 scope,
+cursor and initializer-cache comparisons. It nevertheless raises the complete
+native workload from 93,936,921 to 95,023,772 instructions (1,086,851 worse).
+The extra cursor/prefix work outweighs removed collection work. The candidate
+and test were removed from active sources. Evidence:
+`build/verification/rejected-scope-span/`. Do not retry this scope-span design
+based on the lower isolated host-instruction count; current compiler source
+remains at the qualified release-focus checkpoint.
+
+The earlier isolated initializer-preview experiment was rejected. A fresh
+unchanged compiler measures 98,729,754 instructions against the ordinary
+80-million limit. Replacing four initializer lookups and a buffer with a
+cursor-prefix preview raises the complete workload to 98,878,304 (148,550 worse).
+Both still fail ordinary admission. The working-tree compiler and producer are
+unchanged; candidate self-reproduction and semantic qualification were not
+claimed. Evidence is in `build/verification/rejected-scope-preview/`. Do not
+repeat this preview construction from an isolated helper-cost assumption.
+
+Removing eager false entries from the flow visited map was also rejected:
+the actual native entry fails with `JSON field missing` before reaching the
+instruction budget. JSON Bool reads require a present, correctly typed field;
+absence cannot stand for false. The mutation and refusal log are retained in
+`build/verification/rejected-sparse-flow-seen/`. Keep eager initialization unless
+all reads are deliberately changed and the resulting full workload is measured.
+
+The complete presence-set variant was subsequently measured: removing false
+initialization and changing every visited Bool read to `has:` preserves all 92
+graph/state comparisons, including both state modes and instruction boundaries.
+It nevertheless raises complete native work to 99,223,020 instructions, 493,266
+worse than the fresh 98,729,754 baseline. It is rejected; the compiler remains
+unchanged. Evidence: `build/verification/rejected-flow-presence-set/`. Do not
+retry sparse visited storage without a different measured dispatch design.
+
+An earlier first-row name comparison is retained for combined work in
+`build/verification/deferred-early-name-row/`. All 1,800 differential cases match;
+the complete candidate workload drops from 98,729,754 to 98,517,070 instructions
+(212,684 fewer, 0.22%). Ordinary admission still fails. This modest isolated
+saving does not justify a broad qualification cycle: the working-tree compiler
+and producer remain unchanged, and candidate self-reproduction is unverified.
+Reuse the candidate when combining a larger measured lookup/pass reduction.
+# Additional deferred compiler probes
+
+Unpromoted diagnostic-only probes also tested a known-prefix local-read filter
+(86,377,646 instructions, saving 182,102) and marking only declared native object
+fields during tracing (86,522,214, saving 37,534). Neither cleared the unchanged
+80-million admission limit, and neither received semantic qualification or was
+promoted into product sources. Their inputs and reports are retained under
+`build/verification/deferred-small-index-and-loop/`.
+

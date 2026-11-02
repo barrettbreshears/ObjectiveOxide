@@ -88,11 +88,29 @@ mod compiler_call_pass_tests;
 #[path = "compiler_flow_parser_tests.rs"]
 mod compiler_flow_parser_tests;
 #[cfg(test)]
+#[path = "compiler_flow_operation_index_tests.rs"]
+mod compiler_flow_operation_index_tests;
+#[cfg(test)]
 #[path = "compiler_condition_pass_tests.rs"]
 mod compiler_condition_pass_tests;
 #[cfg(test)]
 #[path = "compiler_normalize_tests.rs"]
 mod compiler_normalize_tests;
+#[cfg(test)]
+#[path = "compiler_name_view_tests.rs"]
+mod compiler_name_view_tests;
+#[cfg(test)]
+#[path = "scalar_bytes_tests.rs"]
+mod scalar_bytes_tests;
+#[cfg(test)]
+#[path = "scalar_byte_files_tests.rs"]
+mod scalar_byte_files_tests;
+#[cfg(test)]
+#[path = "scalar_forwarding_tests.rs"]
+mod scalar_forwarding_tests;
+#[cfg(test)]
+#[path = "scalar_signature_types_tests.rs"]
+mod scalar_signature_types_tests;
 #[cfg(test)]
 #[path = "compiler_lexical_filter_tests.rs"]
 mod compiler_lexical_filter_tests;
@@ -124,6 +142,9 @@ mod compiler_flow_membership_tests;
 #[path = "compiler_flow_bitset_tests.rs"]
 mod compiler_flow_bitset_tests;
 #[cfg(test)]
+#[path = "compiler_stop_dispatch_tests.rs"]
+mod compiler_stop_dispatch_tests;
+#[cfg(test)]
 #[path = "token_cursor_seek_tests.rs"]
 mod token_cursor_seek_tests;
 #[cfg(test)]
@@ -132,6 +153,16 @@ mod compiler_cursor_seek_tests;
 #[cfg(test)]
 #[path = "native_json_key_memo_tests.rs"]
 mod native_json_key_memo_tests;
+
+#[cfg(test)]
+#[path = "native_cursor_stop_cache_tests.rs"]
+mod native_cursor_stop_cache_tests;
+#[cfg(test)]
+#[path = "native_short_members_tests.rs"]
+mod native_short_members_tests;
+#[cfg(test)]
+#[path = "native_json_order_tests.rs"]
+mod native_json_order_tests;
 #[cfg(test)]
 #[path = "native_gc_epoch_tests.rs"]
 mod native_gc_epoch_tests;
@@ -22064,6 +22095,44 @@ fn main() {
     }
 
     #[test]
+    fn compiler_scalar_utf8_bytes_validate_boundaries() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        program.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
+        program.items.extend(Parser::new("fn main() { let vm = ScalarVm limit: 100; println([vm execute: Config.get(\"test.module\")]); }").unwrap().parse_program().unwrap().items);
+        typecheck_program(&program).unwrap();
+        let artifact = compiler_bytecode_summary(&program);
+        let mut cases = vec![];
+        for text in ["", "ascii", "雪", "\0\r\n", "😀"] {
+            let literal = serde_json::to_string(text).unwrap();
+            cases.push((format!("push_string {literal}\ncall Bytes.fromUtf8 1\ncall Bytes.length 1\ncall println 1\npop"), format!("{}\n", text.len())));
+            for (index, byte) in text.bytes().enumerate() {
+                cases.push((format!("push_string {literal}\ncall Bytes.fromUtf8 1\npush_number {index}\ncall Bytes.at 2\ncall println 1\npop"), format!("{byte}\n")));
+            }
+        }
+        for index in [i64::MIN, -1, 1, i64::MAX] {
+            cases.push((format!("push_string \"a\"\ncall Bytes.fromUtf8 1\npush_number {index}\ncall Bytes.at 2"), "runtime-error\nscalar Bytes.at index out of bounds".into()));
+        }
+        for (instructions, message) in [
+            ("push_number 1\ncall Bytes.fromUtf8 1", "scalar Bytes.fromUtf8 expected String argument"),
+            ("push_string \"a\"\ncall Bytes.length 1", "scalar Bytes.length expected Bytes argument"),
+            ("push_string \"a\"\npush_number 0\ncall Bytes.at 2", "scalar Bytes.at expected Bytes argument"),
+            ("push_string \"a\"\ncall Bytes.fromUtf8 1\npush_string \"0\"\ncall Bytes.at 2", "scalar Bytes.at expected Number index"),
+        ] {
+            cases.push((instructions.into(), format!("runtime-error\n{message}")));
+        }
+        for (instructions, expected) in cases {
+            let settings = HashMap::from([("test.module".into(), format!("oox-bytecode 1\nmodule bytes.oox\nentry main\nfn main\n{instructions}\nend"))]);
+            let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
+            source.run_main().unwrap();
+            assert_eq!(source.output, vec![expected.clone()]);
+            let mut vm = BytecodeVm::parse(&artifact, settings).unwrap();
+            vm.call("main", vec![]).unwrap();
+            assert_eq!(vm.output, vec![expected]);
+        }
+    }
+
+    #[test]
     fn scalar_unicode_primitives_validate_types_and_scalar_boundaries() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
@@ -23237,7 +23306,7 @@ fn main() {
             let head = [vm sourceCursorStorage];
             println(Number.toString(head.id));
             println(head.linked);
-            println(vm.cursors);
+            println([vm.cursors encode]);
         }"#;
         program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);
         typecheck_program(&program).unwrap();
@@ -23249,7 +23318,7 @@ fn main() {
             ("push_string \"\"\ncall SourceCursor.new 1\nsend peek 0\ncall println 1\npop", "\0\n", "2"),
         ] {
             let settings = HashMap::from([("test.module".into(), format!("oox-bytecode 1\nmodule cursors\nentry main\nfn main\n{body}\nend"))]);
-            let expected = vec![output.to_owned(), next.to_owned(), "".into(), "0".into(), "false".into(), "".into()];
+            let expected = vec![output.to_owned(), next.to_owned(), "".into(), "0".into(), "false".into(), "{}".into()];
             let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
             source.run_main().unwrap();
             assert_eq!(source.output, expected);
@@ -23267,7 +23336,7 @@ fn main() {
             ("runtime.max_instruction_steps".into(), "200000000".into()),
             ("runtime.max_execution_ms".into(), "120000".into()),
         ]);
-        let expected = vec!["".to_owned(), "true".into(), "p".into(), "p".into(), "<SourceCursor 1>".into(), "".into(), "1".into(), "".into()];
+        let expected = vec!["".to_owned(), "true".into(), "p".into(), "p".into(), "<SourceCursor 1>".into(), "".into(), "1".into(), "{}".into()];
         let mut source = Runtime::with_options(&program, RuntimeOptions { settings: settings.clone(), ..RuntimeOptions::default() });
         source.run_main().unwrap();
         assert_eq!(source.output, expected);
@@ -23945,6 +24014,7 @@ int main(int argc,char **argv){
     #[test]
     fn native_c_compiler_process_group_race_preserves_child_isolation() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+            use std::os::unix::process::CommandExt;
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let backend = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
             let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&backend), HashMap::new()).unwrap();
@@ -23953,7 +24023,10 @@ int main(int argc,char **argv){
                 let arguments = Json.array();
                 let remaining = Number.parse(Config.get("launch.count"));
                 while Number.isPositive(remaining) {
-                    let result = Process.runText("child", arguments, "work", 1000, 4096);
+                    let result = Process.runText("child", arguments, "work", 5000, 4096);
+                    if [result bool: "timedOut"] { Runtime.fail("child deadline expired"); }
+                    if Number.isPositive([result number: "signal"]) { Runtime.fail(String.concat("child terminated by signal ", Number.toString([result number: "signal"]))); }
+                    if Number.isPositive([result number: "cancelledSignal"]) { Runtime.fail("child launch cancelled"); }
                     println([result number: "exitCode"]);
                     if String.isEmpty([result string: "stdout"]) {} else { Runtime.fail("unexpected child output"); }
                     if String.isEmpty([result string: "stderr"]) {} else { Runtime.fail("unexpected child diagnostics"); }
@@ -24014,6 +24087,13 @@ int main(void){
 "#).unwrap();
             let compiled = Command::new("cc").args(["-std=c11", "-O2"]).arg(&child_source).arg("-o").arg(&child).output().unwrap();
             assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+            // This stress test measures group setup for an executable already
+            // admitted by the host, not cold OS executable validation latency.
+            // Group-race stress uses a 5000 ms launch budget. The separate
+            // native_process_fork_time_consumes_original_deadline_before_release
+            // regression keeps 1000 ms and forces a late fork to refuse exec.
+            let warmed = Command::new(&child).current_dir(&work).env_clear().process_group(0).output().unwrap();
+            assert!(warmed.status.success(), "fixture warmup: {}", String::from_utf8_lossy(&warmed.stderr));
             let already = "\nstatic int fixture_setpgid(pid_t p,pid_t g){int result=setpgid(p,g);if(result&&getpgrp()!=getpid())return result;errno=EPERM;return -1;}\nstatic int process_child_group(void){return !fixture_setpgid(0,0)||getpgrp()==getpid();}\n";
             let unisolated = "\nstatic int fixture_setpgid(pid_t p,pid_t g){(void)p;(void)g;errno=EPERM;return -1;}\nstatic pid_t fixture_getpgrp(void){return getppid();}\nstatic int process_child_group(void){return !fixture_setpgid(0,0)||fixture_getpgrp()==getpid();}\n";
             let parent_already = format!("\nstatic int fixture_parent_setpgid(pid_t p,pid_t g){{int result=setpgid(p,g);if(!result||getpgid(p)==p){{errno=EPERM;return -1;}}return result;}}\n{}", parent_group.replace("setpgid(child,child)", "fixture_parent_setpgid(child,child)"));
@@ -27773,7 +27853,9 @@ fn main() { let vm = ScalarVm limit: 100; let context = Json.object();
 
     #[test]
     fn compiler_syntax_and_import_prefilters_preserve_diagnostics_and_bound_work() {
-        let source = include_str!("../../../compiler/ooxc.oox");
+        // Isolate the older per-token filter from syntax run batching.
+        let unbatched = include_str!("../../../compiler/ooxc.oox").replace("            [cursor advanceUntil: \"fn\\nclass\\nprotocol\\nmsg\\nimport\\nvar\\nunterminated_string\" prefix: \"unexpected \"];\n", "");
+        let source = unbatched.as_str();
         let baseline = source.replace("if String.contains(\"cfimpvu\", String.firstChar(token)) {", "if true {")
             .replace("if String.contains(tokens, \"import\") {", "if true {")
             .replace("if [self hasDeclaredName: \"import\" records: tokens] {", "if true {");
@@ -30264,12 +30346,13 @@ fn main() { let vm = ScalarVm limit: 100; let context = Json.object();
         let start = source.find("    msg bytecodeValidateCalls ").unwrap();
         let end = start + source[start..].find("\n    msg bytecodeFunctionParameterTypesFor ").unwrap();
         let method = &source[start..end];
-        let prefix = "            } else {\n";
-        let first = method.find("            } else {\n                let declaration = false;").unwrap();
+        // Move only declaration handling; retain condition handling in its
+        // non-identifier branch when testing this older optimization.
+        let first = method.find("                let declaration = false;").unwrap();
         let last = first + method[first..].find("            }\n            if functionChecks { previous = token; }").unwrap();
-        let declaration = method[first + prefix.len()..last].lines()
+        let declaration = method[first..last].lines()
             .map(|line| line.strip_prefix("    ").unwrap()).collect::<Vec<_>>().join("\n") + "\n";
-        let without = format!("{}            }}\n{}", &method[..first], &method[last + "            }\n".len()..]);
+        let without = format!("{}{}", &method[..first], &method[last..]);
         let marker = "            if String.startsWith(token, \"ident \") {\n";
         assert_eq!(without.matches(marker).count(), 1);
         format!("{}{}{}", &source[..start], without.replacen(marker, &format!("{declaration}{marker}"), 1), &source[end..])
@@ -30783,7 +30866,10 @@ fn main() {
 
     #[test]
     fn compiler_parameter_tail_cache_preserves_signatures_and_source_changes() {
-        let program = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        // Keep the historical memo-versus-linear-scan cost comparison independent
+        // of run batching, which has its own frozen cache/cursor differential test.
+        let unbatched = include_str!("../../../compiler/ooxc.oox").replace("            [cursor advanceUntil: \"fn\"];\n", "");
+        let program = Parser::new(&unbatched).unwrap().parse_program().unwrap();
         let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
         let receiver = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
         let sources = ["", "fn\nident value", "fn\nident value\nlparen\nrparen\nlbrace\nrbrace", "fn\nident value\nlparen\nident arg\ncolon\nident String\nrparen\nlbrace\nrbrace", "fn\nident value\nident arg\ncolon\namp\nmut\nident String\narrow\nident Bool\nlbrace\nrbrace", "fn\nident value\nlparen\nrparen\nfn\nident value\nlparen\nident later\ncolon\nident Number\nrparen", "fn\r\nident value\r\nlparen\r\nident arg\r\ncolon\r\nident Number\r\nrparen\r\n", "fn\nident nul\0\nlparen\nrparen", "fn\nident é\nlparen\nrparen"];
@@ -31093,7 +31179,9 @@ fn main() {
 
     #[test]
     fn compiler_parameter_tail_scan_inlines_exhaustion_without_changing_cursor() {
-        let source = include_str!("../../../compiler/ooxc.oox");
+        // Isolate this older per-token exhaustion optimization from run batching.
+        let unbatched = include_str!("../../../compiler/ooxc.oox").replace("            [cursor advanceUntil: \"fn\"];\n", "");
+        let source = unbatched.as_str();
         let start = source.find("    msg bytecodeFunctionParameterTokensUncached ").unwrap();
         let end = source[start..].find("    msg bytecodeFunctionParameterTypesFrom ").unwrap() + start;
         let current = &source[start..end];
@@ -31821,14 +31909,12 @@ fn main() {
         assert_eq!(vm.send_bytecode_message(compiler, "localLiteralType:tokens:", vec![BytecodeValue::String("a".into()), tokens]).unwrap(), BytecodeValue::String(String::new()));
     }
 
-    fn compiler_return_scan_candidate(source: &str) -> String {
-        let current = "            if String.equals(token, \"lbrace\") {\n                return \"\";\n            }\n            if String.equals(token, \"semicolon\") {\n                return \"\";\n            }";
-        let previous = "            if [self hasDeclaredName: token records: \"lbrace\\nsemicolon\\n\"] {\n                return \"\";\n            }";
+    fn compiler_return_scan_reference(source: &str) -> String {
         let start = source.find("    msg returnTypeFrom ").unwrap();
         let end = start + source[start..].find("\n    msg parameterTypesFrom ").unwrap();
         let method = &source[start..end];
-        assert_eq!(method.matches(previous).count(), 1);
-        format!("{}{}{}", &source[..start], method.replace(previous, current), &source[end..])
+        assert_eq!(method.trim_end(), include_str!("compiler_return_type_scan_candidate.txt").trim_end());
+        format!("{}{}\n{}", &source[..start], include_str!("compiler_return_type_scan_reference.txt").trim_end(), &source[end..])
     }
 
     fn return_scan_expected(records: &str) -> String {
@@ -31842,9 +31928,8 @@ fn main() {
 
     #[test]
     fn compiler_return_scan_preserves_results_and_reduces_work() {
-        let baseline = include_str!("../../../compiler/ooxc.oox");
-        let candidate = compiler_return_scan_candidate(baseline);
-        let source = candidate.as_str();
+        let source = include_str!("../../../compiler/ooxc.oox");
+        let baseline = compiler_return_scan_reference(source);
         let mut inputs = vec![String::new(), "arrow".into(), "arrow\nident Number".into(), "arrow\nident 雪\r\n".into(), "ident name\r\narrow\r\nident Bool\r\n".into()];
         let tokens = ["", "arrow", "lbrace", "semicolon", "ident Number", "ident arrow", "string lbrace", "lbrac", "brace", "semicolon_suffix", "\0", "é", "\r"];
         for first in tokens { for second in tokens { for third in ["ident String", "arrow", "semicolon"] {
@@ -31852,7 +31937,7 @@ fn main() {
         } } }
         inputs.push(format!("{}arrow\nident String", "ident field\n".repeat(4096)));
         let mut costs = Vec::new();
-        for text in [baseline, source] {
+        for text in [baseline.as_str(), source] {
             let program = Parser::new(text).unwrap().parse_program().unwrap();
             typecheck_program(&program).unwrap();
             let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
@@ -31865,7 +31950,7 @@ fn main() {
                 if index == inputs.len() - 1 { costs.push(vm.instruction_steps); }
             }
         }
-        assert!(costs[1] * 10 < costs[0] * 8, "exact terminators must reduce scan work at least 20%: {costs:?}");
+        assert!(costs[1] * 10 < costs[0] * 8, "batched return scan must reduce work at least 20%: {costs:?}");
         eprintln!("return scan cases={} instructions={} -> {}", inputs.len(), costs[0], costs[1]);
     }
 
@@ -31874,7 +31959,7 @@ fn main() {
     fn compiler_return_scan_preserves_whole_outputs() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
             let source = include_str!("../../../compiler/ooxc.oox");
-            compiler_compare_generation_outputs(source, &compiler_return_scan_candidate(source), "return-scan-rejected");
+            compiler_compare_generation_outputs(&compiler_return_scan_reference(source), source, "return-scan-batch");
         }).unwrap().join().unwrap();
     }
 
@@ -31882,11 +31967,10 @@ fn main() {
     #[ignore = "native return-scan differential compiles exact methods with sanitizers"]
     fn compiler_return_scan_native_preserves_results() {
         thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
-            let baseline = include_str!("../../../compiler/ooxc.oox");
-            let candidate = compiler_return_scan_candidate(baseline);
-            let current = candidate.as_str();
+            let current = include_str!("../../../compiler/ooxc.oox");
+            let baseline = compiler_return_scan_reference(current);
             let mut source = String::new();
-            for (name, compiler) in [("ReturnBaseline", baseline), ("ReturnCurrent", current)] {
+            for (name, compiler) in [("ReturnBaseline", baseline.as_str()), ("ReturnCurrent", current)] {
                 source.push_str(&format!("class {name} {{\n"));
                 for signature in ["    msg returnTypeFrom ", "    msg identifierName ", "    msg hasDeclaredName ", "    msg validationHasName "] {
                     let first = compiler.find(signature).unwrap();
@@ -35130,17 +35214,17 @@ fn mutate() { Config.set("new", ""); }
     }
 
     #[test]
-    fn config_has_scalar_child_refuses_without_host_fallback_and_recovers() {
+    fn config_has_scalar_child_does_not_inherit_parent_and_recovers() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut scalar = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
         scalar.items.retain(|item| !matches!(item, Item::Function(function) if function.name == "main"));
-        let refused = "oox-bytecode 1\nmodule presence\nentry main\nfn main\npush_string \"session.ttl_ms\"\ncall Config.has 1\nend\n";
+        let refused = "oox-bytecode 1\nmodule presence\nentry main\nfn main\npush_string \"session.ttl_ms\"\ncall Config.has 1\ncall println 1\npop\nend\n";
         let recovery = "oox-bytecode 1\nmodule recovery\nentry main\nfn main\npush_string \"recovered\"\ncall println 1\npop\nend\n";
         let driver = format!("fn main() {{ let vm = ScalarVm limit: 100; println([vm execute: {}]); println([vm execute: {}]); }}", serde_json::to_string(refused).unwrap(), serde_json::to_string(recovery).unwrap());
         scalar.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
         typecheck_program(&scalar).unwrap();
         let mut options = RuntimeOptions::default(); options.settings.insert("session.ttl_ms".into(), "1".into());
-        let expected = ["runtime-error\nunsupported scalar call: Config.has 1", "recovered\n"];
+        let expected = ["false\n", "recovered\n"];
         let mut runtime = Runtime::with_options(&scalar, options.clone()); runtime.run_main().unwrap(); assert_eq!(runtime.output, expected);
         assert_eq!(execute_bytecode_for_host_with_options(&compiler_bytecode_summary(&scalar), options).unwrap(), expected);
     }
@@ -36564,7 +36648,7 @@ fn issue{}"#, fixture.split("\nfn main() {").next().unwrap(), fixture.split("\nf
         let driver = format!("fn main() {{ let vm = ScalarVm limit: 100; println([vm execute: {}]); println([vm execute: {}]); }}", serde_json::to_string(refused).unwrap(), serde_json::to_string(recovery).unwrap());
         scalar.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
         typecheck_program(&scalar).unwrap();
-        let expected = ["runtime-error\nunsupported scalar call: Bytes.hmacSha256 2", "recovered\n"];
+        let expected = ["runtime-error\nscalar stack underflow", "recovered\n"];
         let mut runtime = Runtime::new(&scalar); runtime.run_main().unwrap();
         assert_eq!(runtime.output, expected);
         assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&scalar)).unwrap(), expected);

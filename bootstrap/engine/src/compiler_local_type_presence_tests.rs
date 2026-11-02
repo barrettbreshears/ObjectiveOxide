@@ -1,8 +1,322 @@
 use super::*;
 
 #[test]
-fn compiler_name_wrappers_preserve_membership_fallbacks_and_boundaries() {
+fn compiler_receiver_index_candidate_matches_published_tables_and_native_profiles() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let source=include_str!("../../../compiler/ooxc.oox");
+        assert!(source.contains(include_str!("compiler_receiver_index_candidate.txt").trim_end()));
+        let reference=include_str!("compiler_receiver_index_reference.txt").replace("msg validateBytecodeReceiverMessage receiver:","msg referenceReceiver receiver:");
+        let candidate=include_str!("compiler_receiver_index_candidate.txt").replace("msg validateBytecodeReceiverMessage receiver:","msg candidateReceiver receiver:");
+        let source=source.replacen("    msg validateBytecodeReceiverMessage receiver:",&format!("{reference}\n{candidate}\n    msg validateBytecodeReceiverMessage receiver:"),1);
+        let mut program=Parser::new(&source).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+        let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+        let objects=(0..2).map(|_|vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+        let publications=vec![("work".to_owned(),"0"),("take:".into(),"1"),("take:with:".into(),"2"),("value".into(),"0"),("value:".into(),"1"),("".into(),"0"),("雪:".into(),"1"),("line\nbreak:".into(),"1"),("line\rright:".into(),"1"),("trailing\r".into(),"0"),("work".into(),"2"),("a".repeat(129),"1"),("b".repeat(257),"2")];
+        for object in &objects {for (name,arity) in &publications {vm.send_bytecode_message(object.clone(),"indexCurrentClassMessage:arity:",vec![BytecodeValue::String(name.clone()),BytecodeValue::String((*arity).into())]).unwrap();}}
+        let mut selectors=publications.iter().map(|(name,_)|name.clone()).collect::<Vec<_>>();selectors.extend(["take","missing","take:with:extra:","\n","\r","line", "length","get:"].map(str::to_owned));
+        let mut queries=Vec::new();
+        for name in selectors {for class in ["","C"] {for receiver in ["self","other"] {for arity in ["0","1","2","bad"] {for prior in ["","prior failure"] {queries.push((name.clone(),class.to_owned(),receiver.to_owned(),arity.to_owned(),prior.to_owned()));}}}}}
+        let mut safe_queries=Vec::new();let mut fatal_cases=0;
+        for query in &queries {
+            let (name,class,receiver,arity,prior)=query;
+            let mut values=Vec::new();
+            for (side,method) in ["referenceReceiver:selector:arity:","candidateReceiver:selector:arity:"].into_iter().enumerate() {
+                vm.instruction_steps=0;vm.execution_started_at=Instant::now();vm.set_bytecode_object_field(objects[side].clone(),"bytecodeCurrentClass",BytecodeValue::String(class.clone())).unwrap();vm.set_bytecode_object_field(objects[side].clone(),"bytecodeMessageError",BytecodeValue::String(prior.clone())).unwrap();
+                let result=vm.send_bytecode_message(objects[side].clone(),method,vec![BytecodeValue::String(receiver.clone()),BytecodeValue::String(name.clone()),BytecodeValue::String(arity.clone())]);
+                values.push((result,vm.bytecode_object_field(objects[side].clone(),"bytecodeMessageError").unwrap()));
+            }
+            assert_eq!(values[0],values[1],"selector={name:?} class={class:?} receiver={receiver:?} arity={arity:?} prior={prior:?}");
+            if values[0].0.is_ok() {safe_queries.push(query);} else {fatal_cases+=1;}
+        }
+        assert!(fatal_cases>0 && !safe_queries.is_empty());
+        let native_queries=safe_queries.iter().step_by(17).copied().collect::<Vec<_>>();let mut input=serde_json::Map::new();input.insert("publications".into(),serde_json::json!(publications.len()));input.insert("queries".into(),serde_json::json!(native_queries.len()));
+        for (index,(name,arity)) in publications.iter().enumerate() {input.insert(format!("p{index}"),serde_json::json!(name));input.insert(format!("pa{index}"),serde_json::json!(arity));}
+        for (index,(name,class,receiver,arity,prior)) in native_queries.iter().enumerate() {for (prefix,value) in [("s",name),("c",class),("r",receiver),("a",arity),("e",prior)] {input.insert(format!("{prefix}{index}"),serde_json::json!(value));}}
+        let driver=r#"fn main() {
+            let reference=OxCompiler target: "oox-ir";
+            let candidate=OxCompiler target: "oox-ir";
+            let data=Json.parse(File.read(Config.get("input")));
+            let index=0;
+            while Number.isPositive(Number.subtract([data number: "publications"],index)) {
+                let key=Number.toString(index);let name=[data string: String.concat("p",key)];let arity=[data string: String.concat("pa",key)];
+                [reference indexCurrentClassMessage: name arity: arity];[candidate indexCurrentClassMessage: name arity: arity];index=Number.add(index,1);
+            }
+            let mode=Config.get("mode");
+            if String.equals(mode,"fatal-reference") {reference.bytecodeCurrentClass="C";[reference referenceReceiver: "self" selector: "line" arity: "1"];Runtime.fail("fatal oracle did not fail");}
+            if String.equals(mode,"fatal-candidate") {candidate.bytecodeCurrentClass="C";[candidate candidateReceiver: "self" selector: "line" arity: "1"];Runtime.fail("fatal oracle did not fail");}
+            index=0;
+            while Number.isPositive(Number.subtract([data number: "queries"],index)) {
+                let key=Number.toString(index);let name=[data string: String.concat("s",key)];let className=[data string: String.concat("c",key)];let receiver=[data string: String.concat("r",key)];let arity=[data string: String.concat("a",key)];let prior=[data string: String.concat("e",key)];
+                reference.bytecodeCurrentClass=String.concat(className,"");candidate.bytecodeCurrentClass=String.concat(className,"");reference.bytecodeMessageError=String.concat(prior,"");candidate.bytecodeMessageError=String.concat(prior,"");
+                [reference referenceReceiver: receiver selector: name arity: arity];[candidate candidateReceiver: receiver selector: name arity: arity];
+                if String.equals(reference.bytecodeMessageError,candidate.bytecodeMessageError) {} else {Runtime.fail("receiver diagnostic mismatch");}
+                index=Number.add(index,1);
+            }
+            println("ok");
+        }"#;
+        program.items.retain(|item|!matches!(item,Item::Function(f) if f.name=="main"));program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);typecheck_program(&program).unwrap();program.items.retain(|item|!matches!(item,Item::Protocol(_)));
+        let summary=compiler_bytecode_summary(&program);let bytecode=format!("oox-bytecode 1\nmodule receiver-index.oox\ncapability filesystem\ncapability configuration\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");let backend=crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();let emitter=vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+        let BytecodeValue::String(code)=vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else {panic!("expected C")};assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");drop(vm);
+        let dir=env::temp_dir().join(format!("oxide-receiver-index-{}-{}",std::process::id(),now_epoch_ms()));fs::create_dir(&dir).unwrap();fs::write(dir.join("test.c"),&code).unwrap();fs::write(dir.join("input"),serde_json::to_vec(&input).unwrap()).unwrap();
+        for sanitized in [false,true] {
+            let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);if sanitized {cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]);}if cfg!(target_os="linux")&&code.contains("#define OOX_LINK_CRYPTO 1\n") {cc.arg("-lcrypto");}
+            let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));let result=std::process::Command::new(&binary).args(["--resource-profile","compiler","--config","input","input","--config","mode","normal","--source","input"]).arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n");eprintln!("native receiver index sanitized={sanitized} queries={}",native_queries.len());
+            let mut errors=Vec::new();
+            for mode in ["fatal-reference","fatal-candidate"] {let failed=std::process::Command::new(&binary).args(["--resource-profile","compiler","--config","input","input","--config","mode",mode,"--source","input"]).arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();assert_eq!(failed.status.code(),Some(1));assert!(failed.stdout.is_empty());let text=String::from_utf8(failed.stderr).unwrap();assert!(text.to_lowercase().contains("json")&&!text.contains("fatal oracle did not fail"),"{text}");errors.push(text);}
+            assert_eq!(errors[0],errors[1]);
+        }
+        eprintln!("receiver index frozen queries={} fatal_cases={fatal_cases}",queries.len());fs::remove_dir_all(dir).unwrap();
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn compiler_return_type_batch_candidate_matches_frozen_scanner_and_native_profiles() {
+    assert!(include_str!("../../../compiler/ooxc.oox").contains(include_str!("compiler_return_type_scan_candidate.txt").trim_end()));
+    let reference=include_str!("compiler_return_type_scan_reference.txt").replace("msg returnTypeFrom", "msg reference");
+    let candidate=include_str!("compiler_return_type_scan_candidate.txt").replace("msg returnTypeFrom", "msg candidate");
+    let membership=include_str!("compiler_return_type_membership_reference.txt");
+    let scanner=format!("class ReturnScanner {{ msg identifierName token: &String -> String {{ return String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(String.afterFirstChar(token)))))); }} {membership} {reference} {candidate} }}");
+    let mut cases=Vec::new();
+    for prefix in ["","ident method\n","ident p\ncolon\nident Number\n","ident p\ncolon\namp\nmut\nident String\n"] {for head in ["arrow","lbrace","semicolon","ident x",""] {for tail in ["","ident Number","ident 雪","number 1","ident X\nlbrace","arrow\nident Bool"] {for ending in ["","\n","\r\n","\r"] {
+        cases.push(format!("{prefix}{head}\n{tail}").replace('\n',ending));
+    }}}}
+    cases.extend(["arrow\nident \0".into(),"\n\narrow\nident Number\n".into(),"ident x\r\narrow\r\nident Bool\r\n".into(),format!("{}arrow\nident String", "ident parameter\n".repeat(4096))]);
+    let mut program=Parser::new(&format!("{scanner}\nfn main() {{}}")).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+    let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+    let object=vm.construct_bytecode_object("ReturnScanner",vec![]).unwrap();
+    for input in &cases {
+        let mut values=Vec::new();
+        for selector in ["reference:","candidate:"] {vm.instruction_steps=0;vm.execution_started_at=Instant::now();values.push(vm.send_bytecode_message(object.clone(),selector,vec![BytecodeValue::String(input.clone())]).unwrap());}
+        assert_eq!(values[0],values[1],"input={input:?}");
+    }
+    let driver=r#"fn main() {
+        let scanner=ReturnScanner;
+        let tokens=File.read(Config.get("input"));
+        let reference=[scanner reference: tokens];
+        let candidate=[scanner candidate: tokens];
+        if String.equals(reference,candidate) {} else {Runtime.fail("return type mismatch");}
+        println("ok");
+    }"#;
+    program.items.retain(|item|!matches!(item,Item::Function(f) if f.name=="main"));program.items.extend(Parser::new(driver).unwrap().parse_program().unwrap().items);typecheck_program(&program).unwrap();
+    let summary=compiler_bytecode_summary(&program);let bytecode=format!("oox-bytecode 1\nmodule return-scan.oox\ncapability filesystem\ncapability configuration\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+    let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");let backend=crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();let emitter=vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+    let BytecodeValue::String(code)=vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else {panic!("expected C")};assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");drop(vm);
+    let native_cases=cases.iter().step_by(31).chain(cases.iter().rev().take(4)).collect::<Vec<_>>();
+    let dir=env::temp_dir().join(format!("oxide-return-scan-{}-{}",std::process::id(),now_epoch_ms()));fs::create_dir(&dir).unwrap();fs::write(dir.join("test.c"),&code).unwrap();
+    for sanitized in [false,true] {
+        let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);if sanitized {cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]);}
+        let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+        for input in &native_cases {fs::write(dir.join("input"),input).unwrap();let result=std::process::Command::new(&binary).args(["--resource-profile","compiler","--config","input","input","--source","input"]).arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n");}
+        eprintln!("native return scan sanitized={sanitized} cases={}",native_cases.len());
+    }
+    eprintln!("return scan frozen comparisons={}",cases.len());fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn compiler_linked_policy_fusion_preserves_priority_and_cursor() {
     let source = include_str!("../../../compiler/ooxc.oox");
+    let insertion = source.find("    msg bytecodeUnsupportedTokens tokens:").unwrap();
+    let fixture = include_str!("compiler_linked_policy_fusion_candidate.txt");
+    let reference = &fixture[fixture.find("    msg referenceLinkedPolicy").unwrap()..];
+    let candidate = format!("{}{}{}", &source[..insertion], reference, &source[insertion..]);
+    let program = Parser::new(&candidate).unwrap().parse_program().unwrap();
+    typecheck_program(&program).unwrap();
+    let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+    let compiler = vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+    let fragments = ["", "ident known\nlparen\nrparen\n", "ident missing\nlparen\nrparen\n", "fn\nident missing\nlparen\n", "ident println\nlparen\n", "ident Thing\nlparen\n", "ident String\ndot\nident concat\nlparen\n", "ident String\ndot\nident wrong\nlparen\n", "ident root\ndot\nident field\ndot\nident call\nlparen\n", "ident root\ndot\nfn\nident missing\nlparen\n", "ident self\ndot\nfn\nident missing\nlparen\n", "ident root\ndot\nident field\ndot\nfn\n", "ident 雪\ndot\nident \0\nlparen\n", "ident root\ndot\n"];
+    let mut count = 0;
+    for left in fragments { for right in fragments { for separator in ["", "\n", "\r\n"] {
+        let tokens = format!("{left}{separator}{right}");
+        let mut snapshots = Vec::new();
+        for method in ["referenceLinkedPolicy:","linkedCallPolicy:"] {
+            let sentinel = BytecodeValue::TokenCursor(Rc::new(RefCell::new(TokenCursorValue {tokens:vec!["sentinel".into()],cursor:0})));
+            vm.set_bytecode_object_field(compiler.clone(),"tokenCursor",sentinel).unwrap();
+            vm.set_bytecode_object_field(compiler.clone(),"bytecodeFunctionNames",BytecodeValue::String("known\n".into())).unwrap();
+            vm.set_bytecode_object_field(compiler.clone(),"bytecodeClassNames",BytecodeValue::String("Thing\n".into())).unwrap();
+            vm.instruction_steps = 0; vm.execution_started_at = Instant::now();
+            let value = vm.send_bytecode_message(compiler.clone(),method,vec![BytecodeValue::String(tokens.clone())]).unwrap();
+            let cursor = vm.bytecode_object_field(compiler.clone(),"tokenCursor").unwrap();
+            let position = vm.send_bytecode_message(cursor.clone(),"position",vec![]).unwrap();
+            let remaining = vm.send_bytecode_message(cursor.clone(),"remaining",vec![]).unwrap();
+            let previous = vm.send_bytecode_message(cursor,"previous",vec![]).unwrap();
+            snapshots.push(vec![value,position,remaining,previous]);
+        }
+        assert_eq!(snapshots[0],snapshots[1],"{tokens:?}"); count+=1;
+    }}}
+    eprintln!("linked policy comparisons={count}");
+}
+
+
+fn without_condition_dispatch(source: &str) -> String {
+    let method=source.find("    msg bytecodeValidateCalls tokens:").unwrap();
+    let anchor="            } else {\n                if conditions {\n";
+    let start=method+source[method..].find(anchor).unwrap()+"            } else {\n".len();
+    let end=start+source[start..].find("                let declaration = false;\n").unwrap();
+    let block=&source[start..end];
+    assert!(block.starts_with("                if conditions {\n"));
+    let restored=block.lines().map(|line|format!("{}\n",line.strip_prefix("    ").unwrap())).collect::<String>();
+    let removed=format!("{}{}",&source[..start],&source[end..]);
+    let after="            let token = [cursor next];\n";
+    let position=method+removed[method..].find(after).unwrap()+after.len();
+    format!("{}{}{}",&removed[..position],restored,&removed[position..])
+}
+
+#[test]
+fn compiler_condition_dispatch_preserves_diagnostics_cursor_and_predecessors() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let source=include_str!("../../../compiler/ooxc.oox");
+        let reference=without_condition_dispatch(source);
+        let mut snapshots=Vec::new();let mut costs=Vec::new();
+        for text in [reference.as_str(),source] {
+            let program=Parser::new(text).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+            let compiler=vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();let mut values=Vec::new();let mut cost=0;
+            let fixtures=["", "fn target(value: Number) -> Number {return value;} fn main(){target(1);}","fn target(value: Number) -> Number {return value;} fn main(){target(\"bad\"); Number.add(1);}","fn main(){let value=true; Number.add(value,1); if 1 {} while \"x\" {} }", "class Holder {init {let value=1; String.isEmpty(value);} msg test {if true { Number.add(\"x\", 1); }}}", "fn main(){ Number.add(Number.add(1,2),3); Tool.named(1); }", "fn main(){ Unknown.member(); object.target(1); target(2); }", "fn main(){let result=Function.invokeAs(target,contract,1);}"];
+            for input in fixtures {
+                let tokens=vm.send_bytecode_message(compiler.clone(),"lex:",vec![BytecodeValue::String(input.into())]).unwrap();
+                for static_checks in [false,true] {for function_checks in [false,true] {for conditions in [false,true] {for previous in ["","fn","dot"] {
+                    vm.send_bytecode_message(compiler.clone(),"bytecodeCollectNames:",vec![tokens.clone()]).unwrap();
+                    vm.set_bytecode_object_field(compiler.clone(),"unknownType",BytecodeValue::String(String::new())).unwrap();
+                    vm.set_bytecode_object_field(compiler.clone(),"validationConditionError",BytecodeValue::String("keep".into())).unwrap();
+                    vm.set_bytecode_object_field(compiler.clone(),"bytecodeValidateCallConditions",BytecodeValue::Bool(conditions)).unwrap();
+                    vm.set_bytecode_object_field(compiler.clone(),"bytecodePreviousToken",BytecodeValue::String("retained".into())).unwrap();
+                    values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeValidateCalls:source:static:functions:previous:",vec![tokens.clone(),tokens.clone(),BytecodeValue::Bool(static_checks),BytecodeValue::Bool(function_checks),BytecodeValue::String(previous.into())]).unwrap());
+                    for field in ["unknownType","validationConditionError","bytecodePreviousToken","validationLocalScope","validationLocalInitializerNames"] {values.push(vm.bytecode_object_field(compiler.clone(),field).unwrap());}
+                    let cursor=vm.bytecode_object_field(compiler.clone(),"tokenCursor").unwrap();values.push(vm.send_bytecode_message(cursor.clone(),"position",vec![]).unwrap());values.push(vm.send_bytecode_message(cursor,"remaining",vec![]).unwrap());
+                }}}}
+            }
+            for tokens in ["semicolon\ndot\nident target\nlparen\nrparen\n", "\n\nfn\nident target\nlparen\nrparen\nlbrace\nrbrace\n", "string ident x\nident \n\0\n\r\n", "if\nbool true\nlbrace\nrbrace\n", "msg\ninit\nwhile\nbool false\nlbrace\nrbrace\n"] {
+                vm.send_bytecode_message(compiler.clone(),"bytecodeCollectNames:",vec![BytecodeValue::String(tokens.into())]).unwrap();
+                values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeValidateCalls:source:static:functions:previous:",vec![BytecodeValue::String(tokens.into()),BytecodeValue::String(tokens.into()),BytecodeValue::Bool(true),BytecodeValue::Bool(true),BytecodeValue::String("fn".into())]).unwrap());
+                for field in ["unknownType","validationConditionError","bytecodePreviousToken","validationLocalScope"] {values.push(vm.bytecode_object_field(compiler.clone(),field).unwrap());}
+            }
+            vm.set_bytecode_object_field(compiler.clone(),"bytecodeValidateCallConditions",BytecodeValue::Bool(true)).unwrap();vm.instruction_steps=0;
+            let pressure="ident value\n".repeat(2048);
+            vm.send_bytecode_message(compiler,"bytecodeValidateCalls:source:static:functions:previous:",vec![BytecodeValue::String(pressure.clone()),BytecodeValue::String(pressure),BytecodeValue::Bool(true),BytecodeValue::Bool(true),BytecodeValue::String("".into())]).unwrap();cost+=vm.instruction_steps;
+            snapshots.push(values);costs.push(cost);
+        }
+        assert_eq!(snapshots[0],snapshots[1]);assert!(costs[1]<costs[0],"{costs:?}");eprintln!("call prefix cases=197 reference={} candidate={}",costs[0],costs[1]);
+    }).unwrap().join().unwrap();
+}
+
+
+#[test]
+fn compiler_parameter_batches_preserve_cache_priority_and_lookup_cursor() {
+    let source=include_str!("../../../compiler/ooxc.oox");
+    let batch="            [cursor advanceUntil: \"fn\"];\n";
+    assert_eq!(source.matches(batch).count(),2);
+    let reference=source.replace(batch, "");
+    let rows=["", "fn", "fn\nident a\nlparen\nrparen", "ident fn", "string fn", "fn\nfn\nident b", "class\nident C\nlbrace\nfn\nident nested\nrbrace", "fn\nnumber 1", "fn\nident 雪", "fn\nident ", "fn\nident a\nnumber 1\nfn\nident a\nnumber 2", "\0"];
+    let mut snapshots=Vec::new();
+    for text in [reference.as_str(),source] {
+        let program=Parser::new(text).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+        let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+        let compiler=vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values=Vec::new();
+        for left in rows { for right in rows { for sep in ["\n","\r\n"] {
+            let input=format!("{left}{sep}{right}");
+            for name in ["a","b","nested","雪","missing","","a\nb","a\r"] { for _ in 0..2 {
+                vm.execution_started_at=Instant::now();vm.instruction_steps=0;
+                values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeFunctionParameterTokensFor:name:",vec![BytecodeValue::String(input.clone()),BytecodeValue::String(name.into())]).unwrap());
+                let cursor=vm.bytecode_object_field(compiler.clone(),"lookupTokenCursor").unwrap();
+                values.push(vm.send_bytecode_message(cursor.clone(),"position",vec![]).unwrap());
+                values.push(vm.send_bytecode_message(cursor,"remaining",vec![]).unwrap());
+            }}
+            for field in ["bytecodeFunctionParameterSource","bytecodeFunctionParameterKeys"] {values.push(vm.bytecode_object_field(compiler.clone(),field).unwrap());}
+            let BytecodeValue::Json(object)=vm.bytecode_object_field(compiler.clone(),"bytecodeFunctionParameterTokens").unwrap() else {panic!("cache");};
+            values.push(BytecodeValue::Json(Rc::new(RefCell::new(object.borrow().clone()))));
+        }}}
+        snapshots.push(values);
+    }
+    assert_eq!(snapshots[0],snapshots[1]);
+}
+
+#[test]
+fn compiler_function_name_batches_preserve_names_and_cache() {
+    let source=include_str!("../../../compiler/ooxc.oox");
+    let start=source.find("    msg functionNames tokens:").unwrap();
+    let candidate=format!("{}{}",&source[..start],source[start..].replacen("        while scanning {\n","        while scanning {\n            [cursor advanceUntil: \"fn\"];\n",1));
+    let rows=["", "fn", "fn\nident a", "ident fn", "string fn", "fn\nfn\nident b", "class\nident C\nlbrace\nfn\nident nested\nrbrace", "fn\nnumber 1", "fn\nident 雪", "fn\nident ", "fn\nident a\nfn\nident a", "\0"];
+    let mut snapshots=Vec::new();
+    for text in [source,candidate.as_str()] {
+        let program=Parser::new(text).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();
+        let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
+        let compiler=vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values=Vec::new();
+        for left in rows { for right in rows { for sep in ["\n","\r\n"] {
+            let input=format!("{left}{sep}{right}");
+            for _ in 0..2 {values.push(vm.send_bytecode_message(compiler.clone(),"functionNames:",vec![BytecodeValue::String(input.clone())]).unwrap());}
+            for field in ["functionNamesSource","functionNamesValue"] {values.push(vm.bytecode_object_field(compiler.clone(),field).unwrap());}
+        }}}
+        snapshots.push(values);
+    }
+    assert_eq!(snapshots[0],snapshots[1]);
+}
+
+#[test]
+fn compiler_unsupported_batches_preserve_refusals_and_cursor_position() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let start = source.find("    msg bytecodeUnsupportedTokens tokens:").unwrap();
+    let reference = format!("{}{}", &source[..start],source[start..].replacen("            [cursor advanceUntil: \"\" prefix: \"ident \"];\n", "",1));
+    let rows = ["", "ident self", "ident String", "ident unknown", "ident field", "ident length", "dot", "lparen", "rparen", "number 1", "string ident x", "\0", "ident 雪", "class", "ident Config\ndot\nident get\nlparen", "ident self\ndot\ndot", "ident x\ndot\nident field\ndot\nnumber 1", "ident x\ndot\nident field\ndot\nident next\nlparen"];
+    let mut inputs = Vec::new();
+    for left in rows { for right in rows { for sep in ["\n", "\r\n"] { inputs.push(format!("{left}{sep}{right}")); }}}
+    inputs.push("lparen\nrparen\nnumber 1\nstring ignored\n".repeat(4000));
+    let mut snapshots = Vec::new(); let mut costs = Vec::new();
+    for text in [reference.as_str(), source] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap(); typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values = Vec::new(); let mut cost = 0;
+        for (index,input) in inputs.iter().enumerate() {
+            vm.instruction_steps=0; vm.execution_started_at=Instant::now();
+            values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeUnsupportedTokens:",vec![BytecodeValue::String(input.clone())]).unwrap());
+            if index == inputs.len()-1 { cost=vm.instruction_steps; }
+            let cursor=vm.bytecode_object_field(compiler.clone(),"tokenCursor").unwrap();
+            values.push(vm.send_bytecode_message(cursor,"position",vec![]).unwrap());
+        }
+        snapshots.push(values); costs.push(cost);
+    }
+    assert_eq!(snapshots[0],snapshots[1]); assert!(costs[1]*10<costs[0],"{costs:?}");
+}
+
+#[test]
+fn compiler_syntax_batches_preserve_diagnostics_and_cursor_position() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let batch = "            [cursor advanceUntil: \"fn\\nclass\\nprotocol\\nmsg\\nimport\\nvar\\nunterminated_string\" prefix: \"unexpected \"];\n";
+    assert_eq!(source.matches(batch).count(), 1);
+    let reference = source.replace(batch, "");
+    let rows = ["", "ident fn", "string unexpected @", "number 1", "lbrace", "rbrace", "fn", "class", "protocol", "msg", "import", "var", "unterminated_string", "unexpected @", "unexpected ", "fn\nident main\nlparen\nrparen", "var\nident field\ncolon\nident String", "ident 雪", "\0", "while", "imported"];
+    let mut inputs = Vec::new();
+    for left in rows { for right in rows { for sep in ["\n", "\r\n"] { inputs.push(format!("{left}{sep}{right}")); }}}
+    inputs.push("ident ignored\nlparen\nrparen\nnumber 1\n".repeat(4000));
+    let mut snapshots = Vec::new();
+    let mut costs = Vec::new();
+    for text in [reference.as_str(), source] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values = Vec::new();
+        let mut cost = 0;
+        for (index,input) in inputs.iter().enumerate() {
+            vm.instruction_steps=0; vm.execution_started_at=Instant::now();
+            values.push(vm.send_bytecode_message(compiler.clone(),"syntaxDiagnostic:",vec![BytecodeValue::String(input.clone())]).unwrap());
+            if index == inputs.len()-1 { cost=vm.instruction_steps; }
+            let cursor=vm.bytecode_object_field(compiler.clone(),"tokenCursor").unwrap();
+            values.push(vm.send_bytecode_message(cursor,"position",vec![]).unwrap());
+        }
+        snapshots.push(values); costs.push(cost);
+    }
+    assert_eq!(snapshots[0],snapshots[1]);
+    assert!(costs[1]*10<costs[0],"{costs:?}");
+}
+
+#[test]
+fn compiler_name_wrappers_preserve_membership_fallbacks_and_boundaries() {
+    // Keep this historical wrapper comparison independent of row-view lookup;
+    // compiler_name_view_tests exercises the production lookup and its bounds.
+    let historical = compiler_name_view_tests::without_name_view(include_str!("../../../compiler/ooxc.oox"));
+    let source = historical.as_str();
     let body = "let terminated = String.concat(entries, \"\\n\");\n        let record = String.concat(name, \"\\n\");\n        if String.startsWith(terminated, record) { return true; }\n        return String.contains(terminated, String.concat(\"\\n\", record));";
     let indented = body.replace("\n        ", "\n            ");
     assert_eq!(source.matches(body).count(), 1);

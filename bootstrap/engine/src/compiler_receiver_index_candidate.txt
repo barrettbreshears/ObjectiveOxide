@@ -1,0 +1,43 @@
+    msg validateBytecodeReceiverMessage receiver: &String selector selectorText: &String arity actualArity: &String {
+        if String.equals(receiver, "self") {
+            if String.isEmpty(self.bytecodeCurrentClass) {
+
+            } else {
+                let expected = "";
+                let canonical = true;
+                if String.contains(selectorText, "\n") { canonical = false; }
+                if String.contains(selectorText, "\r") { canonical = false; }
+                let present = false;
+                if canonical {
+                    present = [self.bytecodeClassArityBuckets has: selectorText];
+                }
+                if present {} else {
+                    present = [self hasDeclaredName: selectorText records: self.bytecodeClassArityBucketNames];
+                }
+                if present {
+                    expected = [self.bytecodeClassArityBuckets string: selectorText];
+                } else {
+                    let cursor = TokenCursor.new(self.bytecodeClassArityBucketNames);
+                    let prefix = String.concat(selectorText, ":");
+                    while [self hasNextCursorToken: cursor] {
+                        let candidate = [cursor next];
+                        if String.isEmpty(expected) {
+                            if String.startsWith(candidate, prefix) {
+                                expected = [self.bytecodeClassArityBuckets string: candidate];
+                            }
+                        }
+                    }
+                }
+                if String.isEmpty(expected) {
+                    [self validateBytecodeBuiltinMessage: selectorText arity: actualArity];
+                    return;
+                }
+                if String.equals(expected, actualArity) {
+                    return;
+                }
+                self.bytecodeMessageError = String.concat("message ", String.concat(selectorText, String.concat(" expects ", String.concat(expected, String.concat(" arguments, got ", actualArity)))));
+                return;
+            }
+        }
+        [self validateBytecodeMessage: selectorText arity: actualArity];
+    }

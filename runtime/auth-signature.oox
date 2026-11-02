@@ -1,16 +1,78 @@
 class AuthSignature {
-    msg sextet character: &String -> Number {
-        let alphabet = SourceCursor.new("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_");
-        let value = 0;
-        while true {
-            if [alphabet isEmpty] {
-                return Number.subtract(0, 1);
-            }
-            if String.equals([alphabet next], character) {
-                return value;
-            }
-            value = Number.add(value, 1);
+    msg byteQuotient value: Number unit unit: Number -> Number {
+        if String.equals(Number.toString(unit), "1") {
+            return value;
         }
+        let result = 0;
+        let mask = unit;
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 1);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 2);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 4);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 8);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 16);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 32);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 64);
+        }
+        mask = Number.add(mask, mask);
+        if Number.isPositive(Number.bitAnd(value, mask)) {
+            result = Number.add(result, 128);
+        }
+        return result;
+    }
+
+    msg sextet character: &String -> Number {
+        if String.equals(character, "-") {
+            return 62;
+        }
+        if String.equals(character, "_") {
+            return 63;
+        }
+        let input = SourceCursor.new(character);
+        if [input isEmpty] {
+            return Number.subtract(0, 1);
+        }
+        [input next];
+        if [input isEmpty] {
+
+        } else {
+            return Number.subtract(0, 1);
+        }
+        let point = String.codepoint(character);
+        if Number.isPositive(Number.subtract(point, 64)) {
+            if Number.isPositive(Number.subtract(91, point)) {
+                return Number.subtract(point, 65);
+            }
+        }
+        if Number.isPositive(Number.subtract(point, 96)) {
+            if Number.isPositive(Number.subtract(123, point)) {
+                return Number.subtract(point, 71);
+            }
+        }
+        if Number.isPositive(Number.subtract(point, 47)) {
+            if Number.isPositive(Number.subtract(58, point)) {
+                return Number.add(point, 4);
+            }
+        }
+        return Number.subtract(0, 1);
     }
 
     msg decode signature: &String -> Bytes {
@@ -50,11 +112,8 @@ class AuthSignature {
                 if String.equals(Number.toString(bits), "2") {
                     unit = 4;
                 }
-                let byte = 0;
-                while Number.isPositive(Number.subtract(carry, Number.subtract(unit, 1))) {
-                    carry = Number.subtract(carry, unit);
-                    byte = Number.add(byte, 1);
-                }
+                let byte = [self byteQuotient: carry unit: unit];
+                carry = Number.bitAnd(carry, Number.subtract(unit, 1));
                 output = Bytes.concat(output, Bytes.fromByte(byte));
             }
         }

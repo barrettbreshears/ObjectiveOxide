@@ -132,6 +132,18 @@ release byte: later close/setup/exec/cleanup failure is not rollback.
 Deadlines and SIGINT/SIGTERM cancellation kill the group and the owned unreaped
 leader, including before a group exists. The leader stays waitable until
 residual group cleanup, then is reaped.
+The deadline starts before `fork()` and is not reset when it returns. If time
+inside fork or its runtime/OS hooks exhausts that budget, the held child is killed
+without an exec release. A blocking host operation can delay the provider's own
+return; the deadline is not a real-time bound on return latency. Callers must
+inspect `timedOut` and signal metadata even when `exitCode` is zero.
+
+The group-race stress fixture uses a five-second launch budget for 1,000 measured
+successful launches. Deadline accounting is tested separately at one second:
+an injected 1.1-second parent-side fork return delay must produce a timeout,
+leave no payload marker, close the exec barrier, and reap the child. Both
+optimized and sanitizer profiles enforce that case. No production deadline range
+or instruction limit is changed by the stress fixture's configured input.
 Before creating pipes or forking, the provider requires default `SIGCHLD` handling
 and no `SA_NOCLDWAIT`; ignored/custom reapers refuse without changing the caller's
 disposition. This is necessary for the unreaped-leader ownership assumption.

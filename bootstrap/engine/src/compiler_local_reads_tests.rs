@@ -1,5 +1,111 @@
 use super::*;
 
+#[test]
+fn compiler_frame_name_index_preserves_boundaries() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let start = source.find("    msg checkLinkedLocalNames body:").unwrap();
+    let end = start + source[start..].find("    msg bytecodeDebugMetadata").unwrap();
+    let mut reference = source.to_owned();
+    reference.replace_range(start..end, include_str!("compiler_frame_names_reference.txt"));
+    let inputs = frame_name_inputs();
+    let mut results = Vec::new();
+    for text in [reference.as_str(), source] {
+        let program = Parser::new(text).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let compiler = vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let mut values = Vec::new();
+        for body in &inputs {
+            vm.instruction_steps = 0;
+            vm.execution_started_at = Instant::now();
+            values.push(vm.send_bytecode_message(compiler.clone(), "checkLinkedLocalNames:",vec![BytecodeValue::String(body.clone())]).unwrap());
+        }
+        results.push(values);
+    }
+    for (index, (reference, candidate)) in results[0].iter().zip(&results[1]).enumerate() { assert_eq!(reference,candidate,"case {index}: {:?}",inputs[index]); }
+    eprintln!("frame index comparisons={}",inputs.len());
+}
+
+fn frame_name_inputs() -> Vec<String> {
+    let mut inputs = Vec::new();
+    for (head, close) in [("fn main", "end"), ("msg Box read", "end_msg"), ("init", "end_init")] {
+        for name in ["", "x", "self", "雪", "a\0b"] {
+            for op in ["param", "store_local", "store_localx", " param", "\tstore_local", "\u{2003}store_local"] {
+                inputs.push(format!("{head}\n{op} {name}\nload_local {name}\n{close}\n"));
+                inputs.push(format!("{head}\nload_local {name}\n{op} {name}\n"));
+            }
+        }
+    }
+    for length in [127,128,129] {
+        let name = "a".repeat(length);
+        inputs.push(format!("fn main\nstore_local {name}\nload_local {name}\nload_local missing\nend\n"));
+    }
+    for count in [511,512,513,514] {
+        let names = (0..count).map(|i| format!("store_local n{i}\n")).collect::<String>();
+        inputs.push(format!("fn main\n{names}load_local n{}\nload_local missing\nend\n",count-1));
+    }
+    for count in [4095,4096,4097] { inputs.push(format!("fn main\n{}end\n", "push_number 0\n".repeat(count))); }
+    inputs
+}
+
+#[test]
+fn compiler_frame_name_index_native_profiles_match_frozen_reference() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let source = include_str!("../../../compiler/ooxc.oox");
+        fn method(source: &str, signature: &str) -> String {
+            let start = source.find(signature).unwrap();
+            let end = start + source[start..].find("\n    }\n").unwrap() + 7;
+            source[start..end].to_owned()
+        }
+        let flow_start = source.find("class CompilerLocalFlow {").unwrap();
+        let flow_end = source.find("class OxCompiler:").unwrap();
+        let flow = &source[flow_start..flow_end];
+        let previous_flow = flow.replace("class CompilerLocalFlow {", "class ReferenceFlow {")
+            .replace("Number.subtract(8, self.count)", "Number.subtract(32, self.count)")
+            .replace("String.isEmpty([names tokenAt: 0])", "String.isEmpty([names tokenAt: 3])");
+        let reference = include_str!("compiler_frame_names_reference.txt").replace("msg checkLinkedLocalNames body:", "msg referenceNames body:")
+            .replace("let flow = CompilerLocalFlow;", "let flow = ReferenceFlow;");
+        let checker = format!("class NameChecker {{\n{}\n{}\n{}\n{}\n{}\n{}\n}}\n", reference,
+            method(source,"    msg checkLinkedLocalNames body:"),
+            method(source,"    msg packagePlanHasLine cursor:"),
+            method(source,"    msg packagePlanWord cursor:"),
+            method(source,"    msg hasDeclaredName name:"),
+            method(source,"    msg not: Bool"));
+        let driver = "fn main() { let checker = NameChecker; let body = File.read(Config.get(\"case\")); let current = [checker checkLinkedLocalNames: body]; let previous = [checker referenceNames: body]; println(String.equals(current, previous)); }";
+        let program = Parser::new(&format!("{flow}\n{previous_flow}\n{checker}\n{driver}")).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let summary = compiler_bytecode_summary(&program);
+        let bytecode = format!("oox-bytecode 1\nmodule frame-names.oox\ncapability filesystem\ncapability configuration\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let backend = crate::imports::load_import_program(&root.join("runtime/native-c.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&backend),HashMap::new()).unwrap();
+        let emitter = vm.construct_bytecode_object("NativeC",vec![]).unwrap();
+        let BytecodeValue::String(code) = vm.send_bytecode_message(emitter,"lower:",vec![BytecodeValue::String(bytecode)]).unwrap() else { panic!("expected C"); };
+        assert!(code.starts_with("#define _POSIX_C_SOURCE"),"{code}");
+        let dir = env::temp_dir().join(format!("oxide-frame-names-{}-{}",std::process::id(),now_epoch_ms()));
+        fs::create_dir(&dir).unwrap(); fs::write(dir.join("test.c"),code).unwrap();
+        let inputs = frame_name_inputs();
+        for sanitized in [false,true] {
+            let binary = dir.join("test");
+            let mut cc = std::process::Command::new("cc");
+            cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
+            if sanitized { cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]); }
+            let built = cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();
+            assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+            for (index,input) in inputs.iter().enumerate() {
+                fs::write(dir.join("input"),input).unwrap();
+                let result = std::process::Command::new(&binary).args(["--config","case","input","--source","input"])
+                    .arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();
+                assert!(result.status.success(),"case {index}: {}",String::from_utf8_lossy(&result.stderr));
+                assert!(result.stderr.is_empty(),"{}",String::from_utf8_lossy(&result.stderr));
+                assert_eq!(result.stdout,b"true\n","case {index}");
+            }
+            eprintln!("frame names native sanitized={sanitized} comparisons={}",inputs.len());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }).unwrap().join().unwrap();
+}
+
 fn local_reads_reference() -> String {
     let mut source = include_str!("../../../compiler/ooxc.oox").to_owned();
     let start = source.find("    msg checkLinkedLocalNames body:").unwrap();

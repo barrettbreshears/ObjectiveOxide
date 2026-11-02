@@ -270,6 +270,38 @@ fn run_case(
 
 #[test]
 #[cfg(unix)]
+fn native_process_fork_time_consumes_original_deadline_before_release() {
+    thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let fixture = Fixture::new();
+        let child = fixture.child();
+        let generated = lower(&fixture.0);
+        let signature = "static V process_run_text_impl(";
+        let shim = r#"
+static pid_t gate_test_late_fork(void){
+    pid_t child=fork();
+    if(child>0){
+        struct timespec delay={1,100000000};
+        while(nanosleep(&delay,&delay)<0&&errno==EINTR){}
+    }
+    return child;
+}
+"#;
+        let delayed = replace_once(&generated, signature, &format!("{shim}{signature}"));
+        let delayed = replace_once(&delayed,
+            "pid_t child=fork();if(child<0)",
+            "pid_t child=gate_test_late_fork();if(child<0)");
+        // APPLICATION still requests 1000 ms. Delaying the parent's fork return
+        // beyond that deadline must never release the child to execute, even
+        // though fork itself cannot be interrupted by the provider watchdog.
+        for sanitized in [false, true] {
+            run_case(&fixture, &child, "fork-consumes-deadline", &delayed, sanitized,
+                Expected::Either("0\n9\ntrue\n0\n", "126\n0\ntrue\n0\n"), false);
+        }
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[cfg(unix)]
 fn native_process_gate_orders_release_and_preserves_refusal_cleanup() {
     thread::Builder::new()
         .stack_size(64 * 1024 * 1024)

@@ -50,7 +50,9 @@ are valid for the general primitive, not for the private session authority's
 keys and expiry/nonce policy, and encode envelopes. Public `Session.*` emission
 and issuance remain gated. Tags and key values are ordinary application data;
 no taint tracking or zeroization guarantee is introduced. The minimal scalar
-child still refuses Bytes operations; no host fallback was added there.
+child now implements the existing Bytes operations with bounded language-owned
+binary storage; see [ScalarVm bytes](scalar-bytes.md) for its separate retention
+limits and remaining qualification work. Native execution adds no Rust fallback.
 
 ## Native Credential Delivery
 
@@ -445,6 +447,8 @@ checks and source-aware audit. This accepts only the byte-value foundation.
 `File.readBytes(path)` returns immutable Bytes and `File.existsBytes(path)`
 checks byte-readable files. Source/bootstrap execution reads regular host files
 with the 8 MiB byte bound; it does not provide native grant confinement.
+The language VM now supports both operations through explicitly provided text/raw
+[file snapshots](scalar-byte-files.md), with no ambient filesystem fallback.
 `Tcp.writeBytes(handle, bytes)` is native-only, like the existing TCP primitives.
 It writes exact octets using the existing deadlines and connection/cumulative
 byte budgets. A payload over the connection budget sends no prefix and returns
