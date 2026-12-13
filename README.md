@@ -7,15 +7,19 @@ safety guarantees.
 ```objective-oxide
 let button = Button title: "Save";
 [button setEnabled: true];
-[button onClick: |event| {
-    println("saved");
-}];
+[button click];
 ```
 
-The project is early, but the repository is intended to be useful and readable:
-language design, standard library shape, examples, harnesses, bootstrap runtime,
-and release checks live together so behavior can be discussed against concrete
-source.
+See the full [messaging example](examples/messaging.oox).
+
+## Help finish Objective Oxide
+
+The first production release needs a self-hosted compiler, runtime, server
+and package tools that run without Rust. We need help testing compiler
+diagnostics, reducing native compilation cost and checking behavior on Linux
+and macOS. The [finish plan](docs/finish-plan.md) describes the release criteria.
+
+**[Start contributing](CONTRIBUTING.md)** · [Good first issues](https://github.com/barrettbreshears/ObjectiveOxide/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) · [Help wanted](https://github.com/barrettbreshears/ObjectiveOxide/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22)
 
 ## Status
 
@@ -56,12 +60,12 @@ artifacts are intentionally excluded from source control.
 
 ## Quick Start
 
-Install Rust, then build the bootstrap engine:
+Use stable Rust and a C compiler on macOS or Linux. See
+[setup instructions](CONTRIBUTING.md#build-from-a-fork) for dependencies.
+Run these commands from the repository root.
 
 ```sh
-cd bootstrap/engine
-cargo build --locked --release
-cd ../..
+cargo build --locked --release --manifest-path bootstrap/engine/Cargo.toml
 ```
 
 Run a small Objective Oxide program:
@@ -69,6 +73,8 @@ Run a small Objective Oxide program:
 ```sh
 ./bin/oox run examples/hello.oox
 ```
+
+You should see `Hello from Objective Oxide`. No models or API keys are needed.
 
 Parse a file and print its AST:
 
@@ -150,28 +156,17 @@ Run the compiler entrypoint:
 
 ## Validation
 
-Run the core checks before opening a pull request:
+Run the same checks as the **Core language** job after the quick start.
 
 ```sh
-./bin/oox fmt --check
-./bin/oox doctor
 ./bin/oox typecheck
-./bin/oox test
+./bin/oox harness harnesses/core.ooxh
 ```
 
-Additional package and release checks:
-
-```sh
-./bin/oox build
-./bin/oox release
-./bin/oox release-audit
-```
-
-The GitHub workflow builds and tests the Rust bootstrap engine on Linux and
-macOS, then runs package verification, starts the local server, runs the load
-test, and audits the generated release evidence. The compiler is still in
-active beta development; successful bootstrap execution does not make this a
-zero-Rust or production-ready release.
+See [testing your change](CONTRIBUTING.md#test-your-change) for the full
+package suite, known failures, and optional model dependencies. The separate
+[Server platforms workflow](.github/workflows/server-platforms.yml) exercises
+the bootstrap, native and release paths on Linux and macOS.
 
 ## Common Commands
 

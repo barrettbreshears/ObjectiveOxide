@@ -5,8 +5,12 @@ for untrusted workloads yet.
 
 ## Reporting Vulnerabilities
 
-Please report security issues privately to the maintainer before opening a
-public issue. Include:
+Keep suspected vulnerabilities out of issues and pull requests. Use
+[Report a vulnerability](https://github.com/barrettbreshears/ObjectiveOxide/security/advisories/new)
+when available. If the form is unavailable, ask @barrettbreshears for a private
+channel without describing the issue publicly.
+
+Please include the following in your private report.
 
 - Affected commit, version, or branch.
 - Steps to reproduce.
