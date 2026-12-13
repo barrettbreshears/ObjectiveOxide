@@ -304,8 +304,19 @@ try {
       '--config', 'child.signal', '', '--source', 'child.report', report]);
     const output = outputs.get(row.output);
     output.bytes = readFileSync(output.path);
+    // Each policy check consumes at most one reference. Supplying the entire
+    // growing set can exceed the host's aggregate source-grant byte limit.
+    const referenceNames = ['build/bytecode/ooxc.oox.ooxbc', 'build/bytecode/runtime__native-driver.oox.ooxbc',
+      'build/native-compiler.c', 'build/native-driver.c', 'build/bytecode/ooxc.oox.ooxbc',
+      'build/bytecode/runtime__native-driver.oox.ooxbc', 'build/native-compiler.c', 'build/native-driver.c',
+      'build/bytecode/examples__nested-import-main.oox.ooxbc', null, null, 'build/bytecode/oox-native.oox.ooxbc',
+      null, 'build/bytecode/oox-native.oox.ooxbc', 'capture/12', 'build/bytecode/oox-native.oox.ooxbc',
+      'capture/12', 'capture/9', null, null];
+    const reference = referenceNames[index];
+    const referenceGrants = reference === null ? [] : ['--source', reference, stageReferences.get(reference)];
+    assert.ok(reference === null || stageReferences.has(reference), `missing stage reference: ${reference}`);
     const acknowledgement = stagePolicy('inspect-bootstrap-stage', [...metadata, '--source', 'actual', output.path,
-      ...[...stageReferences].flatMap(([logical, path]) => ['--source', logical, path])]).toString();
+      ...referenceGrants]).toString();
     const acceptance = acknowledgement.match(/^native bootstrap stage accepted(?: (capture\/[0-9]+))?\n$/);
     assert.ok(acceptance, 'invalid native stage acceptance acknowledgement');
     if (acceptance[1]) {
@@ -329,11 +340,13 @@ try {
   publisher.inputVerifier();
   const resourcePath = join(scratch, 'report-resources.json');
   writeFileSync(resourcePath, JSON.stringify(resources));
+  const sharedReportInputs = new Set(['oox-native.oox', 'compiler/ooxc.oox',
+    'runtime/native-c.oox', 'runtime/json-string-codec.oox', 'build/bytecode/oox-native.oox.ooxbc']);
   const reportInputs = [...inputSnapshots].flatMap(([path, bytes], index) => {
     const snapshot = join(scratch, `report-input-${index}`);
     writeFileSync(snapshot, bytes);
     return ['--config', `bootstrap/${path}`, inputDigests.get(path),
-      '--asset', `bootstrap/${path}`, snapshot];
+      ...(sharedReportInputs.has(path) ? [] : ['--asset', `bootstrap/${path}`, snapshot])];
   });
   const report = parseBootstrapCapture(publisher.stageVerifier('emit-bootstrap-report', [
     '--source', 'bootstrap/build-optimization', optimizationPath,

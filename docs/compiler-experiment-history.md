@@ -1,5 +1,30 @@
 # Earlier compiler experiments
 
+## Framed flow membership
+
+An isolated candidate replaced the two boundary checks in
+`CompilerLocalFlow.has:entries:` with a single search on a prefixed copy. It
+measured 86,987,873 instructions versus the current 86,733,067 baseline, a
+254,806-instruction regression. It was not promoted or semantically/resource
+qualified (`/tmp/oxide-flow-framed-cost.json`).
+
+## Reusing the local-flow worker
+
+An isolated candidate reuses one `CompilerLocalFlow` object across bytecode
+frames. It measured 86,717,951 instructions versus the matching 86,733,067
+baseline, saving 15,116 while remaining 6,717,951 over budget. It was not
+promoted or checked for resource and semantic equivalence; evidence is
+`/tmp/oxide-reuse-flow-cost.json` and `/tmp/oxide-reuse-flow.oox`.
+
+## Conditional `try` scan stops
+
+An isolated candidate selects a shorter call-validation stop set when the
+token stream contains no `try` token. The current compiler-body diagnostic
+increased from 86,731,629 to 87,272,586 instructions, a regression of 540,957;
+both exceed the unchanged 80 million limit. The candidate was not promoted or
+semantically qualified. Evidence: `/tmp/oxide-try-stops-cost.json` and
+`/tmp/oxide-try-stops-candidate.oox`.
+
 ## Early flow-row projection
 
 Discarding rows beginning `p`, `c`, `g`, `n` or `b` before parsing their operation
@@ -99,6 +124,9 @@ native work falls to 93,735,099 (201,822 fewer), still 13,735,099 over admission
 This candidate is deferred for combined work, not promoted or self-reproduction
 qualified. Its focused test and frozen two-pass oracle remain available;
 evidence is in `build/verification/deferred-linked-policy-fusion/`.
+The current compiler's `linkedCallPolicy` method is byte-for-byte identical to
+the archived candidate method; do not reapply it as a separate optimization.
+This method comparison alone does not qualify the archived candidate as a whole.
 
 ## Scope span instead of collection
 
@@ -142,6 +170,8 @@ the complete candidate workload drops from 98,729,754 to 98,517,070 instructions
 (212,684 fewer, 0.22%). Ordinary admission still fails. This modest isolated
 saving does not justify a broad qualification cycle: the working-tree compiler
 and producer remain unchanged, and candidate self-reproduction is unverified.
+The current `hasDeclaredName` method is byte-for-byte identical to that
+candidate's method, so it must not be reapplied as a separate optimization.
 Reuse the candidate when combining a larger measured lookup/pass reduction.
 # Additional deferred compiler probes
 
@@ -151,4 +181,29 @@ fields during tracing (86,522,214, saving 37,534). Neither cleared the unchanged
 80-million admission limit, and neither received semantic qualification or was
 promoted into product sources. Their inputs and reports are retained under
 `build/verification/deferred-small-index-and-loop/`.
+
+# Empty local-flow membership shortcut
+
+An isolated candidate returned `false` immediately from `CompilerLocalFlow.has`
+when the entries string was empty. The source-bound compiler-body diagnostic
+measured 87,779,807 instructions versus the 87,608,659 baseline, an increase of
+171,148. Both exceeded the unchanged 80,000,000 instruction limit and produced
+valid diagnostic reports. The candidate was not retained. Evidence:
+`/tmp/oxide-empty-flow-cost.json` and `/tmp/oxide-literal-result-cost.json`.
+
+# Return validation caller attribution
+
+The source-bound caller profile attributes all 3,280,970 instrumented ticks in
+`NativeMessageReturnCheck.validate` to `NativeMessageReturnCheck.check`. This
+does not distinguish individual messages or internal operations and therefore
+does not identify a specific safe optimization. The profile is diagnostic only:
+`/tmp/oxide-return-validation-caller.json`.
+
+# Skip class lookup for known linked functions
+
+An isolated candidate skipped the class-name scan when linked call validation
+had already found a function. The source-bound compiler-body diagnostic took
+88,293,820 instructions versus 88,284,687 for the current source, an increase
+of 9,133; both failed the 80 million instruction budget. The candidate was not
+retained (`/tmp/oxide-linked-call-skip-cost.json`).
 

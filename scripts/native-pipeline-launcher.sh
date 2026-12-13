@@ -79,7 +79,7 @@ if [ "$command" = serve ]; then
                 --listen)
                     [ "$#" -ge 3 ] || { usage >&2; exit 64; }
                     listeners=$((listeners + 1)); shift 3 ;;
-                --config|--source|--asset|--artifact|--output|--output-executable|--directory-new|--directory-read|--source-directory|--connection-bytes|--time-random)
+                --config|--secret|--source|--asset|--artifact|--output|--output-executable|--directory-new|--directory-read|--source-directory|--connection-bytes|--time-random)
                     [ "$#" -ge 3 ] || { usage >&2; exit 64; }; shift 3 ;;
                 *) fail 'serve options must be grants; the service profile is fixed' ;;
             esac

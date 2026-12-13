@@ -771,7 +771,7 @@ class NativeC {
             [complete append: [self configurationGuardPrelude]];
             [complete append: [self publicationPrelude]];
             [complete append: [self directoryPrelude]];
-            [complete append: "#define T tick\n#define P push\n#define O pop\n#define L load\n#define B binding\n#define A arguments\n#define K constants\n"];
+            [complete append: "#define Q &q\n#define T tick()\n#define P push\n#define O pop\n#define L load\n#define B binding\n#define A arguments\n#define K constants\n"];
             [output reset];
             while [self not: [output isEmpty]] {
                 [complete append: [output next]];
@@ -932,6 +932,9 @@ class NativeC {
                 name = String.afterFirstChar(name);
             }
         }
+        if String.startsWith(name, "Result<") {
+            return [self resultSignatureCheck: name value: value diagnostic: diagnostic];
+        }
         let predicate = "";
         let identity = [self index: name table: self.classes];
         if Number.isPositive(Number.add(identity, 1)) {
@@ -968,6 +971,7 @@ class NativeC {
             if String.equals(name, "Function") {
                 kind = "10";
             }
+            if String.equals(name, "Never") { return String.concat("die(\"", String.concat(diagnostic, "\");\n")); }
             if String.isEmpty(kind) {
                 if String.equals(name, "Object") {
                     predicate = "1";
@@ -985,11 +989,52 @@ class NativeC {
         return String.concat("if(!(", String.concat(predicate, String.concat("))die(\"", String.concat(diagnostic, "\");\n"))));
     }
 
+    msg resultSignatureCheck type: &String value value: &String diagnostic diagnostic: &String -> String {
+        let text = [self drop: type count: 7];
+        let okType = "";
+        let errorType = "";
+        let depth = 0;
+        let second = false;
+        let closed = false;
+        while [self not: String.isEmpty(text)] {
+            let character = String.firstChar(text);
+            text = String.afterFirstChar(text);
+            if String.equals(character, "<") { depth = Number.add(depth, 1); }
+            if String.equals(character, ">") {
+                if Number.isPositive(depth) { depth = Number.subtract(depth, 1); }
+                else { closed = true; }
+            }
+            if closed {
+                if String.isEmpty(text) {} else { [self fail: "invalid Result signature type"]; }
+                text = "";
+            } else {
+                if String.equals(character, ",") {
+                    if Number.isPositive(depth) {} else {
+                        if second { [self fail: "invalid Result signature type"]; }
+                        second = true;
+                        if String.equals(String.firstChar(text), " ") { text = String.afterFirstChar(text); }
+                        character = "";
+                    }
+                }
+                if second { errorType = String.concat(errorType, character); }
+                else { okType = String.concat(okType, character); }
+            }
+        }
+        if closed {} else { [self fail: "invalid Result signature type"]; }
+        if second {} else { [self fail: "invalid Result signature type"]; }
+        if String.isEmpty(okType) { [self fail: "invalid Result signature type"]; }
+        if String.isEmpty(errorType) { [self fail: "invalid Result signature type"]; }
+        let payload = String.concat("result_object(", String.concat(value, ")->fields[0]"));
+        let head = String.concat("if(", String.concat(value, String.concat(".kind!=12)die(\"", String.concat(diagnostic, "\");\n"))));
+        let branch = String.concat("if(result_object(", String.concat(value, ")->class_id==0){\n"));
+        return String.concat(head, String.concat(branch, String.concat([self signatureCheck: okType value: payload diagnostic: diagnostic], String.concat("}else{\n", String.concat([self signatureCheck: errorType value: payload diagnostic: diagnostic], "}\n")))));
+    }
+
     msg signatureReturn expression: &String -> String {
         if String.isEmpty(self.returnType) {
-            return String.concat("return finish(&q,", String.concat(expression, ");\n"));
+            return String.concat("return finish(Q,", String.concat(expression, ");\n"));
         }
-        return String.concat("{V returned=", String.concat(expression, String.concat(";", String.concat([self signatureCheck: self.returnType value: "returned" diagnostic: "Function result type mismatch"], "return finish(&q,returned);}\n"))));
+        return String.concat("{V returned=", String.concat(expression, String.concat(";", String.concat([self signatureCheck: self.returnType value: "returned" diagnostic: "Function result type mismatch"], "return finish(Q,returned);}\n"))));
     }
 
     msg instruction line: &String -> String {
@@ -1000,26 +1045,26 @@ class NativeC {
             return [self objectCall: operand receiver: "" constructing: true];
         }
         if String.equals(operation, "send") {
-            return [self objectCall: operand receiver: "O(&q)" constructing: false];
+            return [self objectCall: operand receiver: "O(Q)" constructing: false];
         }
         if String.equals(operation, "send_local") {
             let binding = [self symbol: [self word: operand] table: self.locals prefix: ""];
-            return [self objectCall: [self tail: operand] receiver: String.concat("L(&q,", String.concat(binding, ")")) constructing: false];
+            return [self objectCall: [self tail: operand] receiver: String.concat("L(Q,", String.concat(binding, ")")) constructing: false];
         }
         if String.equals(operation, "load_field") {
-            return String.concat("T();P(&q,field(O(&q),", String.concat([self symbol: operand table: self.fields prefix: ""], "));\n"));
+            return String.concat("T;P(Q,field(O(Q),", String.concat([self symbol: operand table: self.fields prefix: ""], "));\n"));
         }
         if String.equals(operation, "store_field") {
-            return String.concat("T();{V receiver=O(&q);V stored=O(&q);set_field(receiver,", String.concat([self symbol: operand table: self.fields prefix: ""], ",stored);}\n"));
+            return String.concat("T;{V receiver=O(Q);V stored=O(Q);set_field(receiver,", String.concat([self symbol: operand table: self.fields prefix: ""], ",stored);}\n"));
         }
         if String.equals(operation, "push_string") {
-            return String.concat("T();P(&q,", String.concat([self literal: String.concat("string ", operand)], ");\n"));
+            return String.concat("T;P(Q,", String.concat([self literal: String.concat("string ", operand)], ");\n"));
         }
         if String.equals(operation, "push_number") {
-            return String.concat("T();P(&q,", String.concat([self literal: String.concat("number ", operand)], ");\n"));
+            return String.concat("T;P(Q,", String.concat([self literal: String.concat("number ", operand)], ");\n"));
         }
         if String.equals(operation, "push_bool") {
-            return String.concat("T();P(&q,", String.concat([self literal: String.concat("bool ", operand)], ");\n"));
+            return String.concat("T;P(Q,", String.concat([self literal: String.concat("bool ", operand)], ");\n"));
         }
         if String.equals(operation, "push_function") {
             if String.startsWith(operand, "Secret.") {
@@ -1029,18 +1074,18 @@ class NativeC {
             let identity = [self symbol: operand table: self.names prefix: ""];
             let codec = JsonStringCodec characters: 1048576;
             let name = [self literal: String.concat("string ", [codec quote: operand])];
-            return String.concat("T();P(&q,function_reference(", String.concat(identity, String.concat(",", String.concat(name, "));\n"))));
+            return String.concat("T;P(Q,function_reference(", String.concat(identity, String.concat(",", String.concat(name, "));\n"))));
         }
         if String.equals(operation, "label") {
-            return String.concat([self symbol: operand table: self.labels prefix: "L"], ": T();\n");
+            return String.concat([self symbol: operand table: self.labels prefix: "L"], ": T;\n");
         }
         if String.equals(operation, "jump") {
             code = String.concat("goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
-            return String.concat("T();", String.concat(code, "\n"));
+            return String.concat("T;", String.concat(code, "\n"));
         }
         if String.equals(operation, "jump_if_false") {
-            code = String.concat("if(!boolean(O(&q))) goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
-            return String.concat("T();", String.concat(code, "\n"));
+            code = String.concat("if(!boolean(O(Q))) goto ", String.concat([self symbol: operand table: self.labels prefix: "L"], ";"));
+            return String.concat("T;", String.concat(code, "\n"));
         }
         if String.equals(operation, "load_const") {
             let index = Number.parseOr(operand, Number.subtract(0, 1));
@@ -1053,38 +1098,41 @@ class NativeC {
                 if [self not: Number.isPositive(Number.subtract([self.constants count], index))] {
                     [self fail: "invalid constant index"];
                 } else {
-                    code = String.concat("P(&q,K[", String.concat(Number.toString(index), "]);"));
+                    code = String.concat("P(Q,K[", String.concat(Number.toString(index), "]);"));
                 }
             }
-            return String.concat("T();", String.concat(code, "\n"));
+            return String.concat("T;", String.concat(code, "\n"));
         }
         if String.equals(operation, "load_local") {
             let slot = [self symbol: operand table: self.locals prefix: ""];
-            code = String.concat("P(&q,L(&q,", String.concat(slot, "));"));
-            return String.concat("T();", String.concat(code, "\n"));
+            code = String.concat("P(Q,L(Q,", String.concat(slot, "));"));
+            return String.concat("T;", String.concat(code, "\n"));
         }
         if String.equals(operation, "store_local") {
             let slot = [self symbol: operand table: self.locals prefix: ""];
-            code = String.concat("{V stored=O(&q);*B(&q,", String.concat(slot, ")=stored;}"));
-            return String.concat("T();", String.concat(code, "\n"));
+            code = String.concat("{V stored=O(Q);*B(Q,", String.concat(slot, ")=stored;}"));
+            return String.concat("T;", String.concat(code, "\n"));
         }
         if String.equals(line, "pop") {
-            return "T();(void)O(&q);\n";
+            return "T;(void)O(Q);\n";
+        }
+        if String.equals(line, "try_unwrap_or_return") {
+            return String.concat("T;{V r=O(Q);Object *o=result_object(r);if(o->class_id==1){", String.concat([self signatureReturn: "r"], "}P(Q,o->fields[0]);}\n"));
         }
         if String.equals(line, "return_value") {
-            return String.concat("T();", [self signatureReturn: "O(&q)"]);
+            return String.concat("T;", [self signatureReturn: "O(Q)"]);
         }
         if String.equals(line, "return_unit") {
-            return String.concat("T();", [self signatureReturn: "val(0,0)"]);
+            return String.concat("T;", [self signatureReturn: "val(0,0)"]);
         }
         if String.equals(line, "push_unit") {
-            return "T();P(&q,val(0,0));\n";
+            return "T;P(Q,val(0,0));\n";
         }
         if String.equals(operation, "call") {
-            return String.concat("T();", String.concat([self call: operand], "\n"));
+            return String.concat("T;", String.concat([self call: operand], "\n"));
         }
         [self fail: String.concat("unsupported instruction: ", line)];
-        return String.concat("T();", String.concat(code, "\n"));
+        return String.concat("T;", String.concat(code, "\n"));
     }
 
     msg objectCall operand: &String receiver receiver: &String constructing constructing: Bool -> String {
@@ -1104,6 +1152,14 @@ class NativeC {
         if constructing {
             expression = String.concat("construct(", String.concat([self symbol: target table: self.classes prefix: ""], String.concat(",args,", String.concat(arityText, ")"))));
         } else {
+            let resultSelector = "";
+            if String.equals(target, "isOk") { resultSelector = "0"; }
+            if String.equals(target, "isErr") { resultSelector = "1"; }
+            if String.equals(target, "valueOr:") { resultSelector = "2"; }
+            if String.equals(target, "errorOr:") { resultSelector = "3"; }
+            if String.isEmpty(resultSelector) {} else {
+                [self appendProgram: target table: self.selectors];
+            }
             if String.equals(target, "signature") {
                 [self appendProgram: target table: self.selectors];
             }
@@ -1118,8 +1174,11 @@ class NativeC {
                 }
             }
             expression = String.concat("message(", String.concat(receiver, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))));
+            if String.isEmpty(resultSelector) {} else {
+                expression = String.concat("result_or_message(", String.concat(receiver, String.concat(",", String.concat(resultSelector, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))))));
+            }
         }
-        return String.concat("T();{A(&q,args,", String.concat(arityText, String.concat(");P(&q,", String.concat(expression, ");}\n"))));
+        return String.concat("T;{A(Q,args,", String.concat(arityText, String.concat(");P(Q,", String.concat(expression, ");}\n"))));
     }
 
     msg functionDispatch -> String {
@@ -1299,6 +1358,14 @@ class NativeC {
             [self fail: "call arity limit exceeded"];
         }
         let expression = [self stringCall: target arity: arityText];
+        if String.equals(target, "Result.ok") {
+            if [self not: String.equals(arityText, "1")] { [self fail: "Result.ok arity"]; }
+            expression = "new_result(args[0],0)";
+        }
+        if String.equals(target, "Result.err") {
+            if [self not: String.equals(arityText, "1")] { [self fail: "Result.err arity"]; }
+            expression = "new_result(args[0],1)";
+        }
         if String.equals(target, "Function.invokeAs") {
             if Number.isPositive(Number.subtract(2, arity)) {
                 [self fail: "Function.invokeAs requires callback and contract"];
@@ -1346,7 +1413,7 @@ class NativeC {
                 }
             }
         }
-        return String.concat("{A(&q,args,", String.concat(arityText, String.concat(");P(&q,", String.concat(expression, ");}"))));
+        return String.concat("{A(Q,args,", String.concat(arityText, String.concat(");P(Q,", String.concat(expression, ");}"))));
     }
 
     msg stringCall target: &String arity arity: &String -> String {
@@ -1722,7 +1789,7 @@ class NativeC {
     }
 
     msg objectPrelude -> String {
-        return "typedef struct {int live,marked;unsigned class_id;int64_t identity;unsigned char allowed[256];V fields[256];} Object;\nstatic Object objects[1025];static unsigned object_hint=1,object_high_water,work[1024],work_count;static int64_t next_object;\nstatic V function_dispatch(unsigned,V *,int);static V json_dispatch(unsigned,V *,int);static V cursor_dispatch(unsigned,V *,int);static V buffer_dispatch(unsigned,V *,int);static V initialize(unsigned,V *,int);static V dispatch(unsigned,unsigned,V *,int);static void initialize_fields(V);\nstatic Object *object(V v){if(v.kind!=4)die(\"expected Object\");if(!v.owner||v.owner>1024||!objects[v.owner].live||objects[v.owner].identity!=v.number)die(\"invalid object identity\");return &objects[v.owner];}\nstatic void mark_object(V v){Object *o=object(v);if(!o->marked){o->marked=1;if(work_count>=1024)die(\"object trace overflow\");work[work_count++]=v.owner;}}\nstatic void reset_objects(void){work_count=0;for(unsigned i=1;i<=object_high_water;++i){tick();objects[i].marked=0;}}\nstatic void trace_objects(void){for(unsigned i=0;i<work_count;++i){Object *o=&objects[work[i]];for(unsigned f=0;f<256;++f)mark_value(o->fields[f]);}}\nstatic void sweep_objects(void){for(unsigned i=1;i<=object_high_water;++i){tick();if(objects[i].live&&!objects[i].marked)objects[i].live=0;}}\nstatic V allocate_object(unsigned c){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=object_hint;if(++object_hint>1024)object_hint=1;Object *o=&objects[i];if(!o->live){if(i>object_high_water)object_high_water=i;if(next_object==INT64_MAX)die(\"object identity limit exceeded\");memset(o,0,sizeof(*o));o->live=1;o->class_id=c;o->identity=++next_object;V v=val(4,o->identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"object budget exceeded\");return val(0,0);}\nstatic V field(V receiver,unsigned f){Object *o=object(receiver);if(!o->allowed[f])die(\"unknown field\");return o->fields[f];}\nstatic void set_field(V receiver,unsigned f,V v){Object *o=object(receiver);if(!o->allowed[f])die(\"unknown field\");o->fields[f]=v;}\nstatic void receiver_arguments(V receiver,V *a,int n){for(int i=n;i>0;--i)a[i]=a[i-1];a[0]=receiver;}\nstatic V construct(unsigned c,V *a,int n){V receiver=allocate_object(c);receiver_arguments(receiver,a,n);Frame q={0};enter(&q,a);q.arity=(unsigned)n+1;initialize_fields(receiver);(void)initialize(c,a,n+1);active=q.parent;return receiver;}\nstatic V message(V receiver,unsigned selector,V *a,int n){unsigned c=((receiver.kind>=5&&receiver.kind<=10)||receiver.kind==30)?0:object(receiver)->class_id;receiver_arguments(receiver,a,n);Frame q={0};enter(&q,a);q.arity=(unsigned)n+1;V result=receiver.kind==10?function_dispatch(selector,a,n+1):receiver.kind==5?buffer_dispatch(selector,a,n+1):receiver.kind==6||receiver.kind==7?cursor_dispatch(selector,a,n+1):receiver.kind==8||receiver.kind==9||receiver.kind==30?json_dispatch(selector,a,n+1):dispatch(c,selector,a,n+1);active=q.parent;return result;}\n";
+        return "typedef struct {int live,marked;unsigned class_id;int64_t identity;unsigned char allowed[256];V fields[256];} Object;\nstatic Object objects[1025];static unsigned object_hint=1,object_high_water,work[1024],work_count;static int64_t next_object;\nstatic V function_dispatch(unsigned,V *,int);static V json_dispatch(unsigned,V *,int);static V cursor_dispatch(unsigned,V *,int);static V buffer_dispatch(unsigned,V *,int);static V initialize(unsigned,V *,int);static V dispatch(unsigned,unsigned,V *,int);static void initialize_fields(V);\nstatic Object *object(V v){if(v.kind!=4&&v.kind!=12)die(\"expected Object\");if(!v.owner||v.owner>1024||!objects[v.owner].live||objects[v.owner].identity!=v.number)die(\"invalid object identity\");return &objects[v.owner];}\nstatic void mark_object(V v){Object *o=object(v);if(!o->marked){o->marked=1;if(work_count>=1024)die(\"object trace overflow\");work[work_count++]=v.owner;}}\nstatic void reset_objects(void){work_count=0;for(unsigned i=1;i<=object_high_water;++i){tick();objects[i].marked=0;}}\nstatic void trace_objects(void){for(unsigned i=0;i<work_count;++i){Object *o=&objects[work[i]];for(unsigned f=0;f<256;++f)mark_value(o->fields[f]);}}\nstatic void sweep_objects(void){for(unsigned i=1;i<=object_high_water;++i){tick();if(objects[i].live&&!objects[i].marked)objects[i].live=0;}}\nstatic V allocate_object(unsigned c){for(unsigned attempt=0;attempt<2;++attempt){for(unsigned count=0;count<1024;++count){tick();unsigned i=object_hint;if(++object_hint>1024)object_hint=1;Object *o=&objects[i];if(!o->live){if(i>object_high_water)object_high_water=i;if(next_object==INT64_MAX)die(\"object identity limit exceeded\");memset(o,0,sizeof(*o));o->live=1;o->class_id=c;o->identity=++next_object;V v=val(4,o->identity);v.owner=i;return v;}}if(!attempt)collect();}die(\"object budget exceeded\");return val(0,0);}\nstatic V field(V receiver,unsigned f){Object *o=object(receiver);if(!o->allowed[f])die(\"unknown field\");return o->fields[f];}\nstatic void set_field(V receiver,unsigned f,V v){Object *o=object(receiver);if(!o->allowed[f])die(\"unknown field\");o->fields[f]=v;}\nstatic void receiver_arguments(V receiver,V *a,int n){for(int i=n;i>0;--i)a[i]=a[i-1];a[0]=receiver;}\nstatic V construct(unsigned c,V *a,int n){V receiver=allocate_object(c);receiver_arguments(receiver,a,n);Frame q={0};enter(&q,a);q.arity=(unsigned)n+1;initialize_fields(receiver);(void)initialize(c,a,n+1);active=q.parent;return receiver;}\nstatic V print_result(V v){Object *o=object(v);const char *text=o->class_id?\"<Result.err>\":\"<Result.ok>\";size_t n=o->class_id?12:11;if(n>=output_limit||output_bytes>output_limit-n-1)die(\"output budget exceeded\");output_bytes+=n+1;if(fwrite(text,1,n,stdout)!=n||fputc(10,stdout)==EOF)die(\"output write failed\");return val(0,0);}\nstatic Object *result_object(V v){if(v.kind!=12)die(\"expected Result\");return object(v);}\nstatic V new_result(V payload,int error){V r=allocate_object((unsigned)error);r.kind=12;object(r)->fields[0]=payload;return r;}\nstatic V message(V receiver,unsigned selector,V *a,int n){if(receiver.kind==12)die(\"unsupported Result selector\");unsigned c=((receiver.kind>=5&&receiver.kind<=10)||receiver.kind==30)?0:object(receiver)->class_id;receiver_arguments(receiver,a,n);Frame q={0};enter(&q,a);q.arity=(unsigned)n+1;V result=receiver.kind==10?function_dispatch(selector,a,n+1):receiver.kind==5?buffer_dispatch(selector,a,n+1):receiver.kind==6||receiver.kind==7?cursor_dispatch(selector,a,n+1):receiver.kind==8||receiver.kind==9||receiver.kind==30?json_dispatch(selector,a,n+1):dispatch(c,selector,a,n+1);active=q.parent;return result;}\nstatic V result_or_message(V receiver,int op,unsigned selector,V *a,int n){if(receiver.kind!=12)return message(receiver,selector,a,n);Object *o=result_object(receiver);if(op<2){if(n!=0)die(\"Result selector arity\");return val(2,op==0?o->class_id==0:o->class_id==1);}if(n!=1)die(\"Result selector arity\");return (op==2?o->class_id==0:o->class_id==1)?o->fields[0]:a[0];}\n";
     }
 
     msg serviceSignalsPrelude -> String {
@@ -1792,7 +1859,7 @@ class NativeC {
     }
 
     msg storagePrelude -> String {
-        return "static unsigned char arena[16777216];\ntypedef struct {uintptr_t bytes;size_t length;unsigned owner;int valid,found;} ContainsCache;\nstatic ContainsCache contains_cache[256][2];\ntypedef struct {uintptr_t haystack;size_t haystack_length,needle_length;unsigned haystack_owner;int valid,found;unsigned char needle[24];} ContainsPairCache;\nstatic ContainsPairCache contains_pair_cache[64][4];\nstatic void clear_contains_cache(void){memset(contains_cache,0,sizeof contains_cache);memset(contains_pair_cache,0,sizeof contains_pair_cache);}\ntypedef struct {size_t offset,size;unsigned next;int used,live,marked;} Block;\nstatic Block blocks[65537];static unsigned last_owner,slot_hint=2,free_hint=1,large_hint=1;\nstatic void mark_value(V v){tick();if(v.kind==4){mark_object(v);return;}if(v.kind==5){mark_buffer(v);return;}if(v.kind==6||v.kind==7){mark_cursor(v);return;}if(v.kind==8||v.kind==9||v.kind==30){mark_json(v);return;}if((v.kind==3||v.kind==10||v.kind==11||v.kind==31)&&v.owner){if(v.owner>65536||!blocks[v.owner].used||!blocks[v.owner].live)die(\"invalid string owner\");blocks[v.owner].marked=1;}}\nstatic void collect(void){advance_gc_epoch();clear_contains_cache();free_hint=1;reset_objects();reset_buffers();reset_cursors();reset_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();blocks[i].marked=0;}mark_constants();mark_configuration();for(unsigned i=0;i<stack_values;++i)mark_value(operands[i]);for(unsigned i=0;i<local_values;++i)mark_value(locals_bank[i]);for(Frame *q=active;q;q=q->parent){tick();for(unsigned i=0;i<q->arity;++i)mark_value(q->args[i]);}trace_objects();trace_buffers();trace_cursors();trace_jsons();sweep_objects();sweep_buffers();sweep_cursors();sweep_jsons();large_hint=1;size_t largest=0;for(unsigned i=1;i;){tick();if(blocks[i].live&&!blocks[i].marked)blocks[i].live=0;unsigned next=blocks[i].next;if(next&&!blocks[i].live&&(!blocks[next].live||!blocks[next].marked)){blocks[next].live=0;blocks[i].size+=blocks[next].size;blocks[i].next=blocks[next].next;blocks[next].used=0;slot_hint=next;}else{if(!blocks[i].live&&blocks[i].size>largest){largest=blocks[i].size;large_hint=i;}i=next;}}}\nstatic unsigned descriptor(void){for(unsigned count=0;count<65535;++count){tick();unsigned i=slot_hint;if(++slot_hint>65536)slot_hint=2;if(!blocks[i].used)return i;}return 0;}\nstatic unsigned claim(size_t n){unsigned start=(n>=16384&&!blocks[large_hint].live&&blocks[large_hint].size>=n)?large_hint:free_hint,i=start;do{tick();Block *b=&blocks[i];if(!b->live&&b->size>=n){if(n>=16384&&b->size>n){unsigned owner=descriptor();if(!owner)return 0;blocks[owner]=(Block){b->offset+b->size-n,n,b->next,1,1,0};b->size-=n;b->next=owner;large_hint=i;return owner;}if(b->size>n){unsigned remainder=descriptor();if(!remainder)return 0;blocks[remainder]=(Block){b->offset+n,b->size-n,b->next,1,0,0};b->next=remainder;b->size=n;if(large_hint==i)large_hint=remainder;}b->live=1;b->marked=0;free_hint=b->next?b->next:1;return i;}i=b->next?b->next:1;}while(i!=start);return 0;}\nstatic unsigned char *reserve(size_t n){if(n>8388608)die(\"string byte limit exceeded\");if(!n){last_owner=0;return arena;}if(!blocks[1].used)blocks[1]=(Block){0,sizeof(arena),0,1,0,0};unsigned owner=claim(n);if(!owner){collect();owner=claim(n);}if(!owner)die(\"string arena exhausted\");last_owner=owner;return arena+blocks[owner].offset;}\n";
+        return "static unsigned char arena[16777216];\ntypedef struct {uintptr_t bytes;size_t length;unsigned owner;int valid,found;} ContainsCache;\nstatic ContainsCache contains_cache[256][2];\ntypedef struct {uintptr_t haystack;size_t haystack_length,needle_length;unsigned haystack_owner;int valid,found;unsigned char needle[24];} ContainsPairCache;\nstatic ContainsPairCache contains_pair_cache[64][4];\nstatic void clear_contains_cache(void){memset(contains_cache,0,sizeof contains_cache);memset(contains_pair_cache,0,sizeof contains_pair_cache);}\ntypedef struct {size_t offset,size;unsigned next;int used,live,marked;} Block;\nstatic Block blocks[65537];static unsigned last_owner,slot_hint=2,free_hint=1,large_hint=1;\nstatic void mark_value(V v){tick();if(v.kind==4||v.kind==12){mark_object(v);return;}if(v.kind==5){mark_buffer(v);return;}if(v.kind==6||v.kind==7){mark_cursor(v);return;}if(v.kind==8||v.kind==9||v.kind==30){mark_json(v);return;}if((v.kind==3||v.kind==10||v.kind==11||v.kind==31)&&v.owner){if(v.owner>65536||!blocks[v.owner].used||!blocks[v.owner].live)die(\"invalid string owner\");blocks[v.owner].marked=1;}}\nstatic void collect(void){advance_gc_epoch();clear_contains_cache();free_hint=1;reset_objects();reset_buffers();reset_cursors();reset_jsons();for(unsigned i=1;i;i=blocks[i].next){tick();blocks[i].marked=0;}mark_constants();mark_configuration();for(unsigned i=0;i<stack_values;++i)mark_value(operands[i]);for(unsigned i=0;i<local_values;++i)mark_value(locals_bank[i]);for(Frame *q=active;q;q=q->parent){tick();for(unsigned i=0;i<q->arity;++i)mark_value(q->args[i]);}trace_objects();trace_buffers();trace_cursors();trace_jsons();sweep_objects();sweep_buffers();sweep_cursors();sweep_jsons();large_hint=1;size_t largest=0;for(unsigned i=1;i;){tick();if(blocks[i].live&&!blocks[i].marked)blocks[i].live=0;unsigned next=blocks[i].next;if(next&&!blocks[i].live&&(!blocks[next].live||!blocks[next].marked)){blocks[next].live=0;blocks[i].size+=blocks[next].size;blocks[i].next=blocks[next].next;blocks[next].used=0;slot_hint=next;}else{if(!blocks[i].live&&blocks[i].size>largest){largest=blocks[i].size;large_hint=i;}i=next;}}}\nstatic unsigned descriptor(void){for(unsigned count=0;count<65535;++count){tick();unsigned i=slot_hint;if(++slot_hint>65536)slot_hint=2;if(!blocks[i].used)return i;}return 0;}\nstatic unsigned claim(size_t n){unsigned start=(n>=16384&&!blocks[large_hint].live&&blocks[large_hint].size>=n)?large_hint:free_hint,i=start;do{tick();Block *b=&blocks[i];if(!b->live&&b->size>=n){if(n>=16384&&b->size>n){unsigned owner=descriptor();if(!owner)return 0;blocks[owner]=(Block){b->offset+b->size-n,n,b->next,1,1,0};b->size-=n;b->next=owner;large_hint=i;return owner;}if(b->size>n){unsigned remainder=descriptor();if(!remainder)return 0;blocks[remainder]=(Block){b->offset+n,b->size-n,b->next,1,0,0};b->next=remainder;b->size=n;if(large_hint==i)large_hint=remainder;}b->live=1;b->marked=0;free_hint=b->next?b->next:1;return i;}i=b->next?b->next:1;}while(i!=start);return 0;}\nstatic unsigned char *reserve(size_t n){if(n>8388608)die(\"string byte limit exceeded\");if(!n){last_owner=0;return arena;}if(!blocks[1].used)blocks[1]=(Block){0,sizeof(arena),0,1,0,0};unsigned owner=claim(n);if(!owner){collect();owner=claim(n);}if(!owner)die(\"string arena exhausted\");last_owner=owner;return arena+blocks[owner].offset;}\n";
     }
 
     msg numberPrelude -> String {
@@ -1804,7 +1871,7 @@ class NativeC {
     }
 
     msg prelude -> String {
-        return "#define _POSIX_C_SOURCE 200809L\n#define _DEFAULT_SOURCE 1\n#ifdef __APPLE__\n#define _DARWIN_C_SOURCE 1\n#endif\n#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#include <string.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <signal.h>\n#include <setjmp.h>\ntypedef struct { int kind; int64_t number; unsigned char *bytes; size_t length; unsigned owner; int no_cr; } V;\ntypedef struct Frame { unsigned size,locals,slots[256]; struct Frame *parent; V *args; unsigned arity; } Frame;\nstatic int source_adjacent(V,V,size_t);\nstatic Frame *active; static void mark_constants(void); static void mark_configuration(void); static void mark_object(V); static void reset_objects(void); static void trace_objects(void); static void sweep_objects(void); static void collect(void);static void advance_gc_epoch(void); static void mark_buffer(V); static void reset_buffers(void); static void trace_buffers(void); static void sweep_buffers(void); static int64_t buffer_count(V); static void mark_cursor(V); static void reset_cursors(void); static void trace_cursors(void); static void sweep_cursors(void); static int64_t cursor_position(V); static void mark_json(V); static void reset_jsons(void); static void trace_jsons(void); static void sweep_jsons(void); static V json_encode(V);\nstatic void enter(Frame *q,V *args){q->parent=active;q->args=args;active=q;}\nstatic V operands[1024],locals_bank[1024];\n#define DEFAULT_INSTRUCTION_LIMIT 50000000\n#define DEFAULT_OUTPUT_LIMIT 65536\nstatic int service_profile;\nstatic uint64_t instruction_limit=DEFAULT_INSTRUCTION_LIMIT,output_limit=DEFAULT_OUTPUT_LIMIT;\nstatic unsigned depth,stack_values,local_values; static uint64_t steps,output_bytes; static struct timespec started;\nstatic int diagnostic(const unsigned char *message,size_t length){unsigned char text[4096];size_t n=14,i=0;memcpy(text,\"native-error: \",14);const char *hex=\"0123456789abcdef\";while(i<length){unsigned char ch=message[i];size_t width=ch<128?1:ch<224?2:ch<240?3:4;if(width>length-i)width=1;size_t escaped=ch<32||ch==127?4:ch==92?2:width;if(n+escaped>4080)break;if(ch<32||ch==127){text[n++]=92;text[n++]='x';text[n++]=(unsigned char)hex[ch>>4];text[n++]=(unsigned char)hex[ch&15];}else if(ch==92){text[n++]=92;text[n++]=92;}else{memcpy(text+n,message+i,width);n+=width;}i+=width;}if(i<length){memcpy(text+n,\" ...[truncated]\",15);n+=15;}text[n++]=10;int flags=fcntl(STDERR_FILENO,F_GETFL);if(flags<0)return 0;if(!(flags&O_NONBLOCK)&&fcntl(STDERR_FILENO,F_SETFL,flags|O_NONBLOCK)<0)return 0;sigset_t blocked;sigemptyset(&blocked);sigaddset(&blocked,SIGPIPE);ssize_t written=-1;if(!sigprocmask(SIG_BLOCK,&blocked,NULL))written=write(STDERR_FILENO,text,n);if(!(flags&O_NONBLOCK))(void)fcntl(STDERR_FILENO,F_SETFL,flags);return written==(ssize_t)n;}\nstatic void die(const char *message){if(!diagnostic((const unsigned char *)message,strlen(message)))_Exit(1);exit(1);}\nstatic V val(int kind,int64_t number){ V v={kind,number,NULL,0,0,0}; return v; }\nstatic V function_reference(unsigned id,V name){name.kind=10;name.number=id;return name;}\nstatic void tick(void){ if(++steps>instruction_limit) die(\"instruction budget exceeded\"); if((steps&1023)==0){ struct timespec now; if(clock_gettime(CLOCK_MONOTONIC,&now)) die(\"clock unavailable\"); if(now.tv_sec-started.tv_sec>180||(now.tv_sec-started.tv_sec==180&&now.tv_nsec>=started.tv_nsec)) die(\"execution deadline exceeded\"); } }\nstatic __attribute__((noinline)) void push(Frame *q,V v){ if(stack_values>=1024) die(\"stack budget exceeded\"); operands[stack_values++]=v; ++q->size; q->arity=0; }\nstatic __attribute__((noinline)) V pop(Frame *q){ if(!q->size) die(\"stack underflow\"); --stack_values; --q->size; return operands[stack_values]; }\nstatic __attribute__((noinline)) V *binding(Frame *q,unsigned index){ if(!q->slots[index]){ if(local_values>=1024) die(\"local budget exceeded\"); q->slots[index]=++local_values; ++q->locals; } return &locals_bank[q->slots[index]-1]; }\nstatic __attribute__((noinline)) V load(Frame *q,unsigned index){ if(!q->slots[index]) die(\"unbound local\"); return locals_bank[q->slots[index]-1]; }\nstatic __attribute__((noinline)) V finish(Frame *q,V v){ stack_values-=q->size; local_values-=q->locals; active=q->parent; --depth; return v; }\nstatic __attribute__((noinline)) void arguments(Frame *q,V *a,int n){ q->args=a;q->arity=(unsigned)n;for(int i=n;i>0;--i) a[i-1]=pop(q); }\nstatic int64_t number(V v){ if(v.kind!=1) die(\"expected Number\"); return v.number; }\nstatic int boolean(V v){ if(v.kind!=2) die(\"expected Bool\"); return v.number!=0; }\nstatic V add(int64_t a,int64_t b){ if(b>0&&a>INT64_MAX-b) return val(1,INT64_MAX); if(b<0&&a<INT64_MIN-b) return val(1,INT64_MIN); return val(1,a+b); }\nstatic V sub(int64_t a,int64_t b){ if(b<0&&a>INT64_MAX+b) return val(1,INT64_MAX); if(b>0&&a<INT64_MIN+b) return val(1,INT64_MIN); return val(1,a-b); }\nstatic V print_value(V v){ if(v.kind==10){ if(v.length>output_limit||output_limit-v.length<12||output_bytes>output_limit-v.length-12)die(\"output budget exceeded\");output_bytes+=v.length+12;if(fwrite(\"<Function \",1,10,stdout)!=10||fwrite(v.bytes,1,v.length,stdout)!=v.length||fwrite(\">\\n\",1,2,stdout)!=2)die(\"output write failed\");return val(0,0); } if(v.kind==8||v.kind==9||v.kind==30)return print_value(json_encode(v)); if(v.kind==3){ if(v.length>=output_limit||output_bytes>output_limit-v.length-1) die(\"output budget exceeded\"); output_bytes+=v.length+1; if(fwrite(v.bytes,1,v.length,stdout)!=v.length||fputc(10,stdout)==EOF) die(\"output write failed\"); return val(0,0); } char text[32]; int n; if(v.kind==11) n=snprintf(text,sizeof(text),\"<Bytes %zu>\\n\",v.length); else if(v.kind==1) n=snprintf(text,sizeof(text),\"%\" PRId64 \"\\n\",v.number); else if(v.kind==6||v.kind==7) n=snprintf(text,sizeof(text),\"<%sCursor %\" PRId64 \">\\n\",v.kind==6?\"Source\":\"Token\",cursor_position(v)); else if(v.kind==5) n=snprintf(text,sizeof(text),\"<TokenBuffer %\" PRId64 \">\\n\",buffer_count(v)); else if(v.kind==4) n=snprintf(text,sizeof(text),\"<Object #%\" PRId64 \">\\n\",v.number); else if(v.kind==2) n=snprintf(text,sizeof(text),\"%s\\n\",v.number?\"true\":\"false\"); else n=snprintf(text,sizeof(text),\"()\\n\"); if(n<0||n>=(int)sizeof(text)) die(\"output formatting failed\"); if(output_bytes>output_limit-(uint64_t)n) die(\"output budget exceeded\"); output_bytes+=(uint64_t)n; if(fwrite(text,1,(size_t)n,stdout)!=(size_t)n) die(\"output write failed\"); return val(0,0); }\n";
+        return "#define _POSIX_C_SOURCE 200809L\n#define _DEFAULT_SOURCE 1\n#ifdef __APPLE__\n#define _DARWIN_C_SOURCE 1\n#endif\n#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <time.h>\n#include <string.h>\n#include <unistd.h>\n#include <fcntl.h>\n#include <signal.h>\n#include <setjmp.h>\ntypedef struct { int kind; int64_t number; unsigned char *bytes; size_t length; unsigned owner; int no_cr; } V;\ntypedef struct Frame { unsigned size,locals,slots[256]; struct Frame *parent; V *args; unsigned arity; } Frame;\nstatic int source_adjacent(V,V,size_t);\nstatic V print_result(V);\nstatic Frame *active; static void mark_constants(void); static void mark_configuration(void); static void mark_object(V); static void reset_objects(void); static void trace_objects(void); static void sweep_objects(void); static void collect(void);static void advance_gc_epoch(void); static void mark_buffer(V); static void reset_buffers(void); static void trace_buffers(void); static void sweep_buffers(void); static int64_t buffer_count(V); static void mark_cursor(V); static void reset_cursors(void); static void trace_cursors(void); static void sweep_cursors(void); static int64_t cursor_position(V); static void mark_json(V); static void reset_jsons(void); static void trace_jsons(void); static void sweep_jsons(void); static V json_encode(V);\nstatic void enter(Frame *q,V *args){q->parent=active;q->args=args;active=q;}\nstatic V operands[1024],locals_bank[1024];\n#define DEFAULT_INSTRUCTION_LIMIT 50000000\n#define DEFAULT_OUTPUT_LIMIT 65536\nstatic int service_profile;\nstatic uint64_t instruction_limit=DEFAULT_INSTRUCTION_LIMIT,output_limit=DEFAULT_OUTPUT_LIMIT;\nstatic unsigned depth,stack_values,local_values; static uint64_t steps,output_bytes; static struct timespec started;\nstatic int diagnostic(const unsigned char *message,size_t length){unsigned char text[4096];size_t n=14,i=0;memcpy(text,\"native-error: \",14);const char *hex=\"0123456789abcdef\";while(i<length){unsigned char ch=message[i];size_t width=ch<128?1:ch<224?2:ch<240?3:4;if(width>length-i)width=1;size_t escaped=ch<32||ch==127?4:ch==92?2:width;if(n+escaped>4080)break;if(ch<32||ch==127){text[n++]=92;text[n++]='x';text[n++]=(unsigned char)hex[ch>>4];text[n++]=(unsigned char)hex[ch&15];}else if(ch==92){text[n++]=92;text[n++]=92;}else{memcpy(text+n,message+i,width);n+=width;}i+=width;}if(i<length){memcpy(text+n,\" ...[truncated]\",15);n+=15;}text[n++]=10;int flags=fcntl(STDERR_FILENO,F_GETFL);if(flags<0)return 0;if(!(flags&O_NONBLOCK)&&fcntl(STDERR_FILENO,F_SETFL,flags|O_NONBLOCK)<0)return 0;sigset_t blocked;sigemptyset(&blocked);sigaddset(&blocked,SIGPIPE);ssize_t written=-1;if(!sigprocmask(SIG_BLOCK,&blocked,NULL))written=write(STDERR_FILENO,text,n);if(!(flags&O_NONBLOCK))(void)fcntl(STDERR_FILENO,F_SETFL,flags);return written==(ssize_t)n;}\nstatic void die(const char *message){if(!diagnostic((const unsigned char *)message,strlen(message)))_Exit(1);exit(1);}\nstatic V val(int kind,int64_t number){ V v={kind,number,NULL,0,0,0}; return v; }\nstatic V function_reference(unsigned id,V name){name.kind=10;name.number=id;return name;}\nstatic void tick(void){ if(++steps>instruction_limit) die(\"instruction budget exceeded\"); if((steps&1023)==0){ struct timespec now; if(clock_gettime(CLOCK_MONOTONIC,&now)) die(\"clock unavailable\"); if(now.tv_sec-started.tv_sec>180||(now.tv_sec-started.tv_sec==180&&now.tv_nsec>=started.tv_nsec)) die(\"execution deadline exceeded\"); } }\nstatic __attribute__((noinline)) void push(Frame *q,V v){ if(stack_values>=1024) die(\"stack budget exceeded\"); operands[stack_values++]=v; ++q->size; q->arity=0; }\nstatic __attribute__((noinline)) V pop(Frame *q){ if(!q->size) die(\"stack underflow\"); --stack_values; --q->size; return operands[stack_values]; }\nstatic __attribute__((noinline)) V *binding(Frame *q,unsigned index){ if(!q->slots[index]){ if(local_values>=1024) die(\"local budget exceeded\"); q->slots[index]=++local_values; ++q->locals; } return &locals_bank[q->slots[index]-1]; }\nstatic __attribute__((noinline)) V load(Frame *q,unsigned index){ if(!q->slots[index]) die(\"unbound local\"); return locals_bank[q->slots[index]-1]; }\nstatic __attribute__((noinline)) V finish(Frame *q,V v){ stack_values-=q->size; local_values-=q->locals; active=q->parent; --depth; return v; }\nstatic __attribute__((noinline)) void arguments(Frame *q,V *a,int n){ q->args=a;q->arity=(unsigned)n;for(int i=n;i>0;--i) a[i-1]=pop(q); }\nstatic int64_t number(V v){ if(v.kind!=1) die(\"expected Number\"); return v.number; }\nstatic int boolean(V v){ if(v.kind!=2) die(\"expected Bool\"); return v.number!=0; }\nstatic V add(int64_t a,int64_t b){ if(b>0&&a>INT64_MAX-b) return val(1,INT64_MAX); if(b<0&&a<INT64_MIN-b) return val(1,INT64_MIN); return val(1,a+b); }\nstatic V sub(int64_t a,int64_t b){ if(b<0&&a>INT64_MAX+b) return val(1,INT64_MAX); if(b>0&&a<INT64_MIN+b) return val(1,INT64_MIN); return val(1,a-b); }\nstatic V print_value(V v){ if(v.kind==12)return print_result(v); if(v.kind==10){ if(v.length>output_limit||output_limit-v.length<12||output_bytes>output_limit-v.length-12)die(\"output budget exceeded\");output_bytes+=v.length+12;if(fwrite(\"<Function \",1,10,stdout)!=10||fwrite(v.bytes,1,v.length,stdout)!=v.length||fwrite(\">\\n\",1,2,stdout)!=2)die(\"output write failed\");return val(0,0); } if(v.kind==8||v.kind==9||v.kind==30)return print_value(json_encode(v)); if(v.kind==3){ if(v.length>=output_limit||output_bytes>output_limit-v.length-1) die(\"output budget exceeded\"); output_bytes+=v.length+1; if(fwrite(v.bytes,1,v.length,stdout)!=v.length||fputc(10,stdout)==EOF) die(\"output write failed\"); return val(0,0); } char text[32]; int n; if(v.kind==11) n=snprintf(text,sizeof(text),\"<Bytes %zu>\\n\",v.length); else if(v.kind==1) n=snprintf(text,sizeof(text),\"%\" PRId64 \"\\n\",v.number); else if(v.kind==6||v.kind==7) n=snprintf(text,sizeof(text),\"<%sCursor %\" PRId64 \">\\n\",v.kind==6?\"Source\":\"Token\",cursor_position(v)); else if(v.kind==5) n=snprintf(text,sizeof(text),\"<TokenBuffer %\" PRId64 \">\\n\",buffer_count(v)); else if(v.kind==4) n=snprintf(text,sizeof(text),\"<Object #%\" PRId64 \">\\n\",v.number); else if(v.kind==2) n=snprintf(text,sizeof(text),\"%s\\n\",v.number?\"true\":\"false\"); else n=snprintf(text,sizeof(text),\"()\\n\"); if(n<0||n>=(int)sizeof(text)) die(\"output formatting failed\"); if(output_bytes>output_limit-(uint64_t)n) die(\"output budget exceeded\"); output_bytes+=(uint64_t)n; if(fwrite(text,1,(size_t)n,stdout)!=(size_t)n) die(\"output write failed\"); return val(0,0); }\n";
     }
 }
 

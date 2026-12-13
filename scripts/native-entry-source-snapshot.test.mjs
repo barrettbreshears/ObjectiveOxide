@@ -45,3 +45,29 @@ test('wrong digests, missing pins, links and oversized candidates are refused',(
   writeFileSync(path,Buffer.alloc(8388609));
   assert.throws(()=>createEntrySourceSnapshot(root,path,'0'.repeat(64)),/invalid evidence file/);
 }));
+test('entry candidate is pinned separately from its physical source',()=>fixture(({root,path,candidate})=>{
+  const source=join(root,'oox-package-entry-check.oox');writeFileSync(source,'original');
+  const s=createEntrySourceSnapshot(root,undefined,undefined,path,hash(candidate));
+  assert.deepEqual(s.capture('oox-package-entry-check.oox'),candidate);
+  assert.equal(s.inputSha256()['oox-package-entry-check.oox'],hash(candidate));
+  assert.equal(s.physicalInputSha256()['oox-package-entry-check.oox'],hash(Buffer.from('original')));
+  s.verify();writeFileSync(path,'changed');assert.throws(()=>s.verify(),/entry source changed/);
+}));
+test('entry candidates reject invalid pins and physical-source mutation',()=>fixture(({root,path,candidate})=>{
+  const source=join(root,'oox-package-entry-check.oox');writeFileSync(source,'original');
+  assert.throws(()=>createEntrySourceSnapshot(root,undefined,undefined,path,'0'.repeat(64)),/entry source digest mismatch/);
+  assert.throws(()=>createEntrySourceSnapshot(root,undefined,undefined,path),/invalid entry source digest/);
+  const s=createEntrySourceSnapshot(root,undefined,undefined,path,hash(candidate));
+  s.capture('oox-package-entry-check.oox');writeFileSync(source,'changed');
+  assert.throws(()=>s.verify(),/input changed/);
+}));
+test('compiler and entry candidates can be pinned together',()=>fixture(({root,path,candidate})=>{
+  const source=join(root,'oox-package-entry-check.oox'),entry=join(root,'entry-candidate.oox');
+  writeFileSync(source,'original');writeFileSync(entry,'entry candidate');
+  const s=createEntrySourceSnapshot(root,path,hash(candidate),entry,hash(Buffer.from('entry candidate')));
+  assert.deepEqual(s.capture('compiler/ooxc.oox'),candidate);
+  assert.equal(s.capture('oox-package-entry-check.oox').toString(),'entry candidate');
+  assert.equal(s.experiment().compilerSourceSha256,hash(candidate));
+  assert.equal(s.experiment().entrySourceSha256,hash(Buffer.from('entry candidate')));
+  s.verify();
+}));

@@ -2083,7 +2083,7 @@ class OxCompiler: CompilerBootstrap {
         let functionError = String.concat(self.unknownType, "");
         if functionChecks { self.bytecodePreviousToken = String.concat(previousToken, ""); }
         while true {
-            let skipped = [cursor advanceUntil: "fn\nmsg\ninit\nif\nwhile" prefix: "ident "];
+            let skipped = [cursor advanceUntil: "fn\nmsg\ninit\nif\nwhile\ntry" prefix: "ident "];
             if functionChecks {
                 if Number.isPositive(skipped) { previous = [cursor previous]; }
             }
@@ -2247,6 +2247,83 @@ class OxCompiler: CompilerBootstrap {
                 }
             } else {
                 if conditions {
+                    if String.equals(token, "try") {
+                        let operand = [cursor peek];
+                        let actualType = [self literalType: operand];
+                        let signature = "";
+                        if String.startsWith(operand, "ident ") {
+                            if String.equals([cursor tokenAt: 1], "dot") {
+                                let member = [cursor tokenAt: 2];
+                                if String.startsWith(member, "ident ") {
+                                    if String.equals([cursor tokenAt: 3], "lparen") {
+                                        actualType = [self bytecodeStaticReturnType: [self identifierName: operand] member: [self identifierName: member]];
+                                        if String.equals(operand, "ident Result") {
+                                          if String.equals([cursor tokenAt: 5], "rparen") {
+                                            if String.equals(member, "ident err") {
+                                                let errorType = [self literalType: [cursor tokenAt: 4]];
+                                                if String.isEmpty(errorType) {} else {
+                                                    signature = String.concat("Result<Never, ", String.concat(errorType, String.concat(">\n", errorType)));
+                                                }
+                                            }
+                                            if String.equals(member, "ident ok") {
+                                                let valueType = [self literalType: [cursor tokenAt: 4]];
+                                                if String.isEmpty(valueType) {} else {
+                                                    signature = String.concat("Result<", String.concat(valueType, ", Never>\nNever"));
+                                                }
+                                            }
+                                          }
+                                        }
+                                    }
+                                }
+                            }
+                            if String.equals([cursor tokenAt: 1], "lparen") {
+                                signature = [self tryFunctionSignature: sourceTokens name: [self identifierName: operand]];
+                                actualType = String.firstLine(signature);
+                            }
+                            if String.equals([cursor tokenAt: 1], "dot") {} else {
+                                if String.equals([cursor tokenAt: 1], "lparen") {} else {
+                                    actualType = [self tryLocalType: [self identifierName: operand] tokens: tokens begin: scopeBegin end: [cursor position]];
+                                    if String.startsWith(actualType, "Result<") { signature = String.concat(actualType, ""); }
+                                }
+                            }
+                            if String.startsWith(String.firstLine(signature), "Result<") {
+                                    let tryReturn = "";
+                                    if String.equals(declarationKind, "fn") {
+                                        let enclosing = TokenCursor.new(tokens);
+                                        [enclosing advance: scopeBegin];
+                                        tryReturn = [self trySignatureFrom: [enclosing remaining]];
+                                    }
+                                    if String.equals(declarationKind, "msg") {
+                                        let enclosing = TokenCursor.new(tokens);
+                                        [enclosing advance: scopeBegin];
+                                        tryReturn = [self trySignatureFrom: [enclosing remaining]];
+                                    }
+                                    if String.equals(declarationKind, "init") { tryReturn = "Unit"; }
+                                    let expected = String.firstLine(tryReturn);
+                                    let expectedError = String.afterFirstLine(tryReturn);
+                                    let actualError = String.afterFirstLine(signature);
+                                    let compatible = String.equals(expectedError, actualError);
+                                    if String.equals(expectedError, "Object") { compatible = true; }
+                                    if String.equals(actualError, "Never") { compatible = true; }
+                                    if String.startsWith(expected, "Result<") {} else { compatible = false; }
+                                    if String.equals(expected, "Object") { compatible = true; }
+                                    if String.isEmpty(expected) { compatible = true; }
+                                    if compatible {} else {
+                                        if String.isEmpty(conditionError) {
+                                            conditionError = String.concat("type mismatch: expected `", String.concat(expected, String.concat("`, got `Result<Never, ", String.concat(actualError, ">`"))));
+                                        }
+                                    }
+                                    actualType = "Result";
+                            }
+                        }
+                        if String.isEmpty(actualType) {} else {
+                            if String.equals(actualType, "Result") {} else {
+                                if String.isEmpty(conditionError) {
+                                    conditionError = String.concat("try expects `Result<T, E>`, got `", String.concat(actualType, "`"));
+                                }
+                            }
+                        }
+                    }
                     let isCondition = String.equals(token, "if");
                     if String.equals(token, "while") { isCondition = true; }
                     if isCondition {
@@ -2298,6 +2375,107 @@ class OxCompiler: CompilerBootstrap {
             }
             if functionChecks { previous = token; }
         }
+    }
+
+    msg tryLocalType name: &String tokens tokens: &String begin begin: Number end end: Number -> String {
+        let scan = TokenCursor.new(tokens);
+        [scan advance: begin];
+        let bindings = Json.object();
+        let depth = 0;
+        let opened = false;
+        let candidate = String.concat("ident ", name);
+        while Number.isPositive(Number.subtract(end, [scan position])) {
+            let token = [scan next];
+            if String.equals(token, "lbrace") {
+                opened = true;
+                depth = Number.add(depth, 1);
+                [bindings setString: Number.toString(depth) value: "<unbound>"];
+            }
+            if String.equals(token, "rbrace") { depth = Number.subtract(depth, 1); }
+            if opened {} else {
+                if String.equals(token, candidate) {
+                    if String.equals([scan peek], "colon") {
+                        [scan next];
+                        let typeTokens = TokenCursor.new([scan remaining]);
+                        let type = [self bytecodeSignatureType: scan];
+                        if String.startsWith(type, "Result<") {
+                            [typeTokens next];
+                            [typeTokens next];
+                            [self bytecodeSignatureType: typeTokens];
+                            if String.equals([typeTokens next], "comma") {
+                                type = String.concat(type, String.concat("\n", [self bytecodeSignatureType: typeTokens]));
+                            }
+                        }
+                        [bindings setString: "0" value: type];
+                    }
+                }
+            }
+            if String.equals(token, "let") {
+                if String.equals([scan peek], candidate) {
+                    [scan next];
+                    if String.equals([scan next], "eq") {
+                        let pendingTry = String.equals([scan peek], "try");
+                        if pendingTry { pendingTry = String.equals(Number.toString(Number.subtract(end, [scan position])), "1"); }
+                        if pendingTry {} else {
+                            let initialType = [self literalType: [scan peek]];
+                            if String.startsWith([scan peek], "ident ") {
+                                if String.equals([scan tokenAt: 1], "lparen") {
+                                    initialType = [self tryFunctionSignature: tokens name: [self identifierName: [scan peek]]];
+                                }
+                                if String.equals([scan tokenAt: 1], "dot") {
+                                    if String.startsWith([scan tokenAt: 2], "ident ") {
+                                        if String.equals([scan tokenAt: 3], "lparen") {
+                                            initialType = [self bytecodeStaticReturnType: [self identifierName: [scan peek]] member: [self identifierName: [scan tokenAt: 2]]];
+                                        }
+                                    }
+                                }
+                            }
+                            [bindings setString: Number.toString(depth) value: initialType];
+                        }
+                    }
+                }
+            }
+        }
+        while Number.isPositive(Number.add(depth, 1)) {
+            let key = Number.toString(depth);
+            if [bindings has: key] {
+                let value = [bindings string: key];
+                if String.equals(value, "<unbound>") {} else { return value; }
+            }
+            depth = Number.subtract(depth, 1);
+        }
+        return "";
+    }
+
+    msg tryFunctionSignature tokens: &String name targetName: &String -> String {
+        let signatures = TokenCursor.new(tokens);
+        while true {
+            [signatures advanceUntil: "fn"];
+            if [signatures isEmpty] { return ""; }
+            [signatures next];
+            if String.equals([signatures peek], String.concat("ident ", targetName)) {
+                return [self trySignatureFrom: [signatures remaining]];
+            }
+        }
+    }
+
+    msg trySignatureFrom tokens: &String -> String {
+        let signature = TokenCursor.new(tokens);
+        [signature advanceUntil: "arrow\nlbrace\nsemicolon"];
+        if String.equals([signature next], "arrow") {
+            let typeCursor = TokenCursor.new([signature remaining]);
+            let full = [self bytecodeSignatureType: typeCursor];
+            if String.startsWith(full, "Result<") {
+                [signature next];
+                [signature next];
+                [self bytecodeSignatureType: signature];
+                if String.equals([signature next], "comma") {
+                    return String.concat(full, String.concat("\n", [self bytecodeSignatureType: signature]));
+                }
+            }
+            return full;
+        }
+        return "Unit";
     }
 
     msg bytecodeFunctionParameterTypesFor tokens: &String name targetName: &String -> String {
@@ -7174,6 +7352,7 @@ class OxCompiler: CompilerBootstrap {
         let candidate = String.concat("ident ", targetName);
         let scanning = true;
         while scanning {
+            [signatureCursor advanceUntil: "fn"];
             if [signatureCursor isEmpty] {
                 return "";
             }
@@ -8820,6 +8999,11 @@ class OxCompiler: CompilerBootstrap {
         let rest = String.afterFirstLine(tokenTail);
         if String.equals(token, "try") {
             let callee = String.firstLine(rest);
+            if String.equals(callee, "lbracket") {
+                let message = [self bytecodeMessageExpression: String.afterFirstLine(rest)];
+                if String.isEmpty(message) { return ""; }
+                return String.concat(message, String.concat("\ntry_unwrap_or_return\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: rest]))));
+            }
             if String.startsWith(callee, "ident ") {
                 return [self bytecodeLetTryIdentifier: name value: [self identifierName: callee] tokens: String.afterFirstLine(rest)];
             }
@@ -8837,6 +9021,16 @@ class OxCompiler: CompilerBootstrap {
         let token = String.firstLine(tokenTail);
         if String.equals(token, "lparen") {
             return String.concat([self bytecodeCall: assignedValue tokens: tokenTail], String.concat("\ntry_unwrap_or_return\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: String.afterFirstLine(tokenTail)]))));
+        }
+        if String.equals(token, "semicolon") {
+            if [self hasDeclaredName: assignedValue records: self.bytecodeBoundLocals] {
+                return String.concat("load_local ", String.concat(assignedValue, String.concat("\ntry_unwrap_or_return\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: tokenTail])))));
+            }
+        }
+        if String.equals(token, "dot") {
+            let value = [self bytecodeStaticCall: assignedValue tokens: tokenTail];
+            if String.isEmpty(value) { return ""; }
+            return String.concat(value, String.concat("\ntry_unwrap_or_return\nstore_local ", String.concat(name, String.concat("\n", [self bytecodeLetClose: tokenTail]))));
         }
         return "";
     }

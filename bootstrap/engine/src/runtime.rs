@@ -24484,8 +24484,12 @@ int main(void){
             assert_eq!(generated.matches("static __attribute__((noinline)) V *binding(Frame").count(), 1);
             assert_eq!(generated.matches("static __attribute__((noinline)) V finish(Frame").count(), 1);
             assert_eq!(generated.matches("static __attribute__((noinline)) void arguments(Frame").count(), 1);
-            assert_eq!(generated.matches("__attribute__((noinline))").count(), 6,
-                "only operand and frame helpers have explicit inlining boundaries");
+            let generated_function_boundaries = generated.lines()
+                .filter(|line| line.starts_with("static V f") && line.ends_with(" __attribute__((noinline));"))
+                .count();
+            assert_eq!(generated_function_boundaries, 3, "each generated function has an inlining boundary");
+            assert_eq!(generated.matches("__attribute__((noinline))").count(), 6 + generated_function_boundaries,
+                "only operand, frame and generated functions have explicit inlining boundaries");
             let c_path = directory.join("output.c");
             let executable = directory.join("program");
             let run_with_grants = |text: &str, grants: &[String]| {
@@ -24617,7 +24621,6 @@ int main(void){
                 (r#"signature {"result":"Unit","parameters":""}"#, "invalid function signature metadata"),
                 (r#"signature {"parameters":"","result":"Unit"} trailing"#, "invalid function signature metadata"),
                 (r#"signature {"parameters":"\q","result":"Unit"}"#, "invalid function signature metadata"),
-                (r#"signature {"parameters":"","result":"Result<Number, String>"}"#, "unsupported function signature type"),
             ] {
                 let invalid = format!("oox-bytecode 1\nentry main\nfn main\n{record}\nreturn_unit\nend\n");
                 assert!(lower(&invalid).contains(diagnostic));
@@ -32627,26 +32630,30 @@ fn main() {
         }).unwrap().join().unwrap();
     }
 
-    fn compiler_without_scope_dispatch_prefilter(source: &str) -> String {
+    fn compiler_with_scope_dispatch_prefilter(source: &str) -> String {
         let start = source.find("    msg validationScopeTokenAt ").unwrap();
         let end = start + source[start..].find("\n    msg validationHasName ").unwrap();
         let method = &source[start..end];
         let guard = "            if String.contains(\"let\\nlbrace\\nrbrace\", scopeToken) {\n";
-        assert_eq!(method.matches(guard).count(), 1);
-        let first = method.find(guard).unwrap();
-        let last = method.rfind("            }\n        }\n        self.validationLocalScope").unwrap();
-        let unguarded = method[first + guard.len()..last].lines()
-            .map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n") + "\n";
-        format!("{}{}{}{}{}", &source[..start], &method[..first], unguarded, &method[last + "            }\n".len()..], &source[end..])
+        assert_eq!(method.matches(guard).count(), 0);
+        let first = method.find("            if String.equals(scopeToken, \"let\") {\n").unwrap();
+        let last = method.rfind("        }\n        self.validationLocalScope").unwrap();
+        let guarded = method[first..last].lines()
+            .map(|line| format!("    {line}\n")).collect::<String>();
+        format!("{}{}{}{}{}{}", &source[..start], &method[..first], guard, guarded, "            }\n", &source[start+last..])
+    }
+
+    fn compiler_without_scope_dispatch_prefilter(source: &str) -> String {
+        compiler_local_type_presence_tests::without_scope_batches(source)
     }
 
     #[test]
     fn compiler_scope_dispatch_prefilter_preserves_captures_and_reduces_work() {
         // Isolate the historical per-row optimization from the newer batching path.
         let unbatched = compiler_local_type_presence_tests::without_scope_batches(include_str!("../../../compiler/ooxc.oox"));
-        let source = unbatched.as_str();
-        let baseline = compiler_without_scope_dispatch_prefilter(source);
-        let artifacts = [&baseline, source].map(|text| {
+        let source = compiler_with_scope_dispatch_prefilter(&unbatched);
+        let baseline = unbatched.as_str();
+        let artifacts = [baseline, source.as_str()].map(|text| {
             let program = Parser::new(text).unwrap().parse_program().unwrap();
             typecheck_program(&program).unwrap();
             compiler_bytecode_summary(&program)
@@ -37795,8 +37802,9 @@ end
                                     }
                                 }
                             }"#;
-            assert_eq!(source.matches(optimized).count(), 1);
-            let baseline = source.replace(optimized, previous);
+            let optimized = optimized.lines().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n");
+            assert_eq!(source.matches(&optimized).count(), 1);
+            let baseline = source.replace(&optimized, previous);
             let artifacts = [&baseline, source].map(|text| compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()));
             let declarations = "fn contract(value: String) -> String { return value; } fn target(value: String) -> String { return value; } fn number() -> Number { return 7; } fn factory() -> Function { return target; }";
             let mut saved = 0;

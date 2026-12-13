@@ -14,14 +14,21 @@ fn compiler_flow_normalization_native_preserves_unusual_rows() {
             .replace("self.order","order").replace("[self has: name entries: left]","member(name,left)").replace("[self has: name entries: right]","member(name,right)");
         let fast=method("normalize").replace("msg normalize state: &String","fn fast(state: &String, order: &String)")
             .replace("self.order","order").replace("[self meet: state right: order]","slow(state,order,order)")
+            .replace("[self not: [rows isEmpty]]", "inverse([rows isEmpty])")
             .replace("[self has: name entries: state]","member(name,state)").replace("[self has: name entries: order]","member(name,order)");
         let rows=["","\n","a","a\n","a\nb\n","b\na\na\n","a\r\nb\n","a\rb\n","a\n\nb\n","é\n雪\n","a\0b\n","\0\n"," a\n","a \n"];
         let mut main=String::from("fn main() {");
         for order in rows {for state in rows {
             main.push_str(&format!("verify({},{});",serde_json::to_string(state).unwrap(),serde_json::to_string(order).unwrap()));
         }}
-        main.push_str("println(\"normalization 196 passed\");}");
-        let text=format!("{member}\n{slow}\n{fast}\nfn verify(state: &String, order: &String) {{let expected=slow(state,order,order);let actual=fast(state,order);if String.equals(expected,actual) {{}} else {{Runtime.fail(\"normalization mismatch\");}}}}\n{main}");
+        let long=(0..520).map(|i|format!("n{i}\n")).collect::<String>();
+        for state in [long.clone(), format!("{}\n{}\n", "x".repeat(130), "n1"), format!("{}\n\n", "n1\n".repeat(50)), format!("{}last", "n1\n".repeat(50))] {
+            for order in ["n1\nn519\n", "n1\n\n", "missing\n"] {
+                main.push_str(&format!("verify({},{});",serde_json::to_string(&state).unwrap(),serde_json::to_string(order).unwrap()));
+            }
+        }
+        main.push_str("let pool = Json.array(); let i = 0; while Number.isPositive(Number.subtract(1022, i)) { let value = Json.object(); [pool appendJson: value]; i = Number.add(i, 1); } verify(\"a\\n\", \"a\\n\"); println(\"normalization 196 passed\");}");
+        let text=format!("fn inverse(value: Bool) -> Bool {{ if value {{ return false; }} return true; }}\n{member}\n{slow}\n{fast}\nfn verify(state: &String, order: &String) {{let expected=slow(state,order,order);let actual=fast(state,order);if String.equals(expected,actual) {{}} else {{Runtime.fail(\"normalization mismatch\");}}}}\n{main}");
         let program=Parser::new(&text).unwrap().parse_program().unwrap();
         let summary=compiler_bytecode_summary(&program);
         let bytecode=format!("oox-bytecode 1\nmodule normalization.oox\n{}",summary.lines().skip(1).collect::<Vec<_>>().join("\n"));

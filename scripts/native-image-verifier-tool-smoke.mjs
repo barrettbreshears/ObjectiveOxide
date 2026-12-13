@@ -424,7 +424,7 @@ try {
   assert.match(successful('/bin/sh', [builder, image, tool]), /native image verifier built:/);
   const retained = digest(readFileSync(join(tool, 'program')));
   const duplicate = invoke('/bin/sh', [builder, image, tool]);
-  assert.notEqual(duplicate.status, 0); assert.match(duplicate.stderr.toString(), /destination already exists/);
+  assert.notEqual(duplicate.status, 0); assert.match(duplicate.stderr.toString(), /destination must not already exist/);
   assert.equal(digest(readFileSync(join(tool, 'program'))), retained); cases++;
   const driver = fileURLToPath(new URL('../runtime/native-image-tool-driver.oox', import.meta.url));
   const sources = ['native-image-manifest', 'native-bootstrap-evidence', 'native-image-integrity', 'artifact-digest', 'source-path', 'json-syntax-parser', 'json-string-codec']

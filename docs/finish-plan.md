@@ -16,18 +16,373 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
+Latest bounded qualification (November 5, 2026): the static-call initializer
+checker passes focused reference/linked parity and source-matched native pipeline
+self-reproduction (112 normal/sanitizer checks, eight retained executions).
+Compiler-body cost is **88,412,912** instructions, **8,412,912 over** the fixed
+80,000,000 limit. Production admission still fails. Reports, source digests,
+producer receipt and exact commands: `build/verification/task1-checker-baseline/`.
+Task 2 now refreshes the source-matched admission sweep: **138/146 accepted**,
+with eight instruction-budget failures and no other failure types. Completed
+diagnostic costs range from 82,491,640 to 101,951,810 instructions; exact entry
+names/costs and one argument-traversal hypothesis are in
+[the small-chat checklist](next-chats-todo.md), with source-bound evidence and
+commands in `build/verification/task2-entry-admission/summary.json`. No compiler
+optimization or package/release refresh was performed. Next is task 3: one
+argument-boundary reuse experiment on `oox-compiler-body.oox`.
+The older source measurements below remain historical evidence.
+
+Current scoped-`try` candidate: the source-matched staged compiler and all 243
+package artifacts reproduce in normal and sanitizer runs. Its compiler-body
+entry requires 88,350,662 instructions, exceeding the 80 million limit. The
+latest local release audit passes 19/29; ten checks fail for release digest and
+counts, source-bound benchmark/load/security reports, runtime boundary,
+installation and editor metadata (`/tmp/oxide-local-call-release.log`). The
+earlier 22/29 audit applies to an earlier compiler revision.
+These checks do not prove zero-Rust migration or production readiness.
+
+Latest current-source evidence: the staged compiler reproduces itself exactly
+and passes eight retained executions (`/tmp/oxide-literal-result-pipeline.json`,
+receipt `e4cd81043f3c3391501ec5b1bca9bfc0223d8a086eef55cf0732ec9989336c4e`).
+The entry sweep accepts 138 of 146 entries; eight exceed the instruction budget
+(`/tmp/oxide-literal-result-sweep.json`). This does not establish physical
+resource acceptance or production readiness. Earlier checkpoints below describe
+their own source revisions and should not be treated as current release results.
+The matching instrumented compiler-body diagnostic completes in 87,608,659
+instructions, 7,608,659 above the 80 million production limit
+(`/tmp/oxide-literal-result-cost.json`). Its largest measured functions include
+call validation (5,006,744), local-flow body checking (4,897,793), lexing
+(4,803,213), and local-flow membership (3,669,403). Diagnostic execution uses a
+higher measurement limit; it does not qualify admission under the normal limit.
+The current profiler and entry-source snapshot suites pass all 30 tests
+(`/tmp/oxide-current-profiler-tests.log`); these tests validate diagnostic
+instrumentation, not admission under the production budget.
+Caller attribution for call validation assigns all 5,005,118 measured target
+ticks to `checkLinkedTokens:` (`/tmp/oxide-literal-result-call-profile.json`).
+This profile identifies the caller, not individual subcalls, and instrumentation
+slightly changes the total; it does not by itself establish an optimization.
+The corresponding membership caller profile attributes 3,289,118 of 3,670,759
+instrumented `CompilerLocalFlow.has:entries:` ticks to `normalize:`
+(`/tmp/oxide-literal-result-has-profile.json`). Earlier normalization probes
+below include both regressions and a resource-boundary failure; they cannot be
+promoted without resolving those issues and rechecking current source.
+The current normalization pressure regression passes in both optimized and
+address/undefined-sanitized native executions via
+`cargo test --manifest-path bootstrap/engine/Cargo.toml compiler_flow_normalization_native_preserves_unusual_rows -- --nocapture`.
+This validates the existing implementation, not the rejected indexed candidate.
+For the same receipt, package verification reproduced all 243 planned artifacts
+in normal and sanitizer profiles (31,055,197 bytes per profile), with ten
+refusal checks (`/tmp/oxide-literal-result-package.json`). This verifies package
+artifact reproduction and coordination, not linked typechecking or execution of
+every generated C artifact.
+The current read-only release audit reports 19/29 checks passing
+(`/tmp/oxide-literal-result-release-audit.json`). Compiler self-reproduction and
+all 243 package bytecode artifacts pass. Ten checks fail: package digest,
+source and artifact counts in release metadata; source-bound benchmark, load
+and security reports; runtime-boundary metadata; the installed bundle; and LSP
+metadata. These are distinct from the eight native instruction-budget failures.
+The local editor metadata and security report were then refreshed; the local
+security audit completed with zero warnings. The subsequent release audit
+confirms both checks pass and reports 21/29 overall
+(`/tmp/oxide-literal-result-release-after-lsp.json`). The remaining failures
+are release package digest and counts, benchmark and load reports, runtime
+boundary, and installed bundle. This local security check alone is not
+production security qualification.
+The Rust-hosted local benchmark subsequently completed all 243 source files
+(`/tmp/oxide-literal-result-bench.log`); the follow-up audit accepts its report
+and passes 22/29 checks (`/tmp/oxide-literal-result-release-after-bench.json`).
+This is not a zero-Rust performance qualification.
+The current-source local bootstrap exported a compiler image and the callback
+recovery smoke passed 12 source recovery cases and 12 rejected calls in normal
+and ASan/UBSan variants (`/tmp/oxide-current-recovery-smoke.json`). It checks
+nested recovery, signature admission, borrowed arguments and fatal resource
+failures; it does not verify HTTP recovery, rollback of side effects or the
+bootstrap VM, and it does not qualify a production installation.
+Separately, the current native image passed the local HTTP returned-response and
+handler-recovery smoke in normal and ASan/UBSan builds, including 19 recovery
+assertions, 728 router property cases and fatal quota exhaustion
+(`/tmp/oxide-current-http-recovery.json`). The production listener and file
+factory are not migrated by this test.
+The separate current-image HTTP file smoke verifies the public file factory in
+normal and sanitizer variants, including exact binary octets, 26 wire requests,
+snapshot deletion and four response-budget requests
+(`/tmp/oxide-current-http-files.json`). Its result marks the file factory
+migrated within that tested path; streaming and the production listener remain
+unmigrated. The earlier returned-response smoke does not exercise that factory.
+The staged native `serve` launcher also passes its local secret-grant smoke for
+the current receipt: it serves a loopback request, rejects missing or unsafe
+secret files, and does not disclose the fixture value
+(`/tmp/oxide-current-serve-secret.json`). This isolated fixture does not migrate
+the default server or qualify production deployment.
+All 10 staged-launcher regression tests also pass on the current worktree,
+including secret-grant isolation, refusal paths and cancellation
+(`/tmp/oxide-current-launcher-tests.log`).
+The repository's opt-in native launcher smoke passes against a locally built
+image verifier (`/tmp/oxide-current-repo-launcher.json`), including pinned-image
+rejection, failure recovery, loopback responses and signal cancellation. Its
+report explicitly leaves default Rust host removal and check/exec race
+protection false; this local fixture is not production acceptance.
+After correcting its stale existing-destination diagnostic assertion, the
+current native image-verifier smoke passes 1,033 cases in normal and sanitizer
+profiles (`/tmp/oxide-current-image-verifier-smoke.json`). Its report explicitly
+leaves signature verification and live-directory race protection false.
+The current package test command completed with 413 passed and zero failed
+(`/tmp/oxide-current-package-tests.log`). It uses the existing host and does not
+prove that normal package tests run without Rust.
+The linked-package smoke initially refused the current-source image because its
+bootstrap helper assumed an older lexer layout. The helper now preserves an
+identical current seed verbatim and recognizes the current statement helper;
+its 12 focused tests pass, including byte-for-byte current seed preservation
+(`/tmp/oxide-current-compiler-helper-tests.log`).
+The current-image linked smoke subsequently passed 76 cases in normal and
+sanitizer builds, including repository import and linked-set checks
+(`/tmp/oxide-current-linked-package.json`). Its report explicitly says package
+and linked typechecking and semantic parity were not established; no such
+completion is claimed from this compatibility repair.
+The post-verifier release audit remains 22/29, with the same seven failures
+(`/tmp/oxide-post-verifier-release.json`); no production gate was closed.
+The current-image checked-callback smoke also passes normal and ASan/UBSan
+variants, including rejection of 3 signature, 6 static-contract, 5 argument,
+12 result-type and 6 declared-parameter cases, plus mutable borrow checks
+(`/tmp/oxide-current-checked-callback.json`). This is focused fixture evidence;
+it does not establish complete callback conformance or migrate the server.
+The broader current-image compiler smoke fails while compiling `hello.oox`
+under the default resource profile with `native-error: output budget exceeded`
+(`/tmp/oxide-current-compiler-image-smoke.err`, line 59 in the smoke). Earlier
+bootstrap and focused callback passes do not establish this default-profile
+compiler path. The compiler-image smoke now explicitly selects the compiler
+profile for C-generating compile, lower, run and build checks, consistent with
+the staged launcher; its separate default-profile callback rejection remains
+tested. The full revised smoke passes
+(`/tmp/oxide-current-compiler-image-smoke-fixed.json`). Default-profile hello
+compilation still exceeds the output budget; this test correction does not
+change that behavior or establish default-command production readiness.
+The revised smoke verifies relocated-image bytecode and C reproduction,
+compile/bytecode/lower/run/build on local fixtures, and a compiler self-build
+without invoking the Rust launcher. It explicitly reports physical-resource
+acceptance as false and does not establish clean-host or production acceptance.
+
+Rejected candidate: an indexed normalization probe saved 810,213 instructions
+but introduced an extra JSON container allocation. With 1,022 retained JSON
+objects, the original normalization succeeds and the candidate fails with
+`JSON container budget exceeded`. The candidate is removed; the native pressure
+test is retained. Evidence: `build/verification/rejected-flow-normalize-map/`
+and `build/verification/flow-normalize-map/candidate-cost.json`.
+
+Current working checkpoint: the compiler skips directly to function declarations
+for return-type lookup, and the native backend emits shorter metering statements.
+The real bootstrap entry lowers to 2,082,745 bytes under the unchanged 2 MiB
+limit. A 35-case lookup differential test, the native backend execution test,
+and the native report-alias selection test pass. Report generation reuses
+identical image payload grants while checking each expected input digest; an
+explicit original grant takes precedence over its alias. The native selection
+regression hashes the selected payload and confirms a corrupt original is
+selected over a valid alias. The current focused alias regression passes
+(`/tmp/oxide-current-bootstrap-alias-tests.log`).
+
+The full 20-stage bootstrap passes locally on macOS arm64, including exact native
+regeneration and nested-import execution; physical-resource acceptance is not
+claimed. Evidence: `build/verification/short-tick/bootstrap-current.json`. The
+staged compiler pipeline also passes exact self-reproduction and eight retained
+executions; producer `build/verified-pipeline-SrVz9q`, receipt
+`c63cdac083d47787ab51c5cc6ceea780c6a7aacbf86d7d1f69951075e730111a`.
+Fresh admission remains 141/146 with the same five budget failures. The current
+compiler-body diagnostic is 84,561,883 steps, 4,561,883 over budget and 7,930
+above the preceding checkpoint. The frame profiler supports the shorter tick
+syntax, including rejecting markers appearing only in data; all 23 profiler tests
+pass. Native package verification passes both
+profiles, reproducing 243 artifacts (30,853,111 bytes per profile) and ten
+refusal checks; all 413 package tests pass.
+The updated staged launcher subsequently passed native package verification in
+both optimized and sanitizer profiles: 243 artifacts reproduced per profile,
+with ten refusal checks. Evidence: `/tmp/oxide-package-after-serve.json`.
+The read-only release audit remains 19/29 with ten failures; a fresh local `release-audit` confirmed the same ten
+failures after the launcher change (log: `/tmp/oxide-current-release-audit.log`).
+After refreshing the local LSP metadata for the current package, the latest
+read-only audit passes 20/29 checks; the LSP metadata check now passes and nine
+failures remain (`/tmp/oxide-release-audit-after-lsp.log`). This fixes stale
+editor evidence only and does not close the zero-Rust or production gates.
+The local security audit subsequently passed all 29 checks with no warnings;
+its source-bound report now passes the release audit, which records 21/29 checks
+passed and eight failures (`/tmp/oxide-release-audit-after-security.log`). This
+is local security evidence, not a production security qualification.
+The local host benchmark subsequently completed all 243 sources, and its
+source-bound report passes the release audit: 22/29 checks now pass, with seven
+failures (`/tmp/oxide-release-after-bench.log`). The benchmark uses the current
+Rust-hosted path and does not qualify the zero-Rust runtime or production load.
+The configured local load schedule completed six loopback requests with no
+failures against the actual Rust-hosted application with model hydration skipped.
+The source-bound report passes the release audit: 23/29 checks pass and six fail
+(`/tmp/oxide-release-after-load.log`). This small local test is not production
+load qualification. Server startup also performed its normal retention cleanup
+and reported 1,432 removed terminal-job/progress entries
+(`/tmp/oxide-local-load-server.log`); the listener was stopped after the test.
+Default commands still use Rust and the full delivery
+gates below remain open. No installation or deployment occurred.
+The broad compiler suite finished 311 passed, 2 failed, 23 ignored after its
+initial default-stack attempt overflowed. Both failures were stale historical
+source-shape fixtures: scope dispatch now reconstructs its historical prefilter
+from the unbatched path, and initializer matching accounts for current indentation.
+Both focused reruns pass. Logs are in `build/verification/short-tick/`. The explicitly run ignored native scope
+dispatch comparison also passes with address/undefined sanitizers.
+A full post-fix compiler suite with a 64 MiB test-thread stack and four threads
+finished 312 passed, one failed, 23 ignored. The sole failure exceeded the
+30-second flow projection deadline under parallel load; its isolated rerun passed
+in 21.33 seconds. This is not a fully passing suite run. Logs are retained in
+`build/verification/short-tick/`.
+The subsequent serial compiler-filtered suite passed: 313 passed, zero failed,
+23 ignored, with `RUST_MIN_STACK=67108864` and one test thread. The previously
+timed-out projection test passed in that run. Log: `/tmp/objective-oxide-compiler-serial.log`.
+The separately invoked ignored native full-string lexer versus VM comparison also
+passed locally (one test, zero failures); log: `/tmp/objective-oxide-native-lexer.log`.
+The staged-compiler entry measures 93,075,287 steps, 13,075,287 over budget;
+its largest costs are call validation, flow parsing and lexing. Evidence is in
+`build/verification/short-tick/staged-cost.json`.
+The `oox-native.oox` entry measures 97,242,546 steps, 17,242,546 over budget,
+with the same three leading shared costs. Evidence:
+`build/verification/short-tick/native-entry-cost.json`.
+Semantic parity remains incomplete: the linked checker now rejects a known
+non-Result literal, direct function call or known static-call operand in `try`,
+including `try number()` and `try Number.add(1, 2)`. The static-call change has
+focused VM/reference coverage and a passing current-source 20-stage native
+bootstrap with exact regeneration and nested-import execution
+(`/tmp/oxide-static-try-bootstrap.json`); physical resource acceptance remains
+false. The refreshed staged pipeline passes self-reproduction and eight retained
+executions (`build/verified-pipeline-FK8Msl`, receipt
+`7d025067e6aa28f47983962c21ba854f8f94b1f26114b0e81cf065d1b521bba2`). Its
+package verification reproduces 243 artifacts in both profiles and passes ten
+refusal checks (`/tmp/oxide-static-try-package.json`); the entry sweep remains
+138/146 with eight budget failures (`/tmp/oxide-static-try-sweep.json`). These
+checks do not establish linked typechecking. Earlier release reports predate it.
+The checker now also compares literal `Result.ok`/`Result.err` payloads against the
+enclosing return type, including rejecting propagation into `Unit`. This newer
+compiler edit passes focused reference tests, native self-reproduction, a local
+build and the 20-stage native bootstrap with exact regeneration and nested-import
+execution (`/tmp/oxide-literal-result-bootstrap.json`); physical resource
+acceptance is false and the staged package verification still predates the edit.
+The focused characterization confirms matching valid and incompatible error propagation
+for direct function calls, including nested `Result` types and enclosing method
+return types. Other operand forms still need full checking; this focused change
+is not a parity pass or a release qualification. Bytecode generation also now
+handles `try` on local results, static calls and message expressions; a VM test
+executes success and failure propagation for all three forms. Native compiler
+self-reproduction also passes in normal and sanitizer profiles for this source
+(`/tmp/oxide-try-operands-self.json`). The C backend now has a candidate Result
+representation, constructors, propagation and selectors. The current-source
+`scripts/native-try-result-smoke.mjs` passes normal and sanitizer execution for
+success and failure propagation plus all four selectors. A native pressure
+harness also preserves a nested Result containing an allocated string across
+1,200 Result allocations and collection, in both profiles
+(`/tmp/oxide-native-result-pressure.json`). Native generic signature checks now
+validate active payloads recursively; nine parameter and return cases, including
+invalid propagated errors, pass in both profiles, and five malformed signatures
+are refused (`/tmp/oxide-result-signatures-return.json`). Broader
+type and collector cases, full bootstrap and package qualification remain outstanding.
+Current-source compiler and backend C self-reproduction pass
+(`/tmp/oxide-result-current-self.json`), and the local package build succeeds.
+The subsequent native bootstrap initially failed stage 12 because generated entry
+C was 2,115,053 bytes, above the 2 MiB limit. Shortening repeated frame references
+reduced it to 2,055,430 bytes without increasing that limit. The refreshed
+20-stage native bootstrap passes exact native and entry regeneration and nested
+execution (`/tmp/oxide-short-bootstrap.json`); physical resource acceptance
+remains false. The updated staged pipeline also passes exact self-reproduction
+and eight retained executions, with receipt
+`319e6d7fec667bd4bc67a78d85992935d38d85ff055fc35ac868b7c06df10776` in
+`build/verified-pipeline-4kyT8E` (`/tmp/oxide-result-pipeline.json`). Native
+package verification reproduces all 243 bytecode artifacts in both normal and
+sanitizer profiles, with ten refusal checks (`/tmp/oxide-result-package.json`).
+That package test does not execute linked typechecking, lower all artifacts, or
+execute applications. Result conformance and full package qualification remain open.
+The current-source entry sweep accepts 138/146 entries; eight exceed the fixed
+80 million instruction budget, including three compiler-driver entries that
+previously passed. This is a regression from 141/146, not a completed gate.
+The current compiler-body diagnostic reaches 86,731,629 instructions, 6,731,629
+over budget (`/tmp/oxide-result-entry-cost.json`); the sweep is recorded in
+`/tmp/oxide-result-entry-sweep.json`. The diagnostic does not run typechecking.
+These measurements predate the later native Result selector and display changes.
+The refreshed staged pipeline passes exact self-reproduction and eight retained
+executions (`build/verified-pipeline-mObkMy`, receipt
+`0c97965aa88bf17b1a82c0fe9a85e9f1ba0d67e4982a607540e6d74e3898d9a2`,
+`/tmp/oxide-current-pipeline.json`). A fresh sweep with this receipt confirms
+138/146 entries admitted and the same eight instruction-budget failures; graph
+policy checks pass in both normal and sanitizer profiles
+(`/tmp/oxide-current-entry-sweep.json`). The matching current compiler-body baseline
+is 86,733,067 instructions (`/tmp/oxide-current-entry-baseline.json`). An isolated
+no-read flow shortcut measured 87,179,363, a 446,296-instruction regression;
+it was not promoted or semantically qualified (`/tmp/oxide-no-read-flow-cost.json`).
+Before the method-return and bytecode changes,
+the compiler passed the
+local 20-stage native bootstrap, including exact native and entry regeneration
+and nested-import execution; physical resource acceptance remains false. Evidence:
+`/tmp/oxide-try-bootstrap-final.json`. The refreshed local build reproduces 243
+package bytecode artifacts in the release audit, which still reports 19/29 checks
+passed and ten failures (`/tmp/oxide-try-release-audit.log`).
+The explicitly run compiler condition-pass production compilation comparison
+passes for the current compiler and staged compiler inputs: generated bytecode
+matches the historical condition-pass reference, at 21,176,853 and 25,401,727
+VM steps respectively. This comparison does not verify native self-reproduction.
+
+A short-circuit lexical-operation dispatch candidate regressed the compiler-body
+diagnostic to 84,605,939 steps (44,056 worse). It was not promoted or semantically
+qualified; evidence is in `build/verification/rejected-lexical-prefix/`.
+Skipping class-name lookup after a known function call likewise regressed the
+same workload to 84,563,949 steps (2,066 worse) and was rejected without semantic
+qualification. Evidence is in `build/verification/rejected-linked-short/`.
+Caller profiling attributes 1,834,228 of 2,144,827 `CompilerLocalFlow.has`
+ticks to state normalization. This diagnostic is not a production measurement;
+it identifies normalization membership as the next shared optimization target.
+Evidence is in `build/verification/flow-normalize-callers/profile.json`.
+An identity-state shortcut for normalization regressed the ordinary workload to
+84,608,333 steps (46,450 worse); it was rejected without semantic qualification.
+Evidence is in `build/verification/rejected-flow-identity/`.
+Inlining the existing membership search inside normalization instead measured
+84,599,215 steps (37,332 worse). It was rejected without semantic qualification;
+evidence is in `build/verification/rejected-inline-flow-membership/`.
+Allowing the existing bitset solver for four-instruction frames instead of eight
+measured 84,553,496 steps, saving only 8,387 and closing no admission failure.
+The candidate is deferred without semantic/resource qualification; evidence is
+in `build/verification/deferred-small-bitset/`.
+Caching the raw normalization input as well as its result increased the full
+workload to 84,606,347 steps (44,464 worse). It was not promoted or semantically
+qualified; evidence is in `build/verification/rejected-normalize-input-cache/`.
+Replacing lexer punctuation membership with the mutable symbol map increased
+the full workload to 84,613,303 steps (51,420 worse) and could change behavior
+if that map is modified. It was rejected without semantic qualification; see
+`build/verification/rejected-lexer-symbol-map/`.
+
+Earlier attempts and their evidence are retained in
+`build/verification/function-return-skip/` and `build/verification/short-tick/`.
+An isolated entry-checker candidate reusing the merged token stream measured
+84,555,669 steps, 6,214 fewer than the 84,561,883 baseline. It still exceeds
+the 80 million limit and was not promoted or resource-qualified. The candidate
+and diagnostic output are `/tmp/oxide-entry-reuse.oox` and
+`/tmp/oxide-entry-reuse-cost.json`; these temporary files are diagnostic only.
+Caller profiling of `hasDeclaredName` attributes 576,969 ticks to bytecode
+emission (`bytecodePush`), 564,935 to member registration, and 368,399 to
+self-field validation, out of 2,736,619 total. The linked-local-name scan
+accounts for only 55,824. Prioritize the former callers when looking for a
+shared reduction. Diagnostic evidence: `/tmp/oxide-name-caller.json`.
+
 Current runtime/compiler change: [deferred JSON ordering](native-json-deferred-order.md)
 passes 2,304 reference comparisons per native profile, exact 65,536-field capacity
 and next-entry refusals, and all ten native JSON regression tests. Local compiler/
 backend self-reproduction passes. Promoted-source confirmation measures
 84,553,953 instructions, saving 798,185 and leaving 4,553,953 above the unchanged
 limit. The current pipeline passes 112 checks and eight retained executions.
+The separate linked-policy driver costs 88,041,118 instructions, 8,041,118 above
+the limit; its largest attributed functions are flow parsing (5,218,040), call
+validation (5,152,852), and lexing (4,914,491). Its current-source diagnostic is
+`build/verification/native-json-deferred-order/linked-policy-cost.json`.
+The compiler-capture driver takes 94,636,942 instructions, 14,636,942 over the
+limit; function return-type lookup alone accounts for 3,917,456. Its diagnostic
+is `build/verification/native-json-deferred-order/capture-cost.json`.
 Build passes for 243 sources/four models; native package verification reproduces
 all artifacts (30,845,674 bytes/profile), both publication profiles and ten refusal
 checks pass. Fresh admission remains 141/146 with the same five budget failures.
 Producer: `build/verified-pipeline-dTcl3s`, receipt
 `dfc988a86dd1ff069cbc87cf6a1063930a49d932c262ce4291bf63507d993436`.
-Package tests and the read-only audit are pending. Older retained producers below
+The read-only audit is 19/29 with the same ten failures; compiler self-reproduction
+and all 243 package artifacts pass. All 413 package tests pass. Older retained producers below
 cannot qualify this changed backend. No production gate closes.
 
 Last qualified change: [fixed flow-operation lookup](compiler-flow-operation-index.md)
@@ -96,7 +451,7 @@ No release refresh, installation or deployment was performed.
 
 Feature expansion is frozen. Work proceeds in this order:
 
-1. Clear the five remaining native compiler admission failures at the existing budget,
+1. Clear the eight current native compiler admission failures at the existing budget,
    then finish semantic/ownership conformance and actual application execution.
    Recheck the current package before relying on earlier acceptance counts.
 2. Close the existing runtime/provider contracts needed by the declared package;
@@ -115,6 +470,16 @@ remain open. Reports should be regenerated together after the compiler work
 stabilizes, rather than treating metadata refresh as closing a product gate.
 The current compiler task is native admission. Earlier rejected experiments
 are [historical evidence](compiler-experiment-history.md), not the active queue.
+Do not unconditionally append a newline in `hasDeclaredName` to avoid its
+terminator check: an already terminated maximum-size record list would require
+an additional allocation and could change the existing size-limit behavior.
+An isolated flow projection candidate skips parsing `push_` and `call` rows;
+it is saved in `build/verification/deferred-flow-prefix/candidate.oox` and is
+not promoted. Native profile comparison passed, but the existing flow-operation
+test's relative performance assertion failed (188,535 versus 188,568 steps).
+The compiler-body diagnostic regressed to 85,086,759 steps, 532,806 above the
+84,553,953 control, and still exceeds the 80-million limit. Reject this approach;
+resource-limit behavior and changed error ordering were not qualified.
 
 The earlier [native cursor stop-list cache](native-cursor-stop-cache.md) checkpoint
 completed qualification. Frozen-reference tests pass 687,500 membership

@@ -14,13 +14,16 @@ import {makeEntryCostDiagnostic,readCompletedEntryCostProfile,productionEntryBud
 import {createEntrySourceSnapshot} from './native-entry-source-snapshot.mjs';
 
 assert.ok(process.argv.length>=6&&process.argv[2]==='--local-build',
- 'usage: native-entry-cost-diagnostic.mjs --local-build directory receipt-sha256 entry [--compiler-source path sha256] [--profile-caller function] [--no-inline-build] [--retain-failure]');
+ 'usage: native-entry-cost-diagnostic.mjs --local-build directory receipt-sha256 entry [--compiler-source path sha256] [--entry-source path sha256] [--profile-caller function] [--no-inline-build] [--retain-failure]');
 const options={};
 for(let index=6;index<process.argv.length;){
  const flag=process.argv[index++];
  if(flag==='--compiler-source'){
   assert.ok(options.compilerSource===undefined&&index+1<process.argv.length,'missing or duplicate compiler source');
   options.compilerSource=process.argv[index++];options.compilerSha256=process.argv[index++];
+ }else if(flag==='--entry-source'){
+  assert.ok(options.entrySource===undefined&&index+1<process.argv.length,'missing or duplicate entry source');
+  options.entrySource=process.argv[index++];options.entrySha256=process.argv[index++];
  }else if(flag==='--profile-caller'){
   assert.ok(options.caller===undefined&&index<process.argv.length&&process.argv[index].length>0,'missing or duplicate caller target');
   options.caller=process.argv[index++];
@@ -34,7 +37,7 @@ for(let index=6;index<process.argv.length;){
 }
 const root=fileURLToPath(new URL('..',import.meta.url));
 const entry=process.argv[5];
-const sourceSnapshot=createEntrySourceSnapshot(root,options.compilerSource,options.compilerSha256);
+const sourceSnapshot=createEntrySourceSnapshot(root,options.compilerSource,options.compilerSha256,options.entrySource,options.entrySha256);
 const saved=loadPipelineImagePayloads(process.argv[3],process.argv[4],{sourceRoot:root});
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const capture=sourceSnapshot.capture;
@@ -69,7 +72,7 @@ try{
  const sourceAdmission=admit('sources'),importAdmission=admit('imports'),graphAdmission=admit('admit');
  const evidence={manifestBytes:capture('oox.pkg'),snapshots,plan,sourceAdmission,importAdmission,graphAdmission};
  verifyEntryResults({...evidence,entryChecks:[],requireComplete:false});assert.ok(Object.hasOwn(graphAdmission.inventory.entries,entry),'entry outside admitted graph');
- if(sourceSnapshot.experiment())assert.ok(graphAdmission.inventory.entries[entry].order.split('\n').includes('compiler/ooxc.oox'),'candidate compiler must be included in the checked entry closure');
+ if(options.compilerSource)assert.ok(graphAdmission.inventory.entries[entry].order.split('\n').includes('compiler/ooxc.oox'),'candidate compiler must be included in the checked entry closure');
  const order=join(scratch,'order');writeFileSync(order,graphAdmission.inventory.entries[entry].order);
  const args=['--resource-profile','compiler','--config','package.entry',entry,'--source','package.order',order,...grants];
  const production=execute(tools[1],args,20000);assert.ok(production.status===0||production.status===1);

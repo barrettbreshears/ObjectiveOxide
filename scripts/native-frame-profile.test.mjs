@@ -16,16 +16,25 @@ test('native frame instrumentation leaves resource and tick checks untouched', (
     'arena[16777216]', 'if(++steps>instruction_limit)', 'now.tv_sec-started.tv_sec>180']) {
     assert.ok(real.includes(contract)); assert.ok(traced.includes(contract));
   }
-  assert.ok(traced.includes('#define T() (q.profile_line=__LINE__,tick())'));
+  assert.ok(traced.includes(real.includes('#define T tick()\n')
+    ? '#define T (q.profile_line=__LINE__,tick())'
+    : '#define T() (q.profile_line=__LINE__,tick())'));
   assert.ok(traced.includes('q.profile_id=1;'));
   assert.ok(real.includes('#define T tick'));
 });
 
 test('native frame instrumentation fails closed on unsupported or ambiguous layouts', () => {
   assert.throws(() => instrumentNativeFrames('unknown'));
-  assert.throws(() => instrumentNativeFrames(source + '\n#define T tick'));
+  assert.throws(() => instrumentNativeFrames(source + '\n#define T tick\n'));
   assert.throws(() => instrumentNativeFrames(source.replace('f0(', 'f1(')));
   assert.throws(() => instrumentNativeFrames(source + '\nstatic V f0(V *a,int n){ Frame q={0};'));
+});
+
+test('native frame instrumentation supports shortened tick statements', () => {
+  const short = source.replace('#define T tick\n', '#define T tick()\n').replace('T();return', 'T;return');
+  const traced = instrumentNativeFrames(short);
+  assert.ok(traced.includes('#define T (q.profile_line=__LINE__,tick())\n'));
+  assert.ok(traced.includes('T;return'));
 });
 
 test('native profiler preserves embedded C templates and comments byte for byte', () => {
@@ -82,6 +91,16 @@ test('native frame reader binds a fatal location to generated code and bytecode 
   assert.deepEqual(report, { steps: 50000001, instructionLimit: 50000000,
     frames: [{ generatedFunction: 'f0', function: 'main', line: 5, instruction: 'T();return finish(&q,val(0,0));' }],
     functionTicks: [{ generatedFunction: 'f0', function: 'main', ticks: 50000000 }], unattributedTicks: 1, accountedTicks: 50000001 });
+});
+
+test('native frame reader attributes shortened ticks and rejects data-only markers', () => {
+  const short = source.replace('#define T tick\n', '#define T tick()\n').replace('T();return', 'T;return');
+  const traced = instrumentNativeFrames(short);
+  const report = readNativeFrameProfile(traced, artifact, frameReport(0, 5));
+  assert.equal(report.frames[0].instruction, 'T;return finish(&q,val(0,0));');
+  for (const body of ['const char *text="T;";return finish(&q,val(0,0));', '/* T; */return finish(&q,val(0,0));']) {
+    assert.throws(() => readNativeFrameProfile(instrumentNativeFrames(short.replace('T;return finish(&q,val(0,0));', body)), artifact, frameReport(0, 5)), /does not identify an instruction/);
+  }
 });
 
 const twoFunctions = source + 'static V f1(V *a,int n){ Frame q={0};\nT();return finish(&q,val(0,1));\n }\nstatic V helper(void){T();return val(0,0);}\n';

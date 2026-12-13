@@ -1,6 +1,20 @@
 import "native-bootstrap-evidence.oox";
 
 class NativeImageManifest {
+    // Reuse the evidence payload grants when a bootstrap input is already
+    // present under its image path. The digest remains keyed by bootstrap path.
+    msg bootstrapSnapshot path: &String -> String {
+        if File.existsBytes(path) { return String.concat(path, ""); }
+        if String.equals(path, "bootstrap/build/bytecode/oox-native.oox.ooxbc") {
+            if File.existsBytes("share/compiler.ooxbc") { return "share/compiler.ooxbc"; }
+        }
+        if String.equals(path, "bootstrap/oox-native.oox") { if File.existsBytes("src/oox-native.oox") { return "src/oox-native.oox"; } }
+        if String.equals(path, "bootstrap/compiler/ooxc.oox") { if File.existsBytes("src/compiler/ooxc.oox") { return "src/compiler/ooxc.oox"; } }
+        if String.equals(path, "bootstrap/runtime/native-c.oox") { if File.existsBytes("src/runtime/native-c.oox") { return "src/runtime/native-c.oox"; } }
+        if String.equals(path, "bootstrap/runtime/json-string-codec.oox") { if File.existsBytes("src/runtime/json-string-codec.oox") { return "src/runtime/json-string-codec.oox"; } }
+        return String.concat(path, "");
+    }
+
     msg bootstrapReport platform: &String architecture architecture: &String -> String {
         let evidence = NativeBootstrapEvidence;
         let fingerprints = Json.object();
@@ -12,10 +26,11 @@ class NativeImageManifest {
             if [evidence not: [digest validHash: expected]] {
                 Runtime.fail("invalid bootstrap input digest");
             }
-            if [evidence not: File.existsBytes(path)] {
+            let snapshot = [self bootstrapSnapshot: path];
+            if [evidence not: File.existsBytes(snapshot)] {
                 Runtime.fail("bootstrap input snapshot not granted");
             }
-            let bytes = File.readBytes(path);
+            let bytes = File.readBytes(snapshot);
             if Number.isPositive(Number.subtract(Bytes.length(bytes), 8388608)) {
                 Runtime.fail("bootstrap input snapshot too large");
             }
@@ -35,7 +50,7 @@ class NativeImageManifest {
         while [evidence not: [sizes isEmpty]] {
             let field = [sizes next];
             let path = String.concat("bootstrap/", [sizes next]);
-            [report setNumber: field value: Bytes.length(File.readBytes(path))];
+            [report setNumber: field value: Bytes.length(File.readBytes([self bootstrapSnapshot: path]))];
         }
         let hashes = TokenCursor.new("entryArtifactSha256\nbuild/bytecode/oox-native.oox.ooxbc\nentrySourceSha256\noox-native.oox\ncompilerCSha256\nbuild/native-compiler.c\ndriverCSha256\nbuild/native-driver.c\ncompilerSourceSha256\ncompiler/ooxc.oox\nbackendSourceSha256\nruntime/native-c.oox\ndriverSourceSha256\nruntime/native-driver.oox\ncodecSourceSha256\nruntime/json-string-codec.oox\nprocessDriverSourceSha256\nruntime/native-bootstrap-process-driver.oox\nnestedSourceSha256\nexamples/nested-import-main.oox\nnestedLibrarySha256\nexamples/nested/library.oox\n");
         while [evidence not: [hashes isEmpty]] {

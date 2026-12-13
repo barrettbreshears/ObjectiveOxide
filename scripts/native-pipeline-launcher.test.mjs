@@ -50,6 +50,24 @@ test('serve requires one explicit listener and does not permit application profi
   const r=f.invoke(['serve',f.source,...options]);assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);assert.equal(fs.existsSync(f.trace),false);
  }
 });
+test('serve admits explicit secret grants and rejects malformed grants before compiling',t=>{
+ const f=fixture(t,'exit 99');
+ const missing=f.invoke(['serve',f.source,'--','--listen','127.0.0.1:0','100','--secret','credential']);
+ assert.equal(missing.status,64);assert.equal(missing.stdout.length,0);
+ const admitted=f.invoke(['serve',f.source,'--','--listen','127.0.0.1:0','100','--secret','credential','/private/fixture']);
+ assert.equal(admitted.status,99);assert.doesNotMatch(admitted.stderr.toString(),/serve options must be grants/);
+});
+test('serve forwards secret grants only to the application',t=>{
+ const f=fixture(t),applicationTrace=join(f.root,'application-argv'),compilerTrace=join(f.root,'compiler-argv');
+ const app=`#!/bin/sh\nprintf '%s\\0' "$@" > ${quote(applicationTrace)}\n`;
+ const host=`#!/bin/sh\nprintf '%s\\0' "$@" >> ${quote(compilerTrace)}\nmode=$3\nif [ "$mode" = bytecode ]; then printf 'oox-bytecode 1\\nfixture\\n'; exit; fi\nwhile [ "$#" -gt 0 ]; do if [ "$1" = --execute-directory ] && [ "$2" = build.work ]; then work=$3; break; fi; shift; done\nprintf '%s' ${quote(app)} > "$work/program"\nchmod 700 "$work/program"\nprintf 'native compiler build complete\\n'\n`;
+ fs.writeFileSync(join(f.bin,'oox-native'),host,{mode:0o700});
+ const r=f.invoke(['serve',f.source,'--','--listen','127.0.0.1:0','100','--secret','credential','/private/fixture']);
+ assert.equal(r.status,0,r.stderr.toString());
+ const args=fs.readFileSync(applicationTrace).toString().split('\0').slice(0,-1);
+ assert.deepEqual(args,['--resource-profile','service','--listen','127.0.0.1:0','100','--secret','credential','/private/fixture']);
+ assert.equal(fs.readFileSync(compilerTrace).toString().includes('--secret\0'),false);
+});
 test('semantic errors, malformed envelopes and nonzero compiler exits never produce success output',t=>{
  for(const body of ["printf 'compiler-error\\nfixture error\\n'", "printf 'not compiler output\\n'",'exit 7']){
   const f=fixture(t,body),r=f.invoke(['compile',f.source]);assert.notEqual(r.status,0);assert.equal(r.stdout.length,0);

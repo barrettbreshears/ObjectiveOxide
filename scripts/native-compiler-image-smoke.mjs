@@ -56,7 +56,7 @@ try {
     assert.deepEqual(run(join(image, manifest.commandEntrypoint), ['run', fieldArguments]), Buffer.from('false\ntrue\n8\nok!\nok\n'));
     assert.deepEqual(run(join(image, manifest.commandEntrypoint), ['run', selfSelectors]), Buffer.from('local\nlocal\nleftright\nargument\n'));
   }
-  const helloC = run(binary, ['--config', 'compiler.mode', 'compile',
+  const helloC = run(binary, ['--resource-profile', 'compiler', '--config', 'compiler.mode', 'compile',
     '--config', 'compiler.input', 'hello.oox', '--source', 'hello.oox', hello]);
   assert.ok(helloC.toString().startsWith('#define _POSIX_C_SOURCE'), 'compiler did not emit C');
   const cPath = join(scratch, 'hello.c');
@@ -142,17 +142,17 @@ try {
       compilerResourceProfile: 'compiler', applicationResourceProfile: 'default',
       defaultCompilerOutputLimitRejected: true,
     };
-    assert.deepEqual(run(launcher, ['compile', hello]), helloC);
+    assert.deepEqual(run(launcher, ['compile', hello, '--resource-profile', 'compiler']), helloC);
     commandChecks.push('compile');
     const helloIR = run(launcher, ['bytecode', hello]);
     const helloIRPath = join(scratch, 'hello.ooxbc');
     writeFileSync(helloIRPath, helloIR);
-    assert.deepEqual(run(launcher, ['lower', helloIRPath]), helloC);
+    assert.deepEqual(run(launcher, ['lower', helloIRPath, '--resource-profile', 'compiler']), helloC);
     commandChecks.push('bytecode', 'lower');
-    assert.deepEqual(run(launcher, ['run', hello]), Buffer.from('Hello from Objective Oxide\n'));
+    assert.deepEqual(run(launcher, ['run', hello, '--resource-profile', 'compiler']), Buffer.from('Hello from Objective Oxide\n'));
     commandChecks.push('run');
     const build = join(scratch, 'hello build');
-    assert.deepEqual(run(launcher, ['build', hello, build]), Buffer.alloc(0));
+    assert.deepEqual(run(launcher, ['build', hello, build, '--resource-profile', 'compiler']), Buffer.alloc(0));
     assert.deepEqual(run(join(build, 'program'), []), Buffer.from('Hello from Objective Oxide\n'));
     commandChecks.push('build');
     const selfBuild = join(scratch, 'self compiler build');

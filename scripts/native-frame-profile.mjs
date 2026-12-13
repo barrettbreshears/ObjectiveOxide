@@ -45,8 +45,9 @@ export function instrumentNativeFrames(source) {
   source = replaceCodeOnce(source,
     'typedef struct Frame { unsigned size,locals,slots[256];',
     'typedef struct Frame { unsigned profile_id,profile_line; unsigned size,locals,slots[256];');
-  source = replaceCodeOnce(source, '#define T tick',
-    '#define T() (q.profile_line=__LINE__,tick())');
+  const shortTick = generatedCode(source).includes('#define T tick()\n');
+  source = replaceCodeOnce(source, shortTick ? '#define T tick()\n' : '#define T tick\n',
+    shortTick ? '#define T (q.profile_line=__LINE__,tick())\n' : '#define T() (q.profile_line=__LINE__,tick())\n');
   const ids = new Set();
   const functions = [...generatedCode(source).matchAll(/static V f(\d+)\(V \*a,int n\)\{ Frame q=\{0\};/g)];
   for (const [, id] of functions) {
@@ -189,7 +190,7 @@ export function readNativeFrameProfile(source, artifact, stderr) {
     assert.ok(Number.isSafeInteger(id) && id < names.length, 'unknown generated function');
     assert.ok(Number.isSafeInteger(lineNumber) && lineNumber > 0 && lineNumber <= sourceLines.length, 'invalid generated line');
     assert.ok(source.includes('static V f' + id + '(V *a,int n){ Frame q={0};'), 'missing generated function');
-    assert.ok(codeLines[lineNumber - 1].includes('T();'), 'native frame does not identify an instruction');
+    assert.ok(/\bT(?:\(\))?;/.test(codeLines[lineNumber - 1]), 'native frame does not identify an instruction');
     assert.equal(lineOwners[lineNumber - 1], id, 'native frame instruction belongs to another function');
     return { generatedFunction: 'f' + id, function: names[id], line: lineNumber,
       instruction: sourceLines[lineNumber - 1] };

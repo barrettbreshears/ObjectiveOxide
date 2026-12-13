@@ -137,3 +137,27 @@ int main(void){
         fs::remove_dir_all(dir).unwrap();
     }).unwrap().join().unwrap();
 }
+
+#[test]
+fn function_return_lookup_skips_to_declarations_without_changing_results() {
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let start = source.find("    msg functionReturnTypeFor tokens:").unwrap();
+    let end = start + source[start..].find("\n    msg functionParameterTypesFor ").unwrap();
+    let method = &source[start..end];
+    let needle = "            [signatureCursor advanceUntil: \"fn\"];\n";
+    assert_eq!(method.matches(needle).count(), 1);
+    let reference = format!("{}{}{}", &source[..start], method.replace(needle, ""), &source[end..]);
+    let mut vms = [reference.as_str(), source].map(|text| BytecodeVm::parse(&compiler_bytecode_summary(&Parser::new(text).unwrap().parse_program().unwrap()), HashMap::new()).unwrap());
+    let objects = vms.iter_mut().map(|vm| vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap()).collect::<Vec<_>>();
+    for tokens in ["", "fn", "fn\nident a", "ident fn\nfn\nident a\nlparen\nrparen\nlbrace\n", "fn\nident a\nlparen\nrparen\narrow\nident String\nlbrace\n", "fn\nident a\nlparen\nrparen\nlbrace\nfn\nident a\nlparen\nrparen\narrow\nident Bool\nlbrace\n", "junk\nfn\nident 雪\nlparen\nrparen\narrow\nident Number\nlbrace\n"] {
+        for name in ["", "a", "雪", "missing", "a\nfn"] {
+            let mut results = Vec::new();
+            for side in 0..2 {
+                vms[side].instruction_steps = 0;
+                vms[side].execution_started_at = Instant::now();
+                results.push(vms[side].send_bytecode_message(objects[side].clone(), "functionReturnTypeFor:name:", vec![BytecodeValue::String(tokens.into()), BytecodeValue::String(name.into())]).unwrap());
+            }
+            assert_eq!(results[0], results[1], "tokens={tokens:?} name={name:?}");
+        }
+    }
+}

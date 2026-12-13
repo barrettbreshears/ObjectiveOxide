@@ -49,10 +49,12 @@ export function bootstrapScopedSource(base, source) {
   assert.equal(base.indexOf(start, oldFrom + 1), -1, 'ambiguous seed statement emitter');
   assert.equal(source.indexOf(stop, to + 1), -1, 'ambiguous current statement boundary');
   assert.equal(base.indexOf(stop, oldTo + 1), -1, 'ambiguous seed statement boundary');
-  requireMethods(source.slice(from, to), ['bytecodeStatements', 'checkLexicalInstructions'], 'current statement');
+  requireMethods(source.slice(from, to), ['bytecodeStatements', 'checkLexicalInstructions', 'hasInstructionName'], 'current statement');
   const oldRegion = base.slice(oldFrom, oldTo);
-  const oldMethods = oldRegion.includes('\n    msg checkLexicalInstructions ')
-    ? ['bytecodeStatements', 'checkLexicalInstructions'] : ['bytecodeStatements'];
+  const oldMethods = oldRegion.includes('\n    msg hasInstructionName ')
+    ? ['bytecodeStatements', 'checkLexicalInstructions', 'hasInstructionName']
+    : oldRegion.includes('\n    msg checkLexicalInstructions ')
+      ? ['bytecodeStatements', 'checkLexicalInstructions'] : ['bytecodeStatements'];
   requireMethods(oldRegion, oldMethods, 'seed statement');
   base = base.slice(0, oldFrom) + source.slice(from, to) + base.slice(oldTo);
   if (!base.includes('var bytecodeCheckLexicalLocals: Bool;')) {
@@ -80,7 +82,9 @@ export function buildCurrentCompiler({ image, manifest, root, scratch, run }) {
   const imageSourceBytes = readFileSync(join(image, 'src/compiler/ooxc.oox'));
   const imageSource = imageSourceBytes.toString('utf8');
   assert.ok(Buffer.from(imageSource, 'utf8').equals(imageSourceBytes), 'seed image compiler source must be valid UTF-8');
-  const base = bootstrapScopedSource(bootstrapLexerSource(imageSource, source), source);
+  // A current-source image already contains the bounded lexer and scoped emitter.
+  // Preserve it verbatim; the compatibility transforms are only for older seeds.
+  const base = imageSource === source ? source : bootstrapScopedSource(bootstrapLexerSource(imageSource, source), source);
   const snapshot = join(scratch, 'current-compiler-source.oox');
   writeFileSync(snapshot, sourceBytes, { flag: 'wx' });
   const seed = join(scratch, 'bootstrap-seed.oox');

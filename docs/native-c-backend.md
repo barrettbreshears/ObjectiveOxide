@@ -1556,13 +1556,16 @@ Use `--resource-profile compiler` for compiler-scale builds (80 million
 instructions per stage), including building the bundled compiler itself with
 explicit grants for its imports. The stdout-only `compile` command remains a
 single combined invocation and is not the compiler-scale self-build path.
+The current generated native C also exceeds the default output budget for the
+hello example. Select the compiler profile for the C-generating commands below;
+the default profile's limits are unchanged.
 
 ```sh
 image=/absolute/path/to/native-image
-"$image/bin/oox" run /absolute/path/to/hello.oox
-"$image/bin/oox" build /absolute/path/to/hello.oox /absolute/path/to/new-build
+"$image/bin/oox" run /absolute/path/to/hello.oox --resource-profile compiler
+"$image/bin/oox" build /absolute/path/to/hello.oox /absolute/path/to/new-build --resource-profile compiler
 "$image/bin/oox" bytecode /absolute/path/to/hello.oox > /tmp/hello.ooxbc
-"$image/bin/oox" lower /tmp/hello.ooxbc > /tmp/hello.c
+"$image/bin/oox" lower /tmp/hello.ooxbc --resource-profile compiler > /tmp/hello.c
 ```
 
 The root source is granted under its basename. Imports still require explicit
@@ -1570,6 +1573,7 @@ logical-path/physical-file grants; there is no ambient directory scan:
 
 ```sh
 "$image/bin/oox" run /absolute/path/to/main.oox \
+  --resource-profile compiler \
   --source nested/library.oox /absolute/path/to/nested/library.oox
 ```
 

@@ -51,7 +51,20 @@ that language VM, including Boolean conditions, is checked by
 
 This closes one native dispatch gap. It does not complete the configuration
 family or the zero-Rust product. CLI private-broker integration, profile-limit differences and
-current Linux evidence remain open. The native-set checkpoint passed 267 compiler
+current Linux evidence remain open.
+The staged `serve` launcher now accepts explicit `--secret key path` application
+grants after `--`; malformed grants are rejected before compiler execution.
+Launcher option and forwarding tests pass. A local staged-compiler probe with
+`Tcp.port()` and a private fixture grant ran under the service profile and
+observed `Secret.bound` as true. The same local path passed `Secret.require` for
+a fixture grant and refused an explicitly missing binding without printing its
+value. A local raw HTTP exchange also returned the expected response after the
+service checked the fixture secret, without exposing it. Full service forwarding
+and default CLI broker integration remain unqualified.
+The repeatable local probe is `scripts/native-serve-secret-smoke.mjs`, which
+requires a source-matching retained pipeline and its receipt digest. It also
+checks refusal of a fixture secret file with unsafe permissions.
+The native-set checkpoint passed 267 compiler
 tests (23 ignored), eight existing secret tests (one ignored), seven GC tests,
 one arena test and nine native JSON tests. Bytecode/C reproduce exactly;
 executable bootstrap passes 112 checks plus eight retained executions. All 411

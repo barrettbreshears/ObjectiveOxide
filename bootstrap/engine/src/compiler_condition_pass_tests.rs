@@ -14,6 +14,31 @@ fn reference_source() -> String {
 }
 
 #[test]
+fn compiler_try_local_and_static_result_execute() {
+    thread::Builder::new().stack_size(64 * 1024 * 1024).spawn(|| {
+        let source = "class Box { msg value -> Result<Number, String> { return Result.ok(3); } msg failure -> Result<Number, String> { return Result.err(\"failure\"); } } fn local(x: Result<Number, String>) -> Result<Number, String> { let n = try x; return Result.ok(n); } fn direct() -> Result<Number, String> { let n = try Result.ok(7); return Result.ok(n); } fn direct_error() -> Result<Number, String> { let n = try Result.err(\"failure\"); return Result.ok(n); } fn message(b: Box) -> Result<Number, String> { let n = try [b value]; return Result.ok(n); } fn message_error(b: Box) -> Result<Number, String> { let n = try [b failure]; return Result.ok(n); } fn main() {}";
+        assert!(typecheck_program(&Parser::new(source).unwrap().parse_program().unwrap()).is_ok());
+        let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut host = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::new()).unwrap();
+        host.max_call_depth = 256;
+        let instance = host.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        host.set_bytecode_object_field(instance.clone(), "bytecodeUseConstants", BytecodeValue::Bool(false)).unwrap();
+        let tokens = host.send_bytecode_message(instance.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+        let BytecodeValue::String(code) = host.send_bytecode_message(instance, "bytecode:", vec![tokens]).unwrap() else { panic!("expected bytecode") };
+        let mut program = BytecodeVm::parse(&code, HashMap::new()).unwrap_or_else(|error| panic!("{error}: {code}"));
+        for value in [BytecodeValue::Result { value: Some(Box::new(BytecodeValue::Number(9))), error: None }, BytecodeValue::Result { value: None, error: Some(Box::new(BytecodeValue::String("failure".into()))) }] {
+            assert_eq!(program.call("local", vec![value.clone()]).unwrap(), value);
+        }
+        assert_eq!(program.call("direct", vec![]).unwrap(), BytecodeValue::Result { value: Some(Box::new(BytecodeValue::Number(7))), error: None });
+        let failure = BytecodeValue::Result { value: None, error: Some(Box::new(BytecodeValue::String("failure".into()))) };
+        assert_eq!(program.call("direct_error", vec![]).unwrap(), failure);
+        let object = program.construct_bytecode_object("Box", vec![]).unwrap();
+        assert_eq!(program.call("message", vec![object.clone()]).unwrap(), BytecodeValue::Result { value: Some(Box::new(BytecodeValue::Number(3))), error: None });
+        assert_eq!(program.call("message_error", vec![object]).unwrap(), failure);
+    }).unwrap().join().unwrap();
+}
+
+#[test]
 fn compiler_condition_call_walk_preserves_full_linked_diagnostics() {
     thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
         let source = include_str!("../../../compiler/ooxc.oox");
@@ -85,6 +110,77 @@ fn compiler_condition_call_walk_preserves_production_compilation() {
             assert_eq!(outputs[0],outputs[1],"{input}");
             assert!(costs[1]<costs[0],"{input}: {costs:?}");
             eprintln!("condition fusion input={input} reference_steps={} current_steps={} bytes={}",costs[0],costs[1],outputs[0].len());
+        }
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn compiler_try_non_result_parity_gap_is_characterized() {
+    thread::Builder::new().stack_size(64*1024*1024).spawn(|| {
+        let input = "fn number() -> Number { return 1; } fn main() { let value = try number(); }";
+        let program = Parser::new(input).unwrap().parse_program().unwrap();
+        let reference = typecheck_program(&program).unwrap_err().to_string();
+        assert!(reference.contains("try expects"), "{reference}");
+        let valid = "fn value() -> Result<Number, String> { return Result.ok(1); } fn run() -> Result<Number, String> { let n = try value(); return Result.ok(n); } fn main() {}";
+        assert!(typecheck_program(&Parser::new(valid).unwrap().parse_program().unwrap()).is_ok());
+        let incompatible = "fn value() -> Result<Number, Number> { return Result.ok(1); } fn run() -> Result<Number, String> { let n = try value(); return Result.ok(n); } fn main() {}";
+        let error = typecheck_program(&Parser::new(incompatible).unwrap().parse_program().unwrap()).unwrap_err().to_string();
+        assert!(error.contains("type mismatch"), "{error}");
+        let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::new()).unwrap();
+        vm.max_call_depth = 256;
+        let literal = "fn main() { let value = try 1; }";
+        let local_number = "fn run(x: Number) -> Result<Number, String> { let value = try x; return Result.ok(value); } fn main() {}";
+        let local_error_mismatch = "fn run(x: Result<Number, Number>) -> Result<Number, String> { let value = try x; return Result.ok(value); } fn main() {}";
+        let local_result = "fn run(x: Result<Number, String>) -> Result<Number, String> { let value = try x; return Result.ok(value); } fn main() {}";
+        let local_shadow = "fn run(x: Result<Number, String>) -> Result<Number, String> { if true { let x = 1; println(x); } let value = try x; return Result.ok(value); } fn main() {}";
+        let local_shadow_invalid = "fn run(x: Result<Number, String>) -> Result<Number, String> { if true { let x = 1; let value = try x; println(value); } return Result.ok(1); } fn main() {}";
+        let initializer_shadow_invalid = "fn run(x: Number) -> Result<Number, String> { if true { let x = try x; println(x); } return Result.ok(1); } fn main() {}";
+        let local_call_invalid = "fn number() -> Number { return 1; } fn run() -> Result<Number, String> { let x = number(); let y = try x; return Result.ok(y); } fn main() {}";
+        let local_static_invalid = "fn run() -> Result<Number, String> { let x = Number.add(1, 2); let y = try x; return Result.ok(y); } fn main() {}";
+        let local_call_bad_error = "fn value() -> Result<Number, Number> { return Result.err(1); } fn run() -> Result<Number, String> { let x = value(); let y = try x; return Result.ok(y); } fn main() {}";
+        let local_call_valid = "fn value() -> Result<Number, String> { return Result.ok(1); } fn run() -> Result<Number, String> { let x = value(); let y = try x; return Result.ok(y); } fn main() {}";
+        let local_call_nested_bad = "fn value() -> Result<Number, Result<Number, String>> { return Result.ok(1); } fn run() -> Result<Number, Result<Number, Number>> { let x = value(); let y = try x; return Result.ok(y); } fn main() {}";
+        let static_bad = "fn main() { let value = try Number.add(1, 2); }";
+        let static_good = "fn run() -> Result<Number, String> { let value = try Result.ok(1); return Result.ok(value); } fn main() {}";
+        let static_error_bad = "fn run() -> Result<Number, String> { let value = try Result.err(1); return Result.ok(value); } fn main() {}";
+        let static_error_good = "fn run() -> Result<Number, String> { let value = try Result.err(\"failure\"); return Result.ok(value); } fn main() {}";
+        let static_unit_bad = "fn main() { let value = try Result.ok(1); }";
+        let nested = "fn value(x: Result<Number, Result<Number, String>>) -> Result<Number, Result<Number, String>> { return x; } fn run(x: Result<Number, Result<Number, String>>) -> Result<Number, Result<Number, String>> { let n = try value(x); return Result.ok(n); } fn main() {}";
+        let nested_bad = "fn value(x: Result<Number, Result<Number, String>>) -> Result<Number, Result<Number, String>> { return x; } fn run(x: Result<Number, Result<Number, String>>) -> Result<Number, Result<Number, Number>> { let n = try value(x); return Result.ok(n); } fn main() {}";
+        let method = "fn value() -> Result<Number, String> { return Result.ok(1); } class Box { msg run -> Result<Number, String> { let n = try value(); return Result.ok(n); } } fn main() {}";
+        let method_bad = "fn value() -> Result<Number, Number> { return Result.ok(1); } class Box { msg run -> Result<Number, String> { let n = try value(); return Result.ok(n); } } fn main() {}";
+        assert!(typecheck_program(&Parser::new(local_shadow).unwrap().parse_program().unwrap()).is_ok());
+        assert!(typecheck_program(&Parser::new(local_shadow_invalid).unwrap().parse_program().unwrap()).is_err());
+        let shadow_instance = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let shadow_tokens = vm.send_bytecode_message(shadow_instance.clone(), "lex:", vec![BytecodeValue::String(local_shadow_invalid.into())]).unwrap();
+        let shadow_result = vm.send_bytecode_message(shadow_instance, "checkLinkedTokens:", vec![shadow_tokens]).unwrap();
+        assert_eq!(shadow_result, BytecodeValue::String("try expects `Result<T, E>`, got `Number`".into()), "linked checker behavior changed; update this parity characterization");
+        assert!(typecheck_program(&Parser::new(initializer_shadow_invalid).unwrap().parse_program().unwrap()).is_err());
+        let init_instance = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let init_tokens = vm.send_bytecode_message(init_instance.clone(), "lex:", vec![BytecodeValue::String(initializer_shadow_invalid.into())]).unwrap();
+        let init_result = vm.send_bytecode_message(init_instance, "checkLinkedTokens:", vec![init_tokens]).unwrap();
+        assert_eq!(init_result, BytecodeValue::String("try expects `Result<T, E>`, got `Number`".into()), "linked checker behavior changed; update this parity characterization");
+        for (source, expected) in [(local_call_invalid, "try expects `Result<T, E>`, got `Number`"), (local_static_invalid, "try expects `Result<T, E>`, got `Number`"), (local_call_bad_error, "type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`"), (local_call_nested_bad, "type mismatch: expected `Result<Number, Result<Number, Number>>`, got `Result<Never, Result<Number, String>>`")] {
+            assert!(typecheck_program(&Parser::new(source).unwrap().parse_program().unwrap()).is_err());
+            let instance = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let tokens = vm.send_bytecode_message(instance.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            let result = vm.send_bytecode_message(instance, "checkLinkedTokens:", vec![tokens]).unwrap();
+            assert_eq!(result, BytecodeValue::String(expected.into()));
+        }
+        assert!(typecheck_program(&Parser::new(local_call_valid).unwrap().parse_program().unwrap()).is_ok());
+        let valid_instance = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+        let valid_tokens = vm.send_bytecode_message(valid_instance.clone(), "lex:", vec![BytecodeValue::String(local_call_valid.into())]).unwrap();
+        let valid_result = vm.send_bytecode_message(valid_instance, "checkLinkedTokens:", vec![valid_tokens]).unwrap();
+        assert_eq!(valid_result, BytecodeValue::String("".into()));
+        for (source, expect_reference_ok, linked_error) in [(input, false, Some("try expects `Result<T, E>`, got `Number`")), (literal, false, Some("try expects `Result<T, E>`, got `Number`")), (local_number, false, Some("try expects `Result<T, E>`, got `Number`")), (local_error_mismatch, false, Some("type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`")), (local_result, true, None), (local_shadow, true, None), (static_bad, false, Some("try expects `Result<T, E>`, got `Number`")), (static_good, true, None), (static_error_good, true, None), (static_unit_bad, false, Some("type mismatch: expected `Unit`, got `Result<Never, Never>`")), (static_error_bad, false, Some("type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`")), (valid, true, None), (incompatible, false, Some("type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`")), (nested, true, None), (nested_bad, false, Some("type mismatch: expected `Result<Number, Result<Number, Number>>`, got `Result<Never, Result<Number, String>>`")), (method, true, None), (method_bad, false, Some("type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`"))] {
+            let reference_result = typecheck_program(&Parser::new(source).unwrap().parse_program().unwrap());
+            assert_eq!(reference_result.is_ok(), expect_reference_ok);
+            let instance = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let tokens = vm.send_bytecode_message(instance.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            let result = vm.send_bytecode_message(instance, "checkLinkedTokens:", vec![tokens]).unwrap();
+            assert_eq!(result, BytecodeValue::String(linked_error.unwrap_or("").into()), "linked checker behavior changed; update this parity characterization");
+            eprintln!("reference={reference_result:?}; linked={result:?}");
         }
     }).unwrap().join().unwrap();
 }

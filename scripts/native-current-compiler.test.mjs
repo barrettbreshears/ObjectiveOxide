@@ -122,6 +122,15 @@ function mockBuildRun(fixture, hook = () => {}) {
   };
 }
 
+test('current-source seed is preserved byte-for-byte', () => {
+  snapshotFixture(fixture => {
+    writeFileSync(join(fixture.image, 'src/compiler/ooxc.oox'), current);
+    const result = buildCurrentCompiler({ ...fixture, run: mockBuildRun(fixture) });
+    assert.equal(readFileSync(join(fixture.scratch, 'bootstrap-seed.oox'), 'utf8'), current);
+    assert.equal(result.seedSourceSha256, createHash('sha256').update(current).digest('hex'));
+  });
+});
+
 test('failed compiler stages retain the original error and stop subsequent execution', () => {
   const stages = ['seed build', 'source emission', 'bytecode lowering', 'C compilation', 'self-reproduction'];
   for (const [failedIndex, stage] of stages.entries()) {

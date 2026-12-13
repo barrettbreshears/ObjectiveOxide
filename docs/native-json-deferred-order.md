@@ -33,7 +33,8 @@ Build passes for 243 sources/four models. Native package verification reproduces
 all 243 artifacts (30,845,674 bytes/profile), both optimized/sanitizer coordination
 and publication checks, and ten refusal checks. It does not lower and execute
 every application artifact. Fresh admission remains 141/146 with the same five
-budget failures. Package tests and the current read-only release audit are pending.
+budget failures. The current read-only release audit is 19/29 with ten failures;
+compiler self-reproduction and all 243 package artifacts pass. All 413 package tests pass.
 No production gate has closed.
 Evidence: `build/verification/native-json-deferred-order/`.
 
