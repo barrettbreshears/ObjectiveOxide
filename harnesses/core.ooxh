@@ -92,6 +92,10 @@ check parse ../examples/hello.oox
 check vm ../examples/hello.oox
 expect-output "Hello from Objective Oxide"
 
+check run ../examples/results.oox
+expect-output "catalog-title"
+expect-output "missing"
+
 check vm ../examples/results.oox
 expect-output "catalog-title"
 expect-output "missing"

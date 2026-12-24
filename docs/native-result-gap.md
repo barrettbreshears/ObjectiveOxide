@@ -1,5 +1,46 @@
 # Native Result support: remaining contract
 
+## Local Result constructors and `try` ([issue #3](https://github.com/barrettbreshears/ObjectiveOxide/issues/3))
+
+At `f5160610fd155450dd5c86c40c2ff4e3ee9be37a`, the reference checker rejected
+the first program below. The linked checker returned an empty diagnostic for
+both programs because `tryLocalType` recorded only `Result` for static calls.
+
+```objective-oxide
+fn run() -> Result<Number, String> { let x = Result.err(1); let y = try x; return Result.ok(y); } fn main() {}
+```
+
+```objective-oxide
+fn run() -> Result<Number, String> { let x = Result.err("failure"); let y = try x; return Result.ok(y); } fn main() {}
+```
+
+With the fix, both checkers accept the second program without diagnostics.
+For the first, both report the original reference diagnostic at `try x`.
+
+```text
+type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`
+```
+
+Direct `try` operands and local initializers now share `tryStaticType`. It
+preserves the signature of `Result.err` and `Result.ok` with a single number,
+string or boolean literal. Nonliteral payloads still use the existing static
+return type lookup. The focused test checks both programs, shadowing and scope
+restoration, boolean errors, success values, a Unit return and diagnostic order.
+
+```sh
+RUST_MIN_STACK=16777216 cargo test --locked --manifest-path bootstrap/engine/Cargo.toml compiler_try_non_result_parity_gap_is_characterized
+```
+
+All eight cases also matched the expected diagnostic byte for byte in an
+isolated native driver calling `checkLinkedTokens:` on the current compiler
+source. The driver passed with both `-O2` and `-O1 -fsanitize=address,undefined`
+on macOS arm64. The local driver and logs are in
+`build/verification/result-initializer/`. This focused check used the existing
+native compiler and backend C seeds. The staged pipeline and instruction
+budget still need fresh measurements for this compiler revision.
+
+## Earlier native and checker evidence
+
 The scalar VM implements `Result.ok`, `Result.err`, `try_unwrap_or_return`,
 `isOk`, `isErr`, `valueOr:` and `errorOr:`. The native C backend now has a
 candidate implementation using a distinct value kind backed by traced object

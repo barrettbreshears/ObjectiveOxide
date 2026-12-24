@@ -162,6 +162,10 @@ Current compiler checks include:
 - Non-generic types reject type arguments.
 - `Result.ok(value)` and `Result.err(error)` produce typed result values.
 - `let value = try result;` only accepts `Result<T, E>`.
+- The enclosing function must be able to return the error propagated by `try`.
+  For example, in a function returning `Result<Number, String>`,
+  `let x = Result.err(1); let y = try x;` fails because the error is a number.
+  Using `Result.err("failure")` instead gives the expected string error.
 - A plain `T` cannot be returned where `Result<T, E>` is required.
 
 ## Conservative Status

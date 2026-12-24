@@ -2250,70 +2250,45 @@ class OxCompiler: CompilerBootstrap {
                     if String.equals(token, "try") {
                         let operand = [cursor peek];
                         let actualType = [self literalType: operand];
-                        let signature = "";
                         if String.startsWith(operand, "ident ") {
-                            if String.equals([cursor tokenAt: 1], "dot") {
-                                let member = [cursor tokenAt: 2];
-                                if String.startsWith(member, "ident ") {
-                                    if String.equals([cursor tokenAt: 3], "lparen") {
-                                        actualType = [self bytecodeStaticReturnType: [self identifierName: operand] member: [self identifierName: member]];
-                                        if String.equals(operand, "ident Result") {
-                                          if String.equals([cursor tokenAt: 5], "rparen") {
-                                            if String.equals(member, "ident err") {
-                                                let errorType = [self literalType: [cursor tokenAt: 4]];
-                                                if String.isEmpty(errorType) {} else {
-                                                    signature = String.concat("Result<Never, ", String.concat(errorType, String.concat(">\n", errorType)));
-                                                }
-                                            }
-                                            if String.equals(member, "ident ok") {
-                                                let valueType = [self literalType: [cursor tokenAt: 4]];
-                                                if String.isEmpty(valueType) {} else {
-                                                    signature = String.concat("Result<", String.concat(valueType, ", Never>\nNever"));
-                                                }
-                                            }
-                                          }
-                                        }
-                                    }
-                                }
-                            }
-                            if String.equals([cursor tokenAt: 1], "lparen") {
-                                signature = [self tryFunctionSignature: sourceTokens name: [self identifierName: operand]];
-                                actualType = String.firstLine(signature);
-                            }
-                            if String.equals([cursor tokenAt: 1], "dot") {} else {
-                                if String.equals([cursor tokenAt: 1], "lparen") {} else {
+                            let nextToken = [cursor tokenAt: 1];
+                            if String.equals(nextToken, "dot") {
+                                actualType = [self tryStaticType: cursor];
+                            } else {
+                                if String.equals(nextToken, "lparen") {
+                                    actualType = [self tryFunctionSignature: sourceTokens name: [self identifierName: operand]];
+                                } else {
                                     actualType = [self tryLocalType: [self identifierName: operand] tokens: tokens begin: scopeBegin end: [cursor position]];
-                                    if String.startsWith(actualType, "Result<") { signature = String.concat(actualType, ""); }
                                 }
                             }
-                            if String.startsWith(String.firstLine(signature), "Result<") {
-                                    let tryReturn = "";
-                                    if String.equals(declarationKind, "fn") {
-                                        let enclosing = TokenCursor.new(tokens);
-                                        [enclosing advance: scopeBegin];
-                                        tryReturn = [self trySignatureFrom: [enclosing remaining]];
+                            if String.startsWith(actualType, "Result<") {
+                                let tryReturn = "";
+                                if String.equals(declarationKind, "fn") {
+                                    let enclosing = TokenCursor.new(tokens);
+                                    [enclosing advance: scopeBegin];
+                                    tryReturn = [self trySignatureFrom: [enclosing remaining]];
+                                }
+                                if String.equals(declarationKind, "msg") {
+                                    let enclosing = TokenCursor.new(tokens);
+                                    [enclosing advance: scopeBegin];
+                                    tryReturn = [self trySignatureFrom: [enclosing remaining]];
+                                }
+                                if String.equals(declarationKind, "init") { tryReturn = "Unit"; }
+                                let expected = String.firstLine(tryReturn);
+                                let expectedError = String.afterFirstLine(tryReturn);
+                                let actualError = String.afterFirstLine(actualType);
+                                let compatible = String.equals(expectedError, actualError);
+                                if String.equals(expectedError, "Object") { compatible = true; }
+                                if String.equals(actualError, "Never") { compatible = true; }
+                                if String.startsWith(expected, "Result<") {} else { compatible = false; }
+                                if String.equals(expected, "Object") { compatible = true; }
+                                if String.isEmpty(expected) { compatible = true; }
+                                if compatible {} else {
+                                    if String.isEmpty(conditionError) {
+                                        conditionError = String.concat("type mismatch: expected `", String.concat(expected, String.concat("`, got `Result<Never, ", String.concat(actualError, ">`"))));
                                     }
-                                    if String.equals(declarationKind, "msg") {
-                                        let enclosing = TokenCursor.new(tokens);
-                                        [enclosing advance: scopeBegin];
-                                        tryReturn = [self trySignatureFrom: [enclosing remaining]];
-                                    }
-                                    if String.equals(declarationKind, "init") { tryReturn = "Unit"; }
-                                    let expected = String.firstLine(tryReturn);
-                                    let expectedError = String.afterFirstLine(tryReturn);
-                                    let actualError = String.afterFirstLine(signature);
-                                    let compatible = String.equals(expectedError, actualError);
-                                    if String.equals(expectedError, "Object") { compatible = true; }
-                                    if String.equals(actualError, "Never") { compatible = true; }
-                                    if String.startsWith(expected, "Result<") {} else { compatible = false; }
-                                    if String.equals(expected, "Object") { compatible = true; }
-                                    if String.isEmpty(expected) { compatible = true; }
-                                    if compatible {} else {
-                                        if String.isEmpty(conditionError) {
-                                            conditionError = String.concat("type mismatch: expected `", String.concat(expected, String.concat("`, got `Result<Never, ", String.concat(actualError, ">`"))));
-                                        }
-                                    }
-                                    actualType = "Result";
+                                }
+                                actualType = "Result";
                             }
                         }
                         if String.isEmpty(actualType) {} else {
@@ -2377,6 +2352,27 @@ class OxCompiler: CompilerBootstrap {
         }
     }
 
+    msg tryStaticType cursor: &TokenCursor -> String {
+        let member = [cursor tokenAt: 2];
+        if String.startsWith(member, "ident ") {} else { return ""; }
+        if String.equals([cursor tokenAt: 3], "lparen") {} else { return ""; }
+        let receiver = [cursor peek];
+        if String.equals(receiver, "ident Result") {
+            if String.equals([cursor tokenAt: 5], "rparen") {
+                let payload = [self literalType: [cursor tokenAt: 4]];
+                if String.isEmpty(payload) {} else {
+                    if String.equals(member, "ident err") {
+                        return String.concat("Result<Never, ", String.concat(payload, String.concat(">\n", payload)));
+                    }
+                    if String.equals(member, "ident ok") {
+                        return String.concat("Result<", String.concat(payload, ", Never>\nNever"));
+                    }
+                }
+            }
+        }
+        return [self bytecodeStaticReturnType: [self identifierName: receiver] member: [self identifierName: member]];
+    }
+
     msg tryLocalType name: &String tokens tokens: &String begin begin: Number end end: Number -> String {
         let scan = TokenCursor.new(tokens);
         [scan advance: begin];
@@ -2423,11 +2419,7 @@ class OxCompiler: CompilerBootstrap {
                                     initialType = [self tryFunctionSignature: tokens name: [self identifierName: [scan peek]]];
                                 }
                                 if String.equals([scan tokenAt: 1], "dot") {
-                                    if String.startsWith([scan tokenAt: 2], "ident ") {
-                                        if String.equals([scan tokenAt: 3], "lparen") {
-                                            initialType = [self bytecodeStaticReturnType: [self identifierName: [scan peek]] member: [self identifierName: [scan tokenAt: 2]]];
-                                        }
-                                    }
+                                    initialType = [self tryStaticType: scan];
                                 }
                             }
                             [bindings setString: Number.toString(depth) value: initialType];

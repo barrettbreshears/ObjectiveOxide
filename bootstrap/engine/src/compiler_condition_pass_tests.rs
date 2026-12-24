@@ -129,6 +129,50 @@ fn compiler_try_non_result_parity_gap_is_characterized() {
         let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox")).unwrap().parse_program().unwrap();
         let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&compiler), HashMap::new()).unwrap();
         vm.max_call_depth = 256;
+        let number_mismatch = "type mismatch: expected `Result<Number, String>`, got `Result<Never, Number>`";
+        for (source, expected) in [
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.err(1); let y = try x; return Result.ok(y); } fn main() {}"#,
+                number_mismatch,
+            ),
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.err("failure"); let y = try x; return Result.ok(y); } fn main() {}"#,
+                "",
+            ),
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.ok(1); let y = try x; return Result.ok(y); } fn main() {}"#,
+                "",
+            ),
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.err("ok"); if true { let x = Result.err(1); let y = try x; println(y); } return Result.ok(1); } fn main() {}"#,
+                number_mismatch,
+            ),
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.err("ok"); if true { let x = Result.err(1); println(x); } let y = try x; return Result.ok(y); } fn main() {}"#,
+                "",
+            ),
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.err(true); let y = try x; return Result.ok(y); } fn main() {}"#,
+                "type mismatch: expected `Result<Number, String>`, got `Result<Never, Bool>`",
+            ),
+            (
+                r#"fn main() { let x = Result.ok(1); let y = try x; }"#,
+                "type mismatch: expected `Unit`, got `Result<Never, Never>`",
+            ),
+            (
+                r#"fn run() -> Result<Number, String> { let x = Result.err(1); let n = try 1; let y = try x; return Result.ok(y); } fn main() {}"#,
+                "try expects `Result<T, E>`, got `Number`",
+            ),
+        ] {
+            let program = Parser::new(source).unwrap().parse_program().unwrap();
+            let reference = typecheck_program(&program).err().map(|e| e.to_string()).unwrap_or_default();
+            assert_eq!(reference, expected, "reference checker: {source}");
+
+            let instance = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+            let tokens = vm.send_bytecode_message(instance.clone(), "lex:", vec![BytecodeValue::String(source.into())]).unwrap();
+            let linked = vm.send_bytecode_message(instance, "checkLinkedTokens:", vec![tokens]).unwrap();
+            assert_eq!(linked, BytecodeValue::String(expected.into()), "linked checker: {source}");
+        }
         let literal = "fn main() { let value = try 1; }";
         let local_number = "fn run(x: Number) -> Result<Number, String> { let value = try x; return Result.ok(value); } fn main() {}";
         let local_error_mismatch = "fn run(x: Result<Number, Number>) -> Result<Number, String> { let value = try x; return Result.ok(value); } fn main() {}";
