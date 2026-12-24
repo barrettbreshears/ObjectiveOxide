@@ -32953,7 +32953,7 @@ fn main() {
             let unprefixed = compiler_local_type_presence_tests::without_call_prefix_scan(include_str!("../../../compiler/ooxc.oox"));
             let source = unprefixed.as_str();
             let start = source.find("    msg bytecodeValidateCalls ").unwrap();
-            let end = start + source[start..].find("\n    msg bytecodeFunctionParameterTypesFor ").unwrap();
+            let end = start + source[start..].find("\n    msg ").unwrap();
             let method = &source[start..end];
             let loop_start = method.find("        while true {\n            if [cursor isEmpty] {\n").unwrap();
             let exit_start = loop_start + "        while true {\n            if [cursor isEmpty] {\n".len();

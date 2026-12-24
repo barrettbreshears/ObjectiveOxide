@@ -356,12 +356,21 @@ fn compiler_name_wrappers_preserve_membership_fallbacks_and_boundaries() {
 }
 
 pub(super) fn without_call_prefix_scan(source: &str) -> String {
-        let skip=r#"            let skipped = [cursor advanceUntil: "fn\nmsg\ninit\nif\nwhile" prefix: "ident "];
-            if functionChecks {
-                if Number.isPositive(skipped) { previous = [cursor previous]; }
-            }
-"#;
-        assert_eq!(source.matches(skip).count(),1);source.replace(skip,"")
+    // Remove the bulk advance and its predecessor update together. The stop
+    // list belongs to the compiler and can grow as new expressions are checked.
+    let advance = source
+        .lines()
+        .find(|line| line.trim_start().starts_with("let skipped = [cursor advanceUntil: "))
+        .expect("call validation prefix scan");
+    let skip = format!(
+        r#"{advance}
+            if functionChecks {{
+                if Number.isPositive(skipped) {{ previous = [cursor previous]; }}
+            }}
+"#
+    );
+    assert_eq!(source.matches(&skip).count(), 1);
+    source.replace(&skip, "")
 }
 
 #[test]
@@ -373,7 +382,18 @@ fn compiler_call_prefix_scan_preserves_diagnostics_cursor_and_predecessors() {
         for text in [&reference,source] {
             let program=Parser::new(text).unwrap().parse_program().unwrap();typecheck_program(&program).unwrap();let mut vm=BytecodeVm::parse(&compiler_bytecode_summary(&program),HashMap::new()).unwrap();
             let compiler=vm.construct_bytecode_object("OxCompiler",vec![BytecodeValue::String("oox-ir".into())]).unwrap();let mut values=Vec::new();let mut cost=0;
-            let fixtures=["", "fn target(value: Number) -> Number {return value;} fn main(){target(1);}","fn target(value: Number) -> Number {return value;} fn main(){target(\"bad\"); Number.add(1);}","fn main(){let value=true; Number.add(value,1); if 1 {} while \"x\" {} }", "class Holder {init {let value=1; String.isEmpty(value);} msg test {if true { Number.add(\"x\", 1); }}}", "fn main(){ Number.add(Number.add(1,2),3); Tool.named(1); }", "fn main(){ Unknown.member(); object.target(1); target(2); }", "fn main(){let result=Function.invokeAs(target,contract,1);}"];
+            let mut cases = 0;
+            let fixtures = [
+                "",
+                "fn target(value: Number) -> Number {return value;} fn main(){target(1);}",
+                "fn target(value: Number) -> Number {return value;} fn main(){target(\"bad\"); Number.add(1);}",
+                "fn main(){let value=true; Number.add(value,1); if 1 {} while \"x\" {} }",
+                "class Holder {init {let value=1; String.isEmpty(value);} msg test {if true { Number.add(\"x\", 1); }}}",
+                "fn main(){ Number.add(Number.add(1,2),3); Tool.named(1); }",
+                "fn main(){ Unknown.member(); object.target(1); target(2); }",
+                "fn main(){let result=Function.invokeAs(target,contract,1);}",
+                "fn run() -> Result<Number, String> { let x = Result.err(1); let n = try x; return Result.ok(n); }",
+            ];
             for input in fixtures {
                 let tokens=vm.send_bytecode_message(compiler.clone(),"lex:",vec![BytecodeValue::String(input.into())]).unwrap();
                 for static_checks in [false,true] {for function_checks in [false,true] {for conditions in [false,true] {for previous in ["","fn","dot"] {
@@ -382,6 +402,7 @@ fn compiler_call_prefix_scan_preserves_diagnostics_cursor_and_predecessors() {
                     vm.set_bytecode_object_field(compiler.clone(),"validationConditionError",BytecodeValue::String("keep".into())).unwrap();
                     vm.set_bytecode_object_field(compiler.clone(),"bytecodeValidateCallConditions",BytecodeValue::Bool(conditions)).unwrap();
                     vm.set_bytecode_object_field(compiler.clone(),"bytecodePreviousToken",BytecodeValue::String("retained".into())).unwrap();
+                    cases += 1;
                     values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeValidateCalls:source:static:functions:previous:",vec![tokens.clone(),tokens.clone(),BytecodeValue::Bool(static_checks),BytecodeValue::Bool(function_checks),BytecodeValue::String(previous.into())]).unwrap());
                     for field in ["unknownType","validationConditionError","bytecodePreviousToken","validationLocalScope","validationLocalInitializerNames"] {values.push(vm.bytecode_object_field(compiler.clone(),field).unwrap());}
                     let cursor=vm.bytecode_object_field(compiler.clone(),"tokenCursor").unwrap();values.push(vm.send_bytecode_message(cursor.clone(),"position",vec![]).unwrap());values.push(vm.send_bytecode_message(cursor,"remaining",vec![]).unwrap());
@@ -389,15 +410,16 @@ fn compiler_call_prefix_scan_preserves_diagnostics_cursor_and_predecessors() {
             }
             for tokens in ["semicolon\ndot\nident target\nlparen\nrparen\n", "\n\nfn\nident target\nlparen\nrparen\nlbrace\nrbrace\n", "string ident x\nident \n\0\n\r\n", "if\nbool true\nlbrace\nrbrace\n", "msg\ninit\nwhile\nbool false\nlbrace\nrbrace\n"] {
                 vm.send_bytecode_message(compiler.clone(),"bytecodeCollectNames:",vec![BytecodeValue::String(tokens.into())]).unwrap();
+                cases += 1;
                 values.push(vm.send_bytecode_message(compiler.clone(),"bytecodeValidateCalls:source:static:functions:previous:",vec![BytecodeValue::String(tokens.into()),BytecodeValue::String(tokens.into()),BytecodeValue::Bool(true),BytecodeValue::Bool(true),BytecodeValue::String("fn".into())]).unwrap());
                 for field in ["unknownType","validationConditionError","bytecodePreviousToken","validationLocalScope"] {values.push(vm.bytecode_object_field(compiler.clone(),field).unwrap());}
             }
             vm.set_bytecode_object_field(compiler.clone(),"bytecodeValidateCallConditions",BytecodeValue::Bool(true)).unwrap();vm.instruction_steps=0;
             let pressure="semicolon\nrparen\nlparen\n".repeat(2048);
             vm.send_bytecode_message(compiler,"bytecodeValidateCalls:source:static:functions:previous:",vec![BytecodeValue::String(pressure.clone()),BytecodeValue::String(pressure),BytecodeValue::Bool(true),BytecodeValue::Bool(true),BytecodeValue::String("".into())]).unwrap();cost+=vm.instruction_steps;
-            snapshots.push(values);costs.push(cost);
+            snapshots.push((cases, values));costs.push(cost);
         }
-        assert_eq!(snapshots[0],snapshots[1]);assert!(costs[1]*2<costs[0],"{costs:?}");eprintln!("call prefix cases=197 reference={} candidate={}",costs[0],costs[1]);
+        assert_eq!(snapshots[0],snapshots[1]);assert!(costs[1]*2<costs[0],"{costs:?}");eprintln!("call prefix cases={} reference={} candidate={}",snapshots[1].0,costs[0],costs[1]);
     }).unwrap().join().unwrap();
 }
 
