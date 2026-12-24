@@ -7,13 +7,14 @@ use std::process::{self, Command};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use objective_oxide::ast::*;
+use objective_oxide::harness::run_harness_with_setup;
 use objective_oxide::lexer::{TokenKind, lex};
 use objective_oxide::{
     Parser, Runtime, RuntimeOptions, Value,
     execute_bytecode_for_host_with_options, execute_bytecode_for_host_with_options_and_call_depth,
     execute_bytecode_for_host_with_settings_and_call_depth,
     execute_bytecode_main_string_for_host_with_settings_and_call_depth, load_harness_context,
-    run_harness, validate_bytecode_structure_for_host,
+    validate_bytecode_structure_for_host,
 };
 use sha2::{Digest, Sha256};
 
@@ -29,6 +30,7 @@ const COMMAND_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RUNTIME_BOUNDARY_VERSION: &str = "1";
 const HOST_ABI_MANIFEST_VERSION: &str = "1";
 const HOST_ABI_MANIFEST_RELATIVE_PATH: &str = "runtime/host-abi-v1.manifest";
+const COMPILER_SOURCE: &str = "compiler/ooxc.oox";
 const COMPILER_ARTIFACT_MAX_CALL_DEPTH: usize = 8192;
 const COMPILER_ARTIFACT_STACK_BYTES: usize = 64 * 1024 * 1024;
 const COMPILER_ARTIFACT_MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -68,27 +70,7 @@ fn main() {
             process::exit(2);
         }
 
-        let mut passed = 0;
-        let mut failed = 0;
-
-        for path in &args[1..] {
-            println!("HARNESS {path}");
-            match run_harness(path) {
-                Ok(report) => {
-                    passed += report.passed;
-                    failed += report.failed;
-                }
-                Err(error) => {
-                    eprintln!("{path}: {error}");
-                    process::exit(1);
-                }
-            }
-        }
-
-        println!("harness suite complete: {passed} passed, {failed} failed");
-        if failed > 0 {
-            process::exit(1);
-        }
+        run_harnesses_or_exit(&args[1..], HarnessSuite::Standalone);
         return;
     }
 
@@ -143,8 +125,7 @@ fn main() {
     if command == "test" {
         let package = load_package_or_exit();
         write_symbol_index(&package);
-        run_harnesses_or_exit(&package.harnesses);
-        run_bootstrap_bytecode_source("compiler/ooxc.oox", RuntimeOptions::default());
+        run_harnesses_or_exit(&package.harnesses, HarnessSuite::PackageTest);
         return;
     }
 
@@ -207,8 +188,7 @@ fn main() {
         doctor_package(&package);
         security_audit_package(&package);
         build_package(&package);
-        run_harnesses_or_exit(&package.harnesses);
-        run_bootstrap_bytecode_source("compiler/ooxc.oox", RuntimeOptions::default());
+        run_harnesses_or_exit(&package.harnesses, HarnessSuite::Release);
         run_built_compiler_bytecode_source("examples/hello.oox", RuntimeOptions::default());
         run_built_compiler_bytecode_source(
             "fixtures/compiler-bootstrap-clock-id.oox",
@@ -617,15 +597,19 @@ fn run_bytecode_source(path: &str, options: RuntimeOptions) {
     }
 }
 
-fn run_bootstrap_bytecode_source(path: &str, mut options: RuntimeOptions) {
+fn run_bootstrap_bytecode_source(path: &str, options: RuntimeOptions) {
     let bytecode = bootstrap_bytecode_or_exit(path);
+    run_bootstrap_bytecode(path, &bytecode, options);
+}
+
+fn run_bootstrap_bytecode(path: &str, bytecode: &str, mut options: RuntimeOptions) {
     options
         .settings
         .insert("compiler.input".to_string(), path.to_string());
     options
         .settings
         .insert("compiler.mode".to_string(), "bytecode-value".to_string());
-    match execute_bytecode_for_host_with_options_and_call_depth(&bytecode, options, 256) {
+    match execute_bytecode_for_host_with_options_and_call_depth(bytecode, options, 256) {
         Ok(output) => {
             for line in output {
                 println!("{line}");
@@ -1399,17 +1383,16 @@ fn build_package(package: &PackageManifest) {
     // The native compiler creates only the initial compiler artifact. Every
     // package bytecode artifact, including the compiler's replacement, is
     // emitted by that persisted Objective Oxide compiler artifact.
-    let compiler_source = "compiler/ooxc.oox";
     if !package
         .sources
         .iter()
-        .any(|source| source == compiler_source)
+        .any(|source| source == COMPILER_SOURCE)
     {
-        eprintln!("oox.pkg: missing required compiler source {compiler_source}");
+        eprintln!("oox.pkg: missing required compiler source {COMPILER_SOURCE}");
         process::exit(1);
     }
-    let compiler_seed = bytecode_summary_or_exit(compiler_source);
-    let compiler_seed_output = bytecode_dir.join(bytecode_output_name(compiler_source));
+    let compiler_seed = bytecode_summary_or_exit(COMPILER_SOURCE);
+    let compiler_seed_output = compiler_bytecode_artifact_path();
     if let Err(error) = fs::write(&compiler_seed_output, compiler_seed) {
         eprintln!(
             "failed to write {}: {error}",
@@ -3866,7 +3849,7 @@ fn load_result_with_limits(status: u16, bytes: usize, max_bytes: u64, elapsed: D
 }
 
 fn bytecode_summary_or_exit(path: &str) -> String {
-    if path == "compiler/ooxc.oox" {
+    if path == COMPILER_SOURCE {
         return bootstrap_bytecode_or_exit(path);
     }
     let source = fs::read_to_string(path).unwrap_or_else(|error| {
@@ -3890,7 +3873,7 @@ fn bytecode_output_name(source: &str) -> PathBuf {
 fn artifact_source_name(source: &str) -> String {
     // Keep the compiler artifact's published path stable while giving every
     // other source a collision-free artifact name.
-    if source == "compiler/ooxc.oox" {
+    if source == COMPILER_SOURCE {
         return "ooxc.oox".to_string();
     }
     let normalized = source.replace(['/', '\\'], "__");
@@ -3902,20 +3885,51 @@ fn artifact_source_name(source: &str) -> String {
 }
 
 fn compiler_bytecode_artifact_path() -> PathBuf {
-    Path::new("build/bytecode").join(bytecode_output_name("compiler/ooxc.oox"))
+    Path::new("build/bytecode").join(bytecode_output_name(COMPILER_SOURCE))
 }
 
-fn run_harnesses_or_exit(harnesses: &[String]) {
+enum HarnessSuite {
+    Standalone,
+    PackageTest,
+    Release,
+}
+
+fn run_harnesses_or_exit(harnesses: &[String], suite: HarnessSuite) {
     if harnesses.is_empty() {
         eprintln!("oox.pkg: no harnesses");
         process::exit(1);
     }
 
+    // Keep test seeds out of the package outputs. Install uses the published
+    // compiler's presence to decide whether it needs to build the package.
+    let published = compiler_bytecode_artifact_path();
+    let use_seed = match suite {
+        HarnessSuite::PackageTest => true,
+        HarnessSuite::Release => false,
+        HarnessSuite::Standalone => matches!(
+            fs::symlink_metadata(&published),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        ),
+    };
+    let mut seed = None;
     let mut passed = 0;
     let mut failed = 0;
     for path in harnesses {
         println!("HARNESS {path}");
-        match run_harness(path) {
+        let report = run_harness_with_setup(path, |context| {
+            if !use_seed {
+                return;
+            }
+            for key in ["compiler.child.artifact", "compiler.lexer.artifact"] {
+                if let Some(value) = context.settings.get_mut(key)
+                    && Path::new(value) == published
+                {
+                    let (path, _) = seed.get_or_insert_with(prepare_test_compiler);
+                    *value = path.clone();
+                }
+            }
+        });
+        match report {
             Ok(report) => {
                 passed += report.passed;
                 failed += report.failed;
@@ -3926,10 +3940,34 @@ fn run_harnesses_or_exit(harnesses: &[String]) {
             }
         }
     }
-    println!("test complete: {passed} passed, {failed} failed");
+    let label = match suite {
+        HarnessSuite::Standalone => "harness suite",
+        HarnessSuite::PackageTest | HarnessSuite::Release => "test",
+    };
+    println!("{label} complete: {passed} passed, {failed} failed");
     if failed > 0 {
         process::exit(1);
     }
+
+    if !matches!(suite, HarnessSuite::Standalone) {
+        let bytecode = seed
+            .map(|(_, bytecode)| bytecode)
+            .unwrap_or_else(|| bootstrap_bytecode_or_exit(COMPILER_SOURCE));
+        run_bootstrap_bytecode(COMPILER_SOURCE, &bytecode, RuntimeOptions::default());
+    }
+}
+
+fn prepare_test_compiler() -> (String, String) {
+    let bytecode = bootstrap_bytecode_or_exit(COMPILER_SOURCE);
+    let dir = Path::new("build/test");
+    let path = dir.join(bytecode_output_name(COMPILER_SOURCE));
+    if let Err(error) = fs::create_dir_all(dir)
+        .and_then(|()| report_output::write_atomic(&path, bytecode.as_bytes()))
+    {
+        eprintln!("failed to write {}: {error}", path.display());
+        process::exit(1);
+    }
+    (path.to_string_lossy().into_owned(), bytecode)
 }
 
 fn typecheck_package(package: &PackageManifest) {

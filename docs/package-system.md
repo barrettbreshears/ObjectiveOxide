@@ -1687,6 +1687,18 @@ execution:
 ./bin/oox test
 ```
 
+When the first harness requests the default child VM or lexer compiler
+artifact, `./bin/oox test` compiles `compiler/ooxc.oox` from source. It writes
+`build/test/ooxc.oox.ooxbc` once per invocation and reuses the same bytecode
+for the final self-bootstrap check. A previous package build stays intact,
+and a fresh checkout can run the suite before `./bin/oox build`.
+
+For standalone `./bin/oox harness` runs, the published compiler at
+`build/bytecode/ooxc.oox.ooxbc` takes precedence. Only a missing file triggers
+the test bootstrap. Explicit alternative paths for `compiler.child.artifact`
+and `compiler.lexer.artifact` remain unchanged. During `release`, these
+harnesses use the compiler produced by the package build.
+
 The Rust harness loader reads definitions (including `--harness` contexts) and
 its direct parse/VM/typecheck/compiler-source inputs as regular UTF-8 files of
 at most 8 MiB each. Descriptor metadata is checked before reading; the actual

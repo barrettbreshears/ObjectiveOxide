@@ -36,6 +36,19 @@ impl Fixture {
             .output()
             .unwrap()
     }
+
+    fn write_compiler(&self, marker: &str) -> String {
+        let seed = format!(
+            "oox-bytecode 1\nmodule compiler/ooxc.oox\nentry main\nfn main\npush_string \"{marker}\"\ncall println 1\npop\nend\n"
+        );
+        let literal = serde_json::to_string(&seed).unwrap();
+        fs::write(
+            self.0.join("compiler/ooxc.oox"),
+            format!("fn main() -> String {{ return {literal}; }}"),
+        )
+        .unwrap();
+        seed
+    }
 }
 
 impl Drop for Fixture {
@@ -50,6 +63,100 @@ fn stale_emitter() -> String {
         "oox-bytecode 1\nmodule compiler/ooxc.oox\nentry main\nfn main\npush_string {}\nreturn_value\nend\n",
         serde_json::to_string(output).unwrap()
     )
+}
+
+#[test]
+fn package_test_refreshes_its_own_compiler_and_runs_the_self_bootstrap() {
+    let fixture = Fixture::new(None);
+    fs::remove_dir_all(fixture.0.join("build")).unwrap();
+    let published = fixture.0.join("build/bytecode/ooxc.oox.ooxbc");
+    fs::write(
+        fixture.0.join("oox.pkg"),
+        "name \"fixture\"\nmain \"app.oox\"\napplication \"app.oox\"\nharness \"checks.ooxh\"\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("checks.ooxh"),
+        r#"set compiler.child.artifact "build/bytecode/ooxc.oox.ooxbc"
+set compiler.lexer.artifact "build/bytecode/ooxc.oox.ooxbc"
+check run app.oox
+expect-output "true"
+expect-output "true"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("app.oox"),
+        r#"fn main() {
+    let expected = File.read("expected.ooxbc");
+    println(String.equals(File.read(Config.get("compiler.child.artifact")), expected));
+    println(String.equals(File.read(Config.get("compiler.lexer.artifact")), expected));
+}"#,
+    )
+    .unwrap();
+
+    let check = |marker| {
+        let seed = fixture.write_compiler(marker);
+        fs::write(fixture.0.join("expected.ooxbc"), seed).unwrap();
+        let output = fixture.run(&["test"]);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.ends_with(&format!("test complete: 1 passed, 0 failed\n{marker}\n")));
+    };
+
+    check("first");
+    assert!(!published.exists());
+    fs::create_dir_all(published.parent().unwrap()).unwrap();
+    fs::write(&published, "previous build").unwrap();
+    check("second");
+
+    fs::write(
+        fixture.0.join("compiler/ooxc.oox"),
+        r#"fn main() -> String { return "compiler-error\ninvalid fixture"; }"#,
+    )
+    .unwrap();
+    let output = fixture.run(&["test"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid fixture"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("test complete"));
+    assert_eq!(fs::read_to_string(&published).unwrap(), "previous build");
+}
+
+#[test]
+fn standalone_harness_seeds_only_a_missing_default_compiler() {
+    let fixture = Fixture::new(None);
+    let seed = fixture.write_compiler("standalone");
+    fs::write(fixture.0.join("custom.ooxbc"), "custom").unwrap();
+    fs::write(
+        fixture.0.join("app.oox"),
+        r#"fn main() {
+    let artifact = File.read(Config.get("compiler.child.artifact"));
+    println(String.equals(artifact, File.read("expected.ooxbc")));
+    println(File.read(Config.get("compiler.lexer.artifact")));
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        fixture.0.join("checks.ooxh"),
+        r#"set compiler.child.artifact "build/bytecode/ooxc.oox.ooxbc"
+set compiler.lexer.artifact "custom.ooxbc"
+check run app.oox
+expect-output "true"
+expect-output "custom"
+"#,
+    )
+    .unwrap();
+    let check = |expected: &str| {
+        fs::write(fixture.0.join("expected.ooxbc"), expected).unwrap();
+        let output = fixture.run(&["harness", "checks.ooxh"]);
+        assert!(output.status.success(), "{output:?}");
+    };
+    check(&seed);
+    let published = fixture.0.join("build/bytecode/ooxc.oox.ooxbc");
+    assert!(!published.exists());
+    fs::write(published, "published").unwrap();
+    fs::remove_file(fixture.0.join("compiler/ooxc.oox")).unwrap();
+    check("published");
 }
 
 #[test]
