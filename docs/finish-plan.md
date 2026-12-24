@@ -16,7 +16,13 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-Latest bounded qualification (November 5, 2026): the static-call initializer
+On December 24, 2026, the compiler with literal Result inference reproduced
+its bytecode and C output across 112 normal and sanitizer checks plus eight
+retained executions. The compiler-body entry exceeded the unchanged 80,000,000
+limit by **7,637,999** instructions. The [argument boundary experiment](compiler-experiment-history.md)
+increased that cost and was rejected. A fresh full entry sweep remains open.
+
+Earlier qualification (November 5, 2026): the static-call initializer
 checker passes focused reference/linked parity and source-matched native pipeline
 self-reproduction (112 normal/sanitizer checks, eight retained executions).
 Compiler-body cost is **88,412,912** instructions, **8,412,912 over** the fixed
@@ -28,8 +34,7 @@ diagnostic costs range from 82,491,640 to 101,951,810 instructions; exact entry
 names/costs and one argument-traversal hypothesis are in
 [the small-chat checklist](next-chats-todo.md), with source-bound evidence and
 commands in `build/verification/task2-entry-admission/summary.json`. No compiler
-optimization or package/release refresh was performed. Next is task 3: one
-argument-boundary reuse experiment on `oox-compiler-body.oox`.
+optimization or package/release refresh was performed in that sweep.
 The older source measurements below remain historical evidence.
 
 Current scoped-`try` candidate: the source-matched staged compiler and all 243

@@ -37,7 +37,7 @@ source digests instead of choosing the most favorable historical number.
   sweep once; list the failing entry names and costs, then select one shared
   cost center using existing profiles. Stop with one concrete optimization
   hypothesis. Do not regenerate release metadata.
-- [ ] **3. Test one compiler optimization (repeatable).** Name the target entry
+- [x] **3. Test one compiler optimization (repeatable).** Name the target entry
   and hypothesis before editing. Consult experiment history for that approach.
   Run focused semantic/resource regressions and compare the same workload and
   source-bound baseline. Retain a meaningful improvement or remove only this
@@ -90,12 +90,15 @@ source digests instead of choosing the most favorable historical number.
 
 ## Handoff — replace this block after each chat
 
-- Completed task 5 for literal `Result.err` and `Result.ok` initializers.
+- Completed task 3 on the compiler with literal Result inference.
   Compiler SHA-256 `6820e304495e5b8bb6ee055f34addd5f42563c3ea17bf83ae4338c631f4ec5e0`.
-  Eight reference/linked cases pass, including shadowing and diagnostic order.
-- Next task: refresh the source-matched native pipeline and compiler-body cost
-  before comparing a task 3 optimization. The earlier producer and counts below
-  apply only to the previous compiler.
+  The staged pipeline passed 112 checks and eight retained executions. The
+  compiler body took 87,637,999 instructions. Reusing the first argument
+  boundary raised that to 88,120,149. See the [experiment history](compiler-experiment-history.md).
+- Next task: repeat task 2 for the current compiler using
+  `build/verified-pipeline-Nnby6A`, receipt SHA-256
+  `37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c`.
+  The sweep below predates literal Result inference.
 
 ### Task 2 baseline (November 5, 2026)
 
@@ -128,11 +131,9 @@ source digests instead of choosing the most favorable historical number.
   that walker, 1,088,060 to `bytecodeCallArity`, 382,388 to
   `bytecodeAfterFirstArgument`, and 350,772 to static argument validation.
   These are function totals, not per-call attribution or predicted savings.
-- One hypothesis: On oox-compiler-body.oox, record top-level argument boundaries during the existing bytecodeCallArity walk and reuse them in bytecodeValidateStaticArguments, removing bytecodeAfterFirstArgument rescans. Preserve arity-before-type diagnostic priority, nested calls/messages, scope state and fixed signature tables.
 - History consulted: `compiler-experiment-history.md` and `finish-plan.md`'s
   static-arity experiments. Receiver/member memo and direct signature comparisons
-  regressed; the outer shared call walk is already integrated. This hypothesis
-  targets argument traversal inside that walk; it is untested.
+  regressed; the outer shared call walk is already integrated.
 - Evidence and exact commands: `build/verification/task2-entry-admission/summary.json`,
   adjacent `sweep.json`/log, `costs.json`/log and evidence-only `batch-cost.mjs`.
   Existing profile: `build/verification/task1-checker-baseline/cost.json`.

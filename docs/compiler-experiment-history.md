@@ -1,5 +1,27 @@
 # Earlier compiler experiments
 
+## Reusing the first static argument boundary (December 24, 2026)
+
+The arity walk saved the suffix after the first comma for static argument
+validation. Calls containing brackets kept the original delimiter walk.
+The candidate matched 3,330 diagnostic and cursor comparisons, including prior
+errors, malformed arguments and nested calls. That sample fell from 7,259,433
+to 7,164,827 VM instructions.
+
+On the full `oox-compiler-body.oox` workload, the candidate **added 482,150
+instructions** (87,637,999 to 88,120,149). The suffix scan saved 361,554
+exclusive ticks, but call validation added 323,875 and arity counting added
+130,251. Both versions exceeded 80,000,000 instructions in production mode.
+The completed counts come from diagnostic runs. The candidate was rejected.
+
+The baseline compiler at `877f8d3` has SHA-256
+`6820e304495e5b8bb6ee055f34addd5f42563c3ea17bf83ae4338c631f4ec5e0`.
+Both runs used the same producer, flags and entry, with only the effective
+compiler source changed to SHA-256
+`f7ac3a0cabd41cd3c66da042eff0465f12b8b48aeb282886f7b06cd532b65edd`
+for the candidate. Local commands, receipt and measurements are in
+`build/verification/result-argument-walk/summary.json`.
+
 ## Framed flow membership
 
 An isolated candidate replaced the two boundary checks in
