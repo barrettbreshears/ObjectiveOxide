@@ -47,10 +47,9 @@ source digests instead of choosing the most favorable historical number.
   package reproduction in normal/sanitizer profiles. Record regressions and
   remaining failures. Repeat tasks 2–4 until all 146 entries pass unchanged
   limits; do not count diagnostic runs with raised limits as admission.
-- [ ] **5. Close one Result/try semantic gap (repeatable).** Start with static
-  Result constructor payload/error inference. Compare reference and native
-  behavior for one precise contract, including refusal and scope cases. Stop
-  after that contract and focused tests; queue source requalification separately.
+- [x] **5. Close one Result/try semantic gap (repeatable).** Local constructors
+  with literal payloads now retain the error type for `try`. See the
+  [issue #3 cases](native-result-gap.md). Nonliteral payloads remain open.
 - [ ] **6. Inventory remaining compiler conformance gaps.** Produce explicit rows
   for required semantic, ownership and diagnostic contracts and missing native
   application execution. Stop with individually actionable tasks, not fixes.
@@ -91,7 +90,15 @@ source digests instead of choosing the most favorable historical number.
 
 ## Handoff — replace this block after each chat
 
-- Completed task: task 2, current-source admission failures (November 5, 2026).
+- Completed task 5 for literal `Result.err` and `Result.ok` initializers.
+  Compiler SHA-256 `6820e304495e5b8bb6ee055f34addd5f42563c3ea17bf83ae4338c631f4ec5e0`.
+  Eight reference/linked cases pass, including shadowing and diagnostic order.
+- Next task: refresh the source-matched native pipeline and compiler-body cost
+  before comparing a task 3 optimization. The earlier producer and counts below
+  apply only to the previous compiler.
+
+### Task 2 baseline (November 5, 2026)
+
 - Source unchanged: uncommitted worktree on `b3e6bd4`; compiler SHA-256
   `7c3100a2f3dbcf315f91cdc2ffb4a839a957a419955038f0ebdcbc6fcd71b0f5`; native backend SHA-256
   `d3a29e7f9d487f9ec44ade69f59b67f73571492b85050427b995bc9553677c08`.
@@ -129,13 +136,6 @@ source digests instead of choosing the most favorable historical number.
 - Evidence and exact commands: `build/verification/task2-entry-admission/summary.json`,
   adjacent `sweep.json`/log, `costs.json`/log and evidence-only `batch-cost.mjs`.
   Existing profile: `build/verification/task1-checker-baseline/cost.json`.
-- Files changed this chat: this checklist and `finish-plan.md`; generated evidence
-  only under `build/verification/task2-entry-admission/`. No compiler optimization,
-  package/release refresh, installation or deployment.
-- Next exact task: **task 3**, one argument-boundary reuse candidate on
-  `oox-compiler-body.oox`, compared against **88,412,912** source-bound instructions.
-  Consult history and run focused semantic/resource regressions; retain a
-  meaningful improvement or remove only that chat's edits. Do not chain candidates.
 
 Keep this file short and current. Put detailed evidence in the appropriate
 contract document or verification report, not an accumulating chat transcript.
