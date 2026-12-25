@@ -14,6 +14,7 @@ work in isolation while the command still uses Rust.
 | [Time and identifiers](time_random.md) | Repeat grant and OS fault tests through ordinary commands. |
 | [Models and tools](models.md) | Qualify registry, generation, streaming, embeddings and tool calls with fixtures. |
 | [Jobs](jobs.md) | Preserve list and summary policy while migrating storage, workers and events. |
+| [Media](media.md) | Exercise upload publication and binary responses through the service. |
 
 Each row points to the existing OOX follow-up for integration or qualification.
 Keep working implementations and test them through the relevant entry point.
