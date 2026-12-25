@@ -24,7 +24,7 @@ an older compiler.
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
 | Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Repeat the sweep for the December inputs. Check linked types and execute applications separately. Entry policy checks cover only part of this work. |
-| Runtime and providers | Per-operation source, VM and native parity with refusal, recovery, cancellation and resource tests on Linux and macOS | Qualify the adapters and integrate grants, profiles and providers into ordinary commands. |
+| Runtime and providers | Per-operation source, VM and native parity with refusal, recovery, cancellation and resource tests on Linux and macOS | Use the [provider inventories](providers/README.md) to qualify adapters and integrate grants and profiles into ordinary commands. |
 | Default product | Isolated build, run, test, serve and package lifecycles with assets, grants and tamper checks | The default `bin/oox` still selects Rust. Native images require explicit selection. |
 | Release | Reproducible bundles, complete audit, inventories, provenance and SBOM, clean installs, service/load/soak, fault recovery and upgrade/rollback on all targets | No matching release refresh or platform qualification accompanies this checkpoint. Earlier audit scores apply only to those local bundles. |
 
