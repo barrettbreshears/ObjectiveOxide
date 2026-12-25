@@ -67,3 +67,8 @@ inventory('jobs', {
   jobs: ['JobQueue', 'JobProgressDelegate', 'ScheduledJob', 'DurableJob'],
   ai: ['AsyncJob'],
 }, ['Job']);
+
+inventory('media', {
+  http: ['MediaStore', 'UploadProgressDelegate'],
+  security: ['UploadPolicy'],
+}, ['Media']);
