@@ -30,13 +30,44 @@ Supported checks today:
 - `set <key> "<value>"`: makes a config value available to Objective Oxide code
   through `Config.get("<key>")`.
 - `check parse <path>`: parses an Objective Oxide source file.
-- `check run <path>`: runs an Objective Oxide source file.
-- `expect-output "<text>"`: asserts exact captured `println` output for the
-  preceding `check run`.
+- `check run <path>` runs `main` in the source interpreter.
+- `check vm <path>` first compiles the file and checks that the bytecode
+  declares a `main` entry. The harness then runs the source interpreter to
+  capture output. Use `check bootstrap-vm <path>` to execute the bytecode
+  produced by the self-hosted compiler.
+- `check typecheck <path> [<path> ...]` checks the listed files together
+  without executing them. Include both sides of a cross-file reference.
+- `expect-output "<text>"` matches one output line exactly. Put expectations
+  immediately after the executable check, in print order. Extra, missing
+  or reordered lines fail the check.
 - `expect-output-prefix "<text>"`: asserts that the corresponding output line
   starts with the given text. It keeps the output line count and order strict,
   while allowing an explicitly variable suffix such as a generated symbol
   count.
+
+## Try a VM check and a cross-file typecheck
+
+Save this excerpt from [the core harness](../harnesses/core.ooxh) as
+`harnesses/quick-start.ooxh`. Source paths are relative to the harness file.
+
+```text
+check vm ../examples/results.oox
+expect-output "catalog-title"
+expect-output "missing"
+
+check typecheck ../examples/cross-file-shared.oox ../examples/cross-file-main.oox
+```
+
+From the repository root, run
+
+```sh
+./bin/oox harness harnesses/quick-start.ooxh
+```
+
+Expect `harness suite complete: 2 passed, 0 failed`. The first check matches
+the loaded title and the missing-title case. The second resolves
+`SharedButton` and `makeTitle` from the shared file. It produces no program
+output, so it takes no `expect-output` lines.
 
 ## Run
 
