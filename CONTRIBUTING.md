@@ -71,6 +71,18 @@ harnesses in [oox.pkg](oox.pkg). Update user-facing docs with behavior changes.
 | Rust bootstrap | `RUST_MIN_STACK=16777216 cargo test --locked --manifest-path bootstrap/engine/Cargo.toml` (append a test name to focus it). |
 | Native tooling | Use Node.js 22 and the matching test, e.g. `node --test scripts/native-entry-cost-profile.test.mjs`. |
 
+After the Cargo build, you can run `./bin/oox test` directly in a fresh clone.
+It prepares a test compiler from `compiler/ooxc.oox` for the child VM and lexer
+checks. You can also run those four checks on their own.
+
+```sh
+./bin/oox harness harnesses/runtime-compiler-child.ooxh harnesses/runtime-compiler-lexer.ooxh
+```
+
+The focused command uses the compiler from `./bin/oox build` if present.
+Otherwise it prepares the test compiler. Use `./bin/oox test` to check source
+changes without replacing a previous build.
+
 **Known baseline issues** include compiler test failures and existing
 `./bin/oox fmt --check` differences. Compare failures with the same command on
 the base commit and report any difference. Avoid reformatting unrelated files.

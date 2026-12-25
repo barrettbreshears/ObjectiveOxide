@@ -154,10 +154,19 @@ struct HarnessDefinition {
 }
 
 pub fn run_harness(path: impl AsRef<Path>) -> Result<HarnessReport, HarnessError> {
+    run_harness_with_setup(path, |_| {})
+}
+
+/// Let the command prepare fixtures once, after admission and before any checks.
+pub fn run_harness_with_setup(
+    path: impl AsRef<Path>,
+    prepare: impl FnOnce(&mut HarnessContext),
+) -> Result<HarnessReport, HarnessError> {
     let path = path.as_ref();
     let source = read_harness_text(path)?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let definition = parse_harness(&source, base_dir)?;
+    let mut definition = parse_harness(&source, base_dir)?;
+    prepare(&mut definition.context);
 
     let mut passed = 0;
     let mut failed = 0;
