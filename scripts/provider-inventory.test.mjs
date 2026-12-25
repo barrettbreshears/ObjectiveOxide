@@ -62,3 +62,8 @@ inventory('models', {
   ai: ['ModelRegistry', 'TextModel', 'VisionModel', 'EmbeddingGenerator',
     'ImageGenerator', 'ImageGenerationDelegate', 'ToolRegistry', 'ToolInvocation'],
 }, ['Model', 'EmbeddingModel', 'ImageModel', 'Tool']);
+
+inventory('jobs', {
+  jobs: ['JobQueue', 'JobProgressDelegate', 'ScheduledJob', 'DurableJob'],
+  ai: ['AsyncJob'],
+}, ['Job']);
