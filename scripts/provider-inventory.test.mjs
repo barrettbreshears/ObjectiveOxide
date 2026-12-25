@@ -51,3 +51,7 @@ inventory('configuration', {
   security: ['SecretStore', 'SessionFactory', 'PaymentWebhookVerifier'],
   ai: ['HarnessProfile'],
 }, ['Config', 'Secret', 'Harness', 'Session', 'Payment']);
+
+inventory('database', {
+  database: ['DatabaseFactory', 'DatabaseConnection'],
+}, ['Database']);
