@@ -57,3 +57,8 @@ inventory('database', {
 }, ['Database']);
 
 inventory('time_random', { core: ['ClockSource', 'IdentifierFactory'] }, ['Clock', 'Id']);
+
+inventory('models', {
+  ai: ['ModelRegistry', 'TextModel', 'VisionModel', 'EmbeddingGenerator',
+    'ImageGenerator', 'ImageGenerationDelegate', 'ToolRegistry', 'ToolInvocation'],
+}, ['Model', 'EmbeddingModel', 'ImageModel', 'Tool']);

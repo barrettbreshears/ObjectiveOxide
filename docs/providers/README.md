@@ -12,6 +12,7 @@ work in isolation while the command still uses Rust.
 | [Configuration](configuration.md) | Select profiles and private grants on ordinary commands. |
 | [Database](database.md) | Qualify driver and transaction behavior, then checkout and inventory transitions. |
 | [Time and identifiers](time_random.md) | Repeat grant and OS fault tests through ordinary commands. |
+| [Models and tools](models.md) | Qualify registry, generation, streaming, embeddings and tool calls with fixtures. |
 
 Each row points to the existing OOX follow-up for integration or qualification.
 Keep working implementations and test them through the relevant entry point.
