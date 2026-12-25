@@ -15,11 +15,12 @@ work in isolation while the command still uses Rust.
 | [Models and tools](models.md) | Qualify registry, generation, streaming, embeddings and tool calls with fixtures. |
 | [Jobs](jobs.md) | Preserve list and summary policy while migrating storage, workers and events. |
 | [Media](media.md) | Exercise upload publication and binary responses through the service. |
+| [Cluster](cluster.md) | Reconcile peer sends, qualify routing and test delegate delivery. |
 
 Each row points to the existing OOX follow-up for integration or qualification.
 Keep working implementations and test them through the relevant entry point.
-A named test identifies coverage to inspect. Only commands with results in the
-platform section were run for that inventory. The [finish plan](../finish-plan.md)
+A named test identifies coverage to inspect. Each platform section lists the checks
+run for that family. Shared checks appear below. The [finish plan](../finish-plan.md)
 tracks the broader release gates.
 
 ## Reproduce the comparison
@@ -30,7 +31,7 @@ Compare the shared inputs with the digests below and check each family's
 additional files against that commit before reusing observations.
 
 ```sh
-git diff --exit-code 526dd3c -- runtime stdlib bootstrap/engine/src harnesses
+git diff --exit-code 526dd3c -- runtime stdlib bootstrap/engine/src harnesses compiler examples fixtures
 shasum -a 256 runtime/host-abi-v1.manifest bootstrap/engine/src/runtime.rs runtime/scalar-vm.oox runtime/native-c.oox
 node --test scripts/provider-inventory.test.mjs
 ```
@@ -43,7 +44,58 @@ node --test scripts/provider-inventory.test.mjs
 | Native backend | `d3a29e7f9d487f9ec44ade69f59b67f73571492b85050427b995bc9553677c08` |
 
 The Node test compares the listed selectors with the selected standard library
-protocols and checks coverage of static names in `infer_static_call_type`.
+protocols. It also checks static names in `infer_static_call_type` and the
+typed database, model, tool and peer selectors in `infer_message_type`.
 Review new protocols and namespaces explicitly. The test cannot establish
 dispatch parity, authority, limits or execution. For those, follow the source
 and run the focused checks in each inventory.
+
+## Cross-platform evidence
+
+The [Ubuntu Core language run](https://github.com/barrettbreshears/ObjectiveOxide/actions/runs/51864494196)
+on `0f1eee1` passed all 46 checks on the same tree as `526dd3c`. The
+macOS arm64 core run matched. Both included the registry and tool examples,
+harness switching, SQLite, manual and durable jobs, upload notifications and
+the cluster loopback refusal. These cover the bootstrap path. The per-family
+Linux gaps concern tests outside this core run and native execution.
+
+```sh
+git diff --exit-code 526dd3c 0f1eee1
+./bin/oox harness harnesses/core.ooxh
+```
+
+On macOS arm64 the same [retained compiler](../finish-plan.md#admission-evidence)
+also passed four optimized and sanitized configuration profiles. The staged
+serve fixture handled a loopback request and refused missing and unsafe secret
+files. Reproduction requires the local build.
+
+```sh
+node scripts/native-configuration-vm-smoke.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c
+node scripts/native-serve-secret-smoke.mjs build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c
+```
+
+## Reproduce the dispatch gaps
+
+These small programs isolate the call from server setup. Run them after
+the Cargo build from the repository root. The last program deliberately uses
+the protocol name instead of the implemented `Job.start` call.
+
+```sh
+mkdir -p build
+probes=$(mktemp -d build/provider-probes.XXXXXXXX) || exit 1
+for call in 'Media.mime("media/a.png")' 'Service.peers()' 'Model.active()' 'Job.submit("test")'
+do
+  printf 'fn main() { println(%s); }\n' "$call" > "$probes/main.oox"
+  ./bin/oox run "$probes/main.oox" || echo "source refused $call"
+  ./bin/oox vm-bootstrap "$probes/main.oox" || echo "VM path refused $call"
+done
+rm "$probes/main.oox"
+rmdir "$probes"
+```
+
+| Call | Source interpreter on macOS arm64 | Bootstrap VM path | Follow-up |
+| --- | --- | --- | --- |
+| `Media.mime` | Printed `image/png` | Unknown bytecode function | OOX-125 |
+| `Service.peers` | Printed the registered names, which depend on the local registry | Unknown bytecode function | OOX-129 |
+| `Model.active` | Printed the active name, `vision` with defaults | Unknown bytecode function | OOX-113 |
+| `Job.submit` | Unknown static call | Compiler rejected the unsupported static call before execution | OOX-121 |

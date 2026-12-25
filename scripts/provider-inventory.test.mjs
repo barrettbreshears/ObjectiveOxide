@@ -7,13 +7,16 @@ const manifest = new Map(read('runtime/host-abi-v1.manifest').trim().split('\n')
   const split = line.indexOf('=');
   return [line.slice(0, split), line.slice(split + 1)];
 }));
-const signatures = read('bootstrap/engine/src/runtime.rs')
-  .match(/^fn infer_static_call_type\([^]*?^}/m)[0];
+const runtime = read('bootstrap/engine/src/runtime.rs');
+const staticSignatures = runtime.match(/^fn infer_static_call_type\(.*?^}/ms)[0];
+const messageSignatures = runtime.match(/^fn infer_message_type\(.*?^}/ms)[0];
+const staticCalls = [...staticSignatures.matchAll(/"(\w+)\.(\w+)"/g)];
+const messages = [...messageSignatures.matchAll(/\("(\w+)",\s*"([\w:]+)"\)/g)];
 
 // The standard library spells the first label before the parameter name,
 // then gives each subsequent parameter an explicit label.
 function selectors(source, protocol) {
-  const block = source.match(new RegExp('^protocol ' + protocol + ' \\{([^]*?)^}', 'm'));
+  const block = source.match(new RegExp('^protocol ' + protocol + ' \\{(.*?)^}', 'ms'));
   assert.ok(block, 'Missing protocol ' + protocol);
   return block[1].split(';').filter(row => row.trim()).map(row => {
     const [, name, parameters] = row.trim().match(/^msg (\w+)(.*)$/s);
@@ -22,7 +25,7 @@ function selectors(source, protocol) {
   }).sort();
 }
 
-function inventory(family, protocols, namespaces) {
+function inventory(family, protocols, namespaces, receivers = []) {
   test(family + ' inventory covers public declarations and typed host calls', () => {
     const doc = read('docs/providers/' + family + '.md');
     assert.equal(manifest.get('owner.' + family), 'platform-providers');
@@ -36,11 +39,20 @@ function inventory(family, protocols, namespaces) {
       }
     }
     for (const name of namespaces) {
-      const calls = [...signatures.matchAll(/"(\w+)\.(\w+)"/g)].filter(m => m[1] === name);
+      const calls = staticCalls.filter(m => m[1] === name);
       assert.ok(calls.length, 'Missing typed host namespace ' + name);
       for (const [, receiver, method] of calls) {
         const call = receiver + '.' + method;
         assert.ok(doc.includes('`' + call + '`'), 'Missing ' + call);
+      }
+    }
+    // Compare typed receiver selectors separately. A dispatch spelling can
+    // differ from the protocol, as it does for direct sends to a Peer.
+    for (const name of receivers) {
+      const calls = messages.filter(m => m[1] === name);
+      assert.ok(calls.length, 'Missing typed receiver ' + name);
+      for (const [, , selector] of calls) {
+        assert.ok(doc.includes('`' + selector + '`'), 'Missing ' + name + ' selector ' + selector);
       }
     }
   });
@@ -54,14 +66,15 @@ inventory('configuration', {
 
 inventory('database', {
   database: ['DatabaseFactory', 'DatabaseConnection'],
-}, ['Database']);
+}, ['Database'], ['Database']);
 
 inventory('time_random', { core: ['ClockSource', 'IdentifierFactory'] }, ['Clock', 'Id']);
 
 inventory('models', {
   ai: ['ModelRegistry', 'TextModel', 'VisionModel', 'EmbeddingGenerator',
     'ImageGenerator', 'ImageGenerationDelegate', 'ToolRegistry', 'ToolInvocation'],
-}, ['Model', 'EmbeddingModel', 'ImageModel', 'Tool']);
+}, ['Model', 'EmbeddingModel', 'ImageModel', 'Tool'],
+  ['LocalModel', 'EmbeddingModel', 'ImageModel', 'Tool']);
 
 inventory('jobs', {
   jobs: ['JobQueue', 'JobProgressDelegate', 'ScheduledJob', 'DurableJob'],
@@ -72,3 +85,8 @@ inventory('media', {
   http: ['MediaStore', 'UploadProgressDelegate'],
   security: ['UploadPolicy'],
 }, ['Media']);
+
+inventory('cluster', {
+  cluster: ['ServiceDiscovery', 'ServerPeer', 'DistributedJobDelegate'],
+  http: ['ServerPeerDelegate'],
+}, ['Service'], ['Peer']);
