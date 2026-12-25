@@ -7,25 +7,12 @@ Do not attempt the entire list in one conversation.
 
 ## Starting checkpoint
 
-Recorded November 5, 2026; inspected existing evidence, not freshly rerun:
-
-- Working tree contains uncommitted compiler, runtime, tests and tooling work.
-  Preserve it. Do not reset it or treat all changes as belonging to a new task.
-- Latest measured compiler body: 88,350,662 instructions; limit: 80,000,000.
-- Last recorded entry sweep: 138/146 accepted, eight budget failures. That sweep
-  predates the latest checker changes and needs a source-matched refresh.
-- Latest measured candidate reproduces the compiler and all 243 package artifacts
-  in normal and sanitizer profiles. Artifact reproduction is not linked
-  typechecking or native application execution.
-- Latest static-call initializer inference has focused parity coverage, but
-  native/resource qualification is outstanding. Result constructor payload error
-  inference remains incomplete.
-- Latest recorded release audit: 19/29. All four production delivery gates remain
-  open; default `bin/oox` still uses Rust.
-
-Details: [finish plan](finish-plan.md), [Result gap](native-result-gap.md).
-The finish plan contains chronological and stale checkpoints; match evidence to
-source digests instead of choosing the most favorable historical number.
+Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
+and [source hashes](finish-plan.md#admission-evidence). All four gates remain
+open. The table below records November costs. For the December compiler, use
+the [handoff](#handoff--replace-this-block-after-each-chat) to repeat task 2.
+Preserve local changes. See [Result and try coverage](native-result-gap.md)
+for the remaining inference gaps.
 
 ## Chat-sized queue
 

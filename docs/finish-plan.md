@@ -16,28 +16,70 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-On December 24, 2026, the compiler with literal Result inference reproduced
-its bytecode and C output across 112 normal and sanitizer checks plus eight
-retained executions. The compiler-body entry exceeded the unchanged 80,000,000
-limit by **7,637,999** instructions. The [argument boundary experiment](compiler-experiment-history.md)
-increased that cost and was rejected. A fresh full entry sweep remains open.
+All four gates remain open. The December 24 compiler reproduced its bytecode
+and C output in 112 normal and sanitizer checks plus eight retained executions.
+The compiler-body entry failed admission. The most recent complete sweep used
+an older compiler.
 
-Earlier qualification (November 5, 2026): the static-call initializer
-checker passes focused reference/linked parity and source-matched native pipeline
-self-reproduction (112 normal/sanitizer checks, eight retained executions).
-Compiler-body cost is **88,412,912** instructions, **8,412,912 over** the fixed
-80,000,000 limit. Production admission still fails. Reports, source digests,
-producer receipt and exact commands: `build/verification/task1-checker-baseline/`.
-Task 2 now refreshes the source-matched admission sweep: **138/146 accepted**,
-with eight instruction-budget failures and no other failure types. Completed
-diagnostic costs range from 82,491,640 to 101,951,810 instructions; exact entry
-names/costs and one argument-traversal hypothesis are in
-[the small-chat checklist](next-chats-todo.md), with source-bound evidence and
-commands in `build/verification/task2-entry-admission/summary.json`. No compiler
-optimization or package/release refresh was performed in that sweep.
-The older source measurements below remain historical evidence.
+| Gate | Required evidence | Outstanding work |
+| --- | --- | --- |
+| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Repeat the sweep for the December inputs. Check linked types and execute applications separately. Entry policy checks cover only part of this work. |
+| Runtime and providers | Per-operation source, VM and native parity with refusal, recovery, cancellation and resource tests on Linux and macOS | Qualify the adapters and integrate grants, profiles and providers into ordinary commands. |
+| Default product | Isolated build, run, test, serve and package lifecycles with assets, grants and tamper checks | The default `bin/oox` still selects Rust. Native images require explicit selection. |
+| Release | Reproducible bundles, complete audit, inventories, provenance and SBOM, clean installs, service/load/soak, fault recovery and upgrade/rollback on all targets | No matching release refresh or platform qualification accompanies this checkpoint. Earlier audit scores apply only to those local bundles. |
 
-Current scoped-`try` candidate: the source-matched staged compiler and all 243
+### Admission evidence
+
+OOX-63 compares the following local evidence with the committed compiler and
+backend from `6864033`. The working tree was clean before this edit. The
+December producer's 26 inputs and the baseline diagnostic's 259 inputs still
+match their recorded hashes. Its **87,637,999** instructions are a diagnostic
+measurement, **7,637,999** above the 80,000,000 limit. The
+[argument experiment](compiler-experiment-history.md) raised the cost to
+88,120,149 and was discarded.
+
+| SHA-256 input or report | Digest |
+| --- | --- |
+| December `compiler/ooxc.oox` | `6820e304495e5b8bb6ee055f34addd5f42563c3ea17bf83ae4338c631f4ec5e0` |
+| `runtime/native-c.oox` in both runs | `d3a29e7f9d487f9ec44ade69f59b67f73571492b85050427b995bc9553677c08` |
+| December producer `build/verified-pipeline-Nnby6A/build-receipt.json` | `37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c` |
+| `build/verification/result-argument-walk/summary.json` | `31b9cc1e5e0a8a89d968a8a0afa385c600b5cf14708781a7a729a0daf4cc0fe4` |
+| November 5 `compiler/ooxc.oox` | `7c3100a2f3dbcf315f91cdc2ffb4a839a957a419955038f0ebdcbc6fcd71b0f5` |
+| `build/verification/task2-entry-admission/summary.json` | `1589ffd7b64fa4117e3959f727b972995c23fd1880b764c45c10346312b32f7b` |
+
+The November 5 sweep used uncommitted changes on `b3e6bd4`. Checking out that
+commit alone cannot reconstruct the run. It admitted **138/146** entries with
+[eight budget failures](next-chats-todo.md#task-2-baseline-november-5-2026),
+superseding an earlier **141/146** with five failures. Neither fraction
+measures the December compiler. The next step is a full task 2 sweep with
+the December receipt under the unchanged limit.
+
+To compare existing local reports without rerunning the sweep or release audit,
+run these commands at the repository root. A fresh clone lacks the reports.
+
+```sh
+git status --porcelain
+git rev-parse HEAD
+shasum -a 256 compiler/ooxc.oox runtime/native-c.oox build/verified-pipeline-Nnby6A/build-receipt.json build/verification/result-argument-walk/summary.json build/verification/task2-entry-admission/summary.json
+node <<'NODE'
+const fs = require('node:fs'), crypto = require('node:crypto')
+const receipt = require('./build/verified-pipeline-Nnby6A/build-receipt.json')
+const cost = require('./build/verification/result-argument-walk/baseline/cost.json')
+for (const inputs of [receipt.proof.inputSha256, cost.inputSha256]) {
+  for (const [path, digest] of Object.entries(inputs)) {
+    if (crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex') !== digest) throw Error(path)
+  }
+  console.log(Object.keys(inputs).length, 'inputs match')
+}
+NODE
+```
+
+## Historical measurements
+
+“Current” and “latest” below refer to each experiment's inputs. Use the
+[gate table](#critical-path-and-exit-criteria) for the delivery decision.
+
+Earlier scoped-`try` candidate: the source-matched staged compiler and all 243
 package artifacts reproduce in normal and sanitizer runs. Its compiler-body
 entry requires 88,350,662 instructions, exceeding the 80 million limit. The
 latest local release audit passes 19/29; ten checks fail for release digest and
@@ -503,15 +545,6 @@ package verification passes both profiles, both publication checks and ten refus
 checks, reproducing 242 bytecode artifacts (30,654,951 bytes per profile). Its first
 concurrent attempt timed out during sanitizer publication; the failed report is
 retained. No production gate has closed.
-
-| Gate | Deliverable | Exit evidence | Current state |
-| --- | --- | --- | --- |
-| 1. Finish the compiler | A self-reproducing compiler with complete required semantics that can compile/check the real package within existing limits | Exact executable bootstrap; 146/146 entry checks without failures; compiler semantic/ownership/diagnostic conformance; all required application artifacts actually lower and execute | Executable bootstrap passes locally. Entry acceptance is 141/146 with 5 budget failures. Existing entry checks are partial policy, not complete typechecking. Bytecode parity alone does not prove native execution. |
-| 2. Finish runtime and providers | Objective Oxide implementations of existing runtime/application contracts, with narrow audited native adapters | Operation-by-operation source/reference/native conformance, refusal/recovery/cancellation/resource tests; no Rust fallback; current Linux/macOS evidence | Incomplete. Native Config.set, language-VM Config/Secret dispatch and explicitly granted Clock.now/Id.new now work. Standalone configured/system VM hosts execute natively with independent child and OS grants. Default CLI provider/private-broker integration and platform/profile evidence remain open, as do other ABI families. |
-| 3. Make zero-Rust the normal product | Default build/run/test/serve and package/configuration/model/job/media/cluster lifecycles use the verified implementation | Normal commands on an isolated host without the Rust engine; complete package harness execution; assets/configuration/capabilities preserved; tampering fails closed | Default `bin/oox` still uses Rust. Compiler-only opt-in execution is implemented. |
-| 4. Qualify the release | Reproducible supported-platform bundles with verified operations and recovery | Current-source clean-host installation, service/load/soak and fault tests; upgrade/rollback; provenance/SBOM; all release audit checks pass | Current audit is 19/29: source-bound digest/reports, installation consistency and three stale artifact inventory counts fail. Last fully refreshed audit was 28/29. Platform/operational qualification and zero-Rust migration remain incomplete. |
-
-All four delivery gates must pass. The local release audit is one part of Gate 4.
 
 ## Earlier native cursor stop-list checkpoint
 
@@ -2036,7 +2069,7 @@ The package formatting check still reports the same sixteen files. No
 instruction, String, arena or cursor limit was raised. No install, deployment,
 live-provider call or persistent image activation/export was performed.
 
-## Next compiler work and exit evidence
+## Earlier compiler work and exit evidence
 
 Sparse flow operands are tested and deferred for a larger flow rewrite. The
 final variant retains entries whenever the parser reads an operand (including
