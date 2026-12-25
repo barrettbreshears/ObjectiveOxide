@@ -55,3 +55,5 @@ inventory('configuration', {
 inventory('database', {
   database: ['DatabaseFactory', 'DatabaseConnection'],
 }, ['Database']);
+
+inventory('time_random', { core: ['ClockSource', 'IdentifierFactory'] }, ['Clock', 'Id']);
