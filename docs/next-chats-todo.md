@@ -39,7 +39,7 @@ for the remaining inference gaps.
   [issue #3 cases](native-result-gap.md). Nonliteral payloads remain open.
 - [ ] **6. Inventory remaining compiler conformance gaps.** Produce explicit rows
   for required semantic, ownership and diagnostic contracts and missing native
-  application execution. Stop with individually actionable tasks, not fixes.
+  application execution. Track each follow-up in the [compiler worklist](compiler-contracts.md).
 - [ ] **7. Close one compiler conformance row (repeatable).** Select one row from
   task 6, implement it and run its meaningful reference/native tests. Requalify
   changed compiler sources through task 4 before declaring the compiler gate done.
