@@ -4,6 +4,13 @@ Created by Barrett Breshears.
 
 Objective Oxide source files use the `.oox` extension.
 
+## String literals
+
+Use double quotes around UTF-8 text. The escapes `\n`, `\r` and `\t` produce a
+newline, carriage return and tab. Use `\"` for a quote and `\\` for a backslash.
+For any other escape the character following the backslash becomes literal.
+For example, `"a\q"` prints `aq` and `"a\\q"` prints `a\q`.
+
 ## Functions
 
 Functions use `fn`:

@@ -250,3 +250,52 @@ fn compiler_string_span_preserves_tokens_cursor_and_projection_state() {
         eprintln!("string lexer snapshots={} baseline={} spans={}", outputs[0].len(), costs[0], costs[1]);
     }).unwrap().join().unwrap();
 }
+
+#[test]
+fn compiler_bytecode_strings_decode_escapes_like_the_reference_lexer() {
+    use crate::lexer::{TokenKind, lex};
+
+    let source = include_str!("../../../compiler/ooxc.oox");
+    let program = Parser::new(source).unwrap().parse_program().unwrap();
+    let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+    let compiler = vm
+        .construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())])
+        .unwrap();
+    vm.set_bytecode_object_field(
+        compiler.clone(),
+        "bytecodeUseConstants",
+        BytecodeValue::Bool(false),
+    )
+    .unwrap();
+    // A JSON parser would silently change several of these source escapes.
+    for literal in [
+        "",
+        r#"雪\n\r\t\"\\end"#,
+        r"a\q",
+        r"a\\q",
+        r"a\\\q",
+        r"\b\f\/\u0041\uD800",
+        r"\雪\🚀\q尾",
+        r"\0\1\9\z",
+    ] {
+        let tokens = lex(&format!("\"{literal}\"")).unwrap();
+        let TokenKind::String(expected) = &tokens[0].kind else {
+            panic!("expected a string token");
+        };
+        let instruction = vm
+            .send_bytecode_message(
+                compiler.clone(),
+                "bytecodePush:",
+                vec![BytecodeValue::String(format!("string {literal}"))],
+            )
+            .unwrap();
+        assert_eq!(
+            instruction,
+            BytecodeValue::String(format!(
+                "push_string {}",
+                serde_json::to_string(expected).unwrap()
+            )),
+            "literal {literal:?}"
+        );
+    }
+}

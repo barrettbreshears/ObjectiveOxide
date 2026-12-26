@@ -16,10 +16,12 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-All four gates remain open. The December 24 compiler reproduced its bytecode
-and C output in 112 normal and sanitizer checks plus eight retained executions.
-The [December entry sweep](next-chats-todo.md#task-2-on-the-december-compiler)
-admitted 138 of 146 under the unchanged limit. The compiler body still fails.
+All four gates remain open. The compiler now passes
+[ten execution checks](compiler-contracts.md#execution-checks), including
+unknown string escapes. It reproduced its bytecode and C output in 112 normal
+and sanitizer checks plus eight retained executions. The [entry sweep](next-chats-todo.md#task-2-on-the-december-compiler)
+still admitted 138 of 146 under the unchanged limit. The compiler body costs
+88,007,972 instructions, up 369,973 from the preceding measurement.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
@@ -29,6 +31,9 @@ admitted 138 of 146 under the unchanged limit. The compiler body still fails.
 | Release | Reproducible bundles, complete audit, inventories, provenance and SBOM, clean installs, service/load/soak, fault recovery and upgrade/rollback on all targets | No matching release refresh or platform qualification accompanies this checkpoint. Earlier audit scores apply only to those local bundles. |
 
 ### Admission evidence
+
+Use the [current source and build hashes](next-chats-todo.md#reproduction-and-local-evidence)
+for the next experiment. The measurements below predate the string emission fix.
 
 OOX-63 compares the following local evidence with the committed compiler and
 backend from `6864033`. The working tree was clean before this edit. The
@@ -50,22 +55,22 @@ measurement, **7,637,999** above the 80,000,000 limit. The
 The November 5 sweep used uncommitted changes on `b3e6bd4`. Checking out that
 commit alone cannot reconstruct the run. It admitted **138/146** entries with
 eight budget failures, superseding an earlier **141/146** with five failures.
-The [December sweep](next-chats-todo.md#task-2-on-the-december-compiler)
-found the same eight failures at lower costs. The diagnostic driver now
-supports multiple targets per build. Its SHA-256 is the
-only changed input relative to the earlier compiler-body diagnostic.
+The December sweep on the `9fa6f45` compiler found the same eight failures
+at lower costs. The diagnostic driver gained support for multiple targets
+per build in `492232e`. Its SHA-256 was the only changed input relative to
+the earlier compiler-body diagnostic.
 
-To compare the local December sweep and diagnostic with the producer,
+To compare the current sweep and diagnostic with the matching producer,
 run these commands at the repository root. A fresh clone lacks the reports.
 
 ```sh
 git status --porcelain
 git rev-parse HEAD
-shasum -a 256 compiler/ooxc.oox runtime/native-c.oox build/verified-pipeline-Nnby6A/build-receipt.json build/verification/result-argument-walk/summary.json build/verification/task2-entry-admission/summary.json
+shasum -a 256 compiler/ooxc.oox runtime/native-c.oox build/verified-pipeline-95sLI5/build-receipt.json build/verification/compiler-execution-01eda37d/{sweep,costs}.json
 node <<'NODE'
 const fs = require('node:fs'), crypto = require('node:crypto')
-const receipt = require('./build/verified-pipeline-Nnby6A/build-receipt.json')
-const dir = './build/verification/december-entry-admission-9fa6f45'
+const receipt = require('./build/verified-pipeline-95sLI5/build-receipt.json')
+const dir = './build/verification/compiler-execution-01eda37d'
 const sweep = require(dir + '/sweep.json')
 const costs = require(dir + '/costs.json')
 for (const inputs of [receipt.proof.inputSha256, sweep.inputSha256, ...costs.map(t => t.inputSha256)]) {

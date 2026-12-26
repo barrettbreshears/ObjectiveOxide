@@ -44,6 +44,8 @@ for the remaining inference gaps.
 - [ ] **7. Close one compiler conformance row (repeatable).** Select one row from
   task 6, implement it and run its meaningful reference/native tests. Requalify
   changed compiler sources through task 4 before declaring the compiler gate done.
+  [Ten execution checks](compiler-contracts.md#execution-checks) now pass.
+  Continue with an open row, such as S02 or B04.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
@@ -80,48 +82,51 @@ for the remaining inference gaps.
 
 ### Task 2 on the December compiler
 
-The full sweep on the `9fa6f45` compiler and package accepted **138 of 146**
-entries at 80,000,000 instructions on macOS arm64. All eight failures were
-instruction refusals. Eleven graph policy checks passed in each of the normal
-and sanitizer profiles. All eight failed entries completed valid policy reports
-under the separate 400,000,000-instruction diagnostic. These reports cannot
-admit a program or establish linked typechecking.
+After the string emission fix, the macOS arm64 sweep still accepts **138 of
+146** entries at 80,000,000 instructions. The same eight entries exceed the
+budget. Each normal and sanitizer run passed eleven graph policy checks.
+The higher 400,000,000 limit is only for measuring the rejected entries.
+All eight completed diagnostic reports. The delta compares those costs
+with the `9fa6f45` sweep in `build/verification/december-entry-admission-9fa6f45`.
+Only `compiler/ooxc.oox` changed among the 259 diagnostic inputs.
 
-| Entry | Diagnostic instructions | Over budget | Call validation ticks |
-| --- | ---: | ---: | ---: |
-| `compiler-import-lexer-driver.oox` | 82,133,497 | 2,133,497 | 4,708,294 |
-| `compiler-lexer-chunks-driver.oox` | 81,705,650 | 1,705,650 | 4,681,347 |
-| `compiler-linked-policy-driver.oox` | 91,176,704 | 11,176,704 | 5,272,966 |
-| `compiler-return-scan-driver.oox` | 81,876,062 | 1,876,062 | 4,693,153 |
-| `oox-compiler-body.oox` | 87,637,999 | 7,637,999 | 5,039,801 |
-| `oox-compiler-capture.oox` | 95,726,129 | 15,726,129 | 5,401,300 |
-| `oox-native.oox` | 101,173,262 | 21,173,262 | 6,038,245 |
-| `oox-staged-compiler.oox` | 96,179,053 | 16,179,053 | 5,430,670 |
+| Entry | Diagnostic instructions | Increase | Over budget | Call validation ticks |
+| --- | ---: | ---: | ---: | ---: |
+| `compiler-import-lexer-driver.oox` | 82,583,579 | 450,082 | 2,583,579 | 4,718,385 |
+| `compiler-lexer-chunks-driver.oox` | 82,113,976 | 408,326 | 2,113,976 | 4,691,495 |
+| `compiler-linked-policy-driver.oox` | 91,532,691 | 355,987 | 11,532,691 | 5,283,158 |
+| `compiler-return-scan-driver.oox` | 82,270,861 | 394,799 | 2,270,861 | 4,703,293 |
+| `oox-compiler-body.oox` | 88,007,972 | 369,973 | 8,007,972 | 5,049,965 |
+| `oox-compiler-capture.oox` | 96,043,652 | 317,523 | 16,043,652 | 5,411,449 |
+| `oox-native.oox` | 101,876,525 | 703,263 | 21,876,525 | 6,048,427 |
+| `oox-staged-compiler.oox` | 96,573,463 | 394,410 | 16,573,463 | 5,440,876 |
 
 **Next task 3** targets `compiler-lexer-chunks-driver.oox`. In
 `OxCompiler.bytecodeValidateCalls`, the combined static and function path
 reads the next token with `tokenAt: 0` and then `peek` on the same identifier.
 Test whether sharing that lookahead when the cursor is unchanged reduces the
-81,705,650 baseline. Preserve function-only mode, cursor state, nested calls
+82,113,976 baseline. Preserve function-only mode, cursor state, nested calls
 and diagnostic priority. The last column measures exclusive ticks for the
 whole method. It cannot predict savings. [Earlier experiments](compiler-experiment-history.md)
 found regressions from punctuation scanning and reusing argument boundaries.
 
 ### Reproduction and local evidence
 
-Use the [December source and producer digests](finish-plan.md#admission-evidence)
-and Node 22.16.0. The driver builds one instrumented checker and runs each
-target in fresh production and diagnostic processes. It preserves the single
-entry report shape. The sweep and diagnostic shared 256 inputs with equal
-hashes. All 261 distinct input hashes matched disk. The body profile and both
-generated C digests reproduced the December baseline exactly. The only change
-among the previous 259 diagnostic inputs was the driver.
+Use Node 22.16.0 and the source-matched local producer below. A fresh
+checkout needs its own [pipeline build](compiler-contracts.md#execution-checks).
+The sweep and all eight diagnostic runs agreed on their 256 shared inputs.
+All 265 distinct input hashes across the producer, sweep and diagnostics
+matched local files. The staged compiler reproduced bytecode and C for
+two generations. The native package coordinator reproduced all 243
+artifacts in both profiles and passed ten refusal checks.
 
 ```sh
-out=build/verification/december-entry-admission-9fa6f45
+build=build/verified-pipeline-95sLI5
+receipt=713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3
+out=build/verification/compiler-execution-01eda37d
 mkdir -p "$out"
-node scripts/native-local-entry-sweep.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c > "$out/sweep.json" 2> "$out/sweep.err"
-node scripts/native-entry-cost-diagnostic.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c \
+node scripts/native-local-entry-sweep.mjs --local-build "$build" "$receipt" > "$out/sweep.json" 2> "$out/sweep.err"
+node scripts/native-entry-cost-diagnostic.mjs --local-build "$build" "$receipt" \
   compiler-import-lexer-driver.oox --also-entry compiler-lexer-chunks-driver.oox \
   --also-entry compiler-linked-policy-driver.oox --also-entry compiler-return-scan-driver.oox \
   --also-entry oox-compiler-body.oox --also-entry oox-compiler-capture.oox \
@@ -131,7 +136,9 @@ node --test scripts/native-entry-{cost-diagnostic,cost-profile,source-snapshot}.
 
 | Local file | SHA-256 |
 | --- | --- |
+| `compiler/ooxc.oox` | `01eda37d217b6f04a09410513614ea899602c6dcc75a8f9c8cb1aed7c06073a8` |
+| `build/verified-pipeline-95sLI5/build-receipt.json` | `713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3` |
 | `oox.pkg` | `03c9d2b69c4096876ac3be12ff1cb13acefe87911656981ac5769581a2bc9a67` |
 | `scripts/native-entry-cost-diagnostic.mjs` | `317b4ba9483faf17a365cc0a4a9f32c2f2687e4a6019e53c8e44ec2f7f1743ba` |
-| `sweep.json` | `1a0590ac05bc3323c17ec8914c8e3930908b2b3628470055c9f73853fc572780` |
-| `costs.json` | `54fbabb158cd667d51d380690e5216abd38fef79317ea84635e80322d68faf2a` |
+| `sweep.json` | `e45ae53c13a49bfb6e438d834940696a9d7e38166b76dc1fdccb5555897acf04` |
+| `costs.json` | `805f91751239c0dc33c728a620f68c0b7b997830424744676eaf5506c976c17f` |

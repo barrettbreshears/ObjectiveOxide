@@ -1,9 +1,9 @@
 # Compiler conformance worklist
 
-These are observations on the compiler and reference engine at `9fa6f45` on
-macOS arm64. Use the [December producer and compiler hashes](finish-plan.md#admission-evidence).
-Each row names an independent follow-up. The [comparison script](../scripts/compiler-contracts.mjs)
-contains the paired probes. Boundary rows name separate tests. Keep each open until the named evidence exists.
+Each row tracks one contract. **Passed** marks a completed execution check
+on macOS arm64 with the [pinned compiler and producer](next-chats-todo.md#reproduction-and-local-evidence).
+The [comparison script](../scripts/compiler-contracts.mjs) also records
+open differences in the syntax, dispatch and ownership suites.
 The phase 1 ABI harness is `harnesses/compiler-bootstrap-package-plan.ooxh`.
 The script reports differences even when all its assertions pass. It checks
 the expected reference decision and records native output without treating a
@@ -11,7 +11,7 @@ known gap as the desired behavior.
 
 ## Reproducing the comparison
 
-Build the reference executable first. Each case runs Rust `typecheck-set`
+Build the reference executable first. Each comparison runs Rust `typecheck-set`
 on an explicit list and the verified pipeline's `bytecode` command on an
 entry rooted in a fresh directory. It records fixture and reference executable
 hashes, refusal text and emitted functions. The two commands have different
@@ -20,45 +20,76 @@ or Linux support.
 
 ```sh
 cargo build --locked --release --manifest-path bootstrap/engine/Cargo.toml
-git diff --exit-code 9fa6f45 -- compiler runtime bootstrap/engine/src oox.pkg ':!bootstrap/engine/src/package_admission_tests.rs'
+build=build/verified-pipeline-95sLI5
+receipt=713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3
 shasum -a 256 compiler/ooxc.oox runtime/source-syntax.oox bootstrap/engine/src/{lexer,parser,imports,runtime}.rs
-node scripts/compiler-contracts.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c syntax
+node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" syntax
 RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- lexer::tests:: parser::tests:: imports::tests:: source_syntax_tests:: compiler_typechecks_import_graph compiler_typechecks_linked_sources compiler_rejects_unlinked_source_symbol
 ```
+
+## Execution checks
+
+Use the same local build and receipt as above. For a fresh build, follow
+the [native regeneration workflow](../.github/workflows/server-platforms.yml)
+and use the directory and receipt printed by
+`native-compiler-pipeline-smoke.mjs --retain-local-build`.
+
+```sh
+node --test scripts/compiler-execution.test.mjs
+RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib compiler_bytecode_strings_decode_escapes_like_the_reference_lexer
+node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" execution
+```
+
+All ten cases passed. The [runner](../scripts/compiler-execution.mjs) checks
+the explicit source set, emitted constants, definitions or calls and exact
+stdout from `run`, `vm`, `vm-bootstrap` and two native builds. It lowers the
+same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
+with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
+without grants. A nonzero exit, signal, stderr or changed output byte fails
+the check. The report includes both S12 orders and has SHA-256
+`90361c222be4bce6a1ab8664a81d8f41df3f3e43816e937c227bf259353320b0`.
+
+The original S18 fixture contained two backslashes. A single backslash
+before `q` exposed a lowering failure. Objective Oxide decodes an unknown
+escape to the character after the backslash. Bytecode stores JSON strings,
+so passing the spelling through could also silently change `\b`, `\f` or
+`\u0041`. The compiler now handles escape pairs when emitting inline
+strings and pooled constants. Lexical tokens and import handling stay
+unchanged.
 
 ## Syntax, imports and linked sets (OOX-67)
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`1b8852ddc24b1de7f1aacf3bc8fee1377374ad6687873b124c5483b05b86b1c6`.
+`5271c1585b5828e80e6c09fd0b15a097f80d5046e27482647aa5da8cea15ab96`.
 **Capture** means the only native diagnostic was
 `native-error: compiler pipeline stage failed: capture`. No path, reason or
 location survived. **Both** means both commands admitted the input.
 
 | Test | Reference and native observation | Follow-up for this test |
 | --- | --- | --- |
-| S01 | Unicode and escaped controls, both | Compare emitted UTF-8 bytes with the decoded literal. |
+| S01 | Unicode and escaped controls, both | **Passed**. The string constant and UTF-8 output match `雪`, LF, CR and the final LF (`e99baa0a0d0a`). |
 | S02 | Unexpected character at 1:13, capture | Carry the offending token and its position through capture. |
-| S03 | Signed maximum, both | Check the exact emitted integer. |
+| S03 | Signed maximum, both | **Passed**. Both the constant and output contain exactly `9223372036854775807`. |
 | S04 | One above signed maximum rejected at 1:21, capture | Preserve the overflow diagnostic at the literal. |
 | S05 | Unterminated string at 1:21, capture | Surface the opening quote location. |
 | S06 | Missing semicolon at 1:24, capture | Preserve the expected delimiter. |
 | S07 | Truncated block at 1:24, capture | Qualify the first expression failure at EOF. |
 | S08 | Missing import, capture | Return both logical importer and missing path. |
 | S09 | Two-file cycle, capture | Distinguish an active edge from an already visited source. |
-| S10 | Direct import, both, one emitted answer function | Run the linked result and require 42. |
+| S10 | Direct import, both, one emitted answer function | **Passed**. The linked call prints `42`. |
 | S11 | Undeclared sibling refused by Rust, directory grant admitted it natively | Check the same exclusion under the package manifest before comparing the two policies. |
-| S12 | Diamond, both, one shared definition | Verify deterministic postorder with swapped parent edges. |
+| S12 | Diamond, both, one shared definition | **Passed**. Both orders reproduce identical bytes on repeat. Definitions follow shared, left, right, main or shared, right, left, main. Each prints `once`. |
 | S13 | Imported lexical error at lib.oox 1:16, capture | Retain the imported file location. |
 | S14 | Malformed parent after missing import, capture | Show the malformed suffix wins before the first child read. |
 | S15 | Explicit set resolves an unimported helper, native emits only main | Require the helper definition in a native linked-set artifact before execution. |
 | S16 | Invalid UTF-8 refused, capture | Preserve byte offset and validation order. |
 | S17 | Parent escape outside the declared set refused, capture | Qualify root confinement without disclosing the physical parent. |
-| S18 | Unknown escape admitted by both | Compare the decoded escape against the reference. |
+| S18 | Unknown escape admitted by both | **Passed**. `a\q` prints `aq`, `a\\q` prints `a\q` and `\b\f\/\u0041\雪` prints `bf/u0041雪`. |
 | S19 | Duplicate main in a Rust set, native import retains one main | Test separate set and library-entry policies with the same two files. |
 
-The following boundary checks passed in the reference suite. Repeat each on
-the native path before closing its row.
+The following boundary checks passed in the reference suite. Each open row
+still needs a native check.
 
 | Test | Reference test | Native test and remaining check |
 | --- | --- | --- |
@@ -66,7 +97,7 @@ the native path before closing its row.
 | S21 | `depth_and_source_count_limits_accept_exact_boundaries` | Repeat the depth boundary in `native-source-collector-smoke.mjs`. |
 | S22 | `canonical_aliases_do_not_consume_extra_source_slots` | Check alias slot accounting in `native-package-imports-smoke.mjs`. |
 | S23 | `total_byte_budget_counts_deduplicated_sources_once` | Repeat the one-byte excess probe in `native-source-collector-smoke.mjs`. |
-| S24 | `compiler_typechecks_linked_sources` | Compile `examples/cross-file-main.oox` with its shared file. Native bytecode contained SharedButton and makeTitle. Verify linked-set execution. |
+| S24 | `compiler_typechecks_linked_sources` | **Passed**. The two `examples/cross-file-*.oox` sources produce a linked `SharedButton` and `makeTitle`. Rendering prints `Shared`. |
 | S25 | `source_syntax_matches_rust_grammar_and_publishes_imports_atomically` | Run the same grammar truncations in `native-source-collector-smoke.mjs` and check that no partial imports escape. |
 | S26 | `source_syntax_enforces_own_limits_and_recovers` | Repeat token capacity and one-over on the native collector independently of nesting. |
 
@@ -74,7 +105,7 @@ the native path before closing its row.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`4c6c1e877323fadc15dc6936a7e67cca9e468eb0f67fe38e1ebac8c848d7b7cb`.
+`daf7cb7da5f80d69a97f15ced8f225a13e7368365cb7f10ca589770672c743b3`.
 The native command emitted bytecode for 17 reference refusals. These are
 front-end differences. Some calls can still fail when lowering or running.
 **Reject/emit** means Rust refused and the native command emitted bytecode.
@@ -82,7 +113,7 @@ front-end differences. Some calls can still fail when lowering or running.
 Rust admitted the input and the native command produced bytecode.
 
 ```sh
-node scripts/compiler-contracts.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c dispatch
+node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" dispatch
 RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- compiler_rejects_constructor_argument_type compiler_rejects_function_argument_type compiler_rejects_message_argument_type compiler_rejects_missing_protocol compiler_rejects_protocol_message compiler_rejects_result_with_wrong_arity compiler_rejects_type_arguments compiler_rejects_unknown_ compiler_typechecks_typed_message_return compiler_accepts_matching_protocol compiler_typechecks_result_ compiler_rejects_return_type_mismatch compiler_rejects_untyped_job compiler_rejects_job_callback_ compiler_linked_message_return_types_and_recovery
 ```
 
@@ -100,20 +131,20 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | T10 | Constructor given a number for a string, reject/emit | Apply initializer parameter types at construction. |
 | T11 | Unknown message, reject/emit | Require the selector on the receiver class. |
 | T12 | Incorrect message argument kind, reject/emit | Check the selected method's parameter. |
-| T13 | Typed message result, emit | Run the receiver and require the expected string. |
+| T13 | Typed message result, emit | **Passed**. Sending `title` to the receiver returns `ok`. |
 | T14 | Wrong function return type, refuse | Match the expected and actual return diagnostic. |
 | T15 | Missing protocol requirement, reject/emit | Check presence of the required method. |
 | T16 | Wrong protocol parameter type, reject/emit | Compare parameter types after matching the selector. |
-| T17 | Matching protocol, emit | Run a call on the conforming class. |
+| T17 | Matching protocol, emit | **Passed**. The conforming class receives `set:` and prints the supplied `received` argument. |
 | T18 | Unknown protocol, reject/emit | Reject a missing protocol declaration. |
 | T19 | Zero-argument completion callback, reject/emit | Validate callback arity before job creation. |
 | T20 | Unsupported lambda syntax, refuse | Preserve the unsupported token and position through capture. |
-| T21 | Nested static Number calls, emit | Execute and require 6. |
+| T21 | Nested static Number calls, emit | **Passed**. The two nested `Number.add` calls print `6`. |
 | T22 | Wrong second message label, reject/emit | Resolve the complete selector including the second label. |
 | T23 | Local Result literal, emit | Track both payload and error types through a consumer in OOX-71. |
 | T24 | Unknown static operation, refuse | Include the requested function in the unsupported-call diagnostic. |
 | T25 | Field on a Number, reject/emit | Refuse field reads on scalar receivers. |
-| T26 | Borrowed argument returning an owned copy, emit | Verify the result survives release of the input. |
+| T26 | Borrowed argument returning an owned copy, emit | **Passed**. The result prints `borrowed-value` after the owner returns and 66,000 temporary concatenations force collection. |
 | T27 | Unknown function parameter type, reject/emit | Validate the signature even on an uncalled function. |
 | T28 | Extra protocol label, reject/emit | Require exact protocol selector arity. |
 | T29 | Numeric condition, refuse | Align the condition type diagnostic with Rust. |
@@ -129,14 +160,14 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `186e8a7fe25f85ed5bdccb02e5d8eb76f4bfcb5e325489cf4e06552a8c7b4fac`.
+report SHA-256 `85480a0fe8fce4bab2d920175a7fa869c3f27e4393fd447231c48d517334a512`.
 The native entry emitted bytecode in all 15 move, borrow and scope refusals.
 Eight cases were admitted by both. The lambda syntax failed in both.
 These observations concern admission, independent of whether executing
 the resulting program would trap.
 
 ```sh
-node scripts/compiler-contracts.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c ownership
+node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" ownership
 RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- compiler_rejects_a_borrow compiler_rejects_field_assignment_move compiler_rejects_let_assignment_move compiler_rejects_move_after_use compiler_rejects_mutable_borrow compiler_rejects_passing_a_borrowed compiler_rejects_return_move compiler_rejects_returning_a_borrowed compiler_rejects_storing_a_borrowed compiler_rejects_value_used_after compiler_allows_immutable_borrow borrowed_callbacks_preserve_owners borrowed_owning_fields borrowed_scalars_can_be_copied checked_callbacks_preserve_mutable
 ```
 

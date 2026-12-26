@@ -35,26 +35,26 @@ harness output. Hello, messaging, nested imports and Results use fixed output.
 
 ## Reproduce
 
-Run on a clean checkout with the retained [December build](finish-plan.md#admission-evidence)
-and matching [sweep](next-chats-todo.md#reproduction-and-local-evidence).
-The reference artifacts were built in a fresh tree at `9fa6f45` with these
-production sources. The audit checks all 245 source and linked snapshot
-hashes before invoking the staged compiler. Keep the output outside Git.
+Run on a clean checkout with the [matching build and sweep](next-chats-todo.md#reproduction-and-local-evidence).
+The audit checks all 245 source and linked snapshot hashes before invoking
+the staged compiler. After the string emission fix, all 146 entries retained
+their previous admission, link and execution outcomes. Keep the output
+outside Git.
 
 ```sh
 cargo build --locked --release --manifest-path bootstrap/engine/Cargo.toml
 ./bin/oox build
-out=build/verification/december-entry-admission-9fa6f45
-node scripts/native-application-audit.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c "$out/sweep.json" build/bytecode > "$out/applications.json"
+out=build/verification/compiler-execution-01eda37d
+node scripts/native-application-audit.mjs --local-build build/verified-pipeline-95sLI5 713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3 "$out/sweep.json" build/bytecode > "$out/applications.json"
 node --test scripts/native-application-audit.test.mjs
 ```
 
 | SHA-256 input or report | Digest |
 | --- | --- |
 | Package manifest | `03c9d2b69c4096876ac3be12ff1cb13acefe87911656981ac5769581a2bc9a67` |
-| Entry policy inventory | `ca6401d6c5e4fc779170fbc27a82abaee127b6a719918a931980e737b3263aa2` |
+| Entry policy inventory | `4dc39fa97d7b325af8bb1a318eabfc25738b237441a4d68adbda95953fe5b612` |
 | Application audit script | `1df26cec634d945d1b9c366ad090653be1365cacb32d52dffcfcc7abe2e890f6` |
-| Application report | `50c5f878a2f6ede85d0b584e7c8c2ba0e7aa2043e81a5b725ad164bf0ca0779c` |
+| Application report | `62be1c2c1a6703618155bbb456e5eedcaacfa48f2d581c04f38dee8f84e66bc7` |
 
 ## Entry results
 
