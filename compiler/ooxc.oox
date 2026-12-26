@@ -11086,9 +11086,35 @@ class OxCompiler: CompilerBootstrap {
         return [self firstLiteral: rest];
     }
 
+    // Tokens retain source spelling. Only OOX escapes shared with JSON keep
+    // their backslash in a bytecode string. Consume each pair exactly once.
+    msg bytecodeStringLiteral value: &String -> String {
+        if String.contains(value, "\\") {} else { return String.concat(value, ""); }
+        let cursor = SourceCursor.new(value);
+        let output = TokenBuffer.new();
+        while true {
+            let plain = [cursor takeAsciiWhile: " !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~"];
+            if String.isEmpty(plain) {} else { [output append: plain]; }
+            if [cursor isEmpty] { return [output text]; }
+            let character = [cursor next];
+            if String.equals(character, "\\") {
+                if [cursor isEmpty] {
+                    [output append: character];
+                    return [output text];
+                }
+                character = [cursor next];
+                if String.contains("nrt\"\\", character) {
+                    [output append: "\\"];
+                }
+            }
+            [output append: character];
+        }
+    }
+
     msg bytecodePush literal: &String -> String {
         if String.startsWith(literal, "string ") {
-            let quotedValue = String.concat("\"", String.concat([self stringValue: literal], "\""));
+            let value = [self bytecodeStringLiteral: [self stringValue: literal]];
+            let quotedValue = String.concat("\"", String.concat(value, "\""));
             if self.bytecodeUseConstants {
 
             } else {

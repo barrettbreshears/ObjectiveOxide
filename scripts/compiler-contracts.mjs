@@ -1,5 +1,5 @@
-// Compare front ends without executing submitted programs. A generic stage
-// failure is never credited as a matching diagnostic.
+// Syntax, dispatch and ownership compare front ends. Only execution runs
+// the fixed positive fixtures. A generic stage failure never counts as parity.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { runExecutionContracts } from './compiler-execution.mjs';
 import { stageLocalLauncher } from './native-local-launcher.mjs';
 
 const suites = {
@@ -26,7 +27,8 @@ const suites = {
     ['S11', 'import "lib.oox"; fn main() {}', /not declared in this package boundary/,
       { 'lib.oox': 'fn hidden() {}' }, ['main.oox']],
     ['S12', 'import "a.oox"; import "b.oox"; fn main() { println(shared()); }', null, {
-      'a.oox': 'import "lib.oox";', 'b.oox': 'import "lib.oox";',
+      'a.oox': 'import "lib.oox"; fn left() -> String { return shared(); }',
+      'b.oox': 'import "lib.oox"; fn right() -> String { return shared(); }',
       'lib.oox': 'fn shared() -> String { return "once"; }',
     }],
     ['S13', 'import "lib.oox"; fn main() {}', /lib\.oox:1:\d+:/,
@@ -36,7 +38,7 @@ const suites = {
       { 'lib.oox': 'fn helper() -> Number { return 1; }' }],
     ['S16', Buffer.from([0xff, 0xfe]), /UTF-8|utf-8/],
     ['S17', 'import "../outside.oox"; fn main() {}', /not declared in this package boundary/],
-    ['S18', 'fn main() { println("a\\\\q"); }'],
+    ['S18', String.raw`fn main() { println("a\q"); println("a\\q"); println("\b\f\/\u0041\雪"); }`],
     ['S19', 'import "lib.oox"; fn main() {}', /duplicate top-level symbol/, { 'lib.oox': 'fn main() {}' }],
   ],
   dispatch: [
@@ -56,7 +58,8 @@ const suites = {
     ['T14', 'fn title() -> String { return 1; } fn main() {}', /type mismatch/],
     ['T15', 'protocol P { msg run; } class C: P {} fn main() {}', /run/],
     ['T16', 'protocol P { msg set v: String; } class C: P { msg set v: Number {} } fn main() {}', /set/],
-    ['T17', 'protocol P { msg set v: String; } class C: P { msg set v: String {} } fn main() {}'],
+    ['T17', 'protocol P { msg set v: String; } class C: P { msg set v: String { println(v); } } ' +
+      'fn main() { let c = C; [c set: "received"]; }'],
     ['T18', 'class C: Missing {} fn main() {}', /Missing/],
     ['T19', 'fn notify() {} fn main() { let j = Job.start("x"); [j onComplete: notify]; }', /notify|argument|parameter/],
     ['T20', 'fn main() { let f = |v| v; }', /unexpected character/],
@@ -65,7 +68,12 @@ const suites = {
     ['T23', 'fn main() { let value = Result.ok(1); }'],
     ['T24', 'fn main() { println(Unknown.call()); }', /unknown/i],
     ['T25', 'fn main() { let x = 1; println(x.noField); }', /field|member/i],
-    ['T26', 'fn copy(v: &String) -> String { return String.concat(v, ""); } fn main() { println(copy("q")); }'],
+    // Drop the owner's frame, then exceed the native arena's 65,536 block
+    // descriptors before reading the result. Use heap strings in both calls.
+    ['T26', 'fn copy(v: &String) -> String { return String.concat(v, ""); } ' +
+      'fn make() -> String { let input = String.concat("borrowed", "-value"); return copy(input); } ' +
+      'fn main() { let result = make(); let count = 66000; while Number.isPositive(count) { ' +
+      'String.concat("reclaim", "-space"); count = Number.subtract(count, 1); } println(result); }'],
     ['T27', 'fn bad(v: Missing) {} fn main() {}', /Missing/],
     ['T28', 'protocol P { msg set v: String; } class C: P { msg set v: String extra n: Number {} } fn main() {}', /set/],
     ['T29', 'fn main() { let c = 5; if c { println(c); } }', /Bool/],
@@ -102,8 +110,9 @@ const suites = {
 };
 
 const [, , flag, directory, receipt, suite] = process.argv;
-assert.ok(flag === '--local-build' && process.argv.length === 6 && Object.hasOwn(suites, suite),
-  'usage: compiler-contracts.mjs --local-build directory receipt-sha256 ' + Object.keys(suites).join('|'));
+const names = [...Object.keys(suites), 'execution'];
+assert.ok(flag === '--local-build' && process.argv.length === 6 && names.includes(suite),
+  'usage: compiler-contracts.mjs --local-build directory receipt-sha256 ' + names.join('|'));
 const reference = fileURLToPath(new URL('../bootstrap/engine/target/release/objective-oxide', import.meta.url));
 const sha = data => createHash('sha256').update(data).digest('hex');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'oox-contracts-')));
@@ -124,8 +133,7 @@ function check(cwd, program, args, prefix, definitions) {
   return result.stderr.trim().replaceAll(cwd + '/', '');
 }
 
-try {
-  const launcher = stageLocalLauncher(scratch, directory, receipt);
+function compareFrontEnds(launcher) {
   writeFileSync(join(scratch, 'outside.oox'), 'fn outside() {}');
   const rows = [];
   for (const [id, main, refusal, files = {}, allowed] of suites[suite]) {
@@ -145,7 +153,16 @@ try {
       : native === rust ? 'same refusal' : 'different refusals';
     rows.push({ id, inputsSha256: sha(JSON.stringify({ inputs, paths })), rust, native, functions, outcome });
   }
-  console.log(JSON.stringify({ suite, receipt, referenceSha256: sha(readFileSync(reference)), rows }, null, 2));
+  return rows;
+}
+
+try {
+  const launcher = stageLocalLauncher(scratch, directory, receipt);
+  const rows = suite === 'execution'
+    ? runExecutionContracts({ scratch, launcher, reference, suites })
+    : compareFrontEnds(launcher);
+  const platform = suite === 'execution' ? { platform: process.platform, arch: process.arch } : {};
+  console.log(JSON.stringify({ suite, receipt, referenceSha256: sha(readFileSync(reference)), ...platform, rows }, null, 2));
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

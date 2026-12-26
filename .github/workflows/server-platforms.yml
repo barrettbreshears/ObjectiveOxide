@@ -138,12 +138,17 @@ jobs:
           const report = JSON.parse(readFileSync('build/native-compiler-pipeline-verification.json', 'utf8'));
           const saved = report.localBuildArtifacts;
           assert.equal(saved.retainedExecutablesExecuted, true);
-          for (const name of ['pipeline-inventory', 'pipeline-launcher', 'pipeline-package']) {
+          for (const [name, script, ...args] of [
+            ['compiler-execution', 'compiler-contracts', 'execution'],
+            ['pipeline-inventory', 'native-pipeline-inventory-smoke'],
+            ['pipeline-launcher', 'native-pipeline-launcher-smoke'],
+            ['pipeline-package', 'native-pipeline-package-smoke'],
+          ]) {
             const out = openSync(`build/native-${name}-verification.json`, 'w');
             const err = openSync(`build/native-${name}-verification.err`, 'w');
             try {
-              const result = spawnSync(process.execPath, [`scripts/native-${name}-smoke.mjs`,
-                '--local-build', saved.directory, saved.receiptSha256], {stdio: ['ignore', out, err], timeout: 600000});
+              const result = spawnSync(process.execPath, [`scripts/${script}.mjs`,
+                '--local-build', saved.directory, saved.receiptSha256, ...args], {stdio: ['ignore', out, err], timeout: 600000});
               assert.ifError(result.error);
               assert.equal(result.signal, null);
               assert.equal(result.status, 0);
@@ -204,6 +209,7 @@ jobs:
             build/native-compiler-capture-verification.json
             build/native-compiler-capture-verification.err
             build/native-compiler-pipeline-verification.json
+            build/native-compiler-execution-verification.json
             build/native-pipeline-inventory-verification.json
             build/native-pipeline-inventory-verification.err
             build/native-pipeline-launcher-verification.json
