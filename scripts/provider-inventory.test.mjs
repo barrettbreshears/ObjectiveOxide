@@ -28,7 +28,11 @@ function selectors(source, protocol) {
 function inventory(family, protocols, namespaces, receivers = []) {
   test(family + ' inventory covers public declarations and typed host calls', () => {
     const doc = read('docs/providers/' + family + '.md');
-    assert.equal(manifest.get('owner.' + family), 'platform-providers');
+    const [owner, phase] = ({
+      server: ['server-runtime', '3'],
+    })[family] ?? ['platform-providers', '4'];
+    assert.equal(manifest.get('owner.' + family), owner);
+    assert.equal(manifest.get('removal_phase.' + family), phase);
     assert.ok(doc.includes(manifest.get('contract_harness.' + family)), 'Missing contract harness');
     for (const [file, names] of Object.entries(protocols)) {
       const source = read('stdlib/' + file + '.oox');
@@ -106,4 +110,14 @@ test('file and directory operations agree across the type table, C emitter and i
   const listed = [...read('docs/providers/filesystem.md').matchAll(/^\| `((?:File|Directory)\.\w+)` \|/gm)];
   assert.deepEqual(listed.map(m => m[1]).sort(), typed);
   assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), names), typed);
+});
+
+inventory('server', {
+  http: ['RequestReadable', 'ResponseFactory', 'OutboundHttp', 'Router'],
+  streams: ['StreamReader', 'StreamWriter', 'StreamDelegate'],
+}, ['Api', 'Tcp', 'Response', 'Http'], ['Api', 'Request', 'Response']);
+
+test('the C backend supports the typed TCP operations', () => {
+  const typed = staticCalls.filter(m => m[1] === 'Tcp').map(m => 'Tcp.' + m[2]).sort();
+  assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), ['Tcp']), typed);
 });
