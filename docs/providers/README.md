@@ -9,6 +9,7 @@ work in isolation while the command still uses Rust.
 
 | Family | What to check next |
 | --- | --- |
+| [Filesystem](filesystem.md) | Compare ambient reads, child snapshots and descriptor-bound publication. |
 | [Configuration](configuration.md) | Select profiles and private grants on ordinary commands. |
 | [Database](database.md) | Qualify driver and transaction behavior, then checkout and inventory transitions. |
 | [Time and identifiers](time_random.md) | Repeat grant and OS fault tests through ordinary commands. |
