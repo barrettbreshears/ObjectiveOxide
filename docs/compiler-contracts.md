@@ -122,3 +122,52 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 
 See [Result and try](native-result-gap.md) for propagation and nonliteral
 inference. None of these probes exercises a live job or provider.
+
+## Ownership and control flow (OOX-69)
+
+The [ownership rules](language/types-and-ownership.md) describe moves of
+owned values and aliasing constraints for borrowed ones. On the same source
+snapshot, 15 selected Rust tests passed. The 24 paired probes produced
+report SHA-256 `186e8a7fe25f85ed5bdccb02e5d8eb76f4bfcb5e325489cf4e06552a8c7b4fac`.
+The native entry emitted bytecode in all 15 move, borrow and scope refusals.
+Eight cases were admitted by both. The lambda syntax failed in both.
+These observations concern admission, independent of whether executing
+the resulting program would trap.
+
+```sh
+node scripts/compiler-contracts.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c ownership
+RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- compiler_rejects_a_borrow compiler_rejects_field_assignment_move compiler_rejects_let_assignment_move compiler_rejects_move_after_use compiler_rejects_mutable_borrow compiler_rejects_passing_a_borrowed compiler_rejects_return_move compiler_rejects_returning_a_borrowed compiler_rejects_storing_a_borrowed compiler_rejects_value_used_after compiler_allows_immutable_borrow borrowed_callbacks_preserve_owners borrowed_owning_fields borrowed_scalars_can_be_copied checked_callbacks_preserve_mutable
+```
+
+| Test | Ownership or flow rule and outcome | Single follow-up |
+| --- | --- | --- |
+| B01 | Owning call moves String, reject/emit | Reject the first read after the owning call. |
+| B02 | Local assignment moves String, reject/emit | Mark the original local moved. |
+| B03 | Storing in a field consumes ownership, reject/emit | Propagate the store to the local move state. |
+| B04 | Shared borrow preserves owner, emit | Execute and check the owner after return. |
+| B05 | Shared and exclusive argument alias, reject/emit | Reject the mutable argument while the shared borrow is active. |
+| B06 | Two exclusive aliases, reject/emit | Detect duplicate mutable arguments in one call. |
+| B07 | Two shared aliases, emit | Call with both aliases and verify both reads. |
+| B08 | Returned borrowed string, reject/emit | Prevent the return from outliving the owner. |
+| B09 | Borrow forwarded to owner, reject/emit | Reject the transfer at argument binding. |
+| B10 | Borrow stored in object, reject/emit | Refuse the escaping field write. |
+| B11 | Conditional borrow escape, reject/emit | Preserve borrow origin when joining the conditional assignments. |
+| B12 | Move on true path, reject/emit | Track a possible move across an implicit empty else. |
+| B13 | Move on false path, reject/emit | Track the else-only move after the join. |
+| B14 | Read after returning a moved string, reject/emit | Preserve Rust's diagnostic in unreachable code. |
+| B15 | Number copied, emit | Read both values and compare them. |
+| B16 | Borrowed Number returned by value, emit | Verify the copied number after the call ends. |
+| B17 | Shadowing inside a branch, emit | Check that the outer value is restored after scope exit. |
+| B18 | Move in a zero-trip loop, reject/emit | Match the conservative reference check on loop exit. |
+| B19 | Reinitializing a moved binding, emit | Execute and require the replacement value. |
+| B20 | Sequential mutable borrows, emit | Confirm the first borrow ends at the call boundary. |
+| B21 | Branch local read outside block, reject/emit | Drop branch declarations on exit. |
+| B22 | Named function accesses caller local, reject/emit | Reject implicit capture of a caller binding. |
+| B23 | Return from loop body, emit | Verify the generated jump does not re-enter the loop. |
+| B24 | Unsupported closure with free variable, refuse | Keep the syntax refusal and position. This case supplies no closure lifetime evidence. |
+
+For callbacks, `borrowed_callbacks_preserve_owners_and_reject_owning_targets_before_body`
+and `checked_callbacks_preserve_mutable_nominal_identity_and_reborrow` passed
+in the reference suite. Under OOX-86, repeat the owning-target refusal before
+the callback body and independently check mutable receiver identity across
+a reborrow. Keep both native qualifications open.
