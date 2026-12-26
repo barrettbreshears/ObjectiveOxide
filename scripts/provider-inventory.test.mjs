@@ -33,6 +33,7 @@ function inventory(family, protocols, namespaces, receivers = []) {
   test(family + ' inventory covers public declarations and typed host calls', () => {
     const doc = read('docs/providers/' + family + '.md');
     const [owner, phase] = ({
+      packaging: ['release-engineering', '5'],
       runtime: ['compiler-runtime', '2'],
       server: ['server-runtime', '3'],
     })[family] ?? ['platform-providers', '4'];
@@ -145,4 +146,31 @@ test('runtime value calls have scalar and native dispatch names', () => {
   assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), values), typed);
   assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), ['Process']),
     staticCalls.filter(m => m[1] === 'Process').map(m => 'Process.' + m[2]).sort());
+});
+
+inventory('packaging', {
+  core: ['Package', 'Dependency'],
+  devtools: ['Formatter', 'DiagnosticsReporter', 'LanguageServer'],
+}, []);
+
+test('every bootstrap command is assigned once in the package inventory', () => {
+  const main = read('bootstrap/engine/src/main.rs').match(/^fn main\(\) \{.*?^}/ms)[0];
+  const commands = [...main.matchAll(/(?:if command == "([a-z-]+)"|^        "([a-z-]+)" =>)/gm)]
+    .map(m => m[1] ?? m[2]);
+  const rows = read('docs/providers/packaging.md').split('\n').filter(row => row.startsWith('| CLI |'));
+  const documented = rows.flatMap(row => [...row.split('|')[2].matchAll(/`([a-z-]+)`/g)].map(m => m[1]));
+  assert.deepEqual(documented.sort(), commands.sort());
+});
+
+test('the index links every host ABI family to a named contract harness', () => {
+  const index = read('docs/providers/README.md');
+  for (const key of manifest.keys()) {
+    if (!key.startsWith('owner.')) continue;
+    const family = key.slice('owner.'.length);
+    const path = family === 'compiler' ? '../compiler-contracts.md' : family + '.md';
+    assert.ok(index.includes('](' + path + ')'), 'Missing ' + family + ' inventory');
+    const harness = manifest.get('contract_harness.' + family);
+    assert.ok(read('docs/providers/' + path).includes(harness), 'Missing ' + harness);
+    assert.match(read(harness), /^check /m, 'No checks in ' + harness);
+  }
 });

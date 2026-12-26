@@ -4,6 +4,7 @@ These are observations on the compiler and reference engine at `9fa6f45` on
 macOS arm64. Use the [December producer and compiler hashes](finish-plan.md#admission-evidence).
 Each row names an independent follow-up. The [comparison script](../scripts/compiler-contracts.mjs)
 contains the paired probes. Boundary rows name separate tests. Keep each open until the named evidence exists.
+The phase 1 ABI harness is `harnesses/compiler-bootstrap-package-plan.ooxh`.
 The script reports differences even when all its assertions pass. It checks
 the expected reference decision and records native output without treating a
 known gap as the desired behavior.
@@ -19,7 +20,7 @@ or Linux support.
 
 ```sh
 cargo build --locked --release --manifest-path bootstrap/engine/Cargo.toml
-git diff --exit-code 9fa6f45 -- compiler runtime bootstrap/engine/src oox.pkg
+git diff --exit-code 9fa6f45 -- compiler runtime bootstrap/engine/src oox.pkg ':!bootstrap/engine/src/package_admission_tests.rs'
 shasum -a 256 compiler/ooxc.oox runtime/source-syntax.oox bootstrap/engine/src/{lexer,parser,imports,runtime}.rs
 node scripts/compiler-contracts.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c syntax
 RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- lexer::tests:: parser::tests:: imports::tests:: source_syntax_tests:: compiler_typechecks_import_graph compiler_typechecks_linked_sources compiler_rejects_unlinked_source_symbol

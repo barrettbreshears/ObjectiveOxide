@@ -44,9 +44,28 @@ fn package_admission_graph_profiles_and_repository() {
     assert_eq!(graph["profiles"][1]["settings"]["port"], "5000");
     assert_eq!(graph["settings"]["port"], "3000");
     assert_eq!(graph["secrets"]["token"], "BASE_TOKEN");
-    let repository = accepted(include_str!("../../../oox.pkg"));
+    let manifest = include_str!("../../../oox.pkg");
+    let repository = accepted(manifest);
     assert_eq!(repository["name"], "objective-oxide");
-    assert_eq!(repository["sources"].as_array().unwrap().len(), 233);
+    // Check every repository declaration in order, including its role.
+    // A main directive selects a source and must not add another entry.
+    let mut sources = Vec::new();
+    let mut entries = Vec::new();
+    for line in manifest.lines() {
+        let Some((role, path)) = line.trim().split_once(char::is_whitespace) else {
+            continue;
+        };
+        if matches!(role, "compiler" | "library" | "application" | "example") {
+            let path = path.trim().trim_matches('"');
+            assert_eq!(repository["sourceRoles"][path], role, "{path}");
+            sources.push(path);
+            if matches!(role, "application" | "example") {
+                entries.push(path);
+            }
+        }
+    }
+    assert_eq!(repository["sources"], serde_json::json!(sources));
+    assert_eq!(repository["entrySources"], serde_json::json!(entries));
     for source in ["runtime/source-syntax.oox", "oox-source-collector.oox", "oox-captured-compiler.oox", "oox-captured-bytecode.oox", "oox-compiler-capture.oox"] {
         assert!(repository["sources"].as_array().unwrap().iter().any(|path| path == source));
     }
