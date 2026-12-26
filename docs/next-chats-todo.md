@@ -37,9 +37,10 @@ for the remaining inference gaps.
 - [x] **5. Close one Result/try semantic gap (repeatable).** Local constructors
   with literal payloads now retain the error type for `try`. See the
   [issue #3 cases](native-result-gap.md). Nonliteral payloads remain open.
-- [ ] **6. Inventory remaining compiler conformance gaps.** Produce explicit rows
+- [x] **6. Inventory remaining compiler conformance gaps.** Produce explicit rows
   for required semantic, ownership and diagnostic contracts and missing native
-  application execution. Track each follow-up in the [compiler worklist](compiler-contracts.md).
+  application execution. Track follow-ups in the [compiler worklist](compiler-contracts.md)
+  and [application matrix](native-applications.md).
 - [ ] **7. Close one compiler conformance row (repeatable).** Select one row from
   task 6, implement it and run its meaningful reference/native tests. Requalify
   changed compiler sources through task 4 before declaring the compiler gate done.
