@@ -172,3 +172,12 @@ and `checked_callbacks_preserve_mutable_nominal_identity_and_reborrow` passed
 in the reference suite. Under OOX-86, repeat the owning-target refusal before
 the callback body and independently check mutable receiver identity across
 a reborrow. Keep both native qualifications open.
+
+## Package applications (OOX-70)
+
+The [application worklist](native-applications.md) covers all 146 entries.
+The verified pipeline reproduced all 146 bytecode artifacts. Of those,
+130 lowered to C and linked, including the eight that exceeded the separate
+entry admission budget. The 57 programs executed with fixed expectations
+all matched. Each of the remaining entries has its own execution or lowering
+task. A source check or successful link alone cannot close an execution task.
