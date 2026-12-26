@@ -9,8 +9,8 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The table below records November costs. For the December compiler, use
-the [handoff](#handoff--replace-this-block-after-each-chat) to repeat task 2.
+open. Use the [December sweep](#task-2-on-the-december-compiler) for the
+next task 3 experiment.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -77,53 +77,60 @@ for the remaining inference gaps.
 
 ## Handoff — replace this block after each chat
 
-- Completed task 3 on the compiler with literal Result inference.
-  Compiler SHA-256 `6820e304495e5b8bb6ee055f34addd5f42563c3ea17bf83ae4338c631f4ec5e0`.
-  The staged pipeline passed 112 checks and eight retained executions. The
-  compiler body took 87,637,999 instructions. Reusing the first argument
-  boundary raised that to 88,120,149. See the [experiment history](compiler-experiment-history.md).
-- Next task: repeat task 2 for the current compiler using
-  `build/verified-pipeline-Nnby6A`, receipt SHA-256
-  `37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c`.
-  The sweep below predates literal Result inference.
+### Task 2 on the December compiler
 
-### Task 2 baseline (November 5, 2026)
+The full sweep on the `9fa6f45` compiler and package accepted **138 of 146**
+entries at 80,000,000 instructions on macOS arm64. All eight failures were
+instruction refusals. Eleven graph policy checks passed in each of the normal
+and sanitizer profiles. All eight failed entries completed valid policy reports
+under the separate 400,000,000-instruction diagnostic. These reports cannot
+admit a program or establish linked typechecking.
 
-- Source unchanged: uncommitted worktree on `b3e6bd4`; compiler SHA-256
-  `7c3100a2f3dbcf315f91cdc2ffb4a839a957a419955038f0ebdcbc6fcd71b0f5`; native backend SHA-256
-  `d3a29e7f9d487f9ec44ade69f59b67f73571492b85050427b995bc9553677c08`.
-- Producer: `build/verified-pipeline-zjiKv2`; receipt SHA-256
-  `281348edcd82d61aa64586839de299be8fb99a7c4e52174830df33f54976aea1` (task 1's qualified producer).
-- Exactly one admission sweep: **138/146 accepted**, eight instruction-budget
-  failures, no other failures; 11 graph-policy checks in each normal/sanitizer
-  profile. Entry checks use the normal 80,000,000 instruction limit.
-- Completed costs below are separate **diagnostic-only** measurements at the
-  400,000,000 limit, not admission passes. All eight complete valid policy reports;
-  common input digests match the sweep. Compiler-body cost and both generated C
-  digests exactly reproduce task 1.
+| Entry | Diagnostic instructions | Over budget | Call validation ticks |
+| --- | ---: | ---: | ---: |
+| `compiler-import-lexer-driver.oox` | 82,133,497 | 2,133,497 | 4,708,294 |
+| `compiler-lexer-chunks-driver.oox` | 81,705,650 | 1,705,650 | 4,681,347 |
+| `compiler-linked-policy-driver.oox` | 91,176,704 | 11,176,704 | 5,272,966 |
+| `compiler-return-scan-driver.oox` | 81,876,062 | 1,876,062 | 4,693,153 |
+| `oox-compiler-body.oox` | 87,637,999 | 7,637,999 | 5,039,801 |
+| `oox-compiler-capture.oox` | 95,726,129 | 15,726,129 | 5,401,300 |
+| `oox-native.oox` | 101,173,262 | 21,173,262 | 6,038,245 |
+| `oox-staged-compiler.oox` | 96,179,053 | 16,179,053 | 5,430,670 |
 
-| Failing entry | Completed instructions | Over 80,000,000 |
-| --- | ---: | ---: |
-| `compiler-import-lexer-driver.oox` | 82,979,113 | 2,979,113 |
-| `compiler-lexer-chunks-driver.oox` | 82,491,640 | 2,491,640 |
-| `compiler-linked-policy-driver.oox` | 91,953,520 | 11,953,520 |
-| `compiler-return-scan-driver.oox` | 82,657,439 | 2,657,439 |
-| `oox-compiler-body.oox` | 88,412,912 | 8,412,912 |
-| `oox-compiler-capture.oox` | 96,508,210 | 16,508,210 |
-| `oox-native.oox` | 101,951,810 | 21,951,810 |
-| `oox-staged-compiler.oox` | 96,960,635 | 16,960,635 |
+**Next task 3** targets `compiler-lexer-chunks-driver.oox`. In
+`OxCompiler.bytecodeValidateCalls`, the combined static and function path
+reads the next token with `tokenAt: 0` and then `peek` on the same identifier.
+Test whether sharing that lookahead when the cursor is unchanged reduces the
+81,705,650 baseline. Preserve function-only mode, cursor state, nested calls
+and diagnostic priority. The last column measures exclusive ticks for the
+whole method. It cannot predict savings. [Earlier experiments](compiler-experiment-history.md)
+found regressions from punctuation scanning and reusing argument boundaries.
 
-- One shared cost center: `OxCompiler.bytecodeValidateCalls` and repeated argument
-  traversal. Task 1's matching profile attributes 5,047,209 exclusive ticks to
-  that walker, 1,088,060 to `bytecodeCallArity`, 382,388 to
-  `bytecodeAfterFirstArgument`, and 350,772 to static argument validation.
-  These are function totals, not per-call attribution or predicted savings.
-- History consulted: `compiler-experiment-history.md` and `finish-plan.md`'s
-  static-arity experiments. Receiver/member memo and direct signature comparisons
-  regressed; the outer shared call walk is already integrated.
-- Evidence and exact commands: `build/verification/task2-entry-admission/summary.json`,
-  adjacent `sweep.json`/log, `costs.json`/log and evidence-only `batch-cost.mjs`.
-  Existing profile: `build/verification/task1-checker-baseline/cost.json`.
+### Reproduction and local evidence
 
-Keep this file short and current. Put detailed evidence in the appropriate
-contract document or verification report, not an accumulating chat transcript.
+Use the [December source and producer digests](finish-plan.md#admission-evidence)
+and Node 22.16.0. The driver builds one instrumented checker and runs each
+target in fresh production and diagnostic processes. It preserves the single
+entry report shape. The sweep and diagnostic shared 256 inputs with equal
+hashes. All 261 distinct input hashes matched disk. The body profile and both
+generated C digests reproduced the December baseline exactly. The only change
+among the previous 259 diagnostic inputs was the driver.
+
+```sh
+out=build/verification/december-entry-admission-9fa6f45
+mkdir -p "$out"
+node scripts/native-local-entry-sweep.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c > "$out/sweep.json" 2> "$out/sweep.err"
+node scripts/native-entry-cost-diagnostic.mjs --local-build build/verified-pipeline-Nnby6A 37995f009dc9a35544dd1ee74f819fd6f91c682e6f3e444d52872a4c2d15bf3c \
+  compiler-import-lexer-driver.oox --also-entry compiler-lexer-chunks-driver.oox \
+  --also-entry compiler-linked-policy-driver.oox --also-entry compiler-return-scan-driver.oox \
+  --also-entry oox-compiler-body.oox --also-entry oox-compiler-capture.oox \
+  --also-entry oox-native.oox --also-entry oox-staged-compiler.oox > "$out/costs.json" 2> "$out/costs.err"
+node --test scripts/native-entry-{cost-diagnostic,cost-profile,source-snapshot}.test.mjs scripts/native-frame-profile.test.mjs
+```
+
+| Local file | SHA-256 |
+| --- | --- |
+| `oox.pkg` | `03c9d2b69c4096876ac3be12ff1cb13acefe87911656981ac5769581a2bc9a67` |
+| `scripts/native-entry-cost-diagnostic.mjs` | `317b4ba9483faf17a365cc0a4a9f32c2f2687e4a6019e53c8e44ec2f7f1743ba` |
+| `sweep.json` | `1a0590ac05bc3323c17ec8914c8e3930908b2b3628470055c9f73853fc572780` |
+| `costs.json` | `54fbabb158cd667d51d380690e5216abd38fef79317ea84635e80322d68faf2a` |

@@ -18,12 +18,12 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 All four gates remain open. The December 24 compiler reproduced its bytecode
 and C output in 112 normal and sanitizer checks plus eight retained executions.
-The compiler-body entry failed admission. The most recent complete sweep used
-an older compiler.
+The [December entry sweep](next-chats-todo.md#task-2-on-the-december-compiler)
+admitted 138 of 146 under the unchanged limit. The compiler body still fails.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
-| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Repeat the sweep for the December inputs. Check linked types and execute applications separately. Entry policy checks cover only part of this work. |
+| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Measure one shared lookahead on the lexer chunks driver. Check linked types and execute applications separately. Entry policy checks cover only part of this work. |
 | Runtime and providers | Per-operation source, VM and native parity with refusal, recovery, cancellation and resource tests on Linux and macOS | Use the [provider inventories](providers/README.md) to qualify adapters and integrate grants and profiles into ordinary commands. |
 | Default product | Isolated build, run, test, serve and package lifecycles with assets, grants and tamper checks | The default `bin/oox` still selects Rust. Native images require explicit selection. |
 | Release | Reproducible bundles, complete audit, inventories, provenance and SBOM, clean installs, service/load/soak, fault recovery and upgrade/rollback on all targets | No matching release refresh or platform qualification accompanies this checkpoint. Earlier audit scores apply only to those local bundles. |
@@ -49,12 +49,13 @@ measurement, **7,637,999** above the 80,000,000 limit. The
 
 The November 5 sweep used uncommitted changes on `b3e6bd4`. Checking out that
 commit alone cannot reconstruct the run. It admitted **138/146** entries with
-[eight budget failures](next-chats-todo.md#task-2-baseline-november-5-2026),
-superseding an earlier **141/146** with five failures. Neither fraction
-measures the December compiler. The next step is a full task 2 sweep with
-the December receipt under the unchanged limit.
+eight budget failures, superseding an earlier **141/146** with five failures.
+The [December sweep](next-chats-todo.md#task-2-on-the-december-compiler)
+found the same eight failures at lower costs. The diagnostic driver now
+supports multiple targets per build. Its SHA-256 is the
+only changed input relative to the earlier compiler-body diagnostic.
 
-To compare existing local reports without rerunning the sweep or release audit,
+To compare the local December sweep and diagnostic with the producer,
 run these commands at the repository root. A fresh clone lacks the reports.
 
 ```sh
@@ -64,8 +65,10 @@ shasum -a 256 compiler/ooxc.oox runtime/native-c.oox build/verified-pipeline-Nnb
 node <<'NODE'
 const fs = require('node:fs'), crypto = require('node:crypto')
 const receipt = require('./build/verified-pipeline-Nnby6A/build-receipt.json')
-const cost = require('./build/verification/result-argument-walk/baseline/cost.json')
-for (const inputs of [receipt.proof.inputSha256, cost.inputSha256]) {
+const dir = './build/verification/december-entry-admission-9fa6f45'
+const sweep = require(dir + '/sweep.json')
+const costs = require(dir + '/costs.json')
+for (const inputs of [receipt.proof.inputSha256, sweep.inputSha256, ...costs.map(t => t.inputSha256)]) {
   for (const [path, digest] of Object.entries(inputs)) {
     if (crypto.createHash('sha256').update(fs.readFileSync(path)).digest('hex') !== digest) throw Error(path)
   }
