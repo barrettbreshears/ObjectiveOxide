@@ -1,8 +1,8 @@
 # Runtime and provider operation inventories
 
-The [host ABI](../../runtime/host-abi-v1.manifest) assigns scalar execution to
-`compiler-runtime` in removal phase 2, the server to `server-runtime` in removal phase 3 and platform adapters to
-`platform-providers` in phase 4. The Rust bootstrap still owns the
+The [host ABI](../../runtime/host-abi-v1.manifest) assigns phases 1 and 2 to
+`compiler-runtime`, 3 to `server-runtime`, 4 to `platform-providers` and 5 to
+`release-engineering`. The Rust bootstrap still owns the
 default commands. For each family, compare the public protocol with the
 interpreter, bytecode VM, language `ScalarVm` and generated C. A protocol
 can describe a message with no matching host dispatch. A native helper can
@@ -10,6 +10,7 @@ work in isolation while the command still uses Rust.
 
 | Family | What to check next |
 | --- | --- |
+| [Compiler](../compiler-contracts.md) | Resolve front-end differences and verify each application artifact. |
 | [Runtime](runtime.md) | Qualify value semantics, execution, memory and provider boundaries. |
 | [HTTP server](server.md) | Qualify listener policy, framing, handlers, deadlines, metrics and streaming. |
 | [Filesystem](filesystem.md) | Compare ambient reads, child snapshots and descriptor-bound publication. |
@@ -20,8 +21,9 @@ work in isolation while the command still uses Rust.
 | [Jobs](jobs.md) | Preserve list and summary policy while migrating storage, workers and events. |
 | [Media](media.md) | Exercise upload publication and binary responses through the service. |
 | [Cluster](cluster.md) | Reconcile peer sends, qualify routing and test delegate delivery. |
+| [Packaging](packaging.md) | Qualify source plans, artifacts, editor operations, installation and release checks. |
 
-Each row points to the existing OOX follow-up for integration or qualification.
+Each row points to an OOX follow-up or a local task for integration or qualification.
 Keep working implementations and test them through the relevant entry point.
 A named test identifies coverage to inspect. Each platform section lists the checks
 run for that family. Shared checks appear below. The [finish plan](../finish-plan.md)
@@ -32,10 +34,11 @@ tracks the broader release gates.
 These inventories use the source tree from `526dd3c` on macOS arm64. The
 documentation and inventory tests can change independently of the runtime.
 Compare the shared inputs with the digests below and check each family's
-additional files against that commit before reusing observations.
+additional files against that commit before reusing observations. The
+comparison excludes the packaging regression test updated in OOX-83.
 
 ```sh
-git diff --exit-code 526dd3c -- runtime stdlib bootstrap/engine/src harnesses compiler examples fixtures
+git diff --exit-code 526dd3c -- runtime stdlib bootstrap/engine/src harnesses compiler examples fixtures ':!bootstrap/engine/src/package_admission_tests.rs'
 shasum -a 256 runtime/host-abi-v1.manifest bootstrap/engine/src/runtime.rs runtime/scalar-vm.oox runtime/native-c.oox
 node --test scripts/provider-inventory.test.mjs
 ```

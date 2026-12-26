@@ -43,7 +43,7 @@ for the remaining inference gaps.
 - [ ] **7. Close one compiler conformance row (repeatable).** Select one row from
   task 6, implement it and run its meaningful reference/native tests. Requalify
   changed compiler sources through task 4 before declaring the compiler gate done.
-- [ ] **8. Create the runtime operation checklist.** Start from
+- [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
   platform evidence. Stop after the inventory; no provider implementation.
