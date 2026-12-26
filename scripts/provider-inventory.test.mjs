@@ -11,7 +11,9 @@ const runtime = read('bootstrap/engine/src/runtime.rs');
 const staticSignatures = runtime.match(/^fn infer_static_call_type\(.*?^}/ms)[0];
 const messageSignatures = runtime.match(/^fn infer_message_type\(.*?^}/ms)[0];
 const staticCalls = [...staticSignatures.matchAll(/"(\w+)\.(\w+)"/g)];
-const messages = [...messageSignatures.matchAll(/\("(\w+)",\s*"([\w:]+)"\)/g)];
+const messages = [...messageSignatures.matchAll(/\("(\w+)",\s*((?:"[\w:]+"\s*\|\s*)*"[\w:]+")\)/g)]
+  .flatMap(([, receiver, names]) => [...names.matchAll(/"([\w:]+)"/g)]
+    .map(([, name]) => ({ receiver, name })));
 
 // The standard library spells the first label before the parameter name,
 // then gives each subsequent parameter an explicit label.
@@ -20,8 +22,10 @@ function selectors(source, protocol) {
   assert.ok(block, 'Missing protocol ' + protocol);
   return block[1].split(';').filter(row => row.trim()).map(row => {
     const [, name, parameters] = row.trim().match(/^msg (\w+)(.*)$/s);
-    const labels = [...parameters.matchAll(/(?:(\w+)\s+)?\w+:\s*&?\w+/g)];
-    return name + labels.map(([_, label], i) => i ? label + ':' : ':').join('');
+    // A bare colon after the selector declares one implicit "value" parameter.
+    if (parameters.trimStart().startsWith(':')) return name + ':';
+    const labels = [...parameters.matchAll(/(?:(\w+)\s+)?(\w+):\s*&?\w+/g)];
+    return name + labels.map(([, label, param], i) => i ? (label ?? param) + ':' : ':').join('');
   }).sort();
 }
 
@@ -29,6 +33,7 @@ function inventory(family, protocols, namespaces, receivers = []) {
   test(family + ' inventory covers public declarations and typed host calls', () => {
     const doc = read('docs/providers/' + family + '.md');
     const [owner, phase] = ({
+      runtime: ['compiler-runtime', '2'],
       server: ['server-runtime', '3'],
     })[family] ?? ['platform-providers', '4'];
     assert.equal(manifest.get('owner.' + family), owner);
@@ -53,9 +58,9 @@ function inventory(family, protocols, namespaces, receivers = []) {
     // Compare typed receiver selectors separately. A dispatch spelling can
     // differ from the protocol, as it does for direct sends to a Peer.
     for (const name of receivers) {
-      const calls = messages.filter(m => m[1] === name);
+      const calls = messages.filter(m => m.receiver === name);
       assert.ok(calls.length, 'Missing typed receiver ' + name);
-      for (const [, , selector] of calls) {
+      for (const { name: selector } of calls) {
         assert.ok(doc.includes('`' + selector + '`'), 'Missing ' + name + ' selector ' + selector);
       }
     }
@@ -120,4 +125,24 @@ inventory('server', {
 test('the C backend supports the typed TCP operations', () => {
   const typed = staticCalls.filter(m => m[1] === 'Tcp').map(m => 'Tcp.' + m[2]).sort();
   assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), ['Tcp']), typed);
+});
+
+const values = ['Result', 'Runtime', 'Number', 'String', 'Bytes', 'Json',
+  'TokenBuffer', 'SourceCursor', 'TokenCursor'];
+inventory('runtime', {
+  core: ['StringFactory', 'NumberValidator', 'TokenBuffer', 'TokenBufferFactory',
+    'SourceCursor', 'SourceCursorFactory', 'TokenCursor', 'TokenCursorFactory',
+    'Runnable', 'Describable'],
+  json: ['JsonFactory', 'JsonReadable', 'JsonWritable'],
+  security: ['AuditTrail'],
+}, [...values, 'Process', 'Compiler', 'Audit'], ['Json', 'TokenBuffer', 'SourceCursor', 'TokenCursor']);
+
+test('runtime value calls have scalar and native dispatch names', () => {
+  const typed = staticCalls.filter(m => values.includes(m[1])).map(m => m[1] + '.' + m[2]).sort();
+  const scalar = [...read('runtime/scalar-vm.oox').matchAll(/String\.equals\(target, "(\w+)\.(\w+) \d+"\)/g)];
+  const supported = scalar.filter(m => values.includes(m[1])).map(m => m[1] + '.' + m[2]);
+  assert.deepEqual([...new Set(supported)].sort(), typed);
+  assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), values), typed);
+  assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), ['Process']),
+    staticCalls.filter(m => m[1] === 'Process').map(m => 'Process.' + m[2]).sort());
 });

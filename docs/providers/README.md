@@ -1,7 +1,7 @@
 # Runtime and provider operation inventories
 
-The [host ABI](../../runtime/host-abi-v1.manifest) assigns the server to
-`server-runtime` in removal phase 3 and platform adapters to
+The [host ABI](../../runtime/host-abi-v1.manifest) assigns scalar execution to
+`compiler-runtime` in removal phase 2, the server to `server-runtime` in removal phase 3 and platform adapters to
 `platform-providers` in phase 4. The Rust bootstrap still owns the
 default commands. For each family, compare the public protocol with the
 interpreter, bytecode VM, language `ScalarVm` and generated C. A protocol
@@ -10,6 +10,7 @@ work in isolation while the command still uses Rust.
 
 | Family | What to check next |
 | --- | --- |
+| [Runtime](runtime.md) | Qualify value semantics, execution, memory and provider boundaries. |
 | [HTTP server](server.md) | Qualify listener policy, framing, handlers, deadlines, metrics and streaming. |
 | [Filesystem](filesystem.md) | Compare ambient reads, child snapshots and descriptor-bound publication. |
 | [Configuration](configuration.md) | Select profiles and private grants on ordinary commands. |
