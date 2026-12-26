@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { imageSources, verifyCompilerImage } from './native-compiler-image.mjs';
+import { stageLocalLauncher } from './native-local-launcher.mjs';
 
-assert.equal(process.argv.length, 3, 'usage: node native-time-random-smoke.mjs <native-image>');
-const image = resolve(process.argv[2]);
-const manifest = verifyCompilerImage(image);
-for (const path of imageSources) assert.deepEqual(readFileSync(join(image, 'src', path)),
-  readFileSync(new URL('../' + path, import.meta.url)), 'stale image: ' + path);
+const local = process.argv[2] === '--local-build';
+assert.equal(process.argv.length, local ? 5 : 3,
+  'usage: node native-time-random-smoke.mjs <native-image> | --local-build directory receipt-sha256');
+function installedLauncher(image) {
+  const manifest = verifyCompilerImage(image);
+  for (const path of imageSources) assert.deepEqual(readFileSync(join(image, 'src', path)),
+    readFileSync(new URL('../' + path, import.meta.url)), 'stale image: ' + path);
+  return join(image, manifest.commandEntrypoint);
+}
+let launcher;
 const scratch = mkdtempSync(join(tmpdir(), 'oxide-time-random-'));
 const env = { PATH: '/usr/bin:/bin', ASAN_OPTIONS: 'symbolize=0', UBSAN_OPTIONS: 'halt_on_error=1' };
 function invoke(command, args) {
@@ -28,7 +35,7 @@ let compiled = 0, rejected = 0, faultCases = 0;
 function compile(source) {
   const input = join(scratch, `input-${compiled++}.oox`);
   writeFileSync(input, source);
-  return run(join(image, manifest.commandEntrypoint), ['compile', input, '--resource-profile', 'compiler']);
+  return run(launcher, ['compile', input, '--resource-profile', 'compiler']);
 }
 function build(c, sanitized) {
   const path = join(scratch, 'case.c'), binary = join(scratch, 'case');
@@ -49,6 +56,8 @@ function replaceOnce(text, from, to) {
 }
 const grants = ['--time-random', 'system', 'system'];
 try {
+  launcher = local ? stageLocalLauncher(scratch, process.argv[3], process.argv[4])
+    : installedLauncher(resolve(process.argv[2]));
   const fixtureSource = readFileSync(new URL('../fixtures/time-random.oox', import.meta.url), 'utf8');
   const fixture = compile(fixtureSource);
   const clock = compile('fn main() { println(Clock.now()); }');
@@ -124,7 +133,7 @@ try {
   }
   for (const [expression, diagnostic] of [['Clock.now(1)', 'Clock.now expects 0 arguments'], ['Id.new(1)', 'Id.new expects 0 arguments']]) {
     const path = join(scratch, 'invalid.oox'); writeFileSync(path, `fn main() { ${expression}; }`);
-    const result = invoke(join(image, manifest.commandEntrypoint), ['compile', path, '--resource-profile', 'compiler']);
+    const result = invoke(launcher, ['compile', path, '--resource-profile', 'compiler']);
     assert.equal(result.status, 1); assert.equal(result.stdout.length, 0);
     assert.ok(result.stderr.toString().includes(diagnostic), result.stderr.toString());
   }
@@ -132,18 +141,31 @@ try {
   for (const [artifact, diagnostic] of [[ir, 'requires capability time_random'],
     [ir.replace('entry main', 'capability time_random\ncapability time_random\nentry main'), 'duplicate capability time_random']]) {
     const path = join(scratch, 'invalid.ooxbc'); writeFileSync(path, artifact);
-    const result = invoke(join(image, manifest.commandEntrypoint), ['lower', path, '--resource-profile', 'compiler']);
+    const result = invoke(launcher, ['lower', path, '--resource-profile', 'compiler']);
     assert.equal(result.status, 1); assert.equal(result.stdout.length, 0);
-    assert.ok(result.stderr.toString().includes(diagnostic), result.stderr.toString());
+    if (local) {
+      // The pipeline exposes a generic envelope error. Check the exact
+      // diagnostic on the same digest-bound backend input as well.
+      assert.match(result.stderr.toString(), /native-error: invalid native backend output/);
+      const digest = createHash('sha256').update(artifact).digest('hex');
+      const output = run(join(scratch, 'bin/oox-backend'), ['--resource-profile', 'compiler',
+        '--config', 'native.input', 'invalid.ooxbc', '--config', 'native.expected_sha256', digest,
+        '--source', 'invalid.ooxbc', path]);
+      assert.ok(output.startsWith('compiler-error\n') && output.includes(diagnostic), output);
+    } else {
+      assert.ok(result.stderr.toString().includes(diagnostic), result.stderr.toString());
+    }
   }
   const runnable = join(scratch, 'application.oox');
   writeFileSync(runnable, fixtureSource);
-  assert.equal(run(join(image, manifest.commandEntrypoint), ['run', runnable,
+  assert.equal(run(launcher, ['run', runnable,
     '--resource-profile', 'compiler', '--', ...grants]), 'time/random checks passed\n');
-  const wrongBoundary = invoke(join(image, manifest.commandEntrypoint), ['run', runnable, ...grants]);
-  assert.equal(wrongBoundary.status, 64);
+  const wrongBoundary = invoke(launcher, ['run', runnable, ...grants]);
+  assert.equal(wrongBoundary.status, local ? 1 : 64);
+  if (local) assert.match(wrongBoundary.stderr.toString(), /compiler options must be configuration grants/);
   assert.equal(wrongBoundary.stdout.length, 0);
   console.log(JSON.stringify({ normalAndSanitized: true, faultCases, runtimeRejections: rejected, compilerRejections: 4,
-    ownedIdentifiersAcrossCollection: true, grantsSeparated: true, installedRunVerified: true,
+    ownedIdentifiersAcrossCollection: true, grantsSeparated: true, installedRunVerified: !local,
+    ...(local ? { localPipelineRunVerified: true, receiptSha256: process.argv[4] } : {}),
     rustLauncherInvoked: false, productionHostMigrated: false }));
 } finally { rmSync(scratch, { recursive: true, force: true }); }
