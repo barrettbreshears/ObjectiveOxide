@@ -90,3 +90,20 @@ inventory('cluster', {
   cluster: ['ServiceDiscovery', 'ServerPeer', 'DistributedJobDelegate'],
   http: ['ServerPeerDelegate'],
 }, ['Service'], ['Peer']);
+
+inventory('filesystem', {}, ['File', 'Directory']);
+
+// The native emitter compares exact call targets. Require the audit to
+// account for additions on either side, including native-only operations.
+function emittedCalls(source, namespaces) {
+  return [...new Set([...source.matchAll(/String\.equals\(target, "(\w+)\.(\w+)"\)/g)]
+    .filter(m => namespaces.includes(m[1])).map(m => m[1] + '.' + m[2]))].sort();
+}
+
+test('file and directory operations agree across the type table, C emitter and inventory', () => {
+  const names = ['File', 'Directory'];
+  const typed = staticCalls.filter(m => names.includes(m[1])).map(m => m[1] + '.' + m[2]).sort();
+  const listed = [...read('docs/providers/filesystem.md').matchAll(/^\| `((?:File|Directory)\.\w+)` \|/gm)];
+  assert.deepEqual(listed.map(m => m[1]).sort(), typed);
+  assert.deepEqual(emittedCalls(read('runtime/native-c.oox'), names), typed);
+});
