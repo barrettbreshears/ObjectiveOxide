@@ -4,7 +4,7 @@ import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {systemCompiler} from './native-system-compiler.mjs';
+import {compilerToolPrefix,systemCompiler} from './native-system-compiler.mjs';
 import {readCheckedFile} from './checked-file-read.mjs';
 import {loadPipelineImagePayloads} from './native-pipeline-image-payloads.mjs';
 import {checkedPackagePlan,packageArtifactName,packageArtifactFromCli,packageSourceByteLimit,packageSourceCountLimit,checkPackagePlanCoverage,verifyNativePackageReceipts,hashPackageBytes as hash} from './native-pipeline-package-artifacts.mjs';
@@ -73,7 +73,7 @@ try{
    const sanitizedSource=join(scratch,'coordinator-sanitized.c'),sanitizedProgram=join(scratch,'coordinator-sanitized');
    // Keep the child environment empty without external symbolizer startup warnings.
    fs.writeFileSync(sanitizedSource,Buffer.concat([lowered.stdout,Buffer.from('\nconst char *__asan_default_options(void){return "symbolize=0";}\n')]),{mode:0o600});
-   verify();const instrumented=spawnSync(systemCompiler(),['-std=c11','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer',sanitizedSource,'-o',sanitizedProgram,
+   verify();const instrumented=spawnSync(systemCompiler(),['-std=c11',...compilerToolPrefix(),'-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer',sanitizedSource,'-o',sanitizedProgram,
     ...(process.platform==='linux'&&lowered.stdout.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])],{cwd:scratch,env:{},timeout:240000,maxBuffer:1048576});verify();
    assert.ifError(instrumented.error);assert.equal(instrumented.status,0,instrumented.stderr.toString());assert.equal(instrumented.signal,null);assert.equal(instrumented.stdout.length,0);assert.equal(instrumented.stderr.length,0);
    const sanitizedWork=join(scratch,'sanitized-work');fs.mkdirSync(sanitizedWork,{mode:0o700});

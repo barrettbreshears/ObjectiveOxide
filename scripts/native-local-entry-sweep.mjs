@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {loadPipelineImagePayloads} from './native-pipeline-image-payloads.mjs';
 import {readCheckedFile} from './checked-file-read.mjs';
-import {systemCompiler} from './native-system-compiler.mjs';
+import {compilerToolPrefix,systemCompiler} from './native-system-compiler.mjs';
 import {classifyEntryAttempt} from './native-package-entry-attempt.mjs';
 import {entryInventoryDigest,verifyEntryResults} from './native-package-entry-results.mjs';
 import {parseUniqueJson} from './unique-json.mjs';
@@ -44,17 +44,17 @@ try{
   const c=run('/bin/sh',[join(bin,'oox'),'--project-root',project,'compile',join(project,entry)]);
   assert.ok(c.toString().startsWith('#define _POSIX_C_SOURCE 200809L\n'));
   const path=join(scratch,entry+'.c'),exe=join(scratch,entry);writeFileSync(path,c);
-  run(systemCompiler(),['-std=c11','-O2',path,'-o',exe,...(process.platform==='linux'?['-lcrypto']:[])]);binaries.push(exe);
+  run(systemCompiler(),['-std=c11',...compilerToolPrefix(),'-O2',path,'-o',exe,...(process.platform==='linux'?['-lcrypto']:[])]);binaries.push(exe);
   if((profileGraph&&entry==='oox-package-entries.oox')||(profileEntry&&entry==='oox-package-entry-check.oox')){
    profileArtifact=run('/bin/sh',[join(bin,'oox'),'--project-root',project,'bytecode',join(project,entry)]).toString();
    profileC=instrumentNativeFrames(c.toString());const traced=join(scratch,'profile.c');profileBinary=join(scratch,'profile');writeFileSync(traced,profileC);
-   run(systemCompiler(),['-std=c11','-O2',traced,'-o',profileBinary,...(process.platform==='linux'?['-lcrypto']:[])]);
+   run(systemCompiler(),['-std=c11',...compilerToolPrefix(),'-O2',traced,'-o',profileBinary,...(process.platform==='linux'?['-lcrypto']:[])]);
   }
  }
  stage='graph-policy-checks';
  for(const sanitized of [false,true]){
   const executable=sanitized?join(scratch,'entries-sanitized'):binaries[0];
-  if(sanitized)run(systemCompiler(),['-std=c11','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all',join(scratch,'oox-package-entries.oox.c'),'-o',executable,...(process.platform==='linux'?['-lcrypto']:[])]);
+  if(sanitized)run(systemCompiler(),['-std=c11',...compilerToolPrefix(),'-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all',join(scratch,'oox-package-entries.oox.c'),'-o',executable,...(process.platform==='linux'?['-lcrypto']:[])]);
   const checks=checkEntryGraphPolicy((text,files,next=null)=>{
    const input=join(scratch,'policy-manifest'),again=join(scratch,'policy-again');writeFileSync(input,text);if(next!==null)writeFileSync(again,next);
    const grants=Object.entries(files).flatMap(([p,b],i)=>{const f=join(scratch,'policy-'+i);writeFileSync(f,b);return ['--source',p,f];});

@@ -61,8 +61,9 @@ fn compiler_message_scope_native_profiles_preserve_return_diagnostics_and_reuse(
         for sanitized in [false,true] {
             let binary=dir.join("test");let mut cc=std::process::Command::new("cc");cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
             if sanitized {cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]);}
+            cc.arg(dir.join("test.c")).arg("-o").arg(&binary);
             if cfg!(target_os="linux") && code.contains("#define OOX_LINK_CRYPTO 1\n") {cc.arg("-lcrypto");}
-            let built=cc.arg(dir.join("test.c")).arg("-o").arg(&binary).output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+            let built=cc.output().unwrap();assert!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
             let result=std::process::Command::new(&binary).args(["--resource-profile","compiler","--config","input","input","--source","input"]).arg(dir.join("input")).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();
             assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(result.stderr.is_empty());assert_eq!(result.stdout,b"ok\n");
             eprintln!("native message scope sanitized={sanitized} source_cases={}",cases.len());

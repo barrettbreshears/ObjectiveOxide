@@ -228,8 +228,9 @@ fn scalar_binary_bytes_native_profiles() {
             let mut cc = std::process::Command::new("cc");
             cc.args(["-std=c11", if sanitized {"-O1"} else {"-O2"}]);
             if sanitized { cc.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]); }
+            cc.arg(&path).arg("-o").arg(&binary);
             if cfg!(target_os="linux") { cc.arg("-lcrypto"); }
-            let built = cc.arg(&path).arg("-o").arg(&binary).output().unwrap();
+            let built = cc.output().unwrap();
             assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
             for (index, (_, expected)) in cases.iter().enumerate() {
                 let result = std::process::Command::new(&binary).args(["--config", "test.case", &index.to_string()]).env_clear().env("ASAN_OPTIONS", "symbolize=0").env("UBSAN_OPTIONS", "halt_on_error=1").output().unwrap();

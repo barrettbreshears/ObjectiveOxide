@@ -30,7 +30,7 @@ and [report vulnerabilities privately](SECURITY.md).
 
 Use macOS or Linux with Git, stable Rust (2024 edition), Cargo and a C toolchain.
 On macOS, the Xcode command line tools provide the compiler. On Ubuntu, install
-`build-essential`, `pkg-config` and `libssl-dev`. The core checks need no model
+`build-essential`, `pkg-config`, `libssl-dev` and `libsqlite3-dev`. The core checks need no model
 weights, API keys, external services or installation of Objective Oxide.
 
 [Fork the repository](https://github.com/barrettbreshears/ObjectiveOxide/fork).
@@ -68,8 +68,11 @@ harnesses in [oox.pkg](oox.pkg). Update user-facing docs with behavior changes.
 | Change | Additional checks |
 | --- | --- |
 | Language or runtime | `./bin/oox test` runs the package harnesses and source bootstrap. Allow time for native and VM tests. |
-| Rust bootstrap | `RUST_MIN_STACK=16777216 cargo test --locked --manifest-path bootstrap/engine/Cargo.toml` (append a test name to focus it). |
+| Rust bootstrap | `RUST_MIN_STACK=16777216 RUST_TEST_THREADS=2 cargo test --locked --release --manifest-path bootstrap/engine/Cargo.toml` (append a test name to focus it). |
 | Native tooling | Use Node.js 22 and the matching test, e.g. `node --test scripts/native-entry-cost-profile.test.mjs`. |
+
+The **Server platforms** workflow runs the optimized bootstrap with two test
+threads so compiler workloads have CPU time for C builds and sanitizer checks.
 
 After the Cargo build, you can run `./bin/oox test` directly in a fresh clone.
 It prepares a test compiler from `compiler/ooxc.oox` for the child VM and lexer
@@ -83,12 +86,12 @@ The focused command uses the compiler from `./bin/oox build` if present.
 Otherwise it prepares the test compiler. Use `./bin/oox test` to check source
 changes without replacing a previous build.
 
-**Known baseline issues** include compiler test failures and existing
-`./bin/oox fmt --check` differences. Compare failures with the same command on
-the base commit and report any difference. Avoid reformatting unrelated files.
+**Known baseline issues** include existing `./bin/oox fmt --check` differences.
+Compare failures with the same command on the base commit and report any
+difference. Avoid reformatting unrelated files.
 `./bin/oox doctor` and `release` require [local ONNX assets](docs/onnx-image-backend.md)
 that a clean clone lacks. The broader [Server platforms workflow](.github/workflows/server-platforms.yml)
-tracks platform and release checks separately. A core pass alone cannot
+collects native evidence before these release checks. A core pass alone cannot
 establish production readiness.
 
 ## Open a pull request

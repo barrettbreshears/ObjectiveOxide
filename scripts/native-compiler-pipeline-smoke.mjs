@@ -5,7 +5,7 @@ import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {systemCompiler} from './native-system-compiler.mjs';
+import {compilerToolPrefix,systemCompiler} from './native-system-compiler.mjs';
 import {readCheckedFile} from './checked-file-read.mjs';
 import {retainPipelineBuild,verifyPipelineBuild} from './native-pipeline-build-artifacts.mjs';
 
@@ -28,7 +28,7 @@ function project(name,files){const dir=join(scratch,name);mkdirSync(dir,{mode:0o
 function build(name,c,sanitized=false){
  const source=join(scratch,name+'.c'),binary=join(scratch,name);
  const actual=sanitized?Buffer.from(c.toString().replace('int main(int argc,char **argv){','int main(int argc,char **argv){struct sigaction initial={0};initial.sa_handler=SIG_DFL;sigemptyset(&initial.sa_mask);if(sigaction(SIGINT,&initial,NULL)||sigaction(SIGTERM,&initial,NULL))return 99;')):c;
- writeFileSync(source,actual);run(systemCompiler(),['-std=c11',sanitized?'-O1':'-O2',...(sanitized?['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']:[]),source,'-o',binary,...(process.platform==='linux'&&c.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])]);return binary;
+ writeFileSync(source,actual);run(systemCompiler(),['-std=c11',...compilerToolPrefix(),sanitized?'-O1':'-O2',...(sanitized?['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']:[]),source,'-o',binary,...(process.platform==='linux'&&c.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])]);return binary;
 }
 try{
  const seed=build('seed',inputs.get('build/native-compiler.c')),emitter=build('emitter',inputs.get('build/native-driver.c'));
@@ -57,7 +57,7 @@ try{
  for(const f of fixtures){f.ir=compile(f.entry,Object.keys(f.files),f.dir);if(!f.semantic)f.c=lower(f.name,f.ir);}
  const results=[],retainedUnits={};
  const forged=join(scratch,'forged.ooxbc');writeFileSync(forged,fixtures[1].ir);
- function wrapper(name,action,real){const binary=join(scratch,name);run(systemCompiler(),['-std=c11','-O2','-DACTION='+action,'-DREAL_TOOL='+JSON.stringify(real),'-DFORGED_INPUT='+JSON.stringify(forged),join(root,'scripts/compiler-pipeline-fixture.c'),'-o',binary]);return binary;}
+ function wrapper(name,action,real){const binary=join(scratch,name);run(systemCompiler(),['-std=c11',...compilerToolPrefix(),'-O2','-DACTION='+action,'-DREAL_TOOL='+JSON.stringify(real),'-DFORGED_INPUT='+JSON.stringify(forged),join(root,'scripts/compiler-pipeline-fixture.c'),'-o',binary]);return binary;}
  const attacks=[];
  for(const [stage,action]of [['capture',1],['body',2],['body',3],['capture',4],['capture',5],['capture',6],['capture',7],['body',4],['body',5],['body',6],['body',7]])attacks.push({stage,action,binary:wrapper(stage+'-attack-'+action,action,units[stage].binary)});
  const receiptAttacks=[...attacks.filter(a=>a.action!==3),{stage:'body',action:12,binary:wrapper('receipt-body-oversized',12,units.body.binary)}];

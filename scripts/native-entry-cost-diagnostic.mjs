@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {loadPipelineImagePayloads} from './native-pipeline-image-payloads.mjs';
-import {systemCompiler} from './native-system-compiler.mjs';
+import {compilerToolPrefix,systemCompiler} from './native-system-compiler.mjs';
 import {parseUniqueJson} from './unique-json.mjs';
 import {verifyEntryResults} from './native-package-entry-results.mjs';
 import {instrumentNativeFrames,instrumentNativeCallerTicks,readNativeFrameProfile,readNativeCallerProfile} from './native-frame-profile.mjs';
@@ -55,7 +55,7 @@ function run(executable,args,timeout){const r=execute(executable,args,timeout);a
 // Instrumented C optimization may be slow on a busy host. This is a build
 // deadline only; entry execution deadlines and instruction budgets stay fixed.
 const cBuildTimeout=600000;
-const nativeBuildFlags=['-std=c11','-O2',...(options.noInlineBuild?['-fno-inline-functions']:[])];
+const nativeBuildFlags=['-std=c11','-O2',...compilerToolPrefix(),...(options.noInlineBuild?['-fno-inline-functions']:[])];
 let diagnosticCompleted=false;
 try{
  capture('scripts/native-entry-source-snapshot.mjs');

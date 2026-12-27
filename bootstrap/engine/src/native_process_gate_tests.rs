@@ -547,6 +547,10 @@ static void gate_test_reaper_unchanged(void){{
     ((observed.sa_flags^gate_test_expected_reaper.sa_flags)&SA_NOCLDWAIT))_Exit(93);
  int status;errno=0;
  if(waitpid(-1,&status,WNOHANG)!=-1||errno!=ECHILD)_Exit(94);
+ // LeakSanitizer forks a child on Linux after user exit handlers. Restore
+ // normal reaping only after verifying the native host left SIGCHLD intact.
+ struct sigaction reset={{0}};reset.sa_handler=SIG_DFL;sigemptyset(&reset.sa_mask);
+ if(sigaction(SIGCHLD,&reset,NULL))_Exit(98);
 }}
 int main(int argc,char **argv){{
  struct sigaction initial={{0}};initial.sa_handler=SIG_DFL;sigemptyset(&initial.sa_mask);

@@ -138,15 +138,11 @@ fn check_signature_driver(entry: &str, driver: &str, data: &str, label: &str) {
                 "-fno-omit-frame-pointer",
             ]);
         }
+        cc.arg(dir.join("test.c")).arg("-o").arg(&binary);
         if cfg!(target_os = "linux") && code.contains("#define OOX_LINK_CRYPTO 1\n") {
             cc.arg("-lcrypto");
         }
-        let built = cc
-            .arg(dir.join("test.c"))
-            .arg("-o")
-            .arg(&binary)
-            .output()
-            .unwrap();
+        let built = cc.output().unwrap();
         assert!(
             built.status.success(),
             "{}",
