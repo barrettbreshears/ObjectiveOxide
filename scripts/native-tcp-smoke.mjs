@@ -462,10 +462,16 @@ export function serveWireCases() {
 }
 
 async function verifyServeCommand(launcher, source, compilerOptions, cwd, signal) {
-  const server = await startServer([launcher, 'serve', source, ...compilerOptions, '--'], cwd);
+  return verifyServeProgram([launcher, 'serve', source, ...compilerOptions, '--'], cwd, signal,
+    signal === 'SIGINT' ? 130 : 143);
+}
+
+async function verifyServeProgram(program, cwd, signal, expectedStatus) {
+  const server = await startServer(program, cwd);
   let socket;
   try {
     const cases = serveWireCases();
+    const responses = [];
     for (const [method, path, expected] of cases) {
       socket = await connect(server.port);
       const parts = [];
@@ -477,18 +483,21 @@ async function verifyServeCommand(launcher, source, compilerOptions, cwd, signal
       });
       socket.end(`${method} ${path} HTTP/1.1\r\nHost:localhost\r\n\r\n`);
       await received;
-      assert.deepEqual(Buffer.concat(parts), Buffer.from(expected));
+      const bytes = Buffer.concat(parts);
+      assert.deepEqual(bytes, Buffer.from(expected));
+      responses.push(bytes);
       socket = undefined;
     }
     server.child.kill(signal);
     const result = await server.closed;
     assert.equal(result.signal, null);
-    assert.equal(result.status, signal === 'SIGINT' ? 130 : 143, result.stderr);
+    assert.equal(result.status, expectedStatus, result.stderr);
     assert.equal(result.stderr, '');
     assert.equal(result.stdout.split('\n').slice(1).join('\n'), `stopped\n${cases.length}\n${cases.length}\n0\n`);
     const rebound = createServer();
     await new Promise((resolve, reject) => { rebound.once('error', reject); rebound.listen(server.port, '127.0.0.1', resolve); });
     await new Promise((resolve, reject) => rebound.close(error => error ? reject(error) : resolve()));
+    return Buffer.concat(responses);
   } finally {
     socket?.destroy();
     if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');
@@ -496,7 +505,22 @@ async function verifyServeCommand(launcher, source, compilerOptions, cwd, signal
   }
 }
 
-async function exchange(program, cwd, chunks, response, { deadline = 1000, halfClose = false, idle = false, env = {}, grants = [] } = {}) {
+// Run the audit's actual linked binary. Both grants are loopback-only and
+// request an ephemeral port. The regular smoke tests use the same wire bytes.
+export async function verifyNativeApplicationHttp(entry, executable, cwd) {
+  if (entry === 'runtime/native-server.oox') {
+    // The service returns normally after draining. The launcher translates
+    // that exit to a signal status only for its own callers.
+    return verifyServeProgram([executable, '--resource-profile', 'service'], cwd, 'SIGTERM', 0);
+  }
+  assert.equal(entry, 'runtime/native-http-transport-driver.oox');
+  const { stdout, bytes } = await exchange(executable, cwd,
+    ['GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'], responses.ok, { capture: true });
+  assert.match(stdout, /^\d+\ntrue\n0\nclosed\n$/);
+  return bytes;
+}
+
+async function exchange(program, cwd, chunks, response, { deadline = 1000, halfClose = false, idle = false, env = {}, grants = [], capture = false } = {}) {
   const server = await startServer(program, cwd, deadline, env, grants);
   let socket;
   try {
@@ -519,10 +543,11 @@ async function exchange(program, cwd, chunks, response, { deadline = 1000, halfC
     assert.equal(result.signal, null);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '');
-    assert.deepEqual(Buffer.concat(parts), Buffer.from(response));
+    const bytes = Buffer.concat(parts);
+    assert.deepEqual(bytes, Buffer.from(response));
     if (socketError) assert.equal(socketError.code, 'ECONNRESET', socketError.message);
     assert.ok(result.stdout.endsWith(idle ? 'read timeout\n0\nclosed\n' : 'closed\n'), result.stdout);
-    return result.stdout;
+    return capture ? { stdout: result.stdout, bytes } : result.stdout;
   } finally {
     socket?.destroy();
     if (server.child.exitCode === null && server.child.signalCode === null) server.child.kill('SIGTERM');

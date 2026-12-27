@@ -86,6 +86,10 @@ The focused command uses the compiler from `./bin/oox build` if present.
 Otherwise it prepares the test compiler. Use `./bin/oox test` to check source
 changes without replacing a previous build.
 
+The [native application audit](docs/native-applications.md#reproduce) checks
+every package entry against the same compiler build as the admission sweep.
+Run both when changing compiler policy, native lowering or provider access.
+
 **Known baseline issues** include existing `./bin/oox fmt --check` differences.
 Compare failures with the same command on the base commit and report any
 difference. Avoid reformatting unrelated files.

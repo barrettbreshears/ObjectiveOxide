@@ -1,0 +1,71 @@
+"compiler.input"
+@Config.get 1
+@File.read 1
+@TokenCursor.new 1
+=source
+"{\"$\":\"load_local \",\"=\":\"store_local \",\"@\":\"call \",\".\":\"send \",\"%\":\"send_local \",\"?\":\"jump_if_false \",\":\":\"label \",\"!\":\"jump \",\"-\":\"pop\",\"^\":\"return_value\",\"+\":\"push_bool true\"}"
+@Json.parse 1
+=table
+@TokenBuffer.new 0
+=pool
+@TokenBuffer.new 0
+=code
+:while_0
++
+?end_while_0
+$source
+.isEmpty 0
+?end_if_1
+"oox-bytecode 1\nmodule compiler/ooxc.oox\ncapability configuration\ncapability filesystem\n"
+=prefix
+"\ndebug main compiler/ooxc.oox 1\nentry main\nfn main\nsignature {\"parameters\":\"\",\"result\":\"String\"}\n"
+=header
+"end"
+%code append: 1
+-
+$prefix
+$pool
+.join 0
+$header
+$code
+.join 0
+@String.concat 2
+@String.concat 2
+@String.concat 2
+^
+:end_if_1
+$source
+.next 0
+=line
+$line
+@String.firstChar 1
+=op
+$op
+"\""
+@String.equals 2
+?else_if_2
+"load_const "
+$pool
+.count 0
+@Number.toString 1
+@String.concat 2
+%code append: 1
+-
+"constant string "
+$line
+@String.concat 2
+%pool append: 1
+-
+!end_if_2
+:else_if_2
+$table
+$op
+.string: 1
+$line
+@String.afterFirstChar 1
+@String.concat 2
+%code append: 1
+-
+:end_if_2
+!while_0
+:end_while_0

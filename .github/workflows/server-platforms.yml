@@ -157,6 +157,22 @@ jobs:
           JS
           node scripts/native-bootstrap-verify.mjs --export build/native-c-seed-image > build/native-c-seed-bootstrap-verification.json 2> build/native-c-seed-bootstrap-verification.err
           node scripts/native-bootstrap-verify.mjs --from-image build/native-c-seed-image --export build/native-compiler-image > build/native-bootstrap-verification.json 2> build/native-bootstrap-verification.err
+      - name: Verify admission and execution of every package entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory="$(node -p "require('./build/native-compiler-pipeline-verification.json').localBuildArtifacts.directory")"
+          receipt="$(node -p "require('./build/native-compiler-pipeline-verification.json').localBuildArtifacts.receiptSha256")"
+          node scripts/native-local-entry-sweep.mjs --local-build "$directory" "$receipt" \
+            > build/native-entry-sweep-verification.json 2> build/native-entry-sweep-verification.err
+          node scripts/native-application-audit.mjs --local-build "$directory" "$receipt" \
+            build/native-entry-sweep-verification.json build/bytecode build/native-bootstrap-verification.json \
+            > build/native-applications-verification.json 2> build/native-applications-verification.err
+          node -p "require('./build/native-applications-verification.json').summary"
+      - name: Verify native image and services
+        shell: bash
+        run: |
+          set -euo pipefail
           node scripts/native-compiler-image.mjs verify build/native-compiler-image
           node scripts/native-compiler-image-smoke.mjs build/native-compiler-image > build/native-image-verification.json
           node scripts/native-launcher-compiler-smoke.mjs build/native-compiler-image > build/native-launcher-compiler-verification.json
@@ -210,6 +226,8 @@ jobs:
             build/native-compiler-capture-verification.err
             build/native-compiler-pipeline-verification.json
             build/native-compiler-execution-verification.json
+            build/native-entry-sweep-verification.json
+            build/native-applications-verification.json
             build/native-pipeline-inventory-verification.json
             build/native-pipeline-inventory-verification.err
             build/native-pipeline-launcher-verification.json

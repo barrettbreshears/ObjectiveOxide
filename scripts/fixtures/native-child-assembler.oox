@@ -1,0 +1,22 @@
+fn main() -> String {
+    let source = TokenCursor.new(File.read(Config.get("compiler.input")));
+    let table = Json.parse("{\"$\":\"load_local \",\"=\":\"store_local \",\"@\":\"call \",\".\":\"send \",\"%\":\"send_local \",\"?\":\"jump_if_false \",\":\":\"label \",\"!\":\"jump \",\"-\":\"pop\",\"^\":\"return_value\",\"+\":\"push_bool true\"}");
+    let pool = TokenBuffer.new();
+    let code = TokenBuffer.new();
+    while true {
+        if [source isEmpty] {
+            let prefix = "oox-bytecode 1\nmodule compiler/ooxc.oox\ncapability configuration\ncapability filesystem\n";
+            let header = "\ndebug main compiler/ooxc.oox 1\nentry main\nfn main\nsignature {\"parameters\":\"\",\"result\":\"String\"}\n";
+            [code append: "end"];
+            return String.concat(prefix, String.concat([pool join], String.concat(header, [code join])));
+        }
+        let line = [source next];
+        let op = String.firstChar(line);
+        if String.equals(op, "\"") {
+            [code append: String.concat("load_const ", Number.toString([pool count]))];
+            [pool append: String.concat("constant string ", line)];
+        } else {
+            [code append: String.concat([table string: op], String.afterFirstChar(line))];
+        }
+    }
+}
