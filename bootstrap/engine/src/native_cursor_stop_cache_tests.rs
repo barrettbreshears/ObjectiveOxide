@@ -28,8 +28,35 @@ static void compare_scans(V text,V stops,V prefix,int kind){
   }
  }active=frame.parent;
 }
+static void compare_row_cache(void){
+ /* Reuse a slot across byte lengths, sliced views, NUL, CRLF and stale allocations. */
+ unsigned char bytes[192];
+ for(size_t pass=0;pass<2;++pass)for(size_t length=0;length<=96;++length){
+  unsigned char *p=bytes+pass;
+  memset(p,'a',128);
+  p[3]=0;p[27]=13;p[length]=10;
+  for(size_t size=length;size<=length+16;++size){
+   V view=stop_text(p,size);Cursor c={0};c.source=view;
+   size_t next=0;V row=cursor_line(&c,0,&next);
+   size_t expected=length-(length<size&&length&&p[length-1]==13);
+   assert(row.bytes==p&&row.length==expected&&next==length+(length<size));
+   assert(!memcmp(row.bytes,p,expected));
+  }
+ }
+ memset(bytes,'b',128);bytes[62]=10;
+ V source=stop_text(bytes,128);uint64_t start=steps;
+ assert(cursor_line_end(source,0)==62);assert(steps-start==62);
+ unsigned char *copy=malloc(128);assert(copy);memcpy(copy,bytes,128);
+ start=steps;assert(cursor_line_end(stop_text(copy,128),0)==62);assert(steps-start==1);
+ free(copy);
+ bytes[62]='b';bytes[63]=10;
+ start=steps;assert(cursor_line_end(source,0)==63);assert(steps-start==63);
+ bytes[2]=10;assert(cursor_line_end(source,0)==2);
+ assert(cursor_line_end(source,3)==63);
+}
 int main(void){
  assert(clock_gettime(CLOCK_MONOTONIC,&started)==0);instruction_limit=80000000;
+ compare_row_cache();
  assert(sizeof(cursor_stop_memos)<=32u*1024u);
  unsigned char data[2048]={0},token[80];uint64_t seed=UINT64_C(0xfedcba987654321);unsigned checks=0;
  for(unsigned trial=0;trial<12000;++trial){size_t n=trial%1100;

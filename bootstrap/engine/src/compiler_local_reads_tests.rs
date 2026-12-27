@@ -162,3 +162,57 @@ fn compiler_local_read_collection_matches_full_frame_scan() {
     eprintln!("local read collection fixtures={} candidate_steps={actual_steps} reference_steps={expected_steps}", fixtures.len());
     assert!(actual_steps < expected_steps, "candidate={actual_steps} reference={expected_steps}");
 }
+
+#[test]
+fn emitted_local_proofs_match_full_flow_including_refusals() {
+    let text = include_str!("../../../compiler/ooxc.oox");
+    let program = Parser::new(text).unwrap().parse_program().unwrap();
+    let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+    let compiler = vm.construct_bytecode_object("OxCompiler", vec![BytecodeValue::String("oox-ir".into())]).unwrap();
+    let mut cases = frame_name_inputs();
+    for start in ["", "param x\n", "store_local x\n", "return_unit\n"] {
+        for branch in ["jump_if_false", "jump_if_true", "jump"] {
+            for left in ["", "store_local x\n", "load_local y\n", "return_value\n"] {
+                for right in ["", "store_local x\n", "return_unit\n"] {
+                    let body = format!("{start}{branch} else\n{left}jump done\nlabel else\n{right}label done\n");
+                    cases.push(format!("fn f\n{body}send_local x read 0\nend\n"));
+                    cases.push(format!("msg test\nlabel top\n{body}load_local x\njump top\nend_msg\n"));
+                }
+            }
+        }
+    }
+    for count in [60, 61, 62, 63, 64] {
+        let names = (0..count).map(|i| format!("store_local x{i}\n")).collect::<String>();
+        cases.push(format!("fn main\n{names}load_local x{}\nend\n", count - 1));
+    }
+    cases.extend([
+        "init\nload_local self\nend_init\nfn b\nload_local self\nend\n".into(),
+        "fn f\nparam x\nlabel again\nlabel again\nend\n".into(),
+        "fn f\njump missing\nend\nfn g\nload_local x\nend\n".into(),
+        "fn f\nstore_local $shadow_1\nload_local $shadow_1\nend\n".into(),
+        "fn f\njump skip\nstore_local x\nlabel top\nload_local x\nlabel skip\njump top\nend\n".into(),
+        "fn f\njump_if_false join\nstore_local x\njump join\nlabel join\nload_local x\nend\n".into(),
+        "fn f\nstore_local x\njump_if_false join\nlabel join\njump join\nend\n".into(),
+        "fn f\njump_if_false target\nstore_local x\nlabel target\nload_local x\nend".into(),
+        "fn f\nload_local missing\nend\nfn bad\n".into(),
+    ]);
+    let mut fast_steps = 0;
+    let mut reference_steps = 0;
+    for (index, input) in cases.iter().enumerate() {
+        let mut check = |selector| {
+            vm.instruction_steps = 0;
+            vm.execution_started_at = Instant::now();
+            let result = vm.send_bytecode_message(compiler.clone(), selector, vec![BytecodeValue::String(input.clone())]).unwrap();
+            (result, vm.instruction_steps)
+        };
+        let (expected, cost) = check("checkLinkedLocalNames:");
+        let (actual, optimized) = check("checkEmittedLocalNames:");
+        assert_eq!(actual, expected, "frame {index}: {input}");
+        if expected == BytecodeValue::String(String::new()) {
+            fast_steps += optimized;
+            reference_steps += cost;
+        }
+    }
+    eprintln!("{} frames, valid frame costs {fast_steps} vs {reference_steps}", cases.len());
+    assert!(fast_steps < reference_steps);
+}
