@@ -20,8 +20,8 @@ or Linux support.
 
 ```sh
 cargo build --locked --release --manifest-path bootstrap/engine/Cargo.toml
-build=build/verified-pipeline-95sLI5
-receipt=713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3
+build=build/verified-pipeline-uLl3Iq
+receipt=9e828e5d692cc31dd6b933ad832f9fd2500533206c6db62803bf9ec202c1410f
 shasum -a 256 compiler/ooxc.oox runtime/source-syntax.oox bootstrap/engine/src/{lexer,parser,imports,runtime}.rs
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" syntax
 RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- lexer::tests:: parser::tests:: imports::tests:: source_syntax_tests:: compiler_typechecks_import_graph compiler_typechecks_linked_sources compiler_rejects_unlinked_source_symbol
@@ -47,7 +47,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`90361c222be4bce6a1ab8664a81d8f41df3f3e43816e937c227bf259353320b0`.
+`16c73ea781cfc05f9a311c08e2652a239d51dfc078806046b08d95be4e52e1c1`.
 
 The original S18 fixture contained two backslashes. A single backslash
 before `q` exposed a lowering failure. Objective Oxide decodes an unknown
@@ -61,7 +61,7 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`5271c1585b5828e80e6c09fd0b15a097f80d5046e27482647aa5da8cea15ab96`.
+`c944a1c6c6074482729a75c30e9e441cc61e8b29b32e6a6dff816148aae9d5f2`.
 **Capture** means the only native diagnostic was
 `native-error: compiler pipeline stage failed: capture`. No path, reason or
 location survived. **Both** means both commands admitted the input.
@@ -105,7 +105,7 @@ still needs a native check.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`daf7cb7da5f80d69a97f15ced8f225a13e7368365cb7f10ca589770672c743b3`.
+`ca62639192402bdc237a92f0c10373ace73c7e9ae57a185130aede61dac0bbe7`.
 The native command emitted bytecode for 17 reference refusals. These are
 front-end differences. Some calls can still fail when lowering or running.
 **Reject/emit** means Rust refused and the native command emitted bytecode.
@@ -160,7 +160,7 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `85480a0fe8fce4bab2d920175a7fa869c3f27e4393fd447231c48d517334a512`.
+report SHA-256 `6759db53510624b5130a93b9c2149b0ccfc8adb963a641da262a19f4f0e6e2b8`.
 The native entry emitted bytecode in all 15 move, borrow and scope refusals.
 Eight cases were admitted by both. The lambda syntax failed in both.
 These observations concern admission, independent of whether executing
@@ -206,9 +206,10 @@ a reborrow. Keep both native qualifications open.
 
 ## Package applications (OOX-70)
 
-The [application worklist](native-applications.md) covers all 146 entries.
-The verified pipeline reproduced all 146 bytecode artifacts. Of those,
-130 lowered to C and linked, including the eight that exceeded the separate
-entry admission budget. The 57 programs executed with fixed expectations
-all matched. Each of the remaining entries has its own execution or lowering
-task. A source check or successful link alone cannot close an execution task.
+The [application audit](native-applications.md) requires compiler admission,
+byte-for-byte reproduction, C lowering, linking and a positive execution
+fixture for all 146 entries. The [16 provider examples](providers/README.md#native-application-fixtures)
+also check refusal without a fixture grant. Three [nested compiler
+drivers](native-applications.md#nested-compiler-limits) exercise bounded
+children successfully and separately probe the complete compiler inside
+`ScalarVm`. Those full compiler runs hit resource limits.

@@ -9,6 +9,13 @@ value, then calls the same checked field setter. Sharing these repeated
 sequences keeps the self-hosted compiler's C output within the 2 MiB
 compiler profile limit.
 
+The [application audit](native-applications.md) supplies explicit local
+adapters for 16 examples. The backend checks each allowed static call
+against declared capabilities and arity. An executable that requires an
+adapter refuses to start without one. See the [provider fixture
+boundaries](providers/README.md#native-application-fixtures) for the
+operations exercised and the remaining production work.
+
 ### Native JSON Document Parsing (2026-10-30)
 
 Public `Json.parse` now supports all JSON roots with strict document/Unicode

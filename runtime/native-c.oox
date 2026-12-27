@@ -126,6 +126,8 @@ class NativeC {
 
     var returnType: String;
 
+    var providerCalls: String;
+
     var configuration: Bool;
 
     var filesystem: Bool;
@@ -162,6 +164,7 @@ class NativeC {
         self.methods = TokenBuffer.new();
         self.initializers = TokenBuffer.new();
         self.returnType = "";
+        self.providerCalls = "";
         self.configuration = false;
         self.filesystem = false;
         self.server = false;
@@ -528,6 +531,7 @@ class NativeC {
 
     msg fragments module: &String -> TokenBuffer {
         self.error = "";
+        self.providerCalls = "";
         self.configuration = false;
         self.filesystem = false;
         self.server = false;
@@ -583,11 +587,20 @@ class NativeC {
                                     }
                                     self.process = true;
                                 } else {
-                                    [self fail: String.concat("unsupported capability: ", declaration)];
+                                    [self registerProvider: declaration];
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+        if self.server {
+            if String.contains(module, "\ncall Api.") {
+                [self registerProvider: "capability server"];
+            } else {
+                if String.contains(module, "\ncall Response.") {
+                    [self registerProvider: "capability server"];
                 }
             }
         }
@@ -678,7 +691,11 @@ class NativeC {
         }
         let output = TokenBuffer.new();
         [output append: String.concat("static V K[", String.concat(Number.toString(Number.add([self.constants count], 1)), "];\n"))];
-        [output append: String.concat("static void mark_constants(void){ for(size_t i=0;i<", String.concat(Number.toString([self.constants count]), ";++i) mark_value(K[i]); }\n"))];
+        let mark = ";++i) mark_value(K[i]); }\n";
+        if [self not: String.isEmpty(self.providerCalls)] {
+            mark = ";++i) mark_value(K[i]); provider_mark(); }\n";
+        }
+        [output append: String.concat("static void mark_constants(void){ for(size_t i=0;i<", String.concat(Number.toString([self.constants count]), mark))];
         let index = 0;
         while Number.isPositive(Number.subtract([self.names count], index)) {
             // Keep generated frames out of the C inliner to bound optimizer work.
@@ -718,6 +735,9 @@ class NativeC {
         [output append: [self functionDispatch]];
         let entrySymbol = [self symbol: entry table: self.names prefix: "f"];
         [output append: "int main(int argc,char **argv){ if(clock_gettime(CLOCK_MONOTONIC,&started)) die(\"clock unavailable\");\n"];
+        if [self not: String.isEmpty(self.providerCalls)] {
+            [output append: "provider_start(&argc,&argv);\n"];
+        }
         if self.server {
             [output append: "tcp_required=1;\n"];
         }
@@ -771,6 +791,9 @@ class NativeC {
             [complete append: [self configurationGuardPrelude]];
             [complete append: [self publicationPrelude]];
             [complete append: [self directoryPrelude]];
+            if [self not: String.isEmpty(self.providerCalls)] {
+                [complete append: [self providerPrelude]];
+            }
             [complete append: "#define Q &q\n#define T tick()\n#define P push\n#define O pop\n#define L load\n#define B binding\n#define A arguments\n#define K constants\n#define JF(target) if(!boolean(O(Q))) goto target\n#define SF(i) {V receiver=O(Q);V stored=O(Q);set_field(receiver,i,stored);}\n"];
             [output reset];
             while [self not: [output isEmpty]] {
@@ -967,6 +990,16 @@ class NativeC {
             }
             if String.equals(name, "TokenCursor") {
                 kind = "7";
+            }
+            if [self not: String.isEmpty(self.providerCalls)] {
+                if String.equals(name, "Job<String>") {
+                    if String.contains(self.providerCalls, "\nJob.start 1\n") { kind = "40"; }
+                    if String.contains(self.providerCalls, "\nModel.available 0\n") { kind = "40"; }
+                }
+                if self.server {
+                    if String.equals(name, "Request") { kind = "41"; }
+                    if String.equals(name, "Response") { kind = "42"; }
+                }
             }
             if String.equals(name, "Function") {
                 kind = "10";
@@ -1173,7 +1206,16 @@ class NativeC {
                     [self appendProgram: target table: self.selectors];
                 }
             }
-            expression = String.concat("message(", String.concat(receiver, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))));
+            let dispatch = "message(";
+            if [self not: String.isEmpty(self.providerCalls)] {
+                // Only these exact selector spellings may enter a generated C string.
+                let selectors = "\nid\nname\nstatus\nresult\nonComplete:\nfinish:\ninvoke:\naddress\nrouteJob:body:retries:delegate:\ncompleteJob:\nembedJob:\ngenerateJob:delegate:\nenqueue:\nstream:image:\nembed:\ngenerate:\nexecute:parameters:\nquery:parameters:\nclose\nmigrate:sql:\naddCartItem:customer:product:quantity:\nprepareCheckout:customer:order:provider:\nfinalizePayment:provider:order:event:payload:\nfinalizeRefund:provider:order:event:payload:\nget:use:\npost:use:\nlisten:\nbody\ncookie:\nform:\nheader:\nquery:\n";
+                if String.contains(selectors, String.concat("\n", String.concat(target, "\n"))) {
+                    [self appendProgram: target table: self.selectors];
+                    dispatch = String.concat("provider_message(\"", String.concat(target, "\","));
+                }
+            }
+            expression = String.concat(dispatch, String.concat(receiver, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))));
             if String.isEmpty(resultSelector) {} else {
                 expression = String.concat("result_or_message(", String.concat(receiver, String.concat(",", String.concat(resultSelector, String.concat(",", String.concat([self symbol: target table: self.selectors prefix: ""], String.concat(",args,", String.concat(arityText, ")"))))))));
             }
@@ -1358,6 +1400,11 @@ class NativeC {
             [self fail: "call arity limit exceeded"];
         }
         let expression = [self stringCall: target arity: arityText];
+        if [self not: String.isEmpty(self.providerCalls)] {
+            if String.contains(self.providerCalls, String.concat("\n", String.concat(operand, "\n"))) {
+                expression = String.concat("provider_call(\"", String.concat(target, String.concat("\",args,", String.concat(arityText, ")"))));
+            }
+        }
         if String.equals(target, "Result.ok") {
             if [self not: String.equals(arityText, "1")] { [self fail: "Result.ok arity"]; }
             expression = "new_result(args[0],0)";
@@ -1766,6 +1813,55 @@ class NativeC {
             [self fail: String.concat(target, " arity")];
         }
         return String.concat(operation, "");
+    }
+
+    // Keep the C call allowlist separate from adapter availability. Unknown
+    // targets and arities never become C identifiers or quoted arguments.
+    msg registerProvider declaration: &String {
+        let calls = "";
+        if String.equals(declaration, "capability jobs") {
+            calls = "Job.start 1\nJob.await 1\nJob.status 1\nJob.result 1\nJob.cancel 1\nJob.stage 1\nJob.progress 1\nJob.summary 0\nJob.json 1";
+        }
+        if String.equals(declaration, "capability models") {
+            calls = "Model.available 0\nModel.active 0\nModel.use 1\nModel.require 1\nEmbeddingModel.available 0\nEmbeddingModel.require 1\nEmbeddingModel.status 1\nImageModel.available 0\nImageModel.native 0\nImageModel.require 1\nImageModel.status 1\nTool.register 2\nTool.named 1\nTool.available 0";
+        }
+        if String.equals(declaration, "capability database") { calls = "Database.open 1"; }
+        if String.equals(declaration, "capability cluster") { calls = "Service.advertise 2\nService.discover 1\nService.peers 0"; }
+        if String.equals(declaration, "capability media") { calls = "Media.saveBase64 2\nMedia.saveBase64WithDelegate 3\nMedia.mime 1"; }
+        if String.equals(declaration, "capability server") {
+            if self.configuration {
+                self.providerCalls = String.concat(self.providerCalls, "\nPayment.createCheckout 4\n");
+                if self.timeRandom {
+                    self.providerCalls = String.concat(self.providerCalls, "Session.subject 1\nSession.validateCsrf 2\nPayment.verifyWebhookAt 3\n");
+                }
+            }
+            if self.filesystem {
+                if self.timeRandom {
+                    self.providerCalls = String.concat(self.providerCalls, "\nAudit.record 3\n");
+                }
+            }
+            [self appendProgram: "signature" table: self.selectors];
+            calls = "Api.new 0\nResponse.json 1\nResponse.html 1\nResponse.text 1\nResponse.file 2\nResponse.status 2";
+        }
+        if String.isEmpty(calls) {
+            [self fail: String.concat("unsupported capability: ", declaration)];
+            return;
+        }
+        if String.contains(self.providerCalls, calls) { [self fail: String.concat("duplicate ", declaration)]; }
+        self.providerCalls = String.concat(self.providerCalls, String.concat("\n", String.concat(calls, "\n")));
+    }
+
+    msg providerPrelude -> String {
+        let output = TokenBuffer.new();
+        [output append: "\n#ifdef OOX_NATIVE_PROVIDER_HEADER\nstatic int provider_slot(const char *name){\n"];
+        let callbacks = TokenCursor.new("signature\nuploadStarted:\nuploadProgress:total:\nuploadFinished:\npeerAccepted:job:\npeerCompleted:job:result:\npeerFailed:job:error:\nimageJobStarted:\nimageJobProgress:stage:\nimageJobFinished:status:");
+        while [self not: [callbacks isEmpty]] {
+            let name = [callbacks next];
+            let slot = Number.toString([self index: name table: self.selectors]);
+            [output append: String.concat("if(!strcmp(name,\"", String.concat(name, String.concat("\"))return ", String.concat(slot, ";\n"))))];
+        }
+        [output append: "return -1;}\n#include OOX_NATIVE_PROVIDER_HEADER\n#else\nstatic void provider_start(int *n,char ***v){die(\"native provider adapter unavailable\");}\nstatic void provider_mark(void){}\nstatic V provider_call(const char *s,V*a,int n){die(\"native provider adapter unavailable\");return val(0,0);}\nstatic V provider_message(const char *s,V r,unsigned i,V*a,int n){return message(r,i,a,n);}\n#endif\n"];
+        return [output text];
     }
 
     msg bytesPrelude -> String {

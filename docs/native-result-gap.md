@@ -37,7 +37,7 @@ source. The driver passed with both `-O2` and `-O1 -fsanitize=address,undefined`
 on macOS arm64. The local driver and logs are in
 `build/verification/result-initializer/`. This focused check used the existing
 native compiler and backend C seeds. The [staged pipeline](finish-plan.md)
-subsequently passed, but the compiler body still exceeds the instruction budget.
+subsequently passed. The compiler body now fits the [entry budget](next-chats-todo.md#reproduction-and-local-evidence).
 
 ## Earlier native and checker evidence
 

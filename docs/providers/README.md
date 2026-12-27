@@ -29,6 +29,39 @@ A named test identifies coverage to inspect. Each platform section lists the che
 run for that family. Shared checks appear below. The [finish plan](../finish-plan.md)
 tracks the broader release gates.
 
+## Native application fixtures
+
+The [application audit](../native-applications.md) exercises 16 examples that
+need local adapters. The [C backend](../../runtime/native-c.oox) checks
+declared capabilities and static call arities, emits typed handles and keeps
+ordinary object messages on the usual dispatch path. Without a linked adapter,
+these executables exit before entering the program. The
+[audit adapter](../../scripts/fixtures/native-providers.h) requires both a
+compiler-supplied header and an explicit process input. Each
+[fixture](../../scripts/native-provider-fixtures.mjs) verifies refusal without
+that input, then checks exit status, empty stderr and the entire output stream.
+The report includes the adapter digest for each application.
+
+| Examples | What the fixture executes | What remains open |
+| --- | --- | --- |
+| `async-job`, `durable-jobs`, `typed-jobs` | An in-memory job table, completion callbacks, ID lookups and cancellation | Persistence, concurrent workers and restart recovery |
+| `ai-first`, `embeddings`, `image-job`, `image-worker-job`, `model-jobs`, `tools` | Registry lookup, application functions, held jobs and an offline image worker failure with delegate delivery | Live inference, provider supervision, streaming and remote tools |
+| `cluster-runtime`, `delegates` | Peer discovery, accepted and failed routing callbacks, base64 decoding and upload callbacks | Remote peers and durable media publication |
+| `database`, `commerce-webhook` | [SQLite](../../scripts/fixtures/native-provider-sqlite.h) executes the statements, bound parameters, migration and catalog query in memory | Persistent stores, checkout, payments and PostgreSQL |
+| `server`, `local-llm`, `media`, `commerce-webhook` | One registered handler per application, invoked in process with a controlled request and checked status, content type and body | Other routes, real HTTP traffic and service lifecycle |
+
+The server fixtures use an ephemeral loopback listener and close it before
+dispatch. No external request, model download or payment is made. SQLite uses
+the locator as a grant identity and always opens a private in-memory database.
+An authorizer restricts SQL operations. Uploads go to a bounded memory buffer.
+These checks cover application execution only. The platform inventories below
+describe the earlier comparison, and production provider qualification remains
+separate.
+
+After building the bootstrap engine, run the focused denial and data checks
+with `node --test scripts/native-provider-fixtures.test.mjs`. Linux builds
+need the SQLite development headers and library (`libsqlite3-dev` on Ubuntu).
+
 ## Reproduce the comparison
 
 These inventories use the source tree from `526dd3c` on macOS arm64. The

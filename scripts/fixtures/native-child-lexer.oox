@@ -1,0 +1,37 @@
+// Lexer for a run of identical records: identifier, number and quoted
+// word. Consume an arbitrary repeat count by doubling each matched run.
+fn main() -> String {
+    if String.equals(Config.get("compiler.mode"), "lex-value") {} else { return "invalid mode"; }
+    let source = File.read(Config.get("compiler.input"));
+    let input = SourceCursor.new(source);
+    let tokens = TokenBuffer.new();
+    let output = TokenBuffer.new();
+    let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    let name = [input takeAsciiWhile: letters];
+    if String.isEmpty(name) { return "missing name"; }
+    if String.equals([input next], " ") {} else { return "missing space"; }
+    let number = [input takeAsciiWhile: "0123456789"];
+    if String.isEmpty(number) { return "missing number"; }
+    if String.equals([input next], " ") {} else { return "missing space"; }
+    if String.equals([input next], "\"") {} else { return "missing quote"; }
+    let text = [input takeAsciiWhile: letters];
+    if String.equals([input next], "\"") {} else { return "missing quote"; }
+    if String.equals([input next], " ") {} else { return "missing space"; }
+    let record = String.concat(String.concat(name, " "), String.concat(number, String.concat(" \"", String.concat(text, "\" "))));
+    [tokens append: String.concat("ident ", name)];
+    [tokens append: String.concat("number ", number)];
+    [tokens append: String.concat("string ", text)];
+    let prefix = "";
+    while true {
+        let run = record;
+        let block = [tokens join];
+        if String.startsWith(source, String.concat(prefix, run)) {} else { return "different record"; }
+        while String.startsWith(source, String.concat(prefix, String.concat(run, run))) {
+            run = String.concat(run, run);
+            block = String.concat(block, String.concat("\n", block));
+        }
+        [output append: block];
+        prefix = String.concat(prefix, run);
+        if String.equals(source, prefix) { return [output join]; }
+    }
+}

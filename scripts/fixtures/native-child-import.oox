@@ -1,0 +1,42 @@
+// Restrict the child language to a main function printing a message from
+// a sibling import. Lower its Banner text literal, never the library main.
+fn main() -> String {
+    if String.equals(Config.get("compiler.mode"), "bytecode-value") {} else { return "invalid mode"; }
+    let file = Config.get("compiler.input");
+    let source = SourceCursor.new(File.read(file));
+    let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    if String.equals([source takeAsciiWhile: letters], "import") {} else { return "missing import"; }
+    [source takeAsciiWhile: " "];
+    if String.equals([source next], "\"") {} else { return "missing path"; }
+    let path = [source takeAsciiWhile: String.concat(letters, ".")];
+    if String.equals([source next], "\"") {} else { return "missing quote"; }
+    let relative = SourceCursor.new(file);
+    let parent = [relative takeAsciiWhile: letters];
+    if String.equals([relative next], "/") {} else { return "missing parent directory"; }
+    let library = File.read(String.concat(parent, String.concat("/", path)));
+    if String.contains(File.read(file), "println(message())") {} else { return "missing call"; }
+    if String.contains(library, "return self.text;") {} else { return "missing field"; }
+    if String.contains(library, "return [banner greeting];") {} else { return "missing greeting"; }
+    let input = SourceCursor.new(library);
+    while true {
+        if [input isEmpty] { return "missing banner"; }
+        let word = [input takeAsciiWhile: letters];
+        if String.equals(word, "Banner") {
+            [input takeAsciiWhile: " "];
+            if String.equals([input takeAsciiWhile: letters], "text") {
+                if String.equals([input next], ":") {} else { return "missing colon"; }
+                [input takeAsciiWhile: " "];
+                if String.equals([input next], "\"") {} else { return "missing quote"; }
+                let value = [input takeAsciiWhile: String.concat(letters, " ")];
+                if String.equals([input next], "\"") {} else { return "invalid string"; }
+                let program = TokenBuffer.new();
+                [program append: "oox-bytecode 1"];
+                [program append: String.concat("module ", file)];
+                [program append: String.concat("constant string \"", String.concat(value, "\""))];
+                [program append: "entry main\nfn main\nload_const 0\ncall println 1\npop\nend"];
+                return [program join];
+            }
+        }
+        [input next];
+    }
+}
