@@ -16,29 +16,40 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-All four gates remain open. The compiler now passes
-[ten execution checks](compiler-contracts.md#execution-checks), including
-unknown string escapes. It reproduced its bytecode and C output in 112 normal
-and sanitizer checks plus eight retained executions. The [entry sweep](next-chats-todo.md#task-2-on-the-december-compiler)
-still admitted 138 of 146 under the unchanged limit. The compiler body costs
-88,007,972 instructions, up 369,973 from the preceding measurement.
+The [entry sweep](next-chats-todo.md#reproduction-and-local-evidence) admitted
+**146 of 146** entries under the 80,000,000 instruction limit. The staged
+compiler reproduced its bytecode and C across two generations in 112 normal
+and sanitizer checks plus eight executions of the retained programs.
+All 146 [application fixtures](native-applications.md) matched, including
+the 73 previously unexecuted applications and the 16 local provider examples.
+[Compiler conformance](compiler-contracts.md) remains open. All 75 syntax,
+dispatch and ownership comparisons produced the same results as the prior
+compiler, including the known differences.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
-| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Measure one shared lookahead on the lexer chunks driver. Check linked types and execute applications separately. Entry policy checks cover only part of this work. |
+| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Close the remaining [semantic and ownership rows](compiler-contracts.md), verify linked types and address the [three nested compiler limits](native-applications.md#nested-compiler-limits). |
 | Runtime and providers | Per-operation source, VM and native parity with refusal, recovery, cancellation and resource tests on Linux and macOS | Use the [provider inventories](providers/README.md) to qualify adapters and integrate grants and profiles into ordinary commands. |
 | Default product | Isolated build, run, test, serve and package lifecycles with assets, grants and tamper checks | The default `bin/oox` still selects Rust. Native images require explicit selection. |
 | Release | Reproducible bundles, complete audit, inventories, provenance and SBOM, clean installs, service/load/soak, fault recovery and upgrade/rollback on all targets | No matching release refresh or platform qualification accompanies this checkpoint. Earlier audit scores apply only to those local bundles. |
 
 ### Admission evidence
 
-Use the [current source and build hashes](next-chats-todo.md#reproduction-and-local-evidence)
-for the next experiment. The measurements below predate the string emission fix.
+The [current measurements and build hashes](next-chats-todo.md#reproduction-and-local-evidence)
+bind entry admission to one staged build. Each package root runs with its
+own import graph under the 80,000,000 instruction profile. The [application
+audit](native-applications.md) uses that same build for artifact comparison,
+C lowering, linking and execution. The 16 applications with local provider
+fixtures also have to refuse a run without explicit fixture input.
+
+#### Earlier admission baselines
+
+The OOX-63 measurements below predate the string emission fix.
 
 OOX-63 compares the following local evidence with the committed compiler and
-backend from `6864033`. The working tree was clean before this edit. The
-December producer's 26 inputs and the baseline diagnostic's 259 inputs still
-match their recorded hashes. Its **87,637,999** instructions are a diagnostic
+backend from `6864033`. At that checkpoint, the December producer's 26 inputs and
+the baseline diagnostic's 259 inputs matched their recorded hashes.
+The **87,637,999** instructions are a diagnostic
 measurement, **7,637,999** above the 80,000,000 limit. The
 [argument experiment](compiler-experiment-history.md) raised the cost to
 88,120,149 and was discarded.
@@ -60,8 +71,8 @@ at lower costs. The diagnostic driver gained support for multiple targets
 per build in `492232e`. Its SHA-256 was the only changed input relative to
 the earlier compiler-body diagnostic.
 
-To compare the current sweep and diagnostic with the matching producer,
-run these commands at the repository root. A fresh clone lacks the reports.
+To inspect the earlier post-string-fix run, use its matching source snapshot
+and generated reports. These paths belong to that local checkout.
 
 ```sh
 git status --porcelain

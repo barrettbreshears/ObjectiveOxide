@@ -9,8 +9,9 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. Use the [December sweep](#task-2-on-the-december-compiler) for the
-next task 3 experiment.
+open. The [qualification run](#reproduction-and-local-evidence) admitted all
+146 entries and checked a positive execution for each. Continue with task 7
+for a remaining compiler contract or task 9 for a provider operation.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -29,7 +30,7 @@ for the remaining inference gaps.
   Run focused semantic/resource regressions and compare the same workload and
   source-bound baseline. Retain a meaningful improvement or remove only this
   chat's candidate edits. Stop after one candidate; do not chain experiments.
-- [ ] **4. Qualify a frozen optimization (repeatable after task 3).** Run native
+- [x] **4. Qualify a frozen optimization (repeatable after task 3).** Run native
   bootstrap/self-reproduction, the affected entry and admission sweep, then
   package reproduction in normal/sanitizer profiles. Record regressions and
   remaining failures. Repeat tasks 2–4 until all 146 entries pass unchanged
@@ -80,65 +81,92 @@ for the remaining inference gaps.
 
 ## Handoff — replace this block after each chat
 
-### Task 2 on the December compiler
+### Entry admission and application execution
 
-After the string emission fix, the macOS arm64 sweep still accepts **138 of
-146** entries at 80,000,000 instructions. The same eight entries exceed the
-budget. Each normal and sanitizer run passed eleven graph policy checks.
-The higher 400,000,000 limit is only for measuring the rejected entries.
-All eight completed diagnostic reports. The delta compares those costs
-with the `9fa6f45` sweep in `build/verification/december-entry-admission-9fa6f45`.
-Only `compiler/ooxc.oox` changed among the 259 diagnostic inputs.
+The staged compiler admitted **146/146** entries under the unchanged
+80,000,000 instruction limit on macOS arm64. All eleven graph checks passed
+both normally and with sanitizers. A separate Linux arm64 check used GCC 12
+at `-O0` on C generated from the reference bytecode. It produced the same
+entry inventory and report hashes and passed the same graph checks.
 
-| Entry | Diagnostic instructions | Increase | Over budget | Call validation ticks |
+The [forward pass for local reads](compiler-experiment-history.md#definite-local-reads-on-emitted-bytecode)
+and [short-line cache](native-c-backend.md) removed the eight admission failures.
+The table compares compiler source SHA-256 prefixes `01eda37d` and
+`47c111f2`. The new measurements include the backend provider declarations
+and Linux tool lookup changes. The counts come from diagnostic runs. Each
+entry also passed the uninstrumented production check separately.
+
+| Entry | Previous instructions | Current instructions | Saved | Below limit |
 | --- | ---: | ---: | ---: | ---: |
-| `compiler-import-lexer-driver.oox` | 82,583,579 | 450,082 | 2,583,579 | 4,718,385 |
-| `compiler-lexer-chunks-driver.oox` | 82,113,976 | 408,326 | 2,113,976 | 4,691,495 |
-| `compiler-linked-policy-driver.oox` | 91,532,691 | 355,987 | 11,532,691 | 5,283,158 |
-| `compiler-return-scan-driver.oox` | 82,270,861 | 394,799 | 2,270,861 | 4,703,293 |
-| `oox-compiler-body.oox` | 88,007,972 | 369,973 | 8,007,972 | 5,049,965 |
-| `oox-compiler-capture.oox` | 96,043,652 | 317,523 | 16,043,652 | 5,411,449 |
-| `oox-native.oox` | 101,876,525 | 703,263 | 21,876,525 | 6,048,427 |
-| `oox-staged-compiler.oox` | 96,573,463 | 394,410 | 16,573,463 | 5,440,876 |
+| `compiler-import-lexer-driver.oox` | 82,583,579 | 61,074,744 | 21,508,835 | 18,925,256 |
+| `compiler-lexer-chunks-driver.oox` | 82,113,976 | 60,713,384 | 21,400,592 | 19,286,616 |
+| `compiler-linked-policy-driver.oox` | 91,532,691 | 68,194,282 | 23,338,409 | 11,805,718 |
+| `compiler-return-scan-driver.oox` | 82,270,861 | 60,811,929 | 21,458,932 | 19,188,071 |
+| `oox-compiler-body.oox` | 88,007,972 | 65,059,584 | 22,948,388 | 14,940,416 |
+| `oox-compiler-capture.oox` | 96,043,652 | 70,375,057 | 25,668,595 | 9,624,943 |
+| `oox-native.oox` | 101,876,525 | 76,744,241 | 25,132,284 | 3,255,759 |
+| `oox-staged-compiler.oox` | 96,573,463 | 70,662,931 | 25,910,532 | 9,337,069 |
 
-**Next task 3** targets `compiler-lexer-chunks-driver.oox`. In
-`OxCompiler.bytecodeValidateCalls`, the combined static and function path
-reads the next token with `tokenAt: 0` and then `peek` on the same identifier.
-Test whether sharing that lookahead when the cursor is unchanged reduces the
-82,113,976 baseline. Preserve function-only mode, cursor state, nested calls
-and diagnostic priority. The last column measures exclusive ticks for the
-whole method. It cannot predict savings. [Earlier experiments](compiler-experiment-history.md)
-found regressions from punctuation scanning and reusing argument boundaries.
+All [146 application fixtures](native-applications.md) reproduced the reference
+bytecode, lowered to C, linked and matched their outputs. The 16 applications
+using local providers also refused execution without an explicit fixture grant.
+The three nested compiler drivers passed with smaller child programs. Their
+full compiler probes still hit two instruction limits and one buffer entry limit.
+
+The ten execution contracts passed and all 75 syntax, dispatch and ownership
+comparisons were unchanged, including the open conformance gaps. The next
+compiler task can address S02 in the [compiler worklist](compiler-contracts.md).
+The default commands still use Rust. No bundle, installation, production
+provider or deployment is qualified by these checks.
+
+### Platform test results
+
+The optimized Rust suite passed all 1,409 active tests on Linux arm64 and
+1,408 on macOS arm64. Three macOS compiler tests reached the 30-second
+deadline under contention and passed when rerun serially on the same binary.
+Each platform kept 56 opt-in tests disabled. The macOS package suite passed
+414 checks and the Node suite passed 994. The Unicode fixtures produced
+identical output across `run`, `vm-bootstrap` and `vm` on both platforms.
+
+Release checks remain open. The local formatter lists 23 files and
+`doctor` reports a stale runtime boundary record. Refresh the release
+evidence together in task 12.
 
 ### Reproduction and local evidence
 
-Use Node 22.16.0 and the source-matched local producer below. A fresh
-checkout needs its own [pipeline build](compiler-contracts.md#execution-checks).
-The sweep and all eight diagnostic runs agreed on their 256 shared inputs.
-All 265 distinct input hashes across the producer, sweep and diagnostics
-matched local files. The staged compiler reproduced bytecode and C for
-two generations. The native package coordinator reproduced all 243
-artifacts in both profiles and passed ten refusal checks.
+Use Node 22 and follow the [application audit instructions](native-applications.md#reproduce)
+for a fresh build and sweep. The run below used Node 22.17.1 on macOS arm64.
+All 265 distinct inputs in the producer, sweep and eight diagnostics
+matched their recorded SHA-256 digests. Both generations reproduced the
+compiler bytecode and C. The package coordinator reproduced all 243 artifacts
+in the ordinary and sanitizer runs and passed ten refusal checks.
 
 ```sh
-build=build/verified-pipeline-95sLI5
-receipt=713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3
-out=build/verification/compiler-execution-01eda37d
+build=build/verified-pipeline-uLl3Iq
+receipt=9e828e5d692cc31dd6b933ad832f9fd2500533206c6db62803bf9ec202c1410f
+out=build/verification/dec27/r2
 mkdir -p "$out"
-node scripts/native-local-entry-sweep.mjs --local-build "$build" "$receipt" > "$out/sweep.json" 2> "$out/sweep.err"
+node scripts/native-local-entry-sweep.mjs --local-build "$build" "$receipt" > "$out/sweep.json"
 node scripts/native-entry-cost-diagnostic.mjs --local-build "$build" "$receipt" \
   compiler-import-lexer-driver.oox --also-entry compiler-lexer-chunks-driver.oox \
   --also-entry compiler-linked-policy-driver.oox --also-entry compiler-return-scan-driver.oox \
   --also-entry oox-compiler-body.oox --also-entry oox-compiler-capture.oox \
-  --also-entry oox-native.oox --also-entry oox-staged-compiler.oox > "$out/costs.json" 2> "$out/costs.err"
-node --test scripts/native-entry-{cost-diagnostic,cost-profile,source-snapshot}.test.mjs scripts/native-frame-profile.test.mjs
+  --also-entry oox-native.oox --also-entry oox-staged-compiler.oox > "$out/costs.json"
+node scripts/native-pipeline-package-smoke.mjs --local-build "$build" "$receipt" > "$out/pkg-native.json"
+node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" execution > "$out/execution.json"
 ```
 
 | Local file | SHA-256 |
 | --- | --- |
-| `compiler/ooxc.oox` | `01eda37d217b6f04a09410513614ea899602c6dcc75a8f9c8cb1aed7c06073a8` |
-| `build/verified-pipeline-95sLI5/build-receipt.json` | `713b6f4a103efd8779734ab42ee705ff15b7189449be841c01aee20a1a39d5d3` |
+| `compiler/ooxc.oox` | `47c111f2a28da05e7967c8240670b5fe258e6bf8d04a78335e9248d8a586ce58` |
+| `runtime/native-c.oox` | `6bcff6366a9fa7eb18d4eb05cc88da8b197e539595569f3cefeb9bd2af3853f6` |
 | `oox.pkg` | `03c9d2b69c4096876ac3be12ff1cb13acefe87911656981ac5769581a2bc9a67` |
-| `scripts/native-entry-cost-diagnostic.mjs` | `317b4ba9483faf17a365cc0a4a9f32c2f2687e4a6019e53c8e44ec2f7f1743ba` |
-| `sweep.json` | `e45ae53c13a49bfb6e438d834940696a9d7e38166b76dc1fdccb5555897acf04` |
-| `costs.json` | `805f91751239c0dc33c728a620f68c0b7b997830424744676eaf5506c976c17f` |
+| `scripts/native-entry-cost-diagnostic.mjs` | `7b7ff647d9f1c5bd13ca52bd3c742493c2aba1b4bd4ad074121df3d01745f9b5` |
+| `build/verified-pipeline-uLl3Iq/build-receipt.json` | `9e828e5d692cc31dd6b933ad832f9fd2500533206c6db62803bf9ec202c1410f` |
+| `sweep.json` | `2c407353284f994f819d68a7163e9e79721e06c06276b290a9384adeb460e1c2` |
+| `costs.json` | `424738166172a5df227055ecd352df4af637f2bf9df1c8451d30794db39e1279` |
+| `full-bootstrap.json` | `e044317e0fad090a28e9a5dfc03fd0b1d6d74471edc9b0952488fb4660b1b95a` |
+| `applications.json` | `42579597511d6725111e8a438ce7058607329afd88f3ab33eee8573dedacc6da` |
+| `pipeline.json` | `f05258cc3bf81e8885a69e9af5d81a8d1a7d7f134aafd89cb55ee5d4f87bd46f` |
+| `pkg-native.json` | `693251e7fe72701cd0c2d8717559284a2da732fc460f627962000089d6fffbb4` |
+| `execution.json` | `16c73ea781cfc05f9a311c08e2652a239d51dfc078806046b08d95be4e52e1c1` |
