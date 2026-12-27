@@ -21,11 +21,12 @@ pub(super) fn without_word_fast_returns(source: &str) -> String {
 #[test]
 fn compiler_instruction_cursor_reuse_preserves_flow_and_linked_diagnostics() {
     let source = include_str!("../../../compiler/ooxc.oox");
-    assert_eq!(source.matches("let words = SourceCursor.new(\"\");").count(),3);
+    assert_eq!(source.matches("let words = SourceCursor.new(\"\");").count(),4);
+    assert_eq!(source.matches("[words resetTo: line];").count(),1);
     assert_eq!(source.matches("[words resetTo: instruction];").count(),2);
     let reference = source.replace("        let words = SourceCursor.new(\"\");\n","")
         .replace("[words resetTo: [input next]];","let words = SourceCursor.new([input next]);")
-        .replace("[words resetTo: [lines next]];","let words = SourceCursor.new([lines next]);")
+        .replace("[words resetTo: line];","let words = SourceCursor.new(line);")
         .replace("[words resetTo: instruction];","let words = SourceCursor.new(instruction);");
     let dense = format!("fn dense\nparam a\n{}load_local a\nreturn_value\nend", "load_const 1\npop\n".repeat(512));
     let fixtures = vec![dense.clone(),"fn missing\nload_local unknown\nreturn_unit\nend".into(),

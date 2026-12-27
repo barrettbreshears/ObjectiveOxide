@@ -1,5 +1,14 @@
 # Generated Native Execution
 
+### Compiler output and application providers
+
+The generated C uses `JF(label)` for a conditional jump and `SF(index)`
+for a field store. Both retain the preceding instruction tick. The jump
+still pops and checks a boolean. The store pops the receiver before its
+value, then calls the same checked field setter. Sharing these repeated
+sequences keeps the self-hosted compiler's C output within the 2 MiB
+compiler profile limit.
+
 ### Native JSON Document Parsing (2026-10-30)
 
 Public `Json.parse` now supports all JSON roots with strict document/Unicode
@@ -1278,6 +1287,16 @@ when a collected slot is reused. Collection of a live cursor preserves both
 its existing source root and valid line bounds. Sanitizer tests cover repeated
 4 KiB tokens, CRLF/blank lines, aliases, collection, exact slot reuse and
 unterminated Unicode/NUL/CR input. No cursor or execution ceiling changes.
+
+A separate 512 KiB table holds 8,192 copies of short lines across cursors.
+For a view with at least 16 bytes left, a sample of bytes 8 through 15
+selects one slot. A hit requires comparing the entire cached line, including
+LF, within the current view. A match costs one tick. A miss retains the
+per-byte scan charge. The table stores up to 63 bytes including LF, with
+one byte for length. It holds no source pointers. Collisions, shortened
+views, recycled allocations, long lines and unterminated lines are covered
+by [cursor tests](../bootstrap/engine/src/native_cursor_stop_cache_tests.rs).
+
 Token lines strip CR only before LF and omit a trailing delimiter, matching the
 host contract. Negative lookahead clamps to zero and large offsets stop at EOF.
 Lookahead scans from the current offset; the compiler currently uses small

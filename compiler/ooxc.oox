@@ -1211,7 +1211,136 @@ class OxCompiler: CompilerBootstrap {
         if String.startsWith(body, "bytecode error:") {
             return String.concat(body, "");
         }
-        return [self checkLinkedLocalNames: body];
+        return [self checkEmittedLocalNames: body];
+    }
+
+    msg checkEmittedLocalNames body: &String -> String {
+        let lines = TokenCursor.new(body);
+        while true {
+            if [lines isEmpty] { return ""; }
+            let header = [lines next];
+            let closing = "";
+            let receiver = false;
+            if String.startsWith(header, "fn ") { closing = "end"; }
+            if String.startsWith(header, "msg ") {
+                closing = "end_msg";
+                receiver = true;
+            }
+            if String.equals(header, "init") {
+                closing = "end_init";
+                receiver = true;
+            }
+            if String.isEmpty(closing) {} else {
+                let frame = [lines takeUntil: closing];
+                if [lines isEmpty] { return [self checkLinkedLocalNames: body]; }
+                [lines next];
+                if [self proveLocalFrame: frame receiver: receiver] {} else {
+                    let full = String.concat(header, String.concat("\n", String.concat(frame, String.concat("\n", closing))));
+                    let error = [self checkLinkedLocalNames: full];
+                    if String.isEmpty(error) {} else { return String.concat(error, ""); }
+                }
+            }
+        }
+    }
+
+    msg proveLocalFrame frame: &String receiver receiver: Bool -> Bool {
+        let locals = Json.object();
+        let labels = Json.object();
+        let edges = Json.object();
+        let pending = 0;
+        let localCount = 0;
+        let nextBit = 1;
+        let state = 0;
+        let lines = TokenCursor.new(frame);
+        let words = SourceCursor.new("");
+        if receiver {
+            [locals setNumber: "self" value: 1];
+            state = 1;
+            nextBit = 2;
+            localCount = 1;
+        }
+        while true {
+            if [lines isEmpty] {
+                if Number.isPositive(pending) { return false; }
+                let instructions = [lines position];
+                if Number.isPositive(Number.subtract(instructions, 4096)) { return false; }
+                let remaining = localCount;
+                let bound = instructions;
+                while Number.isPositive(remaining) {
+                    bound = Number.add(bound, instructions);
+                    remaining = Number.subtract(remaining, 1);
+                }
+                if Number.isPositive(Number.subtract(bound, 16384)) { return false; }
+                return true;
+            }
+            let line = [lines next];
+            let first = String.firstChar(line);
+            if String.isWhitespace(first) { return false; }
+            if String.contains("lsjp", first) {
+                [words resetTo: line];
+                let operation = [words takeAsciiWhile: "abcdefghijklmnopqrstuvwxyz_"];
+                let write = String.equals(operation, "store_local");
+                if String.equals(operation, "param") { write = true; }
+                let read = String.equals(operation, "load_local");
+                if String.equals(operation, "send_local") { read = true; }
+                if read {
+                    if String.equals([words next], " ") {} else { return false; }
+                    let name = [words takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"];
+                    if String.isEmpty(name) { return false; }
+                    if [words isEmpty] {} else {
+                        if String.equals([words peek], " ") {} else { return false; }
+                    }
+                    if [locals has: name] {} else { return false; }
+                    if Number.isPositive(Number.bitAnd(state, [locals number: name])) {} else { return false; }
+                }
+                if write {
+                    if String.equals([words next], " ") {} else { return false; }
+                    let name = [words takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"];
+                    if String.isEmpty(name) { return false; }
+                    if [words isEmpty] {} else { return false; }
+                    if [locals has: name] {} else {
+                        if Number.isPositive(Number.subtract(localCount, 61)) { return false; }
+                        [locals setNumber: name value: nextBit];
+                        nextBit = Number.add(nextBit, nextBit);
+                        localCount = Number.add(localCount, 1);
+                    }
+                    let bit = [locals number: name];
+                    if Number.isPositive(Number.bitAnd(state, bit)) {} else { state = Number.add(state, bit); }
+                }
+                if String.startsWith(operation, "jump") {
+                    if String.equals(operation, "jump") {} else {
+                        if String.startsWith(operation, "jump_if_") {} else { return false; }
+                    }
+                    if String.equals([words next], " ") {} else { return false; }
+                    let target = [self packagePlanWord: words];
+                    if String.isEmpty(target) { return false; }
+                    if [words isEmpty] {} else { return false; }
+                    if [labels has: target] {
+                        let required = [labels number: target];
+                        if Number.isPositive(Number.subtract(required, Number.bitAnd(required, state))) { return false; }
+                    } else {
+                        if [edges has: target] {
+                            [edges setNumber: target value: Number.bitAnd(state, [edges number: target])];
+                        } else {
+                            [edges setNumber: target value: state];
+                            pending = Number.add(pending, 1);
+                        }
+                    }
+                }
+                if String.equals(operation, "label") {
+                    if String.equals([words next], " ") {} else { return false; }
+                    let target = [self packagePlanWord: words];
+                    if String.isEmpty(target) { return false; }
+                    if [words isEmpty] {} else { return false; }
+                    if [labels has: target] { return false; }
+                    if [edges has: target] {
+                        state = Number.bitAnd(state, [edges number: target]);
+                        pending = Number.subtract(pending, 1);
+                    }
+                    [labels setNumber: target value: state];
+                }
+            }
+        }
     }
 
     msg checkLinkedLocalNames body: &String -> String {

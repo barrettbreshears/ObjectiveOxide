@@ -1,5 +1,30 @@
 # Earlier compiler experiments
 
+## Definite local reads on emitted bytecode
+
+Entry admission now tries a forward pass on one emitted function, message
+or initializer at a time. It gives each declared local one bit, including
+`self` when present. Parameters and stores set bits. A load or local send
+requires its bit to be set. A label intersects the fallthrough state with
+every forward jump to that label. The pass conservatively includes
+fallthrough even after a return or unconditional jump. A back edge must
+preserve all bits required at its target. Otherwise the existing worklist
+solver checks the frame.
+
+The pass proves success only. Potential errors, unresolved or duplicate
+labels, unusual operands and frames exceeding the bit or flow bounds go
+to the original checker. That checker still chooses the diagnostic in
+source order. The shortcut uses at most 62 locals and requires at most
+4,096 instructions with `instructions × (locals + 1) ≤ 16,384`.
+
+The [parity test](../bootstrap/engine/src/compiler_local_reads_tests.rs)
+compares 492 frames, including branch joins, loops, unknown locals, name
+limits and malformed input. Valid cases used 1,160,236 VM instructions
+against 1,982,005 for the original check. These figures isolate the
+checker. The [entry measurements](next-chats-todo.md#reproduction-and-local-evidence)
+also include the [native token cache](native-c-backend.md), changes in
+the compiler input itself and the added provider support.
+
 ## Reusing the first static argument boundary (December 24, 2026)
 
 The arity walk saved the suffix after the first comma for static argument
