@@ -923,6 +923,11 @@ fn native_source_directory_pins_root_and_retains_immutable_descriptor_captures()
         let c_path=directory.join("program.c");fs::write(&c_path,lower(SOURCE,directory)).unwrap();
         let probe=directory.join("probe.c");
         fs::write(&probe,r#"
+            #define _POSIX_C_SOURCE 200809L
+            #define _DEFAULT_SOURCE 1
+            #ifdef __APPLE__
+            #define _DARWIN_C_SOURCE 1
+            #endif
             #include <stdlib.h>
             static int capture_test_atexit(void (*callback)(void));
             #define atexit capture_test_atexit

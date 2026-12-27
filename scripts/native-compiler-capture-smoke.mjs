@@ -5,7 +5,7 @@ import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {systemCompiler} from './native-system-compiler.mjs';
+import {compilerToolPrefix,systemCompiler} from './native-system-compiler.mjs';
 
 assert.equal(process.argv.length,2,'usage: native-compiler-capture-smoke.mjs');
 const root=fileURLToPath(new URL('..',import.meta.url));
@@ -18,7 +18,7 @@ function invoke(command,args,env={}){verify();const r=spawnSync(command,args,{cw
 function run(command,args,env={}){const r=invoke(command,args,env);assert.equal(r.status,0,r.stderr.toString());assert.equal(r.stderr.length,0);return r.stdout;}
 function project(name,files){const directory=join(scratch,name);mkdirSync(directory,{mode:0o700});for(const[p,b]of Object.entries(files)){mkdirSync(dirname(join(directory,p)),{recursive:true,mode:0o700});writeFileSync(join(directory,p),b,{mode:0o600});}return directory;}
 function grants(directory,files){return Object.keys(files).flatMap(p=>['--source',p,join(directory,p)]);}
-function build(name,c,sanitized=false){const path=join(scratch,name+'.c'),binary=join(scratch,name);writeFileSync(path,c);run(systemCompiler(),['-std=c11',sanitized?'-O1':'-O2',...(sanitized?['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']:[]),path,'-o',binary,...(process.platform==='linux'&&c.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])]);return binary;}
+function build(name,c,sanitized=false){const path=join(scratch,name+'.c'),binary=join(scratch,name);writeFileSync(path,c);run(systemCompiler(),['-std=c11',...compilerToolPrefix(),sanitized?'-O1':'-O2',...(sanitized?['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']:[]),path,'-o',binary,...(process.platform==='linux'&&c.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])]);return binary;}
 try{
  const seed=build('seed',inputs.get('build/native-compiler.c')),emitter=build('emitter',inputs.get('build/native-driver.c'));
  const files=Object.fromEntries(paths.map(p=>[p,inputs.get(p)])),sources=project('sources',files);

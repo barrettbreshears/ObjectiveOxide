@@ -45,26 +45,26 @@ jobs:
         run: |
           mkdir -p build
           node scripts/native-platform-preflight.mjs --expect-arch x64 > build/native-platform-preflight.json
-      - name: Install Linux native crypto headers
+      - name: Install Linux native crypto and SQLite headers
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libsqlite3-dev
       - name: Build native release bootstrap
         working-directory: bootstrap/engine
         run: cargo build --locked --release
       - name: Test bootstrap runtime
-        # The compiler capture test overflows the default debug test thread stack.
+        # Compiler-sized VM workloads must meet the same deadlines as the
+        # optimized host. Leave CPU for C compilers and sanitizer subprocesses
+        # and use a larger stack for the compiler capture test.
         env:
           RUST_MIN_STACK: '16777216'
+          RUST_TEST_THREADS: '2'
         working-directory: bootstrap/engine
-        run: cargo test --locked
-      - name: Verify package and release artifact
+        run: cargo test --locked --release
+      - name: Verify package
         run: |
-          ./bin/oox fmt --check
-          ./bin/oox doctor
           ./bin/oox typecheck
           ./bin/oox test
           ./bin/oox build
-          ./bin/oox release
       - name: Verify generated native execution
         shell: bash
         run: |
@@ -125,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           ./bin/oox vm-bootstrap runtime/native-driver.oox --harness media/native-driver-emit.ooxh > build/native-driver.c
-          node --test scripts/*.test.mjs
+          node --test --test-concurrency=2 scripts/*.test.mjs
           node scripts/native-source-collector-smoke.mjs > build/native-source-collector-verification.json 2> build/native-source-collector-verification.err
           node scripts/native-source-transfer-smoke.mjs > build/native-source-transfer-verification.json 2> build/native-source-transfer-verification.err
           node scripts/native-captured-compiler-smoke.mjs > build/native-captured-compiler-verification.json 2> build/native-captured-compiler-verification.err
@@ -247,6 +247,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          ./bin/oox fmt --check
+          ./bin/oox doctor
+          ./bin/oox release
           ./bin/oox serve --skip-model-hydration > objective-oxide-server.log 2>&1 &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT

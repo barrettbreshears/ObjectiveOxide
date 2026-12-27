@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCheckedFile } from './checked-file-read.mjs';
 import { hashPackageBytes as sha, packageArtifactFromCli } from './native-pipeline-package-artifacts.mjs';
-import { systemCompiler } from './native-system-compiler.mjs';
+import { compilerToolPrefix, systemCompiler } from './native-system-compiler.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const shared = 'examples/cross-file-shared.oox';
@@ -81,7 +81,7 @@ function execute({ scratch, reference, launcher, compiler }, id, inputs, reverse
     const flags = sanitized
       ? ['-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer']
       : ['-O2'];
-    const link = run(cwd, compiler, ['-std=c11', ...flags, 'program.c', '-o', profile,
+    const link = run(cwd, compiler, ['-std=c11', ...flags, ...compilerToolPrefix(), 'program.c', '-o', profile,
       ...(process.platform === 'linux' ? ['-lcrypto'] : [])]);
     assert.equal(link.stdout.length, 0);
     const env = sanitized ? { ASAN_OPTIONS: 'symbolize=0', UBSAN_OPTIONS: 'halt_on_error=1' } : {};

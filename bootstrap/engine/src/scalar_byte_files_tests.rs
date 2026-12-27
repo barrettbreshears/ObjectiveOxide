@@ -81,8 +81,9 @@ fn scalar_byte_file_snapshots_native_profiles() {
             let binary = directory.join("fixture"); let mut cc = std::process::Command::new("cc");
             cc.args(["-std=c11",if sanitized {"-O1"} else {"-O2"}]);
             if sanitized { cc.args(["-fsanitize=address,undefined","-fno-sanitize-recover=all","-fno-omit-frame-pointer"]); }
+            cc.arg(&path).arg("-o").arg(&binary);
             if cfg!(target_os="linux") { cc.arg("-lcrypto"); }
-            let result = cc.arg(&path).arg("-o").arg(&binary).output().unwrap(); assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+            let result = cc.output().unwrap(); assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
             let result = std::process::Command::new(&binary).env_clear().env("ASAN_OPTIONS","symbolize=0").env("UBSAN_OPTIONS","halt_on_error=1").output().unwrap();
             assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr)); assert!(result.stderr.is_empty());
             assert_eq!(String::from_utf8(result.stdout).unwrap(),expected.iter().map(|s|format!("{s}\n")).collect::<String>());

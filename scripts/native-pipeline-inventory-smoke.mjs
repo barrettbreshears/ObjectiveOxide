@@ -5,7 +5,7 @@ import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {systemCompiler} from './native-system-compiler.mjs';
+import {compilerToolPrefix,systemCompiler} from './native-system-compiler.mjs';
 import {pipelineSnapshotPaths,verifyPipelineSnapshots} from './native-pipeline-snapshots.mjs';
 import {loadPipelineImagePayloads,pipelineCompilerInventorySha256} from './native-pipeline-image-payloads.mjs';
 import {verifyStagedCompilerImage,publishStagedCompilerImage} from './native-compiler-image.mjs';
@@ -24,7 +24,7 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 const verify=()=>{for(const[p,b]of inputs)assert.ok(readFileSync(join(root,p)).equals(b),'input changed: '+p);};
 const scratch=mkdtempSync(join(tmpdir(),'oxide-pipeline-inventory-'));
 function run(command,args,env={}){verify();const r=spawnSync(command,args,{cwd:scratch,env,timeout:170000,maxBuffer:4194304});verify();assert.ifError(r.error);assert.equal(r.signal,null);assert.equal(r.status,0,r.stderr.toString());assert.equal(r.stderr.length,0);return r.stdout;}
-function build(name,c,sanitized=false){const source=join(scratch,name+'.c'),binary=join(scratch,name);if(sanitized)c=Buffer.from(c.toString().replace('int main(int argc,char **argv){','int main(int argc,char **argv){struct sigaction initial={0};initial.sa_handler=SIG_DFL;sigemptyset(&initial.sa_mask);if(sigaction(SIGINT,&initial,NULL)||sigaction(SIGTERM,&initial,NULL))return 99;'));writeFileSync(source,c);run(systemCompiler(),['-std=c11',sanitized?'-O1':'-O2',...(sanitized?['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']:[]),source,'-o',binary,...(process.platform==='linux'&&c.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])]);return binary;}
+function build(name,c,sanitized=false){const source=join(scratch,name+'.c'),binary=join(scratch,name);if(sanitized)c=Buffer.from(c.toString().replace('int main(int argc,char **argv){','int main(int argc,char **argv){struct sigaction initial={0};initial.sa_handler=SIG_DFL;sigemptyset(&initial.sa_mask);if(sigaction(SIGINT,&initial,NULL)||sigaction(SIGTERM,&initial,NULL))return 99;'));writeFileSync(source,c);run(systemCompiler(),['-std=c11',...compilerToolPrefix(),sanitized?'-O1':'-O2',...(sanitized?['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']:[]),source,'-o',binary,...(process.platform==='linux'&&c.includes(Buffer.from('#define OOX_LINK_CRYPTO 1\n'))?['-lcrypto']:[])]);return binary;}
 const sourcePaths=['oox-compiler-pipeline.oox','oox-compiler-capture.oox','oox-compiler-body.oox','oox-captured-compiler.oox','oox-captured-bytecode.oox','oox-source-collector.oox','compiler/ooxc.oox','runtime/native-compiler-pipeline.oox','runtime/native-pipeline-build.oox','runtime/native-compiler-backend.oox','runtime/native-staged-backend.oox','runtime/native-c.oox','runtime/compiler-stage-receipt.oox','runtime/import-graph.oox','runtime/source-path.oox','runtime/source-syntax.oox','runtime/json-syntax-parser.oox','runtime/json-string-codec.oox'];
 const expectedPaths=['bin/oox','bin/oox-native','bin/oox-capture','bin/oox-body','bin/oox-backend','share/bootstrap-verification.json',...['pipeline','capture','body','backend'].flatMap(n=>['share/'+n+'.c','share/'+n+'.ooxbc']),...sourcePaths.map(p=>'src/'+p)];
 assert.deepEqual(pipelineSnapshotPaths,expectedPaths);

@@ -19213,8 +19213,13 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
+    // Both example routes append to AUDIT_ROOT. The production audit writer
+    // deliberately refuses a contended lock, so keep their fixtures separate.
+    static COMMERCE_AUDIT: Mutex<()> = Mutex::new(());
+
     #[test]
     fn commerce_webhook_example_verifies_signatures_and_is_replay_safe() {
+        let _audit = COMMERCE_AUDIT.lock().unwrap_or_else(|error| error.into_inner());
         let path = env::temp_dir().join(format!(
             "objective-oxide-commerce-webhook-{}.sqlite",
             now_epoch_ms()
@@ -19339,6 +19344,7 @@ mod tests {
 
     #[test]
     fn commerce_catalog_and_order_routes_bind_customer_identity() {
+        let _audit = COMMERCE_AUDIT.lock().unwrap_or_else(|error| error.into_inner());
         let path = env::temp_dir().join(format!(
             "objective-oxide-commerce-storefront-{}.sqlite",
             now_epoch_ms()
@@ -24070,17 +24076,23 @@ int main(int argc,char **argv){
 #include <dirent.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 extern char **environ;
-int main(void){
+int main(int argc,char **argv){
  if(environ&&environ[0])return 41;if(getpgrp()!=getpid())return 42;if(access("sentinel",F_OK))return 43;
+ // Only the direct warmup may close descriptors inherited from the test runner.
+ // Process.runText must have already closed all of them before executing us.
+ int warmup=argc==2&&!strcmp(argv[1],"--warmup");
+ if(argc!=1&&!warmup)return 50;
 #ifdef __APPLE__
  DIR *handles=opendir("/dev/fd");
 #else
  DIR *handles=opendir("/proc/self/fd");
 #endif
  if(!handles)return 44;int listing=dirfd(handles);struct dirent *entry;
- while((entry=readdir(handles))){char *end;long fd=strtol(entry->d_name,&end,10);if(end!=entry->d_name&&!*end&&fd>2&&fd!=listing)return 45;}
+ while((entry=readdir(handles))){char *end;long fd=strtol(entry->d_name,&end,10);
+  if(end!=entry->d_name&&!*end&&fd>2&&fd!=listing&&(!warmup||close((int)fd)))return 45;}
  if(closedir(handles))return 46;int marker=open("executed",O_WRONLY|O_CREAT|O_APPEND,0600);if(marker<0)return 47;
  if(write(marker,"x",1)!=1)return 48;return close(marker)?49:0;
 }
@@ -24092,8 +24104,8 @@ int main(void){
             // Group-race stress uses a 5000 ms launch budget. The separate
             // native_process_fork_time_consumes_original_deadline_before_release
             // regression keeps 1000 ms and forces a late fork to refuse exec.
-            let warmed = Command::new(&child).current_dir(&work).env_clear().process_group(0).output().unwrap();
-            assert!(warmed.status.success(), "fixture warmup: {}", String::from_utf8_lossy(&warmed.stderr));
+            let warmed = Command::new(&child).arg("--warmup").current_dir(&work).env_clear().process_group(0).output().unwrap();
+            assert!(warmed.status.success(), "fixture warmup: {warmed:?}");
             let already = "\nstatic int fixture_setpgid(pid_t p,pid_t g){int result=setpgid(p,g);if(result&&getpgrp()!=getpid())return result;errno=EPERM;return -1;}\nstatic int process_child_group(void){return !fixture_setpgid(0,0)||getpgrp()==getpid();}\n";
             let unisolated = "\nstatic int fixture_setpgid(pid_t p,pid_t g){(void)p;(void)g;errno=EPERM;return -1;}\nstatic pid_t fixture_getpgrp(void){return getppid();}\nstatic int process_child_group(void){return !fixture_setpgid(0,0)||fixture_getpgrp()==getpid();}\n";
             let parent_already = format!("\nstatic int fixture_parent_setpgid(pid_t p,pid_t g){{int result=setpgid(p,g);if(!result||getpgid(p)==p){{errno=EPERM;return -1;}}return result;}}\n{}", parent_group.replace("setpgid(child,child)", "fixture_parent_setpgid(child,child)"));
@@ -30200,10 +30212,13 @@ fn main() { let vm = ScalarVm limit: 100; let context = Json.object();
                 previous = previous.replace(condition, &format!("{condition}                    position = Number.add(position, 1);\n"));
             }
             if cursor == "cursor" {
-                // The former manual position model must count bulk movement too.
-                let skip = "            let skipped = [cursor advanceUntil: \"fn\\nmsg\\ninit\\nif\\nwhile\" prefix: \"ident \"];\n";
+                // Count the same bulk movement in the manual model, even
+                // when the compiler's list of stopping tokens changes.
+                let skip = method.lines()
+                    .find(|line| line.trim_start().starts_with("let skipped = [cursor advanceUntil: "))
+                    .expect("call validation prefix scan");
                 assert_eq!(previous.matches(skip).count(), 1);
-                previous = previous.replace(skip, &format!("{skip}            position = Number.add(position, skipped);\n"));
+                previous = previous.replace(skip, &format!("{skip}\n{indent}position = Number.add(position, skipped);"));
             }
             baseline.replace_range(first..last, &previous);
         }
@@ -30228,6 +30243,7 @@ fn main() { let vm = ScalarVm limit: 100; let context = Json.object();
                 let mut work = 0;
                 for input in [
                     "", "fn main() {}", "fn main() { if", "fn main() { if true { fn nested() { if 1 {} } } }",
+                    include_str!("../../../examples/results.oox"),
                     "fn target(value: Number) {} fn left() { let value = 1; target(value); Number.add(value, 2); } fn right() { let value = true; target(value); }",
                     "class Gate { init { let value = true; Number.add(value, 1); } msg test { let value = 1; if value {} } }",
                     "fn contract(value: &String) -> String { return value; } fn target(value: &String) -> String { return value; } fn main() { let value = 1; Function.invokeAs(target, contract, value); }",
@@ -37033,10 +37049,10 @@ fn issue{}"#, fixture.split("\nfn main() {").next().unwrap(), fixture.split("\nf
         let module = "oox-bytecode 1\nmodule compact\nentry main\nfn main\npush_number 1\nstore_local value\nload_local value\ncall Number.toString 1\ncall println 1\npop\nend\n";
         let BytecodeValue::String(generated) = vm.send_bytecode_message(receiver, "lower:", vec![BytecodeValue::String(module.into())]).unwrap() else { panic!("expected native C"); };
         assert!(!generated.starts_with("compiler-error"), "{generated}");
-        assert!(generated.contains("#define T tick\n"));
-        assert!(generated.contains("T();P(&q,L(&q,0));"));
-        assert!(generated.contains("T();{V stored=O(&q);*B(&q,0)=stored;}"));
-        assert!(generated.contains("T();{A(&q,args,1);P(&q,"));
+        assert!(generated.contains("#define Q &q\n#define T tick()\n"));
+        assert!(generated.contains("T;P(Q,L(Q,0));"));
+        assert!(generated.contains("T;{V stored=O(Q);*B(Q,0)=stored;}"));
+        assert!(generated.contains("T;{A(Q,args,1);P(Q,"));
         assert!(!generated.contains("tick(); push(&q,"));
         assert!(!generated.contains("tick(); { arguments(&q,args,"));
         assert_eq!(execute_bytecode_for_host(module).unwrap(), ["1"]);

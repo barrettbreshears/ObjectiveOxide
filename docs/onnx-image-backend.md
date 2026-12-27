@@ -59,7 +59,7 @@ must hold. Run the focused decoder tests or the full host suite:
 
 ```sh
 cargo test --locked --manifest-path bootstrap/engine/Cargo.toml onnx_png_decoder --lib
-cargo test --locked --manifest-path bootstrap/engine/Cargo.toml
+RUST_MIN_STACK=16777216 RUST_TEST_THREADS=2 cargo test --locked --release --manifest-path bootstrap/engine/Cargo.toml
 ```
 
 ### Required Executor Test Gate

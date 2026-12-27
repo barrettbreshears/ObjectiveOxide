@@ -38,7 +38,7 @@ impl Server {
     fn start_with_setup(
         peer_state: Option<&[u8]>,
         media_limit: usize,
-        mut before_spawn: impl FnMut(&Path, u16),
+        mut before_spawn: impl FnMut(&Path, TcpListener),
     ) -> Self {
         let mut collisions = Vec::new();
         for _ in 0..5 {
@@ -53,7 +53,7 @@ impl Server {
     fn start_attempt(
         peer_state: Option<&[u8]>,
         media_limit: usize,
-        before_spawn: &mut impl FnMut(&Path, u16),
+        before_spawn: &mut impl FnMut(&Path, TcpListener),
     ) -> Result<Self, String> {
         static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
         let sequence = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
@@ -159,8 +159,9 @@ set load.requests "3"
             fs::create_dir_all(&directory).unwrap();
             fs::write(directory.join("6865616c74682d66697874757265.json"), body).unwrap();
         }
-        drop(listener);
-        before_spawn(&root, port);
+        // Transfer the reservation directly. Collision tests retain it so
+        // no other fixture can claim the port between close and rebind.
+        before_spawn(&root, listener);
         let child = Command::new(env!("CARGO_BIN_EXE_objective-oxide"))
             .current_dir(&root)
             .env_clear()
@@ -986,10 +987,9 @@ fn load_command_refuses_success_when_script_handler_fails() {
 fn script_fixture_recovers_from_a_stolen_port_without_probing_the_other_listener() {
     let mut occupied = None;
     let mut roots = Vec::new();
-    let server = Server::start_with_setup(None, 1024, |root, port| {
+    let server = Server::start_with_setup(None, 1024, |root, listener| {
         roots.push(root.to_owned());
         if occupied.is_none() {
-            let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
             listener.set_nonblocking(true).unwrap();
             occupied = Some(listener);
         }
@@ -1015,9 +1015,9 @@ fn script_fixture_bind_collision_retries_are_bounded_and_cleaned_up() {
     let mut occupied = Vec::new();
     let mut roots = Vec::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        Server::start_with_setup(None, 1024, |root, port| {
+        Server::start_with_setup(None, 1024, |root, listener| {
             roots.push(root.to_owned());
-            occupied.push(TcpListener::bind(("127.0.0.1", port)).unwrap());
+            occupied.push(listener);
         })
     }));
     let panic = result.err().expect("persistent collision must fail");

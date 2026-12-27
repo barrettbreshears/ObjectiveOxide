@@ -18,6 +18,13 @@ export function systemCompiler(platform = process.platform, filesystem) {
   return systemExecutable('/usr/bin/cc', 'compiler', platform, filesystem);
 }
 
+// Verification runs the compiler with an empty environment. GCC's collect2
+// otherwise needs PATH to locate ld. Match the native build driver's prefix.
+export function compilerToolPrefix(platform = process.platform) {
+  assert.ok(platform === 'darwin' || platform === 'linux', 'unsupported native compiler platform');
+  return platform === 'linux' ? ['-B/usr/bin/'] : [];
+}
+
 export function systemStrip(platform = process.platform, filesystem) {
   return systemExecutable('/usr/bin/strip', 'strip', platform, filesystem);
 }

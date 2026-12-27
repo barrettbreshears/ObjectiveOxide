@@ -30,7 +30,7 @@ impl Server {
         Self::start_with_setup(route, |_, _| {})
     }
 
-    fn start_with_setup(route: Option<&str>, mut before_spawn: impl FnMut(&Path, u16)) -> Self {
+    fn start_with_setup(route: Option<&str>, mut before_spawn: impl FnMut(&Path, TcpListener)) -> Self {
         let mut collisions = Vec::new();
         for _ in 0..5 {
             match Self::start_attempt(route, &mut before_spawn) {
@@ -43,7 +43,7 @@ impl Server {
 
     fn start_attempt(
         route: Option<&str>,
-        before_spawn: &mut impl FnMut(&Path, u16),
+        before_spawn: &mut impl FnMut(&Path, TcpListener),
     ) -> Result<Self, String> {
         let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -123,8 +123,9 @@ set load.requests "3"
             .trim()
             .to_owned();
         assert_eq!(digest.len(), 64);
-        drop(reservation);
-        before_spawn(&root, port);
+        // Transfer the reservation directly. Collision tests retain it so
+        // no other fixture can claim the port between close and rebind.
+        before_spawn(&root, reservation);
         let child = Command::new(env!("CARGO_BIN_EXE_objective-oxide"))
             .current_dir(&root)
             .env_clear()
@@ -418,10 +419,9 @@ fn actual_compiled_application_load_reports_storage_failure_and_recovers() {
 fn compiled_fixture_recovers_from_a_stolen_port_without_probing_the_other_listener() {
     let mut occupied = None;
     let mut roots = Vec::new();
-    let server = Server::start_with_setup(None, |root, port| {
+    let server = Server::start_with_setup(None, |root, listener| {
         roots.push(root.to_owned());
         if occupied.is_none() {
-            let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
             listener.set_nonblocking(true).unwrap();
             occupied = Some(listener);
         }
@@ -448,9 +448,9 @@ fn compiled_fixture_bind_collision_retries_are_bounded_and_cleaned_up() {
     let mut occupied = Vec::new();
     let mut roots = Vec::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        Server::start_with_setup(None, |root, port| {
+        Server::start_with_setup(None, |root, listener| {
             roots.push(root.to_owned());
-            occupied.push(TcpListener::bind(("127.0.0.1", port)).unwrap());
+            occupied.push(listener);
         })
     }));
     let panic = result.err().expect("persistent collision must fail");

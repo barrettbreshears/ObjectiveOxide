@@ -57,7 +57,7 @@ fn native_json_numeric_normalization_matches_pinned_provider() {
         let fixture=r#"
 #include <assert.h>
 static V text(const char *s){V v=val(3,0);v.bytes=(unsigned char *)s;v.length=strlen(s);v.no_cr=1;return v;}
-static void same(V actual,const char *expected,const char *input){if(actual.length!=strlen(expected)||memcmp(actual.bytes,expected,actual.length)){fprintf(stderr,"mismatch input=%s expected=%s actual=%.*s\n",input,expected,(int)actual.length,actual.bytes);exit(91);}}
+static void same(V actual,const char *expected,const char *input){assert(actual.bytes);if(actual.length!=strlen(expected)||memcmp(actual.bytes,expected,actual.length)){fprintf(stderr,"mismatch input=%s expected=%s actual=%.*s\n",input,expected,(int)actual.length,actual.bytes);exit(91);}}
 int main(int argc,char **argv){
  assert(clock_gettime(CLOCK_MONOTONIC,&started)==0);instruction_limit=80000000;
  V roots[3]={0};Frame q={0};enter(&q,roots);q.arity=3;
