@@ -991,7 +991,7 @@ fn main() {
       for (const signal of ['SIGINT', 'SIGTERM']) await verifyServeCommand(launcher, serveSource, compilerOptions, scratch, signal);
       for (const [name, content, diagnostic] of [
         ['non-server', 'fn main() { println("must not run"); }', 'service profile requires server capability'],
-        ['legacy-api', 'fn main() { let app = Api.new(); [app listen: 3000]; }', 'Api'],
+        ['legacy-api', 'fn main() { let app = Api.new(); [app listen: 3000]; }', 'native provider adapter unavailable'],
       ]) {
         const path = join(scratch, `${name}.oox`);
         writeFileSync(path, content);
@@ -1001,7 +1001,7 @@ fn main() {
         assert.equal(denied.signal, null);
         assert.equal(denied.status, 1);
         assert.equal(denied.stdout.length, 0);
-        assert.ok(denied.stderr.toString().includes(diagnostic), denied.stderr.toString());
+        assert.equal(denied.stderr.toString(), `native-error: ${diagnostic}\n`);
       }
     }
     const installedBuild = join(scratch, 'installed TCP build');

@@ -157,8 +157,11 @@ jobs:
             } finally { closeSync(out); closeSync(err); }
           }
           JS
-          node scripts/native-bootstrap-verify.mjs --export build/native-c-seed-image > build/native-c-seed-bootstrap-verification.json 2> build/native-c-seed-bootstrap-verification.err
-          node scripts/native-bootstrap-verify.mjs --from-image build/native-c-seed-image --export build/native-compiler-image > build/native-bootstrap-verification.json 2> build/native-bootstrap-verification.err
+          # Use the same optimization for both generations within the native execution deadline.
+          bootstrap_optimization=O2
+          if [[ "$RUNNER_OS" == Linux ]]; then bootstrap_optimization=O1; fi
+          node scripts/native-bootstrap-verify.mjs --build-optimization "$bootstrap_optimization" --export build/native-c-seed-image > build/native-c-seed-bootstrap-verification.json 2> build/native-c-seed-bootstrap-verification.err
+          node scripts/native-bootstrap-verify.mjs --build-optimization "$bootstrap_optimization" --from-image build/native-c-seed-image --export build/native-compiler-image > build/native-bootstrap-verification.json 2> build/native-bootstrap-verification.err
       - name: Verify admission and execution of every package entry
         shell: bash
         run: |
