@@ -228,6 +228,158 @@ fn captured_body_checks_declarations_and_shared_borrow_roots() {
 }
 
 #[test]
+fn captured_body_checks_constructors_messages_and_fields() {
+    let mut vm = capture_vm();
+    for source in [
+        "class C { init name: String {} } fn main() { let c = C name: 1; }",
+        "class C {} class Other { msg missing {} } fn main() { let c = C; [c missing]; }",
+        "class C { msg set v: String {} } fn main() { let c = C; [c set: 1]; }",
+        "class C { msg draw x: Number y y: Number {} }
+         fn main() { let c = C; [c draw: 1 z: 2]; }",
+        "fn main() { let x = 1; println(x.noField); }",
+        r#"class C { var n: Number; } fn main() { let c = C; c.n = "no"; }"#,
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+    let source = r#"class C {
+        var n: Number;
+        init name: String {}
+        msg draw x: Number y y: Number {}
+        msg reset { self.n = 0; }
+    }
+    fn main() { let c = C name: "ok"; [c reset]; c.n = 1; [c draw: 1 y: 2]; println(c.n); }"#;
+    compiler_typecheck_for_host(source).unwrap();
+    let actual = compile_captured_files(&mut vm, &[("main.oox", source)]);
+    assert!(actual.starts_with("oox-bytecode 1\n"), "{actual}");
+}
+
+#[test]
+fn captured_body_resolves_imported_members_on_parameters_and_aliases() {
+    let mut vm = capture_vm();
+    let panel = "class Panel {
+        var count: Number;
+        init title: String count: Number {}
+        msg set text: String {}
+        msg draw x: Number label text: String {}
+    }";
+    let mut compile = |main: &str| {
+        compile_captured_files(
+            &mut vm,
+            &[
+                ("main.oox", &format!(r#"import "panel.oox"; {main}"#)),
+                ("panel.oox", panel),
+            ],
+        )
+    };
+    for main in [
+        r#"fn main() { let p = Panel title: "ok" count: false; }"#,
+        "fn show(p: &Panel, n: Number) { [p set: n]; } fn main() {}",
+        "fn show(p: &Panel) { let alias = p; [alias draw: 1 label: false]; } fn main() {}",
+        r#"fn main() { let p = Panel title: "ok" count: 1; [p draw: 1 text: "x"]; }"#,
+        r#"fn main() { let p = Panel title: "ok" count: 1; let alias = p; println(alias.absent); }"#,
+        "fn change(p: &mut Panel, n: Bool) { p.count = n; } fn main() {}",
+    ] {
+        let reference = compiler_typecheck_for_host(&format!("{panel} {main}")).unwrap_err();
+        assert_eq!(
+            compile(main),
+            format!("compiler-error\n{reference}"),
+            "{main}"
+        );
+    }
+    // Initializer arguments are positional. Message labels form the selector.
+    for main in [
+        r#"fn main() { let p = Panel title: "ok" other: 1; let alias = p;
+                       alias.count = 2; [alias draw: 1 label: "x"]; println(alias.count); }"#,
+        "fn show(p: &Panel, text: String) { [p set: text]; println(p.count); } fn main() {}",
+    ] {
+        compiler_typecheck_for_host(&format!("{panel} {main}")).unwrap();
+        let actual = compile(main);
+        assert!(actual.starts_with("oox-bytecode 1\n"), "{main}: {actual}");
+    }
+}
+
+#[test]
+fn captured_body_checks_job_callback_signatures_on_job_receivers() {
+    let mut vm = capture_vm();
+    let watch = r#"fn main() { let job = Job.start("x"); [job onComplete: notify]; }"#;
+    for callback in [
+        "fn notify() {}",
+        "fn notify(j: Job<String>, extra: Number) {}",
+        "fn notify(j: Job<Number>) {}",
+        "fn notify(j: Job<String>) -> String { return [j result]; }",
+    ] {
+        let source = format!("{watch} {callback}");
+        let reason = compiler_typecheck_for_host(&source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", &source)]),
+            format!("compiler-error\n{reason}"),
+            "{source}"
+        );
+    }
+    for source in [
+        format!("{watch} fn notify(j: &Job<String>) {{}}"),
+        format!("{watch} fn notify(j: Object) {{}}"),
+        "fn notify(j: Job<Result<Number, String>>) {}
+         fn watch(j: &mut Job<Result<Number, String>>) { [j onComplete: notify]; }
+         fn main() {}"
+            .into(),
+        r#"class Sink { msg onComplete text: String {} }
+           fn main() { let s = Sink; [s onComplete: "done"]; }"#
+            .into(),
+    ] {
+        compiler_typecheck_for_host(&source).unwrap();
+        let output = compile_captured_files(&mut vm, &[("main.oox", &source)]);
+        assert!(output.starts_with("oox-bytecode 1\n"), "{source}: {output}");
+    }
+}
+
+#[test]
+fn captured_body_tracks_constructor_and_message_ownership() {
+    let mut vm = capture_vm();
+    let sink = r#"class Sink {
+        init name: String {}
+        msg take text: String {}
+        msg read text: &String {}
+        msg title -> String { return "text"; }
+        msg merge a: &String with b: &mut String {}
+    }"#;
+    for caller in [
+        r#"fn main() { let x = "a"; let s = Sink name: x; println(x); }"#,
+        r#"fn main() { let s = Sink name: "a"; let x = "x"; [s take: x]; println(x); }"#,
+        r#"fn main() { let s = Sink name: "a"; let x = [s title]; let y = x; println(x); }"#,
+        r#"fn main() { let s = Sink name: "a"; let x = "x"; [s merge: x with: x]; }"#,
+        "fn f(x: &String) { let s = Sink name: x; } fn main() {}",
+        "fn f(s: &Sink, x: &String) { [s take: x]; } fn main() {}",
+    ] {
+        let source = format!("{sink} {caller}");
+        let reason = compiler_typecheck_for_host(&source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", &source)]),
+            format!("compiler-error\n{reason}"),
+            "{caller}"
+        );
+    }
+    for source in [
+        format!(
+            r#"{sink} fn main() {{ let s = Sink name: "a"; let x = [s title]; [s read: x]; [s take: x]; }}"#
+        ),
+        r#"class C { msg take value: Result<Number, String> {} }
+           fn failure() -> Result<Never, String> { return Result.err("error"); }
+           fn main() { let c = C; let x = failure(); [c take: x]; }"#
+            .into(),
+    ] {
+        compiler_typecheck_for_host(&source).unwrap();
+        let output = compile_captured_files(&mut vm, &[("main.oox", &source)]);
+        assert!(output.starts_with("oox-bytecode 1\n"), "{source}: {output}");
+    }
+}
+
+#[test]
 fn captured_body_tracks_moves_into_named_functions() {
     let mut vm = capture_vm();
     let take = "fn take(value: String) {}";

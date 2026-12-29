@@ -9,9 +9,9 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The [staged compiler](#ownership-flow) admitted and executed all
+open. The [staged compiler](#dispatch-and-fields) admitted and executed all
 146 entries with matching outputs.
-Continue with task 7 for T10 or S08, or task 9 for one provider operation.
+Continue with task 7 for S08 or S11, or task 9 for one provider operation.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -47,8 +47,8 @@ for the remaining inference gaps.
   changed compiler sources through task 4 before declaring the compiler gate done.
   The [execution checks](compiler-contracts.md#execution-checks) pass.
   [Ten capture refusals](compiler-contracts.md#capture-refusals) match the
-  reference. [Twenty-five semantic refusals](compiler-contracts.md#semantic-refusals)
-  now stop publication. T10 and S08 remain open.
+  reference. [Thirty-two semantic refusals](compiler-contracts.md#semantic-refusals)
+  now stop publication. S08 and S11 remain open.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
@@ -83,11 +83,76 @@ for the remaining inference gaps.
 
 ## Handoff — replace this block after each chat
 
+### Dispatch and fields
+
+[All 32 dispatch decisions](compiler-contracts.md#types-signatures-and-dispatch-oox-68)
+now agree with Rust. T10, T11, T12, T19, T22, T25 and T31 reject before
+publication with the reference reason. All 24 ownership decisions still
+agree. The compiler comparison now has **72 matching decisions out of 75**.
+S11, S15 and S19 compare explicit source sets with rooted imports.
+Seventeen shared refusals still differ in wording or reason.
+
+The captured compiler checks initializer arguments by position and
+messages by receiver and full selector. It checks field access, assigned
+types and named job completion callbacks. Ownership checks use the
+resolved parameter type and retain the result of a typed message when
+it is assigned to a local. Nonliteral inference and indirect calls
+remain incomplete. Continue with S08 to preserve the logical importer
+and missing path on capture failure. Keep S11 and S15 as source selection
+tests when changing import diagnostics.
+
+The macOS arm64 run passed 46 core checks, 28 other harness checks, 1,000
+Node tests, 45 focused Rust tests and 11 field and package tests. Both
+opt-in compiler comparisons and the four Rust suites in the worklist
+passed. The formatter reported the same 23 files as the previous run.
+Local comparisons agreed with Rust on
+admission for 134 ownership and argument cases, 18 callback cases and
+13 extra method and initializer cases. Seven diagnostics differed.
+
+All 20 execution contracts passed. The four compiler stages reproduced
+their bytecode and C across two generations. Each profile passed 52
+capture and 56 pipeline checks. The retained programs passed eight more
+checks. The same generated C built with GCC at `-O0` on Linux arm64
+matched all 75 native front-end outcomes. This comparison excludes Linux
+application execution.
+
+All 146 entries passed the production budget. The instrumented compiler
+body used 69,838,249 instructions, compared with 67,828,508 in the
+[previous build](#ownership-flow). Of the eight instrumented entries,
+`oox-native.oox` used the most at 76,791,941 instructions,
+leaving 3,208,059 under the 80 million limit. The production
+checks ran separately with instrumentation off.
+
+Both optimized and sanitized builds reproduced and published all 243
+artifacts totaling 31,478,159 bytes per profile. Ten package refusal
+checks passed. All 146 application outputs matched, and 16 provider
+fixtures refused missing grants. The three nested compiler probes reached
+the same resource limits. Only `oox-compiler-body.oox` changed bytecode
+among the 146 application entries.
+
+The [reproduction commands](compiler-contracts.md#reproducing-the-comparison)
+produced `build/verified-pipeline-GWIKsx` with receipt
+`35491d40d733d4e90b9124add0c2069abe28d33c61be61d0651b133986570720`.
+Local reports are under `build/verification/dispatch-checks/`. The audit
+reused the [bootstrap evidence](#capture-diagnostics) after checking
+all 12 inputs. The 279 distinct files in the current reports matched
+the working tree.
+
+| Source or report | SHA-256 |
+| --- | --- |
+| `oox-captured-bytecode.oox` | `4aa6841b5aa664f890e292cb0dee237d4a76b3a7d333b015d70ccbd814990730` |
+| `pipeline.json` | `a3cda83be92bdae409a3e9862b8c1d64c0b6b6c859b46bbd3b626e92f6d06442` |
+| `inventory.json` | `07118fef5357572c2042ffda0d714157dba634904bd84a35a8ee6813a2d4e172` |
+| `sweep.json` | `3b10fb4c1f035cff93e47d0a9be2ef4cc95fe58b7a957709ccb15abf1d25bb6f` |
+| `costs.json` | `3cd534d76f12b894f7bcd9055ca16b41bbfc95597c1732139059e3ea66593f7c` |
+| `package.json` | `abf71430008792c96b0e2e3f7e301a81fc8c2b021f8af344ef2f78da5ad4270e` |
+| `applications.json` | `fe624ecad33014dba78c24cf5444da1cc200a950d4a71a0778c05109c972f74e` |
+
 ### Ownership flow
 
-[All 24 ownership decisions](compiler-contracts.md#ownership-and-control-flow-oox-69)
-now agree with Rust. B01–B03, B08–B14 and B18 reject before publication
-and match the reference reason. The 75-case comparison has **65 matching
+At `14dc884`, [all 24 ownership decisions](compiler-contracts.md#ownership-and-control-flow-oox-69)
+agreed with Rust. B01–B03, B08–B14 and B18 failed before publication
+and matched the reference reason. The 75-case comparison had **65 matching
 decisions**, with seven type and dispatch differences and three source
 scope differences. Of 45 shared refusals, 28 reasons match, seven
 use the expected native wording and ten have other differences.
@@ -101,10 +166,9 @@ existing restriction on parsing JSON.
 The staged compiler matched all 122 additional named-call and control
 examples in a local comparison, including 48 valid programs. Separate
 probes found four invalid transfers into message and initializer
-parameters that still compile. Five additional type errors were rejected
-with different diagnostics. Continue with T10 by checking the initializer
-signature and its argument types, then extend the ownership checks to
-those calls.
+parameters that still compiled. Five additional type errors were rejected
+with different diagnostics. The [next build](#dispatch-and-fields) covered
+the four transfers and one of the five type diagnostics.
 
 The macOS arm64 build passed 46 core and 28 additional harness checks,
 1,000 Node tests, focused Rust tests and both opt-in compiler comparisons.
