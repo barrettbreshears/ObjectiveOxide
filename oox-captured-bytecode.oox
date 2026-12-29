@@ -2,6 +2,443 @@ import "compiler/ooxc.oox";
 
 import "runtime/compiler-stage-receipt.oox";
 
+class CapturedOwnership {
+    var transfers: Json;
+
+    var ownedResults: Json;
+
+    var localNames: TokenBuffer;
+
+    msg movesByValue name: &String compiler compiler: &OxCompiler -> Bool {
+        if String.isEmpty(name) {
+            return false;
+        }
+        if [compiler hasDeclaredName: name records: "Number\nInt\nBool\nUnit\nFunction\nObject\n"] {
+            return false;
+        }
+        return true;
+    }
+
+    msg parameterMode cursor: &TokenCursor compiler compiler: &OxCompiler -> String {
+        if String.equals([cursor peek], "amp") {
+            [cursor next];
+            if String.equals([cursor peek], "mut") {
+                [cursor next];
+                return "mut";
+            }
+            return "shared";
+        }
+        if [compiler hasDeclaredName: [cursor peek] records: "ident Number\nident Int\nident Bool\nident Unit\nident Function\n"] {
+            return "copy";
+        }
+        if String.equals([cursor peek], "ident Object") {
+            return "object";
+        }
+        return "move";
+    }
+
+    msg ownershipDiagnostic lexical: &String compiler compiler: &OxCompiler -> String {
+        self.ownedResults = Json.object();
+        let signatures = Json.object();
+        let names = TokenBuffer.new();
+        let headers = TokenCursor.new(lexical);
+        while [compiler hasNextCursorToken: headers] {
+            [headers advanceUntil: "fn"];
+            if [compiler hasNextCursorToken: headers] {
+                [headers next];
+                let name = [headers next];
+                let params = TokenCursor.new([headers takeUntil: "rparen"]);
+                if String.equals([headers tokenAt: 1], "arrow") {
+                    let result = [compiler identifierName: [headers tokenAt: 2]];
+                    if [self movesByValue: result compiler: compiler] {
+                        [self.ownedResults setBool: name value: true];
+                    }
+                }
+                let modes = TokenBuffer.new();
+                let check = false;
+                while [compiler hasNextCursorToken: params] {
+                    [params advanceUntil: "colon"];
+                    if [compiler hasNextCursorToken: params] {
+                        [params next];
+                        let mode = [self parameterMode: params compiler: compiler];
+                        if [compiler hasDeclaredName: mode records: "move\nobject\nmut\n"] {
+                            check = true;
+                        }
+                        [modes append: mode];
+                    }
+                }
+                if String.equals(name, "ident println") {
+                    check = false;
+                }
+                if check {
+                    [names append: name];
+                    [signatures setString: name value: [modes join]];
+                }
+            }
+        }
+        self.transfers = Json.object();
+        if [names isEmpty] {
+            return [self transferDiagnostic: lexical compiler: compiler];
+        }
+        let targets = [names join];
+        let calls = TokenCursor.new(lexical);
+        while [compiler hasNextCursorToken: calls] {
+            [calls advanceUntil: targets];
+            let before = [calls previous];
+            let name = [calls next];
+            if String.equals([calls peek], "lparen") {
+                if [compiler hasDeclaredName: before records: "fn\ndot\n"] {
+
+                } else {
+                    let error = [self argumentConflict: [signatures string: name] arguments: [calls callTokens] start: [calls position] compiler: compiler];
+                    if String.isEmpty(error) {
+
+                    } else {
+                        return error;
+                    }
+                }
+            }
+        }
+        return [self transferDiagnostic: lexical compiler: compiler];
+    }
+
+    msg skipArgument inputs: &TokenCursor {
+        let depth = 0;
+        while true {
+            [inputs advanceUntil: "comma\nlparen\nrparen\nlbracket\nrbracket"];
+            if [inputs isEmpty] {
+                return;
+            }
+            let token = [inputs next];
+            if String.equals(token, "lparen") {
+                depth = Number.add(depth, 1);
+            }
+            if String.equals(token, "lbracket") {
+                depth = Number.add(depth, 1);
+            }
+            if Number.isPositive(depth) {
+                if String.equals(token, "rparen") {
+                    depth = Number.subtract(depth, 1);
+                }
+                if String.equals(token, "rbracket") {
+                    depth = Number.subtract(depth, 1);
+                }
+            } else {
+                return;
+            }
+        }
+    }
+
+    msg argumentConflict parameters: &String arguments arguments: &String start start: Number compiler compiler: &OxCompiler -> String {
+        let modes = TokenCursor.new(parameters);
+        let inputs = TokenCursor.new(arguments);
+        [inputs next];
+        let active = Json.object();
+        while true {
+            if [modes isEmpty] {
+                return "";
+            }
+            let mode = [modes next];
+            let position = Number.add(start, [inputs position]);
+            let root = "";
+            if String.startsWith([inputs peek], "ident ") {
+                let first = [inputs next];
+                while String.equals([inputs peek], "dot") {
+                    [inputs advance: 2];
+                }
+                if [compiler hasDeclaredName: [inputs peek] records: "comma\nrparen\n"] {
+                    root = String.concat(first, "");
+                }
+            }
+            if String.isEmpty(root) {
+                [self skipArgument: inputs];
+            } else {
+                [inputs next];
+                if [compiler hasDeclaredName: mode records: "move\nobject\n"] {
+                    if [active has: root] {
+                        if String.equals(mode, "move") {
+                            mode = "conflict";
+                        }
+                    }
+                    [self.transfers setString: Number.toString(position) value: mode];
+                }
+                if [compiler hasDeclaredName: mode records: "mut\nshared\n"] {
+                    if [active has: root] {
+                        if String.equals(mode, "mut") {
+                            return String.concat("cannot mutably borrow `", String.concat([compiler identifierName: root], "` while another borrow is active"));
+                        }
+                        if String.equals([active string: root], "mut") {
+                            return String.concat("cannot immutably borrow `", String.concat([compiler identifierName: root], "` while mutable borrow is active"));
+                        }
+                    }
+                    [active setString: root value: mode];
+                }
+            }
+        }
+        return "";
+    }
+
+    msg transferDiagnostic lexical: &String compiler compiler: &OxCompiler -> String {
+        let cursor = TokenCursor.new(lexical);
+        while [compiler hasNextCursorToken: cursor] {
+            [cursor advanceUntil: "fn\nmsg\ninit"];
+            if [cursor isEmpty] {
+                return "";
+            }
+            let kind = [cursor next];
+            let locals = Json.object();
+            self.localNames = TokenBuffer.new();
+            if String.equals(kind, "fn") {
+
+            } else {
+                [self.localNames append: "ident self"];
+                [locals setString: "ident self" value: "owned"];
+            }
+            let parameters = TokenCursor.new([cursor takeUntil: "semicolon\nlbrace"]);
+            while [compiler hasNextCursorToken: parameters] {
+                [parameters advanceUntil: "colon"];
+                if [compiler hasNextCursorToken: parameters] {
+                    let name = [parameters previous];
+                    [parameters next];
+                    let mode = [self parameterMode: parameters compiler: compiler];
+                    let state = "owned";
+                    if String.equals(mode, "move") {
+                        state = "movable";
+                    }
+                    if [compiler hasDeclaredName: mode records: "shared\nmut\n"] {
+                        if [compiler hasDeclaredName: [parameters peek] records: "ident Number\nident Int\nident Bool\nident Unit\nident Function\n"] {
+
+                        } else {
+                            state = "borrowed";
+                        }
+                    }
+                    [self.localNames append: name];
+                    [locals setString: name value: state];
+                }
+            }
+            if String.equals([cursor next], "lbrace") {
+                let error = [self checkTransfers: cursor locals: locals changed: TokenBuffer.new() compiler: compiler];
+                if String.isEmpty(error) {
+
+                } else {
+                    return error;
+                }
+            }
+        }
+        return "";
+    }
+
+    msg joinTransfers locals: &Json branch branch: &Json writes writes: &TokenBuffer changed changed: &TokenBuffer {
+        let names = TokenCursor.new([writes join]);
+        while true {
+            if [names isEmpty] {
+                return;
+            }
+            let name = [names next];
+            if [locals has: name] {
+                let state = [branch string: name];
+                if String.equals(state, "moved") {
+                    [locals setString: name value: state];
+                    [changed append: name];
+                }
+                if String.startsWith(state, "borrowed") {
+                    if String.equals([locals string: name], "moved") {
+
+                    } else {
+                        [locals setString: name value: state];
+                        [changed append: name];
+                    }
+                }
+            }
+        }
+    }
+
+    msg snapshot locals: &Json compiler compiler: &OxCompiler -> Json {
+        let copy = Json.object();
+        let names = TokenCursor.new([self.localNames join]);
+        while [compiler hasNextCursorToken: names] {
+            let name = [names next];
+            if [locals has: name] {
+                [copy setString: name value: [locals string: name]];
+            }
+        }
+        return copy;
+    }
+
+    msg checkBranches cursor: &TokenCursor locals locals: &Json changed changed: &TokenBuffer compiler compiler: &OxCompiler -> String {
+        let branch = [self snapshot: locals compiler: compiler];
+        let writes = TokenBuffer.new();
+        let error = [self checkTransfers: cursor locals: branch changed: writes compiler: compiler];
+        if String.isEmpty(error) {
+
+        } else {
+            return error;
+        }
+        if String.equals([cursor peek], "else") {
+            [cursor advance: 2];
+            let alternate = [self snapshot: locals compiler: compiler];
+            let otherWrites = TokenBuffer.new();
+            error = [self checkTransfers: cursor locals: alternate changed: otherWrites compiler: compiler];
+            if String.isEmpty(error) {
+
+            } else {
+                return error;
+            }
+            [self joinTransfers: locals branch: alternate writes: otherWrites changed: changed];
+        }
+        [self joinTransfers: locals branch: branch writes: writes changed: changed];
+        return "";
+    }
+
+    msg assignmentState cursor: &TokenCursor locals locals: &Json compiler compiler: &OxCompiler -> String {
+        let value = [cursor tokenAt: 1];
+        if String.startsWith(value, "string ") {
+            return "movable";
+        }
+        if String.startsWith(value, "ident ") {
+            let next = [cursor tokenAt: 2];
+            if [locals has: value] {
+                if String.equals(next, "semicolon") {
+                    return [locals string: value];
+                }
+                if String.startsWith([locals string: value], "borrowed") {
+                    let offset = 2;
+                    while String.equals([cursor tokenAt: offset], "dot") {
+                        offset = Number.add(offset, 2);
+                    }
+                    if String.equals([cursor tokenAt: offset], "semicolon") {
+                        return "borrowedField";
+                    }
+                }
+            }
+            if String.equals(next, "lparen") {
+                if [self.ownedResults has: value] {
+                    return "movable";
+                }
+            }
+            if String.equals(next, "dot") {
+                if String.equals([cursor tokenAt: 4], "lparen") {
+                    let result = [compiler bytecodeStaticReturnType: [compiler identifierName: value] member: [compiler identifierName: [cursor tokenAt: 3]]];
+                    if [self movesByValue: result compiler: compiler] {
+                        return "movable";
+                    }
+                }
+            }
+            if [locals has: value] {
+                return "owned";
+            }
+            if [compiler hasDeclaredName: [compiler identifierName: value] records: compiler.bytecodeClassNames] {
+                return "movable";
+            }
+        }
+        return "owned";
+    }
+
+    msg readLocal cursor: &TokenCursor locals locals: &Json field field: Bool changed changed: &TokenBuffer compiler compiler: &OxCompiler -> String {
+        let before = [cursor previous];
+        let key = Number.toString([cursor position]);
+        let token = [cursor next];
+        let state = [locals string: token];
+        if String.equals(state, "moved") {
+            return String.concat("use of moved value `", String.concat([compiler identifierName: token], "`"));
+        }
+        let transfer = false;
+        if [self.transfers has: key] {
+            let mode = [self.transfers string: key];
+            if String.startsWith(state, "borrowed") {
+                return String.concat("cannot pass borrowed value `", String.concat([compiler identifierName: token], "` to an owning parameter"));
+            }
+            if String.equals(mode, "conflict") {
+                return String.concat("cannot move `", String.concat([compiler identifierName: token], "` while borrowed"));
+            }
+            transfer = String.equals(mode, "move");
+        }
+        if String.equals([cursor peek], "semicolon") {
+            if String.equals(before, "eq") {
+                if field {
+                    if String.equals(state, "borrowed") {
+                        return String.concat("cannot store borrowed value `", String.concat([compiler identifierName: token], "` in a field"));
+                    }
+                }
+                transfer = String.equals(state, "movable");
+            }
+            if String.equals(before, "return") {
+                if String.equals(state, "borrowed") {
+                    return String.concat("cannot return borrowed value `", String.concat([compiler identifierName: token], "`"));
+                }
+                transfer = String.equals(state, "movable");
+            }
+        }
+        if transfer {
+            [locals setString: token value: "moved"];
+            [changed append: token];
+        }
+        return "";
+    }
+
+    msg localReference cursor: &TokenCursor compiler compiler: &OxCompiler -> Bool {
+        if String.equals([cursor previous], "dot") {
+            return false;
+        }
+        if String.startsWith([cursor previous], "ident ") {
+            return false;
+        }
+        if [compiler hasDeclaredName: [cursor tokenAt: 1] records: "lparen\ncolon\n"] {
+            return false;
+        }
+        return String.startsWith([cursor peek], "ident ");
+    }
+
+    msg checkTransfers cursor: &TokenCursor locals locals: &Json changed changed: &TokenBuffer compiler compiler: &OxCompiler -> String {
+        let target = "";
+        let assigned = "owned";
+        while [compiler hasNextCursorToken: cursor] {
+            [cursor advanceUntil: "semicolon\nlbrace\nrbrace" prefix: "ident "];
+            let error = "";
+            if [self localReference: cursor compiler: compiler] {
+                if String.equals([cursor tokenAt: 1], "eq") {
+                    target = [cursor next];
+                    assigned = [self assignmentState: cursor locals: locals compiler: compiler];
+                } else {
+                    if [locals has: [cursor peek]] {
+                        error = [self readLocal: cursor locals: locals field: String.isEmpty(target) changed: changed compiler: compiler];
+                    } else {
+                        [cursor next];
+                    }
+                }
+            } else {
+                let token = [cursor next];
+                if String.equals(token, "rbrace") {
+                    return "";
+                }
+                if String.equals(token, "lbrace") {
+                    error = [self checkBranches: cursor locals: locals changed: changed compiler: compiler];
+                }
+                if String.equals(token, "semicolon") {
+                    if String.isEmpty(target) {
+
+                    } else {
+                        if [locals has: target] {
+
+                        } else {
+                            [self.localNames append: target];
+                        }
+                        [locals setString: target value: assigned];
+                        [changed append: target];
+                        target = "";
+                    }
+                }
+            }
+            if String.isEmpty(error) {
+
+            } else {
+                return error;
+            }
+        }
+        return "";
+    }
+}
+
 class CapturedBytecodeCompiler {
     msg receiptMetadata receipt: &String -> Json {
         let schema = CompilerStageReceipt;
@@ -185,110 +622,6 @@ class CapturedBytecodeCompiler {
         return "";
     }
 
-    msg namedBorrowConflict lexical: &String compiler compiler: &OxCompiler -> String {
-        let signatures = Json.object();
-        let names = TokenBuffer.new();
-        let headers = TokenCursor.new(lexical);
-        let scanning = true;
-        while scanning {
-            [headers advanceUntil: "fn"];
-            if [headers isEmpty] {
-                scanning = false;
-            } else {
-                [headers next];
-                let name = [headers next];
-                let params = [headers takeUntil: "rparen"];
-                if String.contains(params, "\namp\nmut\n") {
-                    [names append: name];
-                    [signatures setString: name value: params];
-                }
-            }
-        }
-        if [names isEmpty] {
-            return "";
-        }
-        let targets = [names join];
-        let calls = TokenCursor.new(lexical);
-        while true {
-            [calls advanceUntil: targets];
-            if [calls isEmpty] {
-                return "";
-            }
-            let before = [calls previous];
-            let name = [calls next];
-            if String.equals([calls peek], "lparen") {
-                let named = true;
-                if String.equals(before, "fn") {
-                    named = false;
-                }
-                if String.equals(before, "dot") {
-                    named = false;
-                }
-                if String.equals(name, "ident println") {
-                    named = false;
-                }
-                if named {
-                    let error = [self argumentBorrowConflict: [signatures string: name] arguments: [calls callTokens] compiler: compiler];
-                    if String.isEmpty(error) {
-
-                    } else {
-                        return error;
-                    }
-                }
-            }
-        }
-        return "";
-    }
-
-    msg argumentBorrowConflict parameters: &String arguments arguments: &String compiler compiler: &OxCompiler -> String {
-        let types = TokenCursor.new(parameters);
-        let inputs = TokenCursor.new(arguments);
-        [inputs next];
-        let active = Json.object();
-        while true {
-            [types advanceUntil: "colon"];
-            if [types isEmpty] {
-                return "";
-            }
-            [types next];
-            let root = "";
-            if String.startsWith([inputs peek], "ident ") {
-                let first = [inputs next];
-                while String.equals([inputs peek], "dot") {
-                    [inputs advance: 2];
-                }
-                if String.equals([inputs peek], "comma") {
-                    root = String.concat(first, "");
-                }
-                if String.equals([inputs peek], "rparen") {
-                    root = String.concat(first, "");
-                }
-            }
-            if String.isEmpty(root) {
-                inputs = TokenCursor.new([compiler bytecodeAfterFirstArgument: [inputs remaining]]);
-            } else {
-                [inputs next];
-                if String.equals([types next], "amp") {
-                    let exclusive = String.equals([types peek], "mut");
-                    if [active has: root] {
-                        if exclusive {
-                            return String.concat("cannot mutably borrow `", String.concat([compiler identifierName: root], "` while another borrow is active"));
-                        }
-                        if String.equals([active string: root], "mut") {
-                            return String.concat("cannot immutably borrow `", String.concat([compiler identifierName: root], "` while mutable borrow is active"));
-                        }
-                    }
-                    if exclusive {
-                        [active setString: root value: "mut"];
-                    } else {
-                        [active setString: root value: "shared"];
-                    }
-                }
-            }
-        }
-        return "";
-    }
-
     msg compile lexical: &String entry entry: &String discovery discovery: &String debug debug: &String -> String {
         if String.equals(String.firstLine(discovery), entry) {
 
@@ -321,13 +654,12 @@ class CapturedBytecodeCompiler {
         } else {
             return String.concat("compiler-error\n", error);
         }
-        if String.contains(body, "&mut ") {
-            let conflict = [self namedBorrowConflict: lexical compiler: compiler];
-            if String.isEmpty(conflict) {
+        let ownership = CapturedOwnership;
+        let conflict = [ownership ownershipDiagnostic: lexical compiler: compiler];
+        if String.isEmpty(conflict) {
 
-            } else {
-                return String.concat("compiler-error\n", conflict);
-            }
+        } else {
+            return String.concat("compiler-error\n", conflict);
         }
         return [compiler bytecodeModule: entry imports: discovery capabilities: compiler.bytecodeCapabilities constants: [compiler.bytecodeConstants text] debug: debug body: body];
     }

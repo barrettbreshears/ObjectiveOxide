@@ -145,12 +145,20 @@ protocols against declaration metadata, tracks lexical locals during emission
 and validates named calls against the captured graph before publishing the
 module. A helper outside that graph cannot satisfy a call.
 
-For named functions with mutable parameters, the compiler compares the
-roots of borrowed arguments in each call. Two fields of the same local
-share a root. Two shared borrows are allowed, as are successive calls
-borrowing the same local. This check covers direct local and field
-arguments. Move tracking, borrow escape and dispatch through messages
-remain [open contracts](compiler-contracts.md#ownership-and-control-flow-oox-69).
+`CapturedOwnership` first indexes named function signatures. It records
+ownership transfers by the position of the argument in the captured token
+stream, so a nested call can move a local before the next argument reads
+it. Two fields on one local share a root. Shared borrows can overlap.
+An exclusive borrow ends at the end of the call.
+
+The second pass starts with fresh bindings for each function, initializer
+and message. A direct assignment takes effect at the semicolon, after the
+right-hand side has been checked. Each branch begins with the same incoming
+bindings. A possible move or borrow survives the join, including a move
+inside a loop that might execute zero times. The pass tracks direct
+transfers of known owned values and catches escapes of borrowed locals
+through returns, field stores and owning arguments. Transfers at message
+sends and constructors still need [separate checks](compiler-contracts.md#ownership-and-control-flow-oox-69).
 
 The preparation entry takes `collector.entry`, the existing collector limit
 settings and a `--source-directory project` grant. It requires three explicitly
