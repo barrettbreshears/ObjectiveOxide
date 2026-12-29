@@ -1,19 +1,18 @@
 # Compiler conformance worklist
 
 Each row tracks one contract. **Passed** marks an execution check with the
-[pinned compiler and producer](next-chats-todo.md#types-calls-and-borrows).
+[pinned compiler and producer](next-chats-todo.md#ownership-flow).
 **Diagnostic matched** requires matching text after removing the command's
 error prefix. **Refusal checked** requires the specific native reason when
 wording differs. **Boundary checked** covers the indicated limit or policy.
 The [comparison script](../scripts/compiler-contracts.mjs) also records
 open differences in the syntax, dispatch and ownership suites.
 
-The two commands agree on 54 of 75 admission decisions. Both admit 20
-programs and reject 34. Of the 34 refusals, 17 have matching reasons,
-seven now require a specific native reason and ten still have differing
+The two commands agree on 65 of 75 admission decisions. Both admit 20
+programs and reject 45. Of the 45 refusals, 28 have matching reasons,
+seven require a specific native reason and ten still have differing
 diagnostics. The remaining decision gaps are seven type or dispatch
-checks, eleven ownership checks and three differences in source scope
-(S11, S15 and S19).
+checks and three differences in source scope (S11, S15 and S19).
 
 The phase 1 ABI harness is `harnesses/compiler-bootstrap-package-plan.ooxh`.
 The script reports differences even when all its assertions pass. It checks
@@ -51,7 +50,7 @@ from the reference path and checks the native stderr byte for byte against
 the remaining diagnostic with its `native-error: ` prefix and a final LF.
 The larger suites enforce the same assertions for these rows. All ten
 refusals matched. The diagnostic report has SHA-256
-`d1ec29b6be4027c8463e183810311f54641cfd83f6f45352064a3afa5d9173ce`.
+`ee47979831dce268077d0d4397c2b695d46cea9e0e72ae3d1810f63f11f6e703`.
 
 The [capture worker](native-source-imports.md#capture-diagnostics) reports a
 logical path and a one-based line and column for syntax errors. An import
@@ -61,14 +60,14 @@ a malformed nested import. File open and UTF-8 errors remain open.
 
 ## Semantic refusals
 
-The `semantics` suite requires 14 specific refusals before publication.
+The `semantics` suite requires 25 specific refusals before publication.
 The native command must exit 1, write nothing to stdout and print
 `compiler-error`, LF, the expected reason and a final LF on stderr.
-Seven reasons match Rust exactly. The other seven use the native wording
+Eighteen reasons match Rust exactly. The other seven use the native wording
 for the function, protocol or local that caused the failure. The dispatch
 and ownership suites enforce the same assertions. The semantic report
 has SHA-256
-`bb48885f498484a45aa0e872ad14843cf07a943848df115e9f12d3d4ee04adfa`.
+`d2f1375a16b376c62e6d184c8164fba6ef862c0abc08019e241516a2724a5cb0`.
 
 The [captured body tests](../bootstrap/engine/src/compiler_capture_tests.rs)
 also exercise forward declarations, nested types, imported signatures,
@@ -96,7 +95,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`d21d1020dc253bb9d541468efad2d86813480636254d19ee93d5725092975a88`.
+`f7052355f43a5d6c08c2e3b567596305a3e8dafa0d694d1d0204e3d2c2ca9c2b`.
 
 Eight of the cases exercise ownership and control flow. B17 exposed a
 reference VM bug. Its single local map per call let the branch value
@@ -116,7 +115,7 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`7504cf6d2adf2e84a54373e823b34ff96e4304a8f21e89f441cfea0b634f52a6`.
+`4f47bcbf7e1ffa22324217a6ca0b97f317e147e3289b48269878cce3e27e3286`.
 **Capture** means the only native diagnostic was
 `native-error: compiler pipeline stage failed: capture`. No path, reason or
 location survived. **Both** means both commands admitted the input.
@@ -161,7 +160,7 @@ limits below under the standard compiler profile.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`e87898631eb2039231d975db022001e5fc1b136e601dee8cb40c0ff4e3094a70`.
+`9c5909ed601257d4a96850e0f22c6b02bf3ca4207cc785d0d43bbf2d2a1ed6ce`.
 The native command emitted bytecode for seven reference refusals. These are
 front-end differences. Some calls can still fail when lowering or running.
 **Reject/emit** means Rust refused and the native command emitted bytecode.
@@ -216,10 +215,18 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `7dea0414edff9530010632b6cc990d23cfe6d6aef9563e02294d2960d8fc6662`.
-The native compiler now rejects four of the 15 invalid ownership and
-scope examples. Eleven still emit bytecode. Both commands rejected the
-lambda syntax. All eight admitted programs passed the execution checks.
+report SHA-256 `a62f179b397c99fe460c082c4ee4b88766abab133b194fc8d25836e424fb4039`.
+The commands agree on all 24 decisions. Thirteen ownership diagnostics
+match Rust. The two scope errors retain native wording. Both commands
+rejected the lambda syntax, and all eight admitted programs passed the
+execution checks.
+
+The [ownership pass](native-source-imports.md#preparation-handoff) covers
+direct bindings, field roots in named calls, branch joins and reassignment.
+It can recognize owned strings, typed parameters, constructors and known
+function results. It does not fully infer ownership through message
+expressions, arbitrary field projections or indirect calls. Add cases for
+passing owners and borrows to message and initializer parameters.
 
 ```sh
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" ownership
@@ -228,24 +235,24 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 
 | Test | Ownership or flow rule and outcome | Single follow-up |
 | --- | --- | --- |
-| B01 | Owning call moves String, reject/emit | Reject the first read after the owning call. |
-| B02 | Local assignment moves String, reject/emit | Mark the original local moved. |
-| B03 | Storing in a field consumes ownership, reject/emit | Propagate the store to the local move state. |
+| B01 | Owning call moves String, refuse | **Diagnostic matched** on the first read after the call. |
+| B02 | Local assignment moves String, refuse | **Diagnostic matched** on the original local. |
+| B03 | Storing in a field consumes ownership, refuse | **Diagnostic matched** after the field store. |
 | B04 | Shared borrow preserves owner, emit | **Passed**. The callee and owner both print `owner`. |
 | B05 | Shared and exclusive argument alias, refuse | **Diagnostic matched** for an exclusive borrow after a shared one. |
 | B06 | Two exclusive aliases, refuse | **Diagnostic matched** for the second exclusive borrow. |
 | B07 | Two shared aliases, emit | **Passed**. Both shared arguments print `x`. |
-| B08 | Returned borrowed string, reject/emit | Prevent the return from outliving the owner. |
-| B09 | Borrow forwarded to owner, reject/emit | Reject the transfer at argument binding. |
-| B10 | Borrow stored in object, reject/emit | Refuse the escaping field write. |
-| B11 | Conditional borrow escape, reject/emit | Preserve borrow origin when joining the conditional assignments. |
-| B12 | Move on true path, reject/emit | Track a possible move across an implicit empty else. |
-| B13 | Move on false path, reject/emit | Track the else-only move after the join. |
-| B14 | Read after returning a moved string, reject/emit | Preserve Rust's diagnostic in unreachable code. |
+| B08 | Returned borrowed string, refuse | **Diagnostic matched** on the borrowed return. |
+| B09 | Borrow forwarded to owner, refuse | **Diagnostic matched** at the owning parameter. |
+| B10 | Borrow stored in object, refuse | **Diagnostic matched** on the escaping field write. |
+| B11 | Conditional borrow escape, refuse | **Diagnostic matched** when returning a potentially borrowed local. |
+| B12 | Move on true path, refuse | **Diagnostic matched** despite the implicit empty else. |
+| B13 | Move on false path, refuse | **Diagnostic matched** after an else-only move. |
+| B14 | Read after returning a moved string, refuse | **Diagnostic matched** on the unreachable read. |
 | B15 | Number copied, emit | **Passed**. Original and copy both print `1`. |
 | B16 | Borrowed Number returned by value, emit | **Passed**. The returned copy prints `7` after the original changes to `8`. |
 | B17 | Shadowing inside a branch, emit | **Passed**. The inner and restored outer bindings print `y` then `x`. |
-| B18 | Move in a zero-trip loop, reject/emit | Match the conservative reference check on loop exit. |
+| B18 | Move in a zero-trip loop, refuse | **Diagnostic matched** on the read after the loop. |
 | B19 | Reinitializing a moved binding, emit | **Passed**. The replacement prints `new` and the moved value prints `x`. |
 | B20 | Sequential mutable borrows, emit | **Passed**. Each call and the owner print `x`. |
 | B21 | Branch local read outside block, refuse | **Refusal checked** for the out-of-scope binding. |

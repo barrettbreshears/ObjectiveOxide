@@ -228,6 +228,90 @@ fn captured_body_checks_declarations_and_shared_borrow_roots() {
 }
 
 #[test]
+fn captured_body_tracks_moves_into_named_functions() {
+    let mut vm = capture_vm();
+    let take = "fn take(value: String) {}";
+    for caller in [
+        r#"fn main() { let item = "a"; take(item); println(item); }"#,
+        r#"fn main() { let item = "a"; if true { take(item); } println(item); }"#,
+        r#"fn main() { let item = "a"; take(item); item = String.concat(item, "b"); }"#,
+        r#"fn pair(a: &String, b: String) {} fn main() { let x = "a"; pair(x, x); }"#,
+        r#"fn pair(a: String, b: &String) {} fn main() { let x = "a"; pair(x, x); }"#,
+        r#"fn wrap(v: String) -> String { return v; }
+           fn main() { let x = "a"; take(wrap(x)); println(x); }"#,
+        "class Box { var text: String; }
+         fn forward(box: &Box) { let alias = box.text; take(alias); } fn main() {}",
+        "class Box { msg forward item: &String { take(item); } } fn main() {}",
+        "fn forward(item: &String) { take(item); } fn main() {}",
+        "fn forward(item: &mut String) { take(item); } fn main() {}",
+    ] {
+        let source = format!("{caller} {take}");
+        let reference = compiler_typecheck_for_host(&source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", &source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+
+    let library = "fn save(label: &String, value: String) {}";
+    let main = r#"fn main() { let key = "k"; let item = "v"; save(key, item); println(key); println(item); }"#;
+    let reference = compiler_typecheck_for_host(&format!("{main} {library}")).unwrap_err();
+    assert_eq!(
+        compile_captured_files(
+            &mut vm,
+            &[
+                ("main.oox", &format!("import \"lib.oox\"; {main}")),
+                ("lib.oox", library),
+            ]
+        ),
+        format!("compiler-error\n{reference}")
+    );
+
+    for source in [
+        r#"fn take(value: String) {}
+           fn main() { let item = "a"; take(item); item = "b"; take(item); }"#,
+        r#"fn wrap(value: String) -> String { return value; }
+           fn main() { let item = "a"; item = wrap(item); println(item); }"#,
+        r#"fn take(value: String) {}
+           fn main() { let item = "a"; if true { take(item); } else { println(item); } }"#,
+        "fn copy(n: Number) {} fn forward(n: &Number) { copy(n); println(n); }
+         fn main() { let n = 1; copy(n); forward(n); }",
+        r#"fn read(value: &String) {}
+           fn main() { let item = "a"; read(item); read(item); println(item); }"#,
+    ] {
+        compiler_typecheck_for_host(source).unwrap();
+        let actual = compile_captured_files(&mut vm, &[("main.oox", source)]);
+        assert!(actual.starts_with("oox-bytecode 1\n"), "{source}: {actual}");
+    }
+}
+
+#[test]
+fn captured_body_joins_moves_and_borrowed_bindings_at_block_exit() {
+    let mut vm = capture_vm();
+    for source in [
+        r#"fn main() { let a = String.concat("a", "b"); let b = a; println(a); }"#,
+        r#"fn value() -> String { return "v"; }
+           fn main() { let a = value(); while false { let b = a; } println(a); }"#,
+        r#"class Box { var text: String; }
+           fn main() { let box = Box; let a = "a"; box.text = a; println(a); }"#,
+        "class Box { var text: String; }
+         fn store(x: &String) { let box = Box; box.text = x; } fn main() {}",
+        r#"fn get(flag: Bool, x: &String) -> String {
+               let y = "a"; if flag { y = x; } return y;
+           } fn main() {}"#,
+        r#"fn get() -> String { let a = "a"; return a; println(a); } fn main() {}"#,
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn captured_body_resolves_lexical_names_and_forward_declarations() {
     let mut vm = capture_vm();
     for (source, reason) in [
