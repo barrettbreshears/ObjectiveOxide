@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { verifyCompilerImage } from './native-compiler-image.mjs';
+import { fixtureString } from './oox-fixture-string.mjs';
 
 assert.equal(process.argv.length, 3, 'usage: node native-http-form-smoke.mjs <native-image>');
 const image = resolve(process.argv[2]);
@@ -68,7 +69,7 @@ try {
   const artifacts = [];
   for (let offset = 0; offset < cases.length; offset += 32) {
     const batch = cases.slice(offset, offset + 32);
-    const source = Buffer.from(prefix + check + `fn main() {\n${batch.map(c => `    println(check(${[c.text, c.key, c.value, c.error].map(value => JSON.stringify(value)).join(', ')}, ${c.count}));`).join('\n')}\n}\n`);
+    const source = Buffer.from(prefix + check + `fn main() {\n${batch.map(c => `    println(check(${[c.text, c.key, c.value, c.error].map(fixtureString).join(', ')}, ${c.count}));`).join('\n')}\n}\n`);
     const input = join(scratch, 'form-corpus.oox');
     writeFileSync(input, source);
     const ir = run(join(image, manifest.commandEntrypoint), ['bytecode', input, '--resource-profile', 'compiler', ...grants]);

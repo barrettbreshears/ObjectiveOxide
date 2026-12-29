@@ -27,10 +27,11 @@ source-syntax authority.
 The parser follows the existing Rust lexer/parser grammar, including unknown
 string escapes, escaped physical newlines, literal carriage returns, ASCII-only
 identifiers/whitespace, integer overflow, keyword constructors, message selectors,
-generic/borrowed types, protocols, initializers and statement forms. This is
-syntactic admission, not typechecking. Diagnostics are language-owned strings,
-not exact Rust messages or source locations. The token-only `validate` helper is
-not a substitute for `validateSource` on untrusted source text.
+generic/borrowed types, protocols, initializers and statement forms. This step
+checks syntax only. The standalone collector reports a short reason. The
+[pipeline](#capture-diagnostics) can request source locations for refusals.
+Use `validateSource` on untrusted text. The token-only `validate` helper skips
+the source lexer.
 
 The graph owns depth/count/byte admission, active-cycle refusal and dependency-
 first publication. Repeated identical resolved paths reuse their first snapshot;
@@ -58,11 +59,11 @@ capacity. Host instruction, time, memory and call-depth limits can refuse earlie
 An input larger than 8 MiB hits existing `Bytes` admission before the language can
 return its own byte-limit diagnostic; this boundary is tested separately.
 
-No instruction, time, output, arena, buffer or provider allowance was raised.
-The ordinary VM differential tests use the existing compiler call-depth profile
-of 256; the isolated parser-nesting diagnostic uses 2,048 only to observe the
-parser's own 128-frame refusal before the host guard. Neither is native acceptance
-of arbitrary deeply nested programs.
+Nested generic types use one recursive call per type. The outer call restores
+the incoming syntax depth on success and failure. The VM differential test
+uses the compiler's 256-call limit to accept 128 nested type names and reject
+129 at the parser limit. Block and message nesting can still reach the host
+call limit earlier.
 
 ## Native Interface
 
@@ -81,7 +82,10 @@ using sources: policy/syntax diagnostics are reports, not nonzero process exits.
 Provider and invalid-setting refusals remain fatal native diagnostics.
 
 Run `node scripts/native-source-collector-smoke.mjs` for the private fixture
-pipeline. It uses the C-seeded native compiler/backend and checks normal plus
+pipeline. Its 223 checks per profile include every prefix of a program with
+imports, a class and a function, plus the exact and one-over limits for
+import depth, nested types and token count. It uses the C-seeded native
+compiler/backend and checks normal plus
 ASan/UBSan execution, real compiler-source admission, exact byte allowance,
 deduplicated postorder, parent-before-child refusal, no partial result after an
 earlier sibling, cycles, depth/count admission, zero-byte files, unsafe/missing/
@@ -92,6 +96,37 @@ UB checks remain active, sanitizer recovery is disabled and stderr must be empty
 The server-platforms CI workflow runs this smoke check after building package
 artifacts and native compiler/backend C, and retains its report and stderr.
 Updating that workflow is not evidence of a completed remote or Linux run.
+
+## Capture diagnostics
+
+The staged pipeline requests `compiler.capture.diagnostics=1` from the
+capture worker. On a lexical or grammar error the worker uses the failing
+token index to replay the same immutable string with the same lexer. The
+second scan counts Unicode scalars from one, treats CR and tabs as one
+column each and starts a new line on LF outside strings. It never follows
+an import, stores a second token stream or rereads the source file. An
+unfinished string points to its opening quote. A syntax error at EOF points
+just past the last character, including any trailing whitespace or comment.
+The collector keeps its existing short error for independent callers.
+
+When requested, the worker can return a source refusal instead of a capture
+receipt. It writes `oox-source-diagnostic 1`, LF, one canonical JSON object
+and a final LF. The worker completes with empty stderr and publishes none
+of the lexical, discovery or debug files. A syntax report contains the
+logical `path`, positive `line` and `column`, fixed `message` and `token`.
+Only an unexpected scalar or an overflowing decimal of up to 128 digits
+can supply token text. Longer integers retain the location and reason.
+A cycle report contains only `path` and `message`. Its path identifies the
+source already active on the import stack.
+
+The pipeline validates the child status and output before interpreting a
+report. It requires unique keys, the exact canonical encoding, a safe
+relative path and a known message with the corresponding token shape.
+It then exits with status 1 and a single `native-error` diagnostic on
+stderr. It never publishes a capture receipt or starts the body compiler
+for these refusals. Arbitrary worker stderr, process failures and filesystem
+refusals still produce a generic stage error. Successful captures use the
+unchanged receipt protocol below.
 
 ## Preparation Handoff
 
@@ -144,8 +179,9 @@ authority and immutable-snapshot contract; ordinary output grants remain
 write-only and must not silently become read grants.
 
 Run `node scripts/native-compiler-capture-smoke.mjs` for native preparation and
-isolated body-stage comparisons. Each normal and ASan/UBSan variant passes 50
-checks, including exact reproduction of both stage units, Unicode entry paths,
+isolated body-stage comparisons. Each normal and ASan/UBSan variant runs 52
+checks, including diagnostic framing without publication for a malformed
+parent and child, exact reproduction of both stage units, Unicode entry paths,
 source mutation after capture, a 2,100,038-byte lexical payload larger than the
 2 MiB stdout limit, digest substitution, malformed parents/children, missing
 output grants and symlink refusal. Receipt policy executes in the production

@@ -1,3 +1,5 @@
+import { fixtureString } from './oox-fixture-string.mjs';
+
 export function headerVectors() {
   const vectors = [];
   const add = (raw, name, values = [], error = '') => vectors.push({ raw, name, values, error });
@@ -23,13 +25,13 @@ export function headerCorpus() {
   const output = [];
   const vectors = headerVectors();
   for (const [index, vector] of vectors.entries()) {
-    source.push(`let fields${index} = HttpHeaderFields raw: ${JSON.stringify(vector.raw)};
-      let values${index} = [fields${index} values: ${JSON.stringify(vector.name)}];
+    source.push(`let fields${index} = HttpHeaderFields raw: ${fixtureString(vector.raw)};
+      let values${index} = [fields${index} values: ${fixtureString(vector.name)}];
       println([values${index} json]); println(values${index}.count); println(values${index}.error);
-      let one${index} = [fields${index} one: ${JSON.stringify(vector.name)}];
+      let one${index} = [fields${index} one: ${fixtureString(vector.name)}];
       let json${index} = Json.object(); [json${index} setString: "value" value: one${index}.value];
       println([json${index} encode]); println(one${index}.count); println(one${index}.error);
-      println(String.equals(fields${index}.raw, ${JSON.stringify(vector.raw)}));`);
+      println(String.equals(fields${index}.raw, ${fixtureString(vector.raw)}));`);
     output.push(JSON.stringify(vector.values), String(vector.values.length), vector.error,
       JSON.stringify({ value: vector.values.length === 1 ? vector.values[0] : '' }),
       String(vector.values.length), vector.error || (vector.values.length > 1 ? 'ambiguous HTTP header' : ''), 'true');

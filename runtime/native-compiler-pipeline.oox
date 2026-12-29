@@ -39,9 +39,59 @@ class NativeCompilerPipeline {
         return Number.toString(value);
     }
 
+    // Decode a declared source refusal separately from successful receipts.
+    // Never forward stderr, unframed text, or arbitrary diagnostic messages.
+    msg sourceDiagnostic report: &String -> String {
+        let invalid = "invalid compiler pipeline source diagnostic";
+        let schema = CompilerStageReceipt;
+        let data = [schema read: report fields: "\npath\nline\ncolumn\nmessage\ntoken\n" strings: "\npath\nmessage\ntoken\n" diagnostic: invalid];
+        let path = [data string: "path"];
+        let paths = SourcePath;
+        if String.isEmpty([paths validate: path]) {} else { Runtime.fail(invalid); }
+        let message = [data string: "message"];
+        let expected = Json.object();
+        [expected setString: "path" value: path];
+        [expected setString: "message" value: message];
+        if String.equals(message, "import cycle") {
+            if String.equals(report, String.concat([expected encode], "\n")) {} else { Runtime.fail(invalid); }
+            return String.concat(path, ": import cycle");
+        }
+        let line = [schema count: [data string: "line"] diagnostic: invalid];
+        let column = [schema count: [data string: "column"] diagnostic: invalid];
+        let token = [data string: "token"];
+        [expected setNumber: "line" value: line];
+        [expected setNumber: "column" value: column];
+        [expected setString: "token" value: token];
+        if String.equals(report, String.concat([expected encode], "\n")) {} else { Runtime.fail(invalid); }
+        if Number.isPositive(line) {} else { Runtime.fail(invalid); }
+        if Number.isPositive(column) {} else { Runtime.fail(invalid); }
+        let detail = "";
+        if String.equals(message, "unexpected character") {
+            if String.isEmpty(token) { Runtime.fail(invalid); }
+            if String.equals(token, String.firstChar(token)) {} else { Runtime.fail(invalid); }
+        } else {
+            if String.equals(message, "invalid integer literal") {
+                let digits = SourceCursor.new(token);
+                [digits takeAsciiWhile: "0123456789"];
+                if [digits isEmpty] {} else { Runtime.fail(invalid); }
+                if Number.isPositive(Number.subtract([digits position], 128)) { Runtime.fail(invalid); }
+            } else {
+                if String.isEmpty(token) {} else { Runtime.fail(invalid); }
+                if String.contains(message, "\n") { Runtime.fail(invalid); }
+                let allowed = "\nunterminated string literal\nunterminated string escape\nexpected `(`\nexpected `)`\nexpected `:`\nexpected `;`\nexpected `=`\nexpected `>`\nexpected `]`\nexpected `{`\nexpected `import`, `fn`, `class`, or `protocol`\nexpected binding name\nexpected class member\nexpected class name\nexpected expression\nexpected field name\nexpected function name\nexpected identifier\nexpected import path string\nexpected member name\nexpected message parameter name\nexpected message receiver\nexpected message selector\nexpected parameter name\nexpected protocol name\nexpected protocol requirement\nexpected selector\nexpected type name\n";
+                if String.contains(allowed, String.concat("\n", String.concat(message, "\n"))) {} else { Runtime.fail(invalid); }
+            }
+        }
+        if String.isEmpty(token) {} else { detail = String.concat(" `", String.concat(token, "`")); }
+        let location = String.concat(Number.toString(line), String.concat(":", Number.toString(column)));
+        let reason = String.concat(": ", String.concat(message, detail));
+        return String.concat(path, String.concat(":", String.concat(location, reason)));
+    }
+
     msg captureArguments -> Json {
         let arguments = Json.array();
         [arguments appendString: "--resource-profile"]; [arguments appendString: "compiler"];
+        [arguments appendString: "--config"]; [arguments appendString: "compiler.capture.diagnostics"]; [arguments appendString: "1"];
         [arguments appendString: "--config"]; [arguments appendString: "collector.depth"]; [arguments appendString: [self limit: "collector.depth" fallback: 128 minimum: 1 maximum: 128]];
         [arguments appendString: "--config"]; [arguments appendString: "collector.sources"]; [arguments appendString: [self limit: "collector.sources" fallback: 4096 minimum: 1 maximum: 4096]];
         [arguments appendString: "--config"]; [arguments appendString: "collector.sourceBytes"]; [arguments appendString: [self limit: "collector.sourceBytes" fallback: 4194304 minimum: 0 maximum: 4194304]];
@@ -90,6 +140,9 @@ class NativeCompilerPipeline {
         [self publish: entry key: "compiler.pipeline.entry"];
         let captureChild = Process.runTextWithSourceDirectory("compiler.pipeline.capture", [self captureArguments], "compiler.lowering.work", 170000, 65536, "project", "project");
         let capture = [self child: captureChild stage: "capture"];
+        if String.startsWith(capture, "oox-source-diagnostic 1\n") {
+            Runtime.fail([self sourceDiagnostic: String.afterFirstLine(capture)]);
+        }
         let schema = CompilerStageReceipt;
         [schema capture: capture entry: entry];
         let digest = Bytes.sha256(Bytes.fromUtf8(capture));

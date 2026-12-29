@@ -65,6 +65,23 @@ try{
   const link=project('link',{'main.oox':'import "child.oox";'});symlinkSync(join(diamond,'main.oox'),join(link,'child.oox'));
   const deepFiles={};for(let i=0;i<5;i++)deepFiles[i+'.oox']=i===4?'fn tail() {}':`import "${i+1}.oox";`;
   const deep=project('depth',deepFiles);
+  const chain = {};
+  for (let i = 0; i < 128; i++) chain[i + '.oox'] = `import "${i + 1}.oox";`;
+  const atDepth = project('at-depth', {...chain, '127.oox': 'fn tail() {}'});
+  const overDepth = project('over-depth', {...chain, '128.oox': 'fn tail() {}'});
+  const nested = levels => `fn f(x: ${'Box<'.repeat(levels - 1)}String${'>'.repeat(levels - 1)}) {}`;
+  const atNesting = project('at-nesting', {'main.oox': nested(128)});
+  const overNesting = project('over-nesting', {'main.oox': 'import "unread.oox"; ' + nested(129)});
+  // A flat invalid stream reaches the ordinary grammar error only if all
+  // tokens fit. It exercises the scanner independently of parser depth.
+  const atTokens = project('at-tokens', {'main.oox': ';'.repeat(262144)});
+  const overTokens = project('over-tokens', {'main.oox': ';'.repeat(262145)});
+  const truncations = project('truncations', {});
+  const declaration = 'import "first.oox";';
+  const definition = declaration + ' class C { init x: Number {} msg go a: String other b: Number -> String { if true { return a; } else { return "b"; } } }';
+  const complete = definition + ' fn main() { let c = C x: 1; [c go: "x" other: 2]; }';
+  const completePrefixes = new Set(['', declaration, definition, complete]);
+  writeFileSync(join(truncations, 'first.oox'), 'fn helper() {}');
   const compilerProject=project('actual-compiler',{'compiler/ooxc.oox':inputs.get('compiler/ooxc.oox')});
   const escaped=project('escaped',{'main.oox':'import "\\q.oox"; fn main() { let text = "a\\\nb\rc"; }','q.oox':''});
   const badLex=project('bad-lex',{'main.oox':'import "missing.oox"; fn\u00a0main() {}'});
@@ -87,6 +104,10 @@ try{
       [diamond,'main.oox',{sources:2},'import source count limit exceeded (max 2)'],
       [countSentinel,'main.oox',{sources:2},'import source count limit exceeded (max 2)'],
       [deep,'0.oox',{depth:4},'import depth limit exceeded (max 4)'],
+      [overDepth,'0.oox',{},'import depth limit exceeded (max 128)'],
+      [overNesting,'main.oox',{},'source syntax nesting limit exceeded'],
+      [atTokens,'main.oox',{},'expected `import`, `fn`, `class`, or `protocol`'],
+      [overTokens,'main.oox',{},'source syntax token limit exceeded'],
       [diamond,'../main.oox',{},'unsafe source path'],
       [diamond,'main.oox',{depth:129},'invalid native import limits'],
       [diamond,'main.oox',{sources:4097},'invalid native import limits'],
@@ -95,6 +116,30 @@ try{
     ]){const value=report(binary,dir,entry,limits);assert.equal(value.error,error);assert.deepEqual(value.sources,[]);checks++;}
     const zero=report(binary,empty,'main.oox',{sourceBytes:0,totalBytes:0});assert.equal(zero.error,'');assert.equal(zero.sources.length,1);assert.equal(zero.sources[0].bytes,0);checks++;
     const depth=report(binary,deep,'0.oox',{depth:5,sources:5});assert.equal(depth.error,'');assert.equal(depth.sources.length,5);checks++;
+    const fullDepth = report(binary, atDepth, '0.oox');
+    assert.equal(fullDepth.error, '');
+    assert.deepEqual(fullDepth.sources.map(s => s.path), Array.from({length: 128}, (_, i) => (127 - i) + '.oox'));
+    checks++;
+    const fullNesting = report(binary, atNesting, 'main.oox');
+    assert.equal(fullNesting.error, '');
+    assert.equal(fullNesting.sources[0].text, nested(128));
+    checks++;
+    // Same source as source_syntax_matches_rust_grammar_and_publishes_imports_atomically.
+    for (let end = 0; end <= complete.length; end++) {
+      const prefix = complete.slice(0, end);
+      writeFileSync(join(truncations, 'main.oox'), prefix);
+      const partial = report(binary, truncations, 'main.oox');
+      if (completePrefixes.has(prefix.trimEnd())) {
+        assert.equal(partial.error, '', prefix);
+        assert.deepEqual(partial.sources.map(s => s.path), end ? ['first.oox', 'main.oox'] : ['main.oox']);
+      } else {
+        if (prefix.endsWith('-')) assert.equal(partial.error, 'unexpected character');
+        else if (prefix.split('"').length % 2 === 0) assert.equal(partial.error, 'unterminated string literal');
+        else assert.match(partial.error, /^expected /, prefix);
+        assert.deepEqual(partial.sources, [], prefix);
+      }
+      checks++;
+    }
     const decoded=report(binary,escaped,'main.oox');assert.equal(decoded.error,'');assert.deepEqual(decoded.sources.map(s=>s.path),['q.oox','main.oox']);checks++;
     for(const[dir,limits,diagnostic]of [[diamond,{totalBytes:sum-1},'source grant byte limit exceeded'],[diamond,{sourceBytes:0},'source grant byte limit exceeded'],[missing,{},'entry open failed'],[link,{},'entry open failed']]){
       const result=collect(binary,dir,'main.oox',limits);assert.equal(result.status,1);assert.equal(result.stdout.length,0);assert.ok(result.stderr.toString().includes(diagnostic),result.stderr.toString());checks++;

@@ -16,15 +16,15 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-The [entry sweep](next-chats-todo.md#reproduction-and-local-evidence) admitted
+The [capture build](next-chats-todo.md#capture-diagnostics) admitted
 **146 of 146** entries under the 80,000,000 instruction limit. The staged
 compiler reproduced its bytecode and C across two generations in 112 normal
 and sanitizer checks plus eight executions of the retained programs.
 All 146 [application fixtures](native-applications.md) matched, including
 the 73 previously unexecuted applications and the 16 local provider examples.
-[Compiler conformance](compiler-contracts.md) remains open. All 75 syntax,
-dispatch and ownership comparisons produced the same results as the prior
-compiler, including the known differences.
+[Compiler conformance](compiler-contracts.md) remains open. Ten more native
+diagnostics now match the reference. The other 65 comparisons were
+unchanged, including the remaining type and ownership differences.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ compiler, including the known differences.
 
 ### Admission evidence
 
-The [current measurements and build hashes](next-chats-todo.md#reproduction-and-local-evidence)
+The [current measurements and build hashes](next-chats-todo.md#capture-diagnostics)
 bind entry admission to one staged build. Each package root runs with its
 own import graph under the 80,000,000 instruction profile. The [application
 audit](native-applications.md) uses that same build for artifact comparison,

@@ -1,3 +1,5 @@
+import { fixtureString } from './oox-fixture-string.mjs';
+
 const invalid = 'invalid Content-Type';
 const result = (raw, essence = '', parameters = {}, error = '', utf8Error = error) =>
   ({ raw, essence, parameters, error, utf8Error });
@@ -50,7 +52,7 @@ export function mediaCorpus() {
     'println(parsed.essence); println([parsed.parameters encode]); println(parsed.error);',
     'println(parsed.charsetPresent); println(parsed.charset); println([parsed utf8Error]); println(field.value);',
     '} fn main() {',
-    ...vectors.map(v => 'emit(' + JSON.stringify(v.raw) + ');'),
+    ...vectors.map(v => 'emit(' + fixtureString(v.raw) + ');'),
     '}',
   ].join('\n');
   const output = vectors.flatMap(v => [v.essence, JSON.stringify(Object.fromEntries(Object.entries(v.parameters).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))), v.error,

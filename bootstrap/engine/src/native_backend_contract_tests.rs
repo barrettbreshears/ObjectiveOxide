@@ -36,6 +36,89 @@ fn pipeline_collector_limits_preserve_canonical_bounds() {
 }
 
 #[test]
+fn pipeline_source_diagnostics_are_canonical_bounded_and_path_confined() {
+    let program = pipeline_contract_program(
+        r#"fn main() {
+            let pipeline = NativeCompilerPipeline;
+            println([pipeline sourceDiagnostic: Config.get("report")]);
+        }"#,
+    );
+    let artifact = compiler_bytecode_summary(&program);
+    let syntax = serde_json::json!({
+        "path": "src/lib.oox", "line": 2, "column": 3,
+        "message": "unexpected character", "token": "@"
+    });
+    let cycle = serde_json::json!({"path": "main.oox", "message": "import cycle"});
+    let mut cases = vec![
+        (syntax.to_string(), None),
+        (format!("{syntax}\n\n"), None),
+        (
+            format!("{}\n", syntax.to_string().replace('{', "{\"line\":1,")),
+            None,
+        ),
+    ];
+    for (field, value) in [
+        ("path", serde_json::json!("../private-canary")),
+        ("path", serde_json::json!("/private-canary")),
+        ("path", serde_json::json!("src/\nprivate-canary")),
+        ("line", serde_json::json!(0)),
+        ("column", serde_json::json!(8388609)),
+        ("column", serde_json::json!("3")),
+        ("message", serde_json::json!("private-canary")),
+        ("token", serde_json::json!("private-canary")),
+        ("extra", serde_json::json!("private-canary")),
+    ] {
+        let mut invalid = syntax.clone();
+        invalid[field] = value;
+        cases.push((format!("{invalid}\n"), None));
+    }
+    for (message, token) in [
+        ("expected expression", "private-canary"),
+        ("expected expression\nexpected field name", ""),
+        ("invalid integer literal", "12x"),
+        ("invalid integer literal", &"1".repeat(129)),
+        ("unexpected character", ""),
+        ("import cycle", ""),
+    ] {
+        let mut invalid = syntax.clone();
+        invalid["message"] = message.into();
+        invalid["token"] = token.into();
+        cases.push((format!("{invalid}\n"), None));
+    }
+    cases.push((format!("{cycle}\n"), Some("main.oox: import cycle")));
+    cases.push((
+        format!("{syntax}\n"),
+        Some("src/lib.oox:2:3: unexpected character `@`"),
+    ));
+    for (report, expected) in cases {
+        let settings = HashMap::from([("report".into(), report)]);
+        let mut runtime = Runtime::with_options(
+            &program,
+            RuntimeOptions {
+                settings: settings.clone(),
+                ..RuntimeOptions::default()
+            },
+        );
+        let source = runtime.run_main();
+        let vm = execute_bytecode_for_host_with_settings(&artifact, settings);
+        if let Some(expected) = expected {
+            source.unwrap();
+            assert_eq!(runtime.output, [expected]);
+            assert_eq!(vm.unwrap(), runtime.output);
+        } else {
+            assert!(runtime.output.is_empty());
+            for error in [source.unwrap_err().to_string(), vm.unwrap_err()] {
+                assert!(
+                    error.contains("invalid compiler pipeline source diagnostic"),
+                    "{error}"
+                );
+                assert!(!error.contains("private-canary"));
+            }
+        }
+    }
+}
+
+#[test]
 fn pipeline_build_rejects_invalid_inputs_without_private_diagnostics() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut program = crate::imports::load_import_program(&root.join("runtime/native-pipeline-build.oox")).unwrap();

@@ -31,7 +31,22 @@ class SourceSyntax {
 
     var successful: Bool;
 
+    var errorIndex: Number;
+
+    var errorToken: String;
+
+    var locating: Bool;
+
+    var line: Number;
+
+    var lineStart: Number;
+
+    var column: Number;
+
     init  {
+        self.locating = false;
+        self.line = 1;
+        self.lineStart = 0;
         self.values = Json.object();
         self.raw = false;
         self.lexical = TokenBuffer.new();
@@ -341,15 +356,16 @@ class SourceSyntax {
     }
 
     msg type -> Bool {
-        if [self not: [self enter]] {
-            return false;
-        }
+        let outer = self.depth;
         let valid = [self typeBody];
-        self.depth = Number.subtract(self.depth, 1);
+        self.depth = outer;
         return valid;
     }
 
     msg typeBody -> Bool {
+        if [self not: [self enter]] {
+            return false;
+        }
         if [self take: "amp"] {
             [self take: "mut"];
         }
@@ -357,16 +373,19 @@ class SourceSyntax {
             return false;
         }
         if [self take: "less"] {
-            if [self not: [self type]] {
+            if [self not: [self typeBody]] {
                 return false;
             }
             while [self take: "comma"] {
-                if [self not: [self type]] {
+                if [self not: [self typeBody]] {
                     return false;
                 }
             }
-            return [self need: "greater" diagnostic: "expected `>`"];
+            if [self not: [self need: "greater" diagnostic: "expected `>`"]] {
+                return false;
+            }
         }
+        self.depth = Number.subtract(self.depth, 1);
         return true;
     }
 
@@ -605,6 +624,13 @@ class SourceSyntax {
     }
 
     msg emit token: &String -> Bool {
+        if self.locating {
+            if Number.isPositive(self.errorIndex) {
+                self.errorIndex = Number.subtract(self.errorIndex, 1);
+                return true;
+            }
+            return false;
+        }
         if Number.isPositive(Number.subtract(self.lexicalCount, 262143)) {
             return [self fail: "source syntax token limit exceeded"];
         }
@@ -728,6 +754,16 @@ class SourceSyntax {
         return [self fail: "unterminated string literal"];
     }
 
+    msg unexpected character: &String -> Bool {
+        self.errorToken = String.concat(character, "");
+        return [self fail: "unexpected character"];
+    }
+
+    msg newline {
+        self.line = Number.add(self.line, 1);
+        self.lineStart = [self.characters position];
+    }
+
     msg lexSource -> Bool {
         let symbols = Json.object();
         [symbols setString: "(" value: "lparen"];
@@ -745,16 +781,26 @@ class SourceSyntax {
         [symbols setString: "<" value: "less"];
         [symbols setString: ">" value: "greater"];
         while true {
+            if self.locating {
+                self.column = Number.add(Number.subtract([self.characters position], self.lineStart), 1);
+            }
             if [self.characters isEmpty] {
                 return true;
             }
             let character = [self.characters next];
             if String.contains(" \r\t\n", character) {
-                [self.characters takeAsciiWhile: " \r\t\n"];
+                if self.locating {
+                    if String.equals(character, "\n") {
+                        [self newline];
+                    }
+                    [self.characters takeAsciiWhile: " \r\t"];
+                } else {
+                    [self.characters takeAsciiWhile: " \r\t\n"];
+                }
             } else {
                 if String.equals(character, "/") {
                     if [self not: String.equals([self.characters peek], "/")] {
-                        return [self fail: "unexpected character"];
+                        return [self unexpected: character];
                     }
                     let comment = true;
                     while comment {
@@ -762,6 +808,9 @@ class SourceSyntax {
                             comment = false;
                         } else {
                             if String.equals([self.characters next], "\n") {
+                                if self.locating {
+                                    [self newline];
+                                }
                                 comment = false;
                             }
                         }
@@ -790,6 +839,11 @@ class SourceSyntax {
                             if String.isDigit(character) {
                                 let digits = String.concat(character, [self.characters takeAsciiWhile: "0123456789"]);
                                 if [self not: [self integer: digits]] {
+                                    if Number.isPositive(Number.subtract(Bytes.length(Bytes.fromUtf8(digits)), 128)) {
+
+                                    } else {
+                                        self.errorToken = String.concat(digits, "");
+                                    }
                                     return false;
                                 }
                                 self.projectionToken = String.concat("number ", digits);
@@ -799,7 +853,7 @@ class SourceSyntax {
                             } else {
                                 if String.equals(character, "-") {
                                     if [self not: String.equals([self.characters next], ">")] {
-                                        return [self fail: "unexpected character"];
+                                        return [self unexpected: character];
                                     }
                                     if [self not: [self emit: "arrow"]] {
                                         return false;
@@ -810,7 +864,7 @@ class SourceSyntax {
                                             return false;
                                         }
                                     } else {
-                                        return [self fail: "unexpected character"];
+                                        return [self unexpected: character];
                                     }
                                 }
                             }
@@ -824,6 +878,8 @@ class SourceSyntax {
 
     msg validateSource source: &String -> String {
         self.error = "";
+        self.errorToken = "";
+        self.errorIndex = 0;
         self.successful = false;
         self.depth = 0;
         self.raw = true;
@@ -843,9 +899,38 @@ class SourceSyntax {
         self.characters = SourceCursor.new(source);
         self.importLiteral = false;
         if [self not: [self lexSource]] {
+            self.errorIndex = self.lexicalCount;
             return self.error;
         }
         [self flushLexical];
-        return [self parseTokens: self.lexicalText];
+        let result = [self parseTokens: self.lexicalText];
+        if [self not: String.isEmpty(result)] {
+            self.errorIndex = [self.cursor position];
+        }
+        return result;
+    }
+
+    msg sourceDiagnostic source: &String path path: &String -> String {
+        if [self not: self.raw] {
+            return "";
+        }
+        if String.isEmpty(self.error) {
+            return "";
+        }
+        if String.startsWith(self.error, "source syntax ") {
+            return "";
+        }
+        let scan = SourceSyntax;
+        scan.locating = true;
+        scan.errorIndex = self.errorIndex;
+        scan.characters = SourceCursor.new(source);
+        [scan lexSource];
+        let report = Json.object();
+        [report setString: "path" value: path];
+        [report setNumber: "line" value: scan.line];
+        [report setNumber: "column" value: scan.column];
+        [report setString: "message" value: self.error];
+        [report setString: "token" value: self.errorToken];
+        return [report encode];
     }
 }

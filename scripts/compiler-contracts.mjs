@@ -110,14 +110,15 @@ const suites = {
 };
 
 const [, , flag, directory, receipt, suite] = process.argv;
-const names = [...Object.keys(suites), 'execution'];
+const diagnostics = new Set(['S02', 'S04', 'S05', 'S06', 'S07', 'S09', 'S13', 'S14', 'T20', 'B24']);
+const names = [...Object.keys(suites), 'execution', 'diagnostics'];
 assert.ok(flag === '--local-build' && process.argv.length === 6 && names.includes(suite),
   'usage: compiler-contracts.mjs --local-build directory receipt-sha256 ' + names.join('|'));
 const reference = fileURLToPath(new URL('../bootstrap/engine/target/release/objective-oxide', import.meta.url));
 const sha = data => createHash('sha256').update(data).digest('hex');
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'oox-contracts-')));
 
-function check(cwd, program, args, prefix, definitions) {
+function check(cwd, program, args, prefix, definitions, expectedError) {
   const result = spawnSync(program, args, { cwd, env: {}, timeout: 20000, encoding: 'utf8', maxBuffer: 8388608 });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
@@ -130,13 +131,17 @@ function check(cwd, program, args, prefix, definitions) {
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, '');
   assert.ok(result.stderr.trim());
-  return result.stderr.trim().replaceAll(cwd + '/', '');
+  if (expectedError) assert.equal(result.stderr, expectedError + '\n');
+  return program === reference ? result.stderr.trim().replaceAll(cwd + '/', '') : result.stderr.trim();
 }
 
 function compareFrontEnds(launcher) {
   writeFileSync(join(scratch, 'outside.oox'), 'fn outside() {}');
   const rows = [];
-  for (const [id, main, refusal, files = {}, allowed] of suites[suite]) {
+  const cases = suite === 'diagnostics'
+    ? Object.values(suites).flat().filter(([id]) => diagnostics.has(id))
+    : suites[suite];
+  for (const [id, main, refusal, files = {}, allowed] of cases) {
     assert.ok(!rows.some(row => row.id === id), 'duplicate row ' + id);
     const cwd = join(scratch, id);
     mkdirSync(cwd);
@@ -144,15 +149,19 @@ function compareFrontEnds(launcher) {
     for (const [name, source] of Object.entries(inputs)) writeFileSync(join(cwd, name), source);
     const paths = allowed ?? Object.keys(inputs);
     const rust = check(cwd, reference, ['typecheck-set', ...paths], 'typecheck set: type-ok');
-    const functions = [];
-    const native = check(cwd, launcher, ['bytecode', 'main.oox'], 'oox-bytecode 1\n', functions);
     if (refusal) assert.match(rust ?? '', refusal, id + ' unexpected reference outcome: ' + rust);
     else assert.equal(rust, null, id + ' unexpected reference refusal: ' + rust);
+    const functions = [];
+    const expected = diagnostics.has(id) ? 'native-error: ' + rust : null;
+    const native = check(cwd, launcher, ['bytecode', 'main.oox'], 'oox-bytecode 1\n', functions, expected);
+    if (expected) assert.equal(native, expected, id + ' missing native diagnostic');
     const outcome = !rust && !native ? 'both admitted'
       : !native ? 'native admitted' : !rust ? 'native refused'
+      : expected ? 'same diagnostic'
       : native === rust ? 'same refusal' : 'different refusals';
     rows.push({ id, inputsSha256: sha(JSON.stringify({ inputs, paths })), rust, native, functions, outcome });
   }
+  if (suite === 'diagnostics') assert.equal(rows.length, diagnostics.size);
   return rows;
 }
 

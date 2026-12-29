@@ -18,8 +18,11 @@ test('bootstrap input alias preserves explicit grant precedence', () => {
     writeFileSync(fixture,'import "native-image-manifest.oox";\nfn main() { let m = NativeImageManifest; let selected = [m bootstrapSnapshot: "bootstrap/compiler/ooxc.oox"]; println(selected); if File.existsBytes(selected) { println(Bytes.sha256(File.readBytes(selected))); } }\n');
     const names=['native-image-manifest','native-bootstrap-evidence','native-image-integrity','artifact-digest','source-path','json-syntax-parser','json-string-codec'];
     const bc=join(dir,'fixture.bc'); writeFileSync(bc,run(seed,['--resource-profile','compiler','--config','compiler.mode','bytecode','--config','compiler.input','fixture.oox','--source','fixture.oox',fixture,...names.flatMap(n=>['--source',`${n}.oox`,join(root,'runtime',`${n}.oox`)])]));
-    const c=join(dir,'fixture.c'), binary=join(dir,'fixture'); writeFileSync(c,run(driver,['--resource-profile','compiler','--config','native.input','input.ooxbc','--source','input.ooxbc',bc]));
-    run('cc',['-std=c11','-O0',c,'-o',binary]);
+    const c=join(dir,'fixture.c'), binary=join(dir,'fixture');
+    const source=run(driver,['--resource-profile','compiler','--config','native.input','input.ooxbc','--source','input.ooxbc',bc]);
+    assert.match(source,/^#define OOX_LINK_CRYPTO 1$/m);
+    writeFileSync(c,source);
+    run('cc',['-std=c11','-O0',c,'-o',binary,...(process.platform==='linux'?['-lcrypto']:[])]);
     const valid=join(dir,'valid'), corrupt=join(dir,'corrupt');writeFileSync(valid,'valid');writeFileSync(corrupt,'corrupt');
     const config=['--config','test','value'];
     const digest=value=>createHash('sha256').update(value).digest('hex');
