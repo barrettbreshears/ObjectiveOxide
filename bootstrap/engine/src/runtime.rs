@@ -8832,9 +8832,20 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                 }
                 let mut available_classes = class_names.clone();
                 let mut visible_functions = function_names.clone();
-                for param in &function.params { available_classes.remove(param.name.as_str()); }
-                for param in &function.params { visible_functions.remove(param.name.as_str()); }
-                emit_block_bytecode(&function.body, &mut lines, &mut next_label, &visible_functions, &mut available_classes);
+                let mut locals = HashSet::new();
+                for param in &function.params {
+                    available_classes.remove(param.name.as_str());
+                    visible_functions.remove(param.name.as_str());
+                    locals.insert(param.name.as_str());
+                }
+                emit_block_bytecode(
+                    &function.body,
+                    &mut lines,
+                    &mut next_label,
+                    &visible_functions,
+                    &mut available_classes,
+                    locals,
+                );
                 lines.push("end".to_string());
             }
             Item::Class(class) => {
@@ -8859,14 +8870,19 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                             }
                             let mut available_classes = class_names.clone();
                             let mut visible_functions = function_names.clone();
-                            for param in &init.params { available_classes.remove(param.name.as_str()); }
-                            for param in &init.params { visible_functions.remove(param.name.as_str()); }
+                            let mut locals = HashSet::from(["self"]);
+                            for param in &init.params {
+                                available_classes.remove(param.name.as_str());
+                                visible_functions.remove(param.name.as_str());
+                                locals.insert(param.name.as_str());
+                            }
                             emit_block_bytecode(
                                 &init.body,
                                 &mut lines,
                                 &mut next_label,
                                 &visible_functions,
                                 &mut available_classes,
+                                locals,
                             );
                             lines.push("end_init".to_string());
                         }
@@ -8880,10 +8896,12 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                             }
                             let mut available_classes = class_names.clone();
                             let mut visible_functions = function_names.clone();
+                            let mut locals = HashSet::from(["self"]);
                             for piece in &method.selector.pieces {
                                 if let Some(param) = &piece.parameter {
                                     available_classes.remove(param.name.as_str());
                                     visible_functions.remove(param.name.as_str());
+                                    locals.insert(param.name.as_str());
                                 }
                             }
                             emit_block_bytecode(
@@ -8892,6 +8910,7 @@ fn compiler_bytecode_summary(program: &Program) -> String {
                                 &mut next_label,
                                 &visible_functions,
                                 &mut available_classes,
+                                locals,
                             );
                             lines.push("end_msg".to_string());
                         }
@@ -8966,19 +8985,43 @@ fn count_selector_argument_ops(selector: &Selector) -> usize {
         .sum()
 }
 
-fn emit_block_bytecode(
-    block: &Block,
+fn emit_block_bytecode<'a>(
+    block: &'a Block,
     lines: &mut Vec<String>,
     next_label: &mut usize,
     function_names: &HashSet<&str>,
     class_names: &mut HashSet<&str>,
+    mut locals: HashSet<&'a str>,
 ) {
     let mut visible_functions = function_names.clone();
+    let mut shadows = Vec::new();
     for statement in &block.statements {
-        emit_stmt_bytecode(statement, lines, next_label, &visible_functions, class_names);
+        // The VM has one local map per call. Save at the declaration so
+        // assignments to the outer binding earlier in this block survive.
+        if let Stmt::Let { name, .. } | Stmt::TryLet { name, .. } = statement {
+            if !locals.insert(name.as_str()) {
+                let saved = format!("$shadow_{next_label}");
+                *next_label += 1;
+                lines.push(format!("load_local {name}"));
+                lines.push(format!("store_local {saved}"));
+                shadows.push((name, saved));
+            }
+        }
+        emit_stmt_bytecode(
+            statement,
+            lines,
+            next_label,
+            &visible_functions,
+            class_names,
+            &locals,
+        );
         if let Stmt::Let { name, .. } | Stmt::TryLet { name, .. } = statement {
             visible_functions.remove(name.as_str());
         }
+    }
+    for (name, saved) in shadows.into_iter().rev() {
+        lines.push(format!("load_local {saved}"));
+        lines.push(format!("store_local {name}"));
     }
 }
 
@@ -8988,6 +9031,7 @@ fn emit_stmt_bytecode(
     next_label: &mut usize,
     function_names: &HashSet<&str>,
     class_names: &mut HashSet<&str>,
+    locals: &HashSet<&str>,
 ) {
     match statement {
         Stmt::Let { name, value } => {
@@ -9028,15 +9072,36 @@ fn emit_stmt_bytecode(
             match else_block {
                 Some(else_block) => {
                     lines.push(format!("jump_if_false else_if_{label}"));
-                    emit_block_bytecode(then_block, lines, next_label, function_names, &mut class_names.clone());
+                    emit_block_bytecode(
+                        then_block,
+                        lines,
+                        next_label,
+                        function_names,
+                        &mut class_names.clone(),
+                        locals.clone(),
+                    );
                     lines.push(format!("jump end_if_{label}"));
                     lines.push(format!("label else_if_{label}"));
-                    emit_block_bytecode(else_block, lines, next_label, function_names, &mut class_names.clone());
+                    emit_block_bytecode(
+                        else_block,
+                        lines,
+                        next_label,
+                        function_names,
+                        &mut class_names.clone(),
+                        locals.clone(),
+                    );
                     lines.push(format!("label end_if_{label}"));
                 }
                 None => {
                     lines.push(format!("jump_if_false end_if_{label}"));
-                    emit_block_bytecode(then_block, lines, next_label, function_names, &mut class_names.clone());
+                    emit_block_bytecode(
+                        then_block,
+                        lines,
+                        next_label,
+                        function_names,
+                        &mut class_names.clone(),
+                        locals.clone(),
+                    );
                     lines.push(format!("label end_if_{label}"));
                 }
             }
@@ -9047,7 +9112,14 @@ fn emit_stmt_bytecode(
             lines.push(format!("label while_{label}"));
             emit_expr_bytecode(condition, lines, function_names, class_names);
             lines.push(format!("jump_if_false end_while_{label}"));
-            emit_block_bytecode(body, lines, next_label, function_names, &mut class_names.clone());
+            emit_block_bytecode(
+                body,
+                lines,
+                next_label,
+                function_names,
+                &mut class_names.clone(),
+                locals.clone(),
+            );
             lines.push(format!("jump while_{label}"));
             lines.push(format!("label end_while_{label}"));
         }
@@ -17639,9 +17711,37 @@ mod tests {
         let program = Parser::new(source).unwrap().parse_program().unwrap();
         let mut runtime = Runtime::new(&program);
         assert_eq!(runtime.run_main().unwrap(), Value::Unit);
+        let expected = ["2", "1", "3", "1", "5", "4", "1", "6", "1", "3", "2"];
+        assert_eq!(runtime.take_output(), expected);
         assert_eq!(
-            runtime.take_output(),
-            ["2", "1", "3", "1", "5", "4", "1", "6", "1", "3", "2"]
+            execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn bytecode_blocks_restore_shadowed_parameters_and_try_bindings() {
+        let source = r#"
+            class Box {
+                init n: Number { if true { let n = 1; println(n); } println(n); }
+                msg read n: Number { if true { let n = 2; println(n); } println(n); }
+            }
+            fn sample(n: Number) -> Result<Number, String> {
+                if true { let n = try Result.ok(5); println(n); }
+                println(n);
+                return Result.ok(n);
+            }
+            fn main() { let box = Box n: 3; [box read: 4]; sample(6); }
+        "#;
+        let program = Parser::new(source).unwrap().parse_program().unwrap();
+        typecheck_program(&program).unwrap();
+        let mut runtime = Runtime::new(&program);
+        runtime.run_main().unwrap();
+        let expected = ["1", "3", "2", "4", "5", "6"];
+        assert_eq!(runtime.take_output(), expected);
+        assert_eq!(
+            execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(),
+            expected
         );
     }
 

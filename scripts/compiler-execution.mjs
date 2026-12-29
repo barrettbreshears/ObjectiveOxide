@@ -19,11 +19,34 @@ const contracts = {
   S12: { output: 'once\n', imports: ['a.oox', 'lib.oox', 'b.oox'], functions: ['shared', 'left', 'right', 'main'] },
   S18: { output: 'aq\na\\q\nbf/u0041雪\n', constants: ['string "aq"', 'string "a\\\\q"', 'string "bf/u0041雪"'] },
   S24: { output: 'Shared\n', imports: [shared], functions: ['makeTitle', 'main'], instructions: ['class SharedButton', 'msg render'] },
+  T01: { output: 'ok\n', functions: ['good', 'main'],
+    instructions: ['signature {"parameters":"","result":"Result<String, String>"}', 'call Result.ok 1\nreturn_value',
+      'call good 0\nstore_local result\nload_local result', 'send valueOr: 1\ncall println 1'] },
   T13: { output: 'ok\n', instructions: ['msg title', 'send title 0'] },
   T17: { output: 'received\n', instructions: ['msg set:', 'send_local c set: 1'] },
   T21: { output: '6\n', instructions: ['call Number.add 2\ncall Number.add 2'] },
+  T23: { output: '1\nmissing\n', functions: ['show', 'main'],
+    instructions: ['signature {"parameters":"Result<Number, String>","result":"()"}', 'load_local result\nsend isOk 0',
+      'send valueOr: 1\ncall println 1', 'send errorOr: 1\ncall println 1',
+      'call Result.ok 1\nstore_local value\nload_local value\ncall show 1',
+      'call Result.err 1\nstore_local failure\nload_local failure\ncall show 1'] },
   T26: { output: 'borrowed-value\n', functions: ['copy', 'make', 'main'],
     instructions: ['signature {"parameters":"&String","result":"String"}', 'call copy 1'] },
+  B04: { output: 'owner\nowner\n', functions: ['read', 'main'],
+    instructions: ['signature {"parameters":"&String","result":"()"}', 'load_local x\ncall read 1\npop\nload_local x'] },
+  B07: { output: 'x\nx\n', functions: ['f', 'main'],
+    instructions: ['signature {"parameters":"&String\\n&String","result":"()"}',
+      'load_local a\ncall println 1', 'load_local b\ncall println 1', 'load_local x\nload_local x\ncall f 2'] },
+  B15: { output: '1\n1\n', instructions: ['load_local x\nstore_local y\nload_local x', 'load_local y\ncall println 1'] },
+  B16: { output: '7\n8\n', functions: ['f', 'main'],
+    instructions: ['signature {"parameters":"&Number","result":"Number"}', 'load_local x\nreturn_value', 'call f 1\nstore_local y'] },
+  B17: { output: 'y\nx\n', constants: ['string "x"', 'string "y"'], instructions: ['push_bool true'] },
+  B19: { output: 'new\nx\n', constants: ['string "x"', 'string "new"'],
+    instructions: ['load_local x\nstore_local y\nload_const 1\nstore_local x'] },
+  B20: { output: 'x\nx\nx\n', functions: ['f', 'main'],
+    instructions: ['signature {"parameters":"&mut String","result":"()"}',
+      'load_local x\ncall f 1\npop\nload_local x\ncall f 1\npop\nload_local x'] },
+  B23: { output: 'inside\nreturned\n', functions: ['finish', 'main'], instructions: ['return_unit', 'call finish 0'] },
 };
 
 export function checkEmission(id, artifact, reversed = false) {
@@ -97,7 +120,7 @@ export function runExecutionContracts({ scratch, reference, launcher, suites }) 
   // vm-bootstrap resolves the language compiler relative to its own cwd.
   mkdirSync(join(scratch, 'compiler'));
   writeFileSync(join(scratch, 'compiler/ooxc.oox'), read('compiler/ooxc.oox'), { flag: 'wx' });
-  const fixtures = [...suites.syntax, ...suites.dispatch];
+  const fixtures = [...suites.syntax, ...suites.dispatch, ...suites.ownership];
   return Object.keys(contracts).map(id => {
     let inputs;
     if (id === 'S24') {

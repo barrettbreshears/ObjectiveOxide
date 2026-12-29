@@ -16,15 +16,16 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-The [capture build](next-chats-todo.md#capture-diagnostics) admitted
+The [staged compiler](next-chats-todo.md#types-calls-and-borrows) admitted
 **146 of 146** entries under the 80,000,000 instruction limit. The staged
 compiler reproduced its bytecode and C across two generations in 112 normal
 and sanitizer checks plus eight executions of the retained programs.
 All 146 [application fixtures](native-applications.md) matched, including
 the 73 previously unexecuted applications and the 16 local provider examples.
-[Compiler conformance](compiler-contracts.md) remains open. Ten more native
-diagnostics now match the reference. The other 65 comparisons were
-unchanged, including the remaining type and ownership differences.
+[Compiler conformance](compiler-contracts.md) remains open. Fourteen invalid
+programs now fail before bytecode publication. Seven dispatch and type
+cases and eleven ownership cases still emit bytecode. Three more decisions
+differ between explicit source sets and rooted imports.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
@@ -35,7 +36,7 @@ unchanged, including the remaining type and ownership differences.
 
 ### Admission evidence
 
-The [current measurements and build hashes](next-chats-todo.md#capture-diagnostics)
+The [current measurements and build hashes](next-chats-todo.md#types-calls-and-borrows)
 bind entry admission to one staged build. Each package root runs with its
 own import graph under the 80,000,000 instruction profile. The [application
 audit](native-applications.md) uses that same build for artifact comparison,

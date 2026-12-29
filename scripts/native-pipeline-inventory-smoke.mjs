@@ -228,7 +228,9 @@ fn main() {
     run('/bin/sh',[join(root,'scripts/build-native-staged-image-verifier.sh'),published.destination,builtTool]);
     checkStandalone({directory:builtTool});
     const selectedReport=JSON.parse(run(process.execPath,[join(root,'scripts/native-pipeline-launcher-smoke.mjs'),'--selected-image',published.destination,join(builtTool,'oox-staged-verify'),...pins]));
-    assert.equal(selectedReport.repositorySelected,true);assert.equal(selectedReport.checks,10);assert.equal(selectedReport.productionAccepted,false);
+    // The selected image also runs the five nested source refusals and
+    // the parent path and integer refusals. Only the local fallback test is skipped.
+    assert.equal(selectedReport.repositorySelected,true);assert.equal(selectedReport.checks,17);assert.equal(selectedReport.productionAccepted,false);
     repositorySelectionChecks=selectedReport.checks;checks+=repositorySelectionChecks;
    }
   }

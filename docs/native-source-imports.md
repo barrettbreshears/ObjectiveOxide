@@ -139,6 +139,19 @@ independent `CapturedBytecodeCompiler` in `oox-captured-bytecode.oox` performs
 body validation/emission without importing a collector or raw grammar parser,
 and without reopening source files.
 
+The body compiler collects class and protocol names before checking declared
+types, including nested `Result` and `Job` arguments. It checks claimed
+protocols against declaration metadata, tracks lexical locals during emission
+and validates named calls against the captured graph before publishing the
+module. A helper outside that graph cannot satisfy a call.
+
+For named functions with mutable parameters, the compiler compares the
+roots of borrowed arguments in each call. Two fields of the same local
+share a root. Two shared borrows are allowed, as are successive calls
+borrowing the same local. This check covers direct local and field
+arguments. Move tracking, borrow escape and dispatch through messages
+remain [open contracts](compiler-contracts.md#ownership-and-control-flow-oox-69).
+
 The preparation entry takes `collector.entry`, the existing collector limit
 settings and a `--source-directory project` grant. It requires three explicitly
 granted, non-executable destinations:
