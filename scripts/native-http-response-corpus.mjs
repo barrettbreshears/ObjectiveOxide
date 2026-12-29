@@ -1,3 +1,5 @@
+import { fixtureString } from './oox-fixture-string.mjs';
+
 export function responseCorpus() {
   const lines = [];
   const output = [];
@@ -10,9 +12,9 @@ export function responseCorpus() {
   const bodyless = status => status < 200 || [204, 205, 304].includes(status);
   for (const [status, reason] of reasons) {
     for (const head of [false, true]) {
-      const f = `response${index++}`;
+      const f = `r${index++}`;
       const body = bodyless(status) ? '' : 'ok';
-      emit(`let ${f} = HttpResponseFraming body: 8 headers: 0 head: 128; println([${f} encode: ${status} body: ${JSON.stringify(body)} head: ${head}]); println(${f}.error);`, [encode(status, reason, body, head), '']);
+      emit(`let ${f} = HttpResponseFraming body: 8 headers: 0 head: 128; println([${f} encode: ${status} body: ${fixtureString(body)} head: ${head}]); println(${f}.error);`, [encode(status, reason, body, head), '']);
     }
   }
   for (const point of [0, 127, 128, 233, 2047, 2048, 8364, 65535, 65536, 128512, 1114111]) {
@@ -20,25 +22,25 @@ export function responseCorpus() {
     const bytes = Buffer.byteLength(body);
     for (const head of [false, true]) {
       for (const limit of [bytes, bytes - 1]) {
-        const f = `response${index++}`;
+        const f = `r${index++}`;
         emit(`let ${f} = HttpResponseFraming body: ${limit} headers: 0 head: 128; println([${f} encode: 200 body: String.fromCodepoint(${point}) head: ${head}]); println(${f}.error);`, limit === bytes ? [encode(200, 'OK', body, head), ''] : ['', 'response body too large']);
       }
     }
   }
   for (const name of ['Content-Length', 'tRaNsFeR-EnCoDiNg', 'CONNECTION', 'Trailer', 'Upgrade', '', 'X Bad', 'X:', 'X\r\nInjected', 'X\u0000', 'X\u007f', 'X\u00e9']) {
-    const f = `response${index++}`;
+    const f = `r${index++}`;
     const error = ['content-length', 'transfer-encoding', 'connection', 'trailer', 'upgrade'].includes(name.toLowerCase()) ? 'response framing header is reserved' : 'invalid response header';
-    emit(`let ${f} = HttpResponseFraming body: 8 headers: 2 head: 256; println([${f} field: "X" value: "ok"]); println([${f} field: ${JSON.stringify(name)} value: "0"]); println(${f}.headers); println(${f}.fields); println([${f} field: "Y" value: "ok"]); println([${f} encode: 200 body: "ok" head: false]); println(${f}.error);`, ['', error, 1, 'X: ok\r\n', error, '', error]);
+    emit(`let ${f} = HttpResponseFraming body: 8 headers: 2 head: 256; println([${f} field: "X" value: "ok"]); println([${f} field: ${fixtureString(name)} value: "0"]); println(${f}.headers); println(${f}.fields); println([${f} field: "Y" value: "ok"]); println([${f} encode: 200 body: "ok" head: false]); println(${f}.error);`, ['', error, 1, 'X: ok\r\n', error, '', error]);
   }
   const controls = [...Array(32).keys(), 127, 128, 233].filter(point => point !== 9);
   for (const point of controls) {
-    const f = `response${index++}`;
+    const f = `r${index++}`;
     emit(`let ${f} = HttpResponseFraming body: 0 headers: 1 head: 128; println([${f} field: "X" value: String.fromCodepoint(${point})]); println(${f}.headers); println(${f}.fields); println([${f} encode: 200 body: "" head: false]); println(${f}.error);`, ['invalid response header', 0, '', '', 'invalid response header']);
   }
   const wire = encode(200, 'OK', 'ok', false, 'X: \tvalue \r\n');
   const headSize = Buffer.byteLength(wire) - 2;
   for (const limit of [headSize, headSize - 1, 5]) {
-    const f = `response${index++}`;
+    const f = `r${index++}`;
     emit(`let ${f} = HttpResponseFraming body: 2 headers: 1 head: ${limit}; println([${f} field: "X" value: "\\tvalue "]); println([${f} encode: 200 body: "ok" head: false]); println(${f}.error);`, limit === headSize ? ['', wire, ''] : [limit === 5 ? 'response headers too large' : '', '', 'response headers too large']);
   }
   emit('let responseCount = HttpResponseFraming body: 0 headers: 1 head: 128; println([responseCount field: "Set-Cookie" value: "a=b"]); println([responseCount field: "X" value: "ok"]); println(responseCount.headers); println(responseCount.fields);', ['', 'response header count exceeded', 1, 'Set-Cookie: a=b\r\n']);
@@ -46,17 +48,17 @@ export function responseCorpus() {
   lines.push('let allStatus = 100; while Number.isPositive(Number.subtract(600, allStatus)) { let allResponse = HttpResponseFraming body: 0 headers: 0 head: 128; println([allResponse encode: allStatus body: "" head: false]); println(allResponse.error); allStatus = Number.add(allStatus, 1); }');
   for (let status = 100; status <= 599; status++) output.push(encode(status, reasonMap.get(status) ?? '', ''), '');
   for (const status of [0, 99, 600, 999]) {
-    const f = `response${index++}`;
+    const f = `r${index++}`;
     emit(`let ${f} = HttpResponseFraming body: 8 headers: 0 head: 128; println([${f} encode: ${status} body: "" head: false]); println(${f}.error); println([${f} encode: 200 body: "ok" head: false]);`, ['', 'response status must be 100 through 599', '']);
   }
   for (const profile of ['body: Number.subtract(0, 1) headers: 0 head: 128', 'body: 0 headers: Number.subtract(0, 1) head: 128', 'body: 0 headers: 0 head: 0']) {
-    const f = `response${index++}`;
+    const f = `r${index++}`;
     emit(`let ${f} = HttpResponseFraming ${profile}; println([${f} encode: 200 body: "" head: false]); println([${f} field: "X" value: "ok"]); println(${f}.error);`, ['', 'invalid HTTP response profile', 'invalid HTTP response profile']);
   }
   emit('let response204 = HttpResponseFraming body: 8 headers: 0 head: 128; println([response204 encode: 204 body: "x" head: false]); println(response204.error); println([response204 encode: 204 body: "" head: true]);', ['', '204 response must be empty', '']);
   for (const status of [100, 199, 205, 304]) {
     for (const head of [false, true]) {
-      const f = `response${index++}`;
+      const f = `r${index++}`;
       emit(`let ${f} = HttpResponseFraming body: 8 headers: 0 head: 128; println([${f} encode: ${status} body: "x" head: ${head}]); println(${f}.error); println([${f} encode: ${status} body: "" head: ${head}]);`, ['', `${status} response must be empty`, '']);
     }
   }
@@ -80,7 +82,7 @@ export function responseCorpus() {
     ['X: one\r\n Y: two\r\n', 'invalid response header'],
   ]) {
     const f = `s${index++}`;
-    emit(`let ${f} = HttpResponseFraming body: 0 headers: 4 head: 256; ${f}.fields = ${JSON.stringify(fields)}; let checked${f} = [${f} validated]; println(checked${f}.error); println([checked${f} encode: 200 body: "" head: false]);`, [error, '']);
+    emit(`let ${f} = HttpResponseFraming body: 0 headers: 4 head: 256; ${f}.fields = ${fixtureString(fields)}; let checked${f} = [${f} validated]; println(checked${f}.error); println([checked${f} encode: 200 body: "" head: false]);`, [error, '']);
   }
   emit(`let storedCount = HttpResponseFraming body: 0 headers: 1 head: 128; storedCount.fields = ${JSON.stringify('X: one\r\nY: two\r\n')}; let checkedCount = [storedCount validated]; println(checkedCount.error); println(checkedCount.headers);`, ['response header count exceeded', 0]);
   emit('let ct = HttpResponseFraming body: 0 headers: 2 head: 256; println([ct field: "Content-Type" value: "text/plain"]); println([ct field: "cOnTeNt-TyPe" value: "text/html"]); println(ct.headers); println([ct encode: 200 body: "" head: false]);', ['', 'duplicate response Content-Type', 1, '']);

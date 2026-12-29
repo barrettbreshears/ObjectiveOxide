@@ -9,9 +9,9 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The [qualification run](#reproduction-and-local-evidence) admitted all
-146 entries and checked a positive execution for each. Continue with task 7
-for a remaining compiler contract or task 9 for a provider operation.
+open. The [staged compiler](#types-calls-and-borrows) admitted and executed all
+146 entries with matching outputs.
+Continue with task 7 for B01 or S08, or task 9 for one provider operation.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -45,8 +45,10 @@ for the remaining inference gaps.
 - [ ] **7. Close one compiler conformance row (repeatable).** Select one row from
   task 6, implement it and run its meaningful reference/native tests. Requalify
   changed compiler sources through task 4 before declaring the compiler gate done.
-  [Ten execution checks](compiler-contracts.md#execution-checks) now pass.
-  Continue with an open row, such as S02 or B04.
+  The [execution checks](compiler-contracts.md#execution-checks) pass.
+  [Ten capture refusals](compiler-contracts.md#capture-refusals) match the
+  reference. [Fourteen semantic refusals](compiler-contracts.md#semantic-refusals)
+  now stop publication. B01 and S08 remain open.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
@@ -81,7 +83,182 @@ for the remaining inference gaps.
 
 ## Handoff — replace this block after each chat
 
-### Entry admission and application execution
+### Types, calls and borrows
+
+The captured compiler now rejects 14 more invalid programs before
+publishing bytecode. It checks declared types and protocol requirements,
+unknown named calls, local scope and overlapping borrows in named calls.
+Seven of the new reasons match Rust exactly. The other seven have
+[specific native diagnostics](compiler-contracts.md#semantic-refusals).
+
+Of 75 front-end comparisons, **54 admission decisions agree**. Seven
+type and dispatch cases and eleven ownership cases still admit invalid
+programs. S11, S15 and S19 compare explicit source sets with rooted
+imports. S15 now refuses an unimported helper before emitting a call.
+
+All 20 [execution checks](compiler-contracts.md#execution-checks) passed on
+macOS arm64, including two `Result` cases and eight ownership cases. B17
+also required a fix to the Rust bytecode generator so a branch-local
+declaration preserves the outer binding. The native compiler treats
+`println` as a builtin even when a function has the same name.
+
+The four generated C files were compiled with GCC at `-O0` on Linux arm64.
+All 75 native decisions, refusal bytes and emitted function lists matched
+macOS. This comparison covers the front end only. Linux optimized and
+sanitized application qualification remains open.
+
+The macOS build passed typechecking, 46 core harness checks, 28 additional
+compiler harness checks and all 1,000 Node tests. It compiled 243 sources
+and four models. The focused Rust
+tests passed, including both opt-in compiler comparisons and the four
+suites in the worklist. The formatter still flags the same 23 files.
+
+The macOS pipeline reproduced all four stages across two generations
+with 56 optimized checks, 56 sanitizer checks and eight runs of retained
+programs. The capture stage passed 52 checks per profile. The launcher
+passed 18 local checks and 17 through a selected image. The inventory
+test now counts the seven source refusals added in the capture build.
+
+Every entry passed the production 80,000,000 instruction limit. Each
+profile reproduced and published 243 package artifacts totaling
+31,432,440 bytes and the package suite passed ten refusal checks.
+The [application audit](native-applications.md) matched all 146 outputs
+and checked 16 provider denials. Only `oox-compiler-body.oox` changed
+bytecode from the capture build. Three additional full compiler probes
+still hit two instruction limits and one buffer limit in `ScalarVm`.
+
+The table compares the instrumented runs with the earlier capture
+build. The production checks ran separately with instrumentation off.
+
+| Entry | Earlier instructions | Current instructions | Remaining under 80M |
+| --- | ---: | ---: | ---: |
+| `compiler-import-lexer-driver.oox` | 61,082,628 | 61,092,775 | 18,907,225 |
+| `compiler-lexer-chunks-driver.oox` | 60,721,268 | 60,731,415 | 19,268,585 |
+| `compiler-linked-policy-driver.oox` | 68,202,166 | 68,212,313 | 11,787,687 |
+| `compiler-return-scan-driver.oox` | 60,819,813 | 60,829,960 | 19,170,040 |
+| `oox-compiler-body.oox` | 65,067,468 | 66,191,655 | 13,808,345 |
+| `oox-compiler-capture.oox` | 70,812,290 | 70,822,437 | 9,177,563 |
+| `oox-native.oox` | 76,752,125 | 76,762,272 | 3,237,728 |
+| `oox-staged-compiler.oox` | 71,025,346 | 71,035,493 | 8,964,507 |
+
+The [reproduction commands](compiler-contracts.md#reproducing-the-comparison)
+produced `build/verified-pipeline-15W97W` with receipt
+`eacb8080eb81045e198cdc72e031fb7aaaa84a78bd8f830f78df38bd147c1dfd`.
+The reports below live in `build/verification/parallel-checker-final/`.
+The audit reused the [previous bootstrap](#capture-diagnostics) after
+verifying all 12 input hashes. The staged compiler was rebuilt from source.
+All 279 distinct files recorded in the current input manifests matched
+their working tree hashes.
+
+| Source or report | SHA-256 |
+| --- | --- |
+| `oox-captured-bytecode.oox` | `4c2f2849c717d380d611a6b62eb2cf7313d921f9dfca5c4a5611802aae72163f` |
+| `bootstrap/engine/src/runtime.rs` | `4b6ead6289a32201fdd74a9d2c7c99a9b0fe47b7be54a474d316089970f3a4b2` |
+| `bootstrap/engine/target/release/objective-oxide` | `75a6161fc599d2ee3a0bf08d5bb6d760061c53746d6a5c06d7c337036c92fb4e` |
+| `pipeline.json` | `78339b5e5c02872ff649b8f47f0d61179ec0a8bbb6096c8d2d6e3038807e15d2` |
+| `inventory.json` | `c8a977126f40756cb6c1b10cdfa05fd6d543c67b5b35237bf599c63594d86d96` |
+| `sweep.json` | `569c42a70f2b3b0e82f94b746c1cf5d66deb5079d5bb7d034551f59918f20d47` |
+| `costs.json` | `682b6f121983791fc06c7a06e90dbb9905e8f8dcad4ea1d7de7befe0aca10c50` |
+| `package.json` | `0b2e8e4dfc4a23a742ed4ffd7d223d359593e6a0b856a97512ca0a7609beb1ef` |
+| `applications.json` | `6f1a13643d9290f568f6abeeabd89ff5c4cbc54534b25b5ee66eaeca338d741c` |
+
+Next, track use after an owning call (B01) and keep the B04, B07 and B20
+borrow cases passing. Outside the matrix, duplicate parameters and some
+duplicate declarations still pass the captured checker. The language
+compiler deliberately rejects repeated protocol claims as specified in
+[`compiler-duplicate-protocol.ooxh`](../harnesses/compiler-duplicate-protocol.ooxh).
+Rust accepts that particular input.
+
+### Capture diagnostics
+
+The staged launcher now preserves the logical path, reason and source
+location for lexical and grammar failures. Import cycles name the active
+file. The worker sends a bounded, canonical report before publishing any
+capture artifacts. Provider refusals still use a generic capture error.
+
+The optimized macOS arm64 compiler changed exactly ten of 75 comparisons.
+S02, S04–S07, S09, S13, S14, T20 and B24 now match the release Rust
+executable. Linux arm64 returned the expected text on all ten. The ten
+positive execution cases reproduced the baseline results, including both
+import orders for S12. The staged launcher passed 18 checks. The collector
+passed 223 checks per profile on both platforms, including S20, S21, S23,
+S25 and S26. The capture worker passed 52 checks each in the optimized
+and ASan/UBSan builds on macOS.
+
+The standard package build compiled 243 source files and four models.
+The linked set typechecked and all 46 core harness checks passed. The
+focused Rust tests and the four suites listed in the [compiler
+worklist](compiler-contracts.md) passed. All 995 Node tests passed in a
+serial run. The formatter reported the same 23 files as the baseline.
+
+The Linux bootstrap alias fixture now links the crypto library required
+by its generated C. HTTP fixtures construct control characters with
+`String.fromCodepoint` when JSON and Objective Oxide escape syntax differ.
+The macOS image passed the framing and form suites with sanitizers.
+The same six framing corpora and 278 form cases matched under staged
+compilation at `-O0` on Linux arm64. The native alias test passed on both
+platforms. Remote CI still needs a fresh run.
+
+The macOS C-seeded bootstrap completed 20 stages at `-O2`. Both generations
+of the staged compiler reproduced all four bytecode and C units. They
+passed 112 checks across ordinary and sanitizer runs and eight more
+checks on the retained executables. Earlier local builds hit deadlines
+under load and during sleep. The successful reruns kept the same limits.
+The optimized entry checker admitted **146 of 146** entries under the
+80,000,000 instruction limit. Both ordinary and sanitized graph policy
+runs passed all eleven cases. Both package coordinator builds reproduced
+all 243 artifacts and passed the ten refusal checks.
+
+The [application audit](native-applications.md) reproduced the bytecode,
+lowered it to C, linked and ran all **146 applications** with matching
+outputs. All 16 provider examples also refused to run without their grants.
+The three full compiler probes inside `ScalarVm` still reached two
+instruction limits and one buffer entry limit.
+
+All 265 distinct input hashes across the producer, entry sweep and eight
+cost reports matched the working tree. The instrumented counts below
+measure the change from the previous qualified build. Each entry also
+passed independently with the production limits and instrumentation off.
+
+| Entry | Previous instructions | Current instructions | Remaining under 80M |
+| --- | ---: | ---: | ---: |
+| `compiler-import-lexer-driver.oox` | 61,074,744 | 61,082,628 | 18,917,372 |
+| `compiler-lexer-chunks-driver.oox` | 60,713,384 | 60,721,268 | 19,278,732 |
+| `compiler-linked-policy-driver.oox` | 68,194,282 | 68,202,166 | 11,797,834 |
+| `compiler-return-scan-driver.oox` | 60,811,929 | 60,819,813 | 19,180,187 |
+| `oox-compiler-body.oox` | 65,059,584 | 65,067,468 | 14,932,532 |
+| `oox-compiler-capture.oox` | 70,375,057 | 70,812,290 | 9,187,710 |
+| `oox-native.oox` | 76,744,241 | 76,752,125 | 3,247,875 |
+| `oox-staged-compiler.oox` | 70,662,931 | 71,025,346 | 8,974,654 |
+
+| Changed compiler input | SHA-256 |
+| --- | --- |
+| `runtime/source-syntax.oox` | `3e2ce75c8a0fa300a450fc7f0708bb18b4dd1511d4ea110f9e4f3ce730174563` |
+| `oox-source-collector.oox` | `e4d009a09cfd3874f7fe6423256cabfda10a3d728c42108d1547d5b6f9d9a985` |
+| `oox-compiler-capture.oox` | `9f197e2e1f79cc3d5a30fee1edb5938c6daff260af044c3b964e0c36397451be` |
+| `runtime/native-compiler-pipeline.oox` | `3d2545cc930accda4d29410d987829c15caf40aac53c6ef5b1b9fc9212dc2b82` |
+
+The earlier capture producer was `build/verified-pipeline-KfqNLh` with receipt
+`c112e17399274a5bcc84123c5c04fe5465c99e853e0a53701125a918af98c25a`.
+Reports are under `build/verification/capture-diagnostics/`. Use the
+[reproduction steps](compiler-contracts.md#reproducing-the-comparison) to
+generate a new producer on another host, then follow the [application
+audit](native-applications.md#reproduce). The older build below predates
+these changes.
+
+| Local report | SHA-256 |
+| --- | --- |
+| `bootstrap-verified.json` | `c6eaecdb445df46ad349397b7b9342791e06cea346344f67e53bae44378a54dc` |
+| `pipeline-verified.json` | `85a5b775316b0d75166b9743d11a627bea8c5a9171a2f0fabcec9ba968636246` |
+| `sweep.json` | `d70fdcbf7f7825dceb390c420dc5a8e7de8e5e99df5cd6f1025b27b05e1473e1` |
+| `costs.json` | `252b5b244a1da1c6f332421eba427c4d9af3ed10d0943d3332034c3bd3d8356c` |
+| `package.json` | `3d0e47a1858d2e6b9b38daf920243ada856dae5469876824f7146cd2005c08af` |
+| `applications.json` | `92b077f5ed0ab2cb13f42fd38fd565df19f097fd9e124faab80ed4a329bd65c2` |
+
+The next diagnostic contract is S08. Preserve the logical importer and
+missing import without exposing a physical path or broadening the grant.
+
+### Baseline entry admission and application execution
 
 The staged compiler admitted **146/146** entries under the unchanged
 80,000,000 instruction limit on macOS arm64. All eleven graph checks passed
@@ -114,12 +291,11 @@ The three nested compiler drivers passed with smaller child programs. Their
 full compiler probes still hit two instruction limits and one buffer entry limit.
 
 The ten execution contracts passed and all 75 syntax, dispatch and ownership
-comparisons were unchanged, including the open conformance gaps. The next
-compiler task can address S02 in the [compiler worklist](compiler-contracts.md).
+comparisons were unchanged in that run, including open conformance gaps.
 The default commands still use Rust. No bundle, installation, production
 provider or deployment is qualified by these checks.
 
-### Platform test results
+### Baseline platform test results
 
 The optimized Rust suite passed all 1,409 active tests on Linux arm64 and
 1,408 on macOS arm64. Three macOS compiler tests reached the 30-second

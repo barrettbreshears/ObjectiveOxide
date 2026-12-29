@@ -139,6 +139,8 @@ jobs:
           const saved = report.localBuildArtifacts;
           assert.equal(saved.retainedExecutablesExecuted, true);
           for (const [name, script, ...args] of [
+            ['compiler-diagnostics', 'compiler-contracts', 'diagnostics'],
+            ['compiler-semantics', 'compiler-contracts', 'semantics'],
             ['compiler-execution', 'compiler-contracts', 'execution'],
             ['pipeline-inventory', 'native-pipeline-inventory-smoke'],
             ['pipeline-launcher', 'native-pipeline-launcher-smoke'],
@@ -225,6 +227,8 @@ jobs:
             build/native-compiler-capture-verification.json
             build/native-compiler-capture-verification.err
             build/native-compiler-pipeline-verification.json
+            build/native-compiler-diagnostics-verification.json
+            build/native-compiler-semantics-verification.json
             build/native-compiler-execution-verification.json
             build/native-entry-sweep-verification.json
             build/native-applications-verification.json

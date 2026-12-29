@@ -146,6 +146,132 @@ fn captured_fixture(vm: &mut BytecodeVm, files: &[(&str, &str)]) -> BytecodeValu
     collector
 }
 
+fn compile_captured_files(vm: &mut BytecodeVm, files: &[(&str, &str)]) -> String {
+    let collector = captured_fixture(vm, files);
+    let adapter = vm
+        .construct_bytecode_object("CapturedCompiler", vec![])
+        .unwrap();
+    let BytecodeValue::Json(prepared) = capture_send(
+        vm,
+        &adapter,
+        "prepare:entry:",
+        vec![collector, capture_string("main.oox")],
+    )
+    .unwrap() else {
+        panic!("expected prepared capture")
+    };
+    let prepared = prepared.borrow();
+    assert_eq!(prepared["error"], "");
+    let compiler = vm
+        .construct_bytecode_object("CapturedBytecodeCompiler", vec![])
+        .unwrap();
+    let BytecodeValue::String(output) = capture_send(
+        vm,
+        &compiler,
+        "compile:entry:discovery:debug:",
+        vec![
+            capture_string(prepared["lexical"].as_str().unwrap()),
+            capture_string("main.oox"),
+            capture_string(prepared["discovery"].as_str().unwrap()),
+            capture_string(prepared["debug"].as_str().unwrap()),
+        ],
+    )
+    .unwrap() else {
+        panic!("expected bytecode or a compiler diagnostic")
+    };
+    output
+}
+
+#[test]
+fn captured_body_checks_declarations_and_shared_borrow_roots() {
+    let mut vm = capture_vm();
+    for source in [
+        "class Box { var value: Result<Missing, String>; } fn main() {}",
+        "class Box { init value: Missing {} } fn main() {}",
+        "class Box { msg get -> Missing {} } fn main() {}",
+        "protocol P { msg set value: Missing; } fn main() {}",
+        "fn check(x: Result<String, Result<Number>>) {} fn main() {}",
+        "fn check(x: &mut Result<Number, Box<Number>>) {} class Box {} fn main() {}",
+        "fn work(j: Job<Bytes>) {} fn main() {}",
+        "fn work(j: Job<Result<&Json, &mut Bytes>>) {} fn main() {}",
+        r#"fn main() { let item = "a"; usePair(item, item); }
+           fn usePair(a: &mut String, b: &String) {}"#,
+        r#"fn usePair(s: String, a: &String, b: &mut String) {}
+           fn main() { let item = "a"; usePair(String.concat(item, item), item, item); }"#,
+        "class Pair { var a: String; var b: String; }
+         fn usePair(a: &String, b: &mut String) {}
+         fn main() { let pair = Pair; usePair(pair.a, pair.b); }",
+        "fn usePair(a: &Result<Number,String>, b: &mut Result<Number,String>) {}
+         fn main() { let value = Result.ok(1); usePair(value, value); }",
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+
+    let library = "fn usePair(a: &String, b: &mut String) {}";
+    let main = r#"fn main() { let item = "one"; usePair(item, item); }"#;
+    let reference = compiler_typecheck_for_host(&format!("{main} {library}")).unwrap_err();
+    assert_eq!(
+        compile_captured_files(
+            &mut vm,
+            &[
+                ("main.oox", &format!("import \"lib.oox\"; {main}")),
+                ("lib.oox", library),
+            ]
+        ),
+        format!("compiler-error\n{reference}")
+    );
+}
+
+#[test]
+fn captured_body_resolves_lexical_names_and_forward_declarations() {
+    let mut vm = capture_vm();
+    for (source, reason) in [
+        ("fn main() { absent(2); }", "unknown linked function absent"),
+        ("fn main() { let v = v; }", "unknown linked local v"),
+        (
+            "fn main() { while false { let n = 1; } println(n); }",
+            "unknown linked local n",
+        ),
+        (
+            "fn main() { if true { let n = 1; } n = 2; }",
+            "assignment to undeclared linked local n",
+        ),
+        (
+            "class A: Show {} protocol Show { msg display; } fn main() {}",
+            "class A does not implement protocol Show message display",
+        ),
+    ] {
+        compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reason}"),
+            "{source}"
+        );
+    }
+    for source in [
+        "fn main() { let v = 1; if true { let v = 2; println(v); } printValue(v); }
+         fn printValue(n: Number) { println(n); }",
+        "class A: Show { msg display v: &String { println(v); } }
+         protocol Show { msg display v: &String; } fn main() {}",
+        "class Pair { var a: String; var b: String; }
+         fn usePair(a: &String, b: &mut String) {}
+         fn main() { let x = Pair; let y = Pair; usePair(x.a, y.b); usePair(y.a, x.b); }",
+        r#"fn concat(a: &String, b: &mut String) {}
+           fn main() { let item = "a"; println(String.concat(item, item)); }"#,
+        r#"fn println(a: &String, b: &mut String) {}
+           fn main() { let item = "a"; println(item, item); }"#,
+    ] {
+        compiler_typecheck_for_host(source).unwrap();
+        let actual = compile_captured_files(&mut vm, &[("main.oox", source)]);
+        assert!(actual.starts_with("oox-bytecode 1\n"), "{source}: {actual}");
+    }
+}
+
 #[test]
 fn compiler_capture_preserves_complete_output_without_rereading_sources() {
     let mut vm = capture_vm();

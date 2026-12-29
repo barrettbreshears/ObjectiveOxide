@@ -4,6 +4,7 @@ use super::*;
 fn source_syntax_spans_preserve_exact_scanner_state_and_reduce_work() {
     let current = include_str!("../../../runtime/source-syntax.oox");
     let baseline = current
+        .replace("[self.characters takeAsciiWhile: \" \\r\\t\"];", "")
         .replace("                [self.characters takeAsciiWhile: \" \\r\\t\\n\"];", "")
         .replace("let word = String.concat(character, [self.characters takeAsciiWhile: \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789\"]);", "let word = String.concat(character, \"\"); while String.isIdentifierContinue([self.characters peek]) { word = String.concat(word, [self.characters next]); }")
         .replace("let digits = String.concat(character, [self.characters takeAsciiWhile: \"0123456789\"]);", "let digits = String.concat(character, \"\"); while String.isDigit([self.characters peek]) { digits = String.concat(digits, [self.characters next]); }");
@@ -83,6 +84,36 @@ fn check(vm: &mut BytecodeVm, parser: &BytecodeValue, source: &str) {
         "source={source:?} native={error:?} rust={:?}",
         expected.as_ref().err()
     );
+    if let Err(reference) = &expected {
+        let report = vm
+            .send_bytecode_message(
+                parser.clone(),
+                "sourceDiagnostic:path:",
+                vec![
+                    BytecodeValue::String(source.into()),
+                    BytecodeValue::String("lib/雪.oox".into()),
+                ],
+            )
+            .unwrap();
+        let BytecodeValue::String(report) = report else {
+            panic!("expected a source diagnostic")
+        };
+        let data: JsonValue = serde_json::from_str(&report).unwrap();
+        let mut message = data["message"].as_str().unwrap().to_owned();
+        let token = data["token"].as_str().unwrap();
+        if !token.is_empty() {
+            message.push_str(&format!(" `{token}`"));
+        }
+        assert_eq!(data["path"], "lib/雪.oox");
+        assert_eq!(data["line"], reference.line, "{source:?}");
+        assert_eq!(data["column"], reference.column, "{source:?}");
+        assert_eq!(message, reference.message, "{source:?}");
+        assert_eq!(
+            vm.send_bytecode_message(parser.clone(), "compilerTokens", vec![])
+                .unwrap(),
+            BytecodeValue::String(String::new())
+        );
+    }
     let imports = vm
         .send_bytecode_message(parser.clone(), "imports", vec![])
         .unwrap();
@@ -135,6 +166,11 @@ fn source_syntax_matches_rust_grammar_and_publishes_imports_atomically() {
         "import \"a\nb\";",
         "fn main() { return \"x\\\"; }",
         "// comment\r\nfn main(){}",
+        "// 雪\r\n\tfn f() { println(\"雪🦀\"); @ }",
+        "fn f() { println(\"a\\\nb\"); / }",
+        "fn f() { println(\"é\") // 雪\r\n   }",
+        "fn f() {\n    // truncated\n\t",
+        "fn f() { let n = 0009223372036854775808; }",
         "/* no */",
         "fn main(){ if true{} else if true{} }",
     ];
@@ -339,9 +375,8 @@ fn source_syntax_enforces_own_limits_and_recovers() {
         .stack_size(64 * 1024 * 1024)
         .spawn(|| {
             let (mut vm, parser) = frontend();
-            // Let the syntax parser's own 128-frame bound fire before host call depth.
-            // Instruction and wall-clock quotas retain their defaults.
-            vm.max_call_depth = 2048;
+            // Nested types must reach the parser's bound on the compiler profile.
+            assert_eq!(vm.max_call_depth, 256);
             assert_eq!(vm.max_instruction_steps, 50_000_000);
             assert_eq!(vm.max_execution_duration, Duration::from_millis(30_000));
             let accepted = format!(

@@ -45,9 +45,10 @@ try{
  const malformedChild=project('malformed-child',{'main.oox':'import "good.oox"; import "bad.oox"; fn main() {}','good.oox':'fn good() {}','bad.oox':'fn bad() { let x = ; }'});
  const large=project('large',{'main.oox':' fn '+ 'a'.repeat(2100000)+'() {}'});
  let sequence=0;
- function capture(binary,directory,entry,env,roles=['lexical','discovery','debug']){
+ function capture(binary,directory,entry,env,roles=['lexical','discovery','debug'],diagnostics=false){
   const work=project('output-'+sequence++,{});
   const args=['--resource-profile','compiler','--config','collector.entry',entry,'--source-directory','project',directory,...roles.flatMap(r=>['--output','compiler.capture.'+r,join(work,r)])];
+  if(diagnostics)args.push('--config','compiler.capture.diagnostics','1');
   const result=invoke(binary,args,env);return {...result,work};
  }
  function admitted(result,entry,files){
@@ -105,6 +106,16 @@ try{
   assert.equal(semanticResult.status,1);assert.equal(semanticResult.stdout.length,0);assert.equal(semanticResult.stderr.toString(),'native-error: compiler body compilation failed\n');assert.ok(!existsSync(failedDestination));checks++;
   const big=admitted(capture(binary,large,'main.oox',env),'main.oox',{'main.oox':' fn '+'a'.repeat(2100000)+'() {}'});assert.ok(big.artifacts.lexical.length>2097152);assert.ok(big.artifacts.lexical.length<8388608);checks++;
   for(const directory of [malformed,malformedChild]){const bad=capture(binary,directory,'main.oox',env);assert.equal(bad.status,1);assert.equal(bad.stdout.length,0);assert.equal(bad.stderr.toString(),'native-error: expected expression\n');for(const r of ['lexical','discovery','debug'])assert.ok(!existsSync(join(bad.work,r)));checks++;}
+  for (const [directory, path] of [[malformed, 'main.oox'], [malformedChild, 'bad.oox']]) {
+    const result = capture(binary, directory, 'main.oox', env, undefined, true);
+    const column = readFileSync(join(directory, path), 'utf8').lastIndexOf(';') + 1;
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stderr.length, 0);
+    const report = {column, line: 1, message: 'expected expression', path, token: ''};
+    assert.equal(result.stdout.toString(), 'oox-source-diagnostic 1\n' + JSON.stringify(report) + '\n');
+    for (const role of ['lexical', 'discovery', 'debug']) assert.ok(!existsSync(join(result.work, role)));
+    checks++;
+  }
   for(const roles of [[],['lexical'],['lexical','discovery']]){const denied=capture(binary,fixtures[0].directory,'main.oox',env,roles);assert.equal(denied.status,1);assert.equal(denied.stdout.length,0);assert.equal(denied.stderr.toString(),'native-error: compiler capture publication not acknowledged\n');checks++;}
   const work=project('symlink-'+sequence++,{}),outside=join(work,'outside');writeFileSync(outside,'unchanged');symlinkSync(outside,join(work,'lexical'));
   const refused=invoke(binary,['--resource-profile','compiler','--config','collector.entry','main.oox','--source-directory','project',fixtures[0].directory,'--output','compiler.capture.lexical',join(work,'lexical')],env);assert.equal(refused.status,1);assert.equal(refused.stdout.length,0);assert.equal(readFileSync(outside,'utf8'),'unchanged');checks++;

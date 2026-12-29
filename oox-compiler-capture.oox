@@ -61,7 +61,15 @@ fn main() -> String {
         entry = File.readArtifact("compiler.input.entry");
     }
     let collector = NativeSourceCollector;
+    if Config.has("compiler.capture.diagnostics") {
+        collector.reportErrors = String.equals(Config.get("compiler.capture.diagnostics"), "1");
+    }
     [collector collect: "project" entry: entry depth: collectorLimit("collector.depth", 128) sources: collectorLimit("collector.sources", 4096) sourceBytes: collectorLimit("collector.sourceBytes", 4194304) totalBytes: collectorLimit("collector.totalBytes", 8388608)];
+    if String.isEmpty(collector.sourceDiagnostic) {} else {
+        let diagnostic = String.concat("oox-source-diagnostic 1\n", collector.sourceDiagnostic);
+        println(String.concat(diagnostic, ""));
+        return diagnostic;
+    }
     let adapter = CapturedCompiler;
     let prepared = [adapter prepare: collector entry: entry];
     let publisher = CompilerCapturePublisher;

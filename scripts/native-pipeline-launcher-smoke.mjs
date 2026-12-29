@@ -44,6 +44,33 @@ try {
  const outside=invoke(['--project-root',join(project,'nested'),'compile',join(project,'library.oox')]);assert.notEqual(outside.status,0);assert.equal(outside.stdout.length,0);checks++;
  const semantic=join(project,'invalid.oox');fs.writeFileSync(semantic,'fn main() { if 1 {} }');
  const rejected=invoke([...prefix,'compile',semantic]);assert.notEqual(rejected.status,0);assert.equal(rejected.stdout.length,0);assert.ok(rejected.stderr.toString().startsWith('compiler-error\n'),rejected.stderr.toString());checks++;
+ const invalid = join(project, 'nested', 'broken.oox');
+ const badBuild = join(scratch, 'unpublished');
+ fs.writeFileSync(invalid, 'import "bad.oox"; fn main() {}');
+ fs.writeFileSync(join(project, 'nested', 'bad.oox'), '// comment\r\n\tfn f() { println("雪🦀"); @ }');
+ for (const args of [['bytecode', invalid], ['compile', invalid], ['build', invalid, badBuild],
+   ['run', invalid], ['serve', invalid, '--', '--listen', '127.0.0.1:0', '1000']]) {
+   const refusal = invoke([...prefix, ...args]);
+   assert.equal(refusal.status, 1);
+   assert.equal(refusal.stdout.length, 0);
+   assert.equal(refusal.stderr.toString(), 'native-error: nested/bad.oox:2:26: unexpected character `@`\n');
+   assert.ok(!fs.existsSync(badBuild));
+   checks++;
+ }
+ // The parent exists and contains a valid library. No physical paths or
+ // syntax details should escape the directory grant on a policy failure.
+ fs.writeFileSync(invalid, 'import "../library.oox"; fn main() {}');
+ const escape = invoke(['bytecode', invalid]);
+ assert.equal(escape.status, 1);
+ assert.equal(escape.stdout.length, 0);
+ assert.equal(escape.stderr.toString(), 'native-error: compiler pipeline stage failed: capture\n');
+ checks++;
+ fs.writeFileSync(invalid, `fn main() { println(${'9'.repeat(129)}); }`);
+ const longInteger = invoke([...prefix, 'bytecode', invalid]);
+ assert.equal(longInteger.status, 1);
+ assert.equal(longInteger.stdout.length, 0);
+ assert.equal(longInteger.stderr.toString(), 'native-error: nested/broken.oox:1:21: invalid integer literal\n');
+ checks++;
  if(!selected){
   fs.renameSync(join(bin,'oox-body'),join(bin,'hidden-body'));
   const missing=invoke([...prefix,'compile',main]);assert.notEqual(missing.status,0);assert.equal(missing.stdout.length,0);assert.match(missing.stderr.toString(),/no fallback/);checks++;

@@ -3,6 +3,22 @@ import test from 'node:test';
 import { framingCorpus } from './native-http-framing-smoke.mjs';
 import { responseCorpus } from './native-http-response-corpus.mjs';
 import { routerCorpus } from './native-http-router-corpus.mjs';
+import { headerCorpus } from './native-http-header-corpus.mjs';
+import { mediaCorpus } from './native-http-media-corpus.mjs';
+import { fixtureString } from './oox-fixture-string.mjs';
+
+test('HTTP fixtures distinguish control octets from literal escape spellings', () => {
+  assert.equal(fixtureString('\\u0000'), '"\\\\u0000"');
+  assert.equal(fixtureString('\t\r\n"雪'), '"\\t\\r\\n\\"雪"');
+  for (const point of [0, 8, 12, 31]) {
+    assert.equal(fixtureString('X' + String.fromCodePoint(point) + 'Y'),
+      `String.concat(String.concat("X", String.fromCodepoint(${point})), "Y")`);
+  }
+  for (const { source } of [responseCorpus(), headerCorpus(), mediaCorpus()]) {
+    assert.doesNotMatch(source, /\\u0000/);
+    assert.match(source, /String\.fromCodepoint\(0\)/);
+  }
+});
 
 test('native HTTP corpus is deterministic and stays bounded', () => {
   const corpus = framingCorpus();

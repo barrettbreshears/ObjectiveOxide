@@ -23,9 +23,14 @@ class NativeSourceCollector {
 
     var error: String;
 
+    var sourceDiagnostic: String;
+
+    var reportErrors: Bool;
+
     init  {
         self.error = "";
         self.successful = false;
+        self.reportErrors = false;
     }
 
     msg identify path: &String -> String {
@@ -99,6 +104,7 @@ class NativeSourceCollector {
 
     msg collect root: &String entry entry: &String depth depth: Number sources sources: Number sourceBytes sourceBytes: Number totalBytes totalBytes: Number -> Json {
         self.error = "";
+        self.sourceDiagnostic = "";
         self.successful = false;
         self.paths = Json.object();
         self.indices = Json.object();
@@ -156,6 +162,15 @@ class NativeSourceCollector {
             }
             if String.equals(action, "failed") {
                 self.error = graph.error;
+                if self.reportErrors {
+                    if String.equals(self.error, "import cycle") {
+                        let active = self.paths;
+                        let report = Json.object();
+                        [report setString: "path" value: [active string: graph.path]];
+                        [report setString: "message" value: self.error];
+                        self.sourceDiagnostic = [report encode];
+                    }
+                }
                 return Json.array();
             }
             identity = graph.path;
@@ -170,6 +185,9 @@ class NativeSourceCollector {
                 let text = [snapshot string: "text"];
                 self.error = [syntax validateSource: text];
                 if [self not: String.isEmpty(self.error)] {
+                    if self.reportErrors {
+                        self.sourceDiagnostic = [syntax sourceDiagnostic: text path: path];
+                    }
                     return Json.array();
                 }
                 let imports = [syntax imports];
