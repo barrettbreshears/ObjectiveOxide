@@ -4,7 +4,7 @@ The [audit](../scripts/native-application-audit.mjs) covers all **146**
 applications and examples in `oox.pkg`. The previous run matched 57,
 linked 73 without executing them and stopped at C lowering for 16. Every
 entry now has an explicit execution fixture. The [entry policy
-sweep](next-chats-todo.md#ownership-flow) separately checks
+sweep](next-chats-todo.md#dispatch-and-fields) separately checks
 the compiler's 80,000,000 instruction budget on the import graph of each
 entry. A refused admission or missing positive execution fails the audit.
 The JSON report preserves both sets of results.
@@ -14,9 +14,9 @@ The JSON report preserves both sets of results.
 On macOS arm64 all 146 entries were admitted, reproduced byte for byte,
 lowered, linked and executed with matching fixture outputs. All 16 provider
 denials passed. The three additional full compiler probes reached the limits
-listed below. The [build and report hashes](next-chats-todo.md#ownership-flow)
+listed below. The [build and report hashes](next-chats-todo.md#dispatch-and-fields)
 identify the local run. Its entry inventory SHA-256 was
-`cae7c42746bed86a96fc0bad41457996c885827caec3b30b4a6b39261c97a819`.
+`7795e34c32f5f2a611ee95259a555e2afcdd7859dcb1c57b4dc3b2c14b491dec`.
 
 ## What each row checks
 

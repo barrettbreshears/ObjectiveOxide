@@ -1,18 +1,18 @@
 # Compiler conformance worklist
 
 Each row tracks one contract. **Passed** marks an execution check with the
-[pinned compiler and producer](next-chats-todo.md#ownership-flow).
+[pinned compiler and producer](next-chats-todo.md#dispatch-and-fields).
 **Diagnostic matched** requires matching text after removing the command's
 error prefix. **Refusal checked** requires the specific native reason when
 wording differs. **Boundary checked** covers the indicated limit or policy.
 The [comparison script](../scripts/compiler-contracts.mjs) also records
 open differences in the syntax, dispatch and ownership suites.
 
-The two commands agree on 65 of 75 admission decisions. Both admit 20
-programs and reject 45. Of the 45 refusals, 28 have matching reasons,
+The two commands agree on 72 of 75 admission decisions. Both admit 20
+programs and reject 52. Of the 52 refusals, 35 have matching reasons,
 seven require a specific native reason and ten still have differing
-diagnostics. The remaining decision gaps are seven type or dispatch
-checks and three differences in source scope (S11, S15 and S19).
+diagnostics. S11, S15 and S19 differ because the two commands select
+sources differently.
 
 The phase 1 ABI harness is `harnesses/compiler-bootstrap-package-plan.ooxh`.
 The script reports differences even when all its assertions pass. It checks
@@ -50,7 +50,7 @@ from the reference path and checks the native stderr byte for byte against
 the remaining diagnostic with its `native-error: ` prefix and a final LF.
 The larger suites enforce the same assertions for these rows. All ten
 refusals matched. The diagnostic report has SHA-256
-`ee47979831dce268077d0d4397c2b695d46cea9e0e72ae3d1810f63f11f6e703`.
+`e148806022898065108ecf21b9aeb9e321ee73bd27ff9eb525d06773232a4c31`.
 
 The [capture worker](native-source-imports.md#capture-diagnostics) reports a
 logical path and a one-based line and column for syntax errors. An import
@@ -60,20 +60,21 @@ a malformed nested import. File open and UTF-8 errors remain open.
 
 ## Semantic refusals
 
-The `semantics` suite requires 25 specific refusals before publication.
+The `semantics` suite requires 32 specific refusals before publication.
 The native command must exit 1, write nothing to stdout and print
 `compiler-error`, LF, the expected reason and a final LF on stderr.
-Eighteen reasons match Rust exactly. The other seven use the native wording
+Twenty-five reasons match Rust exactly. The other seven use the native wording
 for the function, protocol or local that caused the failure. The dispatch
 and ownership suites enforce the same assertions. The semantic report
 has SHA-256
-`d2f1375a16b376c62e6d184c8164fba6ef862c0abc08019e241516a2724a5cb0`.
+`82a9c37af7c73ab67e27354aa6ef3ed90192155fab9a5170744860269cf58822`.
 
 The [captured body tests](../bootstrap/engine/src/compiler_capture_tests.rs)
 also exercise forward declarations, nested types, imported signatures,
 reversed borrow order, nested calls and field roots. Two fields on one
 owner conflict when a borrow is exclusive. Distinct owners can be borrowed
-in the same call. These tests cover named functions with direct arguments.
+in the same call. Tests also cover message sends and initializers, typed
+receivers, aliases, field assignments and completion callbacks.
 
 ## Execution checks
 
@@ -95,7 +96,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`f7052355f43a5d6c08c2e3b567596305a3e8dafa0d694d1d0204e3d2c2ca9c2b`.
+`b2175274d7c01bd812a66dbe97d0efbcdc147b7136794bd27ec1eea4ff6b65a5`.
 
 Eight of the cases exercise ownership and control flow. B17 exposed a
 reference VM bug. Its single local map per call let the branch value
@@ -115,7 +116,7 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`4f47bcbf7e1ffa22324217a6ca0b97f317e147e3289b48269878cce3e27e3286`.
+`d1a2d4ed733e5faa408e3054c7d486a470a12ff7903883a0cff5d18695b84221`.
 **Capture** means the only native diagnostic was
 `native-error: compiler pipeline stage failed: capture`. No path, reason or
 location survived. **Both** means both commands admitted the input.
@@ -160,12 +161,12 @@ limits below under the standard compiler profile.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`9c5909ed601257d4a96850e0f22c6b02bf3ca4207cc785d0d43bbf2d2a1ed6ce`.
-The native command emitted bytecode for seven reference refusals. These are
-front-end differences. Some calls can still fail when lowering or running.
-**Reject/emit** means Rust refused and the native command emitted bytecode.
-**Refuse** means both refused. **Emit** means
-Rust admitted the input and the native command produced bytecode.
+`ee8cbfb6d7d04fd415c77a592de5f8039ba9be2a07bc39cadf4fcd9ea08d7d47`.
+All 32 dispatch decisions agree. **Refuse** means both commands rejected
+the input. **Emit** means Rust accepted the input and the native command
+produced bytecode. Seven programs were admitted. Of the 25 refusals,
+13 diagnostics match Rust, five use the expected native wording and seven
+have other differences. Execution is checked separately.
 
 ```sh
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" dispatch
@@ -183,28 +184,28 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | T07 | Wrong function argument kind, refuse | Normalize the expected and actual type diagnostic. |
 | T08 | Wrong second static argument, refuse | Qualify the second String.concat argument location. |
 | T09 | Extra Clock.now argument, refuse | Align zero-arity static diagnostics before capability checks. |
-| T10 | Constructor given a number for a string, reject/emit | Apply initializer parameter types at construction. |
-| T11 | Unknown message, reject/emit | Require the selector on the receiver class. |
-| T12 | Incorrect message argument kind, reject/emit | Check the selected method's parameter. |
+| T10 | Constructor given a number for a string, refuse | **Diagnostic matched** for the positional initializer parameter. |
+| T11 | Unknown message, refuse | **Diagnostic matched** for a selector missing from the receiver class. |
+| T12 | Incorrect message argument kind, refuse | **Diagnostic matched** for the selected method's parameter. |
 | T13 | Typed message result, emit | **Passed**. Sending `title` to the receiver returns `ok`. |
 | T14 | Wrong function return type, refuse | Match the expected and actual return diagnostic. |
 | T15 | Missing protocol requirement, refuse | **Refusal checked** for the missing method. |
 | T16 | Wrong protocol parameter type, refuse | **Refusal checked** for incompatible parameters on `set:`. |
 | T17 | Matching protocol, emit | **Passed**. The conforming class receives `set:` and prints the supplied `received` argument. |
 | T18 | Unknown protocol, refuse | **Refusal checked** for the missing protocol and claiming class. |
-| T19 | Zero-argument completion callback, reject/emit | Validate callback arity before job creation. |
+| T19 | Zero-argument completion callback, refuse | **Diagnostic matched** for a named callback with no job parameter. |
 | T20 | Unsupported lambda syntax | **Diagnostic matched** for the vertical bar at 1:21. |
 | T21 | Nested static Number calls, emit | **Passed**. The two nested `Number.add` calls print `6`. |
-| T22 | Wrong second message label, reject/emit | Resolve the complete selector including the second label. |
+| T22 | Wrong second message label, refuse | **Diagnostic matched** for `draw:z:` on a class implementing `draw:y:`. |
 | T23 | Local Result literals, emit | **Passed**. The same typed consumer prints `1` on success and `missing` on error. |
 | T24 | Unknown static operation, refuse | Include the requested function in the unsupported-call diagnostic. |
-| T25 | Field on a Number, reject/emit | Refuse field reads on scalar receivers. |
+| T25 | Field on a Number, refuse | **Diagnostic matched** for the field name and scalar type. |
 | T26 | Borrowed argument returning an owned copy, emit | **Passed**. The result prints `borrowed-value` after the owner returns and 66,000 temporary concatenations force collection. |
 | T27 | Unknown function parameter type, refuse | **Diagnostic matched** even on an uncalled function. |
 | T28 | Extra protocol label, refuse | **Refusal checked** for the missing exact selector `set:`. |
 | T29 | Numeric condition, refuse | Align the condition type diagnostic with Rust. |
 | T30 | Empty non-Unit function, emit | Reconcile the unused function with `compiler-missing-return.ooxh` for main. |
-| T31 | Wrong field assignment type, reject/emit | Check assigned values against declared field types. |
+| T31 | Wrong field assignment type, refuse | **Diagnostic matched** for a string assigned to a numeric field. |
 | T32 | Job without a type argument, refuse | **Diagnostic matched** for the missing payload. |
 
 See [Result and try](native-result-gap.md) for propagation and nonliteral
@@ -215,18 +216,18 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `a62f179b397c99fe460c082c4ee4b88766abab133b194fc8d25836e424fb4039`.
+report SHA-256 `d62e6fdbcd22e0f1ef18e54fc128b485525c580c61c7e1d02ec82210560b6c91`.
 The commands agree on all 24 decisions. Thirteen ownership diagnostics
 match Rust. The two scope errors retain native wording. Both commands
 rejected the lambda syntax, and all eight admitted programs passed the
 execution checks.
 
 The [ownership pass](native-source-imports.md#preparation-handoff) covers
-direct bindings, field roots in named calls, branch joins and reassignment.
-It can recognize owned strings, typed parameters, constructors and known
-function results. It does not fully infer ownership through message
-expressions, arbitrary field projections or indirect calls. Add cases for
-passing owners and borrows to message and initializer parameters.
+direct bindings, field roots, branch joins and reassignment. Named calls,
+resolved message sends and initializers now use the same checks for moves
+and overlapping borrows. A local assigned a known message result retains
+its type for subsequent moves. Arbitrary field projections, indirect calls
+and operations whose return types cannot be inferred remain open.
 
 ```sh
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" ownership

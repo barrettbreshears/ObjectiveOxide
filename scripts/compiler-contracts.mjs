@@ -119,11 +119,13 @@ const diagnostics = new Set(['S02', 'S04', 'S05', 'S06', 'S07', 'S09', 'S13', 'S
 // existing linked checker has its own wording, pin that specific reason.
 const semantics = new Map([
   ['T02', null], ['T03', null], ['T04', null], ['T05', 'unknown linked function missing'],
+  ['T10', null], ['T11', null], ['T12', null],
   ['T15', 'class C does not implement protocol P message run'],
   ['T16', 'class C implements protocol P message set: with incompatible parameter types'],
   ['T18', 'unknown protocol Missing for class C'],
+  ['T19', null], ['T22', null], ['T25', null],
   ['T27', null], ['T28', 'class C does not implement protocol P message set:'],
-  ['T32', null],
+  ['T31', null], ['T32', null],
   ['B01', null], ['B02', null], ['B03', null], ['B05', null], ['B06', null],
   ['B08', null], ['B09', null], ['B10', null], ['B11', null], ['B12', null],
   ['B13', null], ['B14', null], ['B18', null],

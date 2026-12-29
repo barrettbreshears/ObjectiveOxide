@@ -145,20 +145,29 @@ protocols against declaration metadata, tracks lexical locals during emission
 and validates named calls against the captured graph before publishing the
 module. A helper outside that graph cannot satisfy a call.
 
-`CapturedOwnership` first indexes named function signatures. It records
-ownership transfers by the position of the argument in the captured token
-stream, so a nested call can move a local before the next argument reads
-it. Two fields on one local share a root. Shared borrows can overlap.
-An exclusive borrow ends at the end of the call.
+`CapturedDispatch` indexes the fields, initializers, message signatures
+and named functions in the captured graph. Initializer arguments match by
+position. A message must match the receiver type and the complete selector,
+including later labels. A function passed to `Job<T>.onComplete:` must
+accept one compatible job argument and return `Unit`. A class can declare
+its own unrelated `onComplete:` message.
 
-The second pass starts with fresh bindings for each function, initializer
+The checker follows typed parameters, local aliases, known return types
+and field projections as it reads expressions. It records assignments and
+ownership transfers by token position so a nested call can move a local
+before the next argument reads it. Two fields on one local share a root.
+Shared borrows can overlap. An exclusive borrow ends at the end of the call.
+
+`CapturedOwnership` starts with fresh bindings for each function, initializer
 and message. A direct assignment takes effect at the semicolon, after the
 right-hand side has been checked. Each branch begins with the same incoming
 bindings. A possible move or borrow survives the join, including a move
 inside a loop that might execute zero times. The pass tracks direct
 transfers of known owned values and catches escapes of borrowed locals
-through returns, field stores and owning arguments. Transfers at message
-sends and constructors still need [separate checks](compiler-contracts.md#ownership-and-control-flow-oox-69).
+through returns, field stores and owning arguments. See the [type and
+dispatch checks](compiler-contracts.md#types-signatures-and-dispatch-oox-68)
+and [ownership cases](compiler-contracts.md#ownership-and-control-flow-oox-69)
+for the measured scope and remaining limitations.
 
 The preparation entry takes `collector.entry`, the existing collector limit
 settings and a `--source-directory project` grant. It requires three explicitly
