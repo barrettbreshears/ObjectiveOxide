@@ -1,15 +1,15 @@
 # Compiler conformance worklist
 
 Each row tracks one contract. **Passed** marks an execution check with the
-[pinned compiler and producer](next-chats-todo.md#call-and-binding-diagnostics).
+[pinned compiler and producer](next-chats-todo.md#nested-compiler-execution).
 **Diagnostic matched** requires matching text after removing the command's
 error prefix. **Boundary checked** covers the indicated limit or policy.
 The [comparison script](../scripts/compiler-contracts.mjs) also records
 open differences in the syntax, dispatch and ownership suites.
 
-The two commands agree on 72 of 75 admission decisions. Both admit 20
-programs and reject 52. **All 52 shared refusals match** across 13 capture
-errors and 39 semantic errors. S11, S15 and S19 differ because the
+The two commands agree on 75 of 78 admission decisions. Both admit 20
+programs and reject 55. **All 55 shared refusals match** across 13 capture
+errors and 42 semantic errors. S11, S15 and S19 differ because the
 two commands select sources differently. The [scope checks](#source-selection)
 compare each policy separately.
 
@@ -50,7 +50,7 @@ from the reference path and checks the native stderr byte for byte against
 the remaining diagnostic with its `native-error: ` prefix and a final LF.
 The larger suites enforce the same assertions for these rows. All 13
 refusals matched. The diagnostic report has SHA-256
-`5d6144cdb4e1da024406cc319a9d56085ca03b4b9d62db1abb2d9030ec9d8648`.
+`b530c98ba534b587415c4f31854b999138398ff9b4918d09c027c3645de948ea`.
 
 The [capture worker](native-source-imports.md#capture-diagnostics) reports a
 logical path and a one-based line and column for syntax errors. An import
@@ -89,13 +89,13 @@ refer to one physical file.
 
 ## Semantic refusals
 
-The `semantics` suite requires 39 specific refusals before publication.
+The `semantics` suite requires 42 specific refusals before publication.
 The native command must exit 1, write nothing to stdout and print
 `compiler-error`, LF, the expected reason and a final LF on stderr.
 Each expected reason comes directly from the Rust command. The dispatch
 and ownership suites enforce the same assertions. The semantic report
 has SHA-256
-`3d760cfbc11de621073c6997c53cb5c4a968d762ae3ad3222e35ed0e2aacf206`.
+`08e795f64ead4b641f3758d4d306b36ae4fa021a0b8e64c61a38c557c55a5bf6`.
 
 The [captured body tests](../bootstrap/engine/src/compiler_capture_tests.rs)
 also exercise forward declarations, nested types, imported signatures,
@@ -124,7 +124,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`7b37d4212c3dc645191f058a14487b4c68fea6fe7b481dafffa7134b3a93cc0a`.
+`f24fb6d53132f0f8f1c1dc910b2e4d43daa0399b0f05dd09e118e32fad1cb364`.
 
 Eight of the cases exercise ownership and control flow. B17 exposed a
 reference VM bug. Its single local map per call let the branch value
@@ -144,7 +144,7 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`60a214a5c520959231d49fb92785ed307302299c4c2cb21b2b5c37bd88d72fa7`.
+`88430dfb36e79a6e7e3ef0e4ada2fbd60615ef4df01098679b09db144e37bd82`.
 **Both** means both commands admitted the input. The original 19 rows
 still compare the explicit set to the rooted command. The [separate
 checks](#source-selection) compare the two implementations under like policies.
@@ -189,22 +189,17 @@ limits below under the standard compiler profile.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`1515e0217857b433dbcae992c1d13b7a3aa0e99f20913030991a7ff3e68f0d68`.
-All 32 dispatch decisions agree. **Refuse** means both commands rejected
+`84dd9c0a5e366b66927fc88ee4014483ef42a502279a74a998d27b94d42402ec`.
+All 35 dispatch decisions agree. **Refuse** means both commands rejected
 the input. **Emit** means Rust accepted the input and the native command
-produced bytecode. Seven programs were admitted. All 25 refusals match
+produced bytecode. Seven programs were admitted. All 28 refusals match
 the reference diagnostic. Execution is checked separately.
 
-Error ordering remains open when several expressions fail. In a separate
-probe with `fn main() { Unknown.call(missing()); }`, Rust reported the
-inner function `missing` first. The staged compiler reported the outer
-target `Unknown.call` first. Both commands refused the program.
-
-Two further probes outside the matrix also failed with different reasons.
-For `Tool.register("x", 1)` Rust expected a function and reported a number.
-The staged compiler requested a declared handler. For `Clock.now` with
-ten arguments the staged compiler reported nine. Both probes failed
-before publication.
+T33–T35 cover the three differences found outside the previous matrix.
+The captured checker evaluates arguments before reporting an unknown
+target. It checks the type of a handler expression, including a call that
+returns a function, and counts arguments past nine. The bootstrap checks
+retain their original diagnostics.
 
 ```sh
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" dispatch
@@ -245,6 +240,9 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | T30 | Empty non-Unit function, emit | Reconcile the unused function with `compiler-missing-return.ooxh` for main. |
 | T31 | Wrong field assignment type, refuse | **Diagnostic matched** for a string assigned to a numeric field. |
 | T32 | Job without a type argument, refuse | **Diagnostic matched** for the missing payload. |
+| T33 | Unknown outer and inner calls, refuse | **Diagnostic matched** for `missing` first in `Unknown.call(missing())`. |
+| T34 | Numeric tool handler, refuse | **Diagnostic matched** for `Tool.register("x", 1)` expecting Function and receiving Number. |
+| T35 | Ten arguments to a zero-argument static call, refuse | **Diagnostic matched** for `Clock.now` reporting all ten arguments. |
 
 See [Result and try](native-result-gap.md) for propagation and nonliteral
 inference. None of these probes exercises a live job or provider.
@@ -254,7 +252,7 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `6329d632db832a6e283f9ca53864103dfd2d55519d0b3c62bdb9726984b73f1f`.
+report SHA-256 `b25edda4a0b80a780a912ad553cff1bda0f1f94c0e50eb978077261df64cb50a`.
 The commands agree on all 24 decisions. All 16 refusals match Rust,
 including both scope errors and the unsupported lambda syntax. All eight
 admitted programs passed the execution checks.
@@ -310,6 +308,6 @@ The [application audit](native-applications.md) requires compiler admission,
 byte-for-byte reproduction, C lowering, linking and a positive execution
 fixture for all 146 entries. The [16 provider examples](providers/README.md#native-application-fixtures)
 also check refusal without a fixture grant. Three [nested compiler
-drivers](native-applications.md#nested-compiler-limits) exercise bounded
-children successfully and separately probe the complete compiler inside
-`ScalarVm`. Those full compiler runs hit resource limits.
+drivers](native-applications.md#nested-compiler-limits) run the full compiler.
+The import case passes in `ScalarVm`. Lexing and self-reproduction pass with
+compiled children and hit the instruction limit in the interpreter.

@@ -372,6 +372,60 @@ class CapturedDispatch {
         return "";
     }
 
+    msg checkTarget name: &String member member: &String arguments arguments: &TokenBuffer compiler compiler: &OxCompiler {
+        let target = [compiler identifierName: name];
+        let arity = "";
+        let types = "";
+        if String.isEmpty(member) {
+            if String.equals(name, "ident println") {
+                return;
+            }
+            if [self.parameters has: name] {
+                let parameters = TokenCursor.new([self.parameters string: name]);
+                arity = Number.toString([parameters advanceUntil: ""]);
+            } else {
+                [self reject: String.concat("unknown function `", String.concat(target, "`"))];
+                return;
+            }
+        } else {
+            let qualified = [self member: target name: member];
+            if [compiler bytecodeAllowedStaticCall: target member: member] {
+                arity = [compiler bytecodeStaticArity: target member: member];
+                types = [compiler bytecodeStaticParameterTypes: target member: member];
+            } else {
+                [self reject: [compiler unsupportedStaticCall: qualified]];
+                return;
+            }
+            target = qualified;
+        }
+        let supplied = TokenCursor.new([arguments join]);
+        let count = 0;
+        while [compiler hasNextCursorToken: supplied] {
+            [supplied advance: 3];
+            count = Number.add(count, 1);
+        }
+        if String.isEmpty(arity) {
+            return;
+        }
+        if String.equals(arity, Number.toString(count)) {
+            let expected = TokenCursor.new(types);
+            supplied = TokenCursor.new([arguments join]);
+            while [compiler hasNextCursorToken: expected] {
+                let parameter = [expected next];
+                [supplied next];
+                let actual = [supplied next];
+                [supplied next];
+                if String.equals(parameter, "Any") {
+
+                } else {
+                    [self compare: parameter actual: actual compiler: compiler];
+                }
+            }
+        } else {
+            [self reject: [compiler callArityDiagnostic: target expected: arity actual: Number.toString(count)]];
+        }
+    }
+
     msg call name: &String member member: &String compiler compiler: &OxCompiler -> String {
         let tokens = self.input;
         [tokens next];
@@ -380,6 +434,15 @@ class CapturedDispatch {
             if String.equals([tokens peek], "rparen") {
                 [tokens next];
                 self.root = "-";
+                if compiler.checkRejectedCalls {
+                    [self checkTarget: name member: member arguments: arguments compiler: compiler];
+                } else {
+                    if String.equals(member, "register") {
+                        if String.equals(name, "ident Tool") {
+                            [self checkTarget: name member: member arguments: arguments compiler: compiler];
+                        }
+                    }
+                }
                 if String.isEmpty(member) {
                     if String.equals(name, "ident println") {
                         return "Unit";
@@ -448,6 +511,15 @@ class CapturedDispatch {
                 }
                 if [self.parameters has: token] {
                     value = "Function";
+                }
+                if compiler.checkRejectedCalls {
+                    if String.isEmpty(value) {
+                        if String.equals([tokens peek], "dot") {
+
+                        } else {
+                            [self reject: String.concat("unknown binding `", String.concat(name, "`"))];
+                        }
+                    }
                 }
             }
             while String.equals([tokens peek], "dot") {
@@ -1072,13 +1144,27 @@ class CapturedBytecodeCompiler {
         }
         compiler.bytecodeCheckLexicalLocals = true;
         let body = [compiler bytecodeCompiledBody: String.concat(lexical, "")];
+        let error = "";
         if String.startsWith(body, "compiler-error\n") {
-            return String.concat(body, "");
+            if compiler.checkRejectedCalls {
+                error = String.afterFirstLine(body);
+            } else {
+                return String.concat(body, "");
+            }
+        } else {
+            error = [compiler linkedCallPolicy: lexical];
         }
-        let error = [compiler linkedCallPolicy: lexical];
         if String.isEmpty(error) {
 
         } else {
+            compiler.checkRejectedCalls = true;
+            let dispatch = CapturedDispatch;
+            let reason = [dispatch check: lexical compiler: compiler];
+            if String.isEmpty(reason) {
+
+            } else {
+                return String.concat("compiler-error\n", reason);
+            }
             return String.concat("compiler-error\n", error);
         }
         let ownership = CapturedOwnership;

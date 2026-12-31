@@ -162,6 +162,7 @@ try {
         artifact: read(bytecode), launcher, compilerArtifact, project, report, pipeline });
       assert.ok(succeeded, 'fixture did not execute successfully');
       checkApplicationEvidence(entry, verification, providerFixtures.has(entry));
+      if (verification.compiledChild) assert.equal(verification.compiledChild.moduleSha256, hash(seed));
       row.outputMatches = true;
       row.verification = verification;
     } catch (error) {
@@ -175,6 +176,7 @@ try {
     linked: count('linked'), executed: count('executed'), matched: count('outputMatches'),
     unverified: rows.length - count('verification'),
     providerGrantRefusals: rows.filter(row => row.verification?.providerGrantRefused).length,
+    compiledChildMatches: rows.filter(row => row.verification?.compiledChild?.kind === 'fixture').length,
     fullCompilerProbes: rows.filter(row => row.verification?.fullCompiler).length,
     fullCompilerRefusals: rows.filter(row => row.verification?.fullCompiler?.kind === 'resource-refusal').length };
   console.log(JSON.stringify({ receipt, inventorySha256, manifestSha256: hash(manifest),

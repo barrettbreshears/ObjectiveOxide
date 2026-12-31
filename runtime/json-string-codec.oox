@@ -64,6 +64,26 @@ class JsonStringCodec {
         [buffer append: text];
     }
 
+    msg appendPlain cursor: &SourceCursor buffer buffer: &TokenBuffer {
+        if [self not: String.isEmpty(self.error)] {
+            return;
+        }
+        let start = [cursor position];
+        let plain = [cursor takeAsciiWhile: " !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~"];
+        if String.isEmpty(plain) {
+            return;
+        }
+        let count = Number.subtract([cursor position], start);
+        let remaining = Number.subtract(self.maxCharacters, self.characters);
+        if Number.isPositive(Number.subtract(count, remaining)) {
+            self.characters = Number.add(self.maxCharacters, 1);
+            [self fail: "scalar JSON string character budget exceeded"];
+            return;
+        }
+        self.characters = Number.add(self.characters, count);
+        [buffer append: plain];
+    }
+
     msg hexDigit: Number -> String {
         let digits = SourceCursor.new("0123456789abcdef");
         let remaining = value;
@@ -82,6 +102,7 @@ class JsonStringCodec {
         let output = TokenBuffer.new();
         [self emitFragment: "\"" buffer: output];
         let input = SourceCursor.new(text);
+        [self appendPlain: input buffer: output];
         while [self not: [input isEmpty]] {
             if [self not: String.isEmpty(self.error)] {
                 return "";
@@ -120,6 +141,7 @@ class JsonStringCodec {
                 fragment = "\\r";
             }
             [self emitFragment: fragment buffer: output];
+            [self appendPlain: input buffer: output];
         }
         if [self not: String.isEmpty(self.error)] {
             return "";
@@ -223,6 +245,10 @@ class JsonStringCodec {
     }
 
     msg read cursor: &SourceCursor -> String {
+        return [self read: cursor batch: false];
+    }
+
+    msg read cursor: &SourceCursor batch batch: Bool -> String {
         let ready = [self start];
         if [self not: ready] {
             return "";
@@ -234,6 +260,12 @@ class JsonStringCodec {
         }
         let output = TokenBuffer.new();
         while String.isEmpty(self.error) {
+            if batch {
+                [self appendPlain: cursor buffer: output];
+                if [self not: String.isEmpty(self.error)] {
+                    return "";
+                }
+            }
             let character = [self takeCharacter: cursor];
             if [self not: String.isEmpty(self.error)] {
                 return "";
@@ -295,7 +327,7 @@ class JsonStringCodec {
 
     msg decode text: &String -> String {
         let input = SourceCursor.new(text);
-        let value = [self read: input];
+        let value = [self read: input batch: true];
         if [self not: String.isEmpty(self.error)] {
             return "";
         }

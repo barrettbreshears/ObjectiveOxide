@@ -84,6 +84,9 @@ const suites = {
     ['T30', 'fn title() -> String {} fn main() {}'],
     ['T31', 'class C { var n: Number; } fn main() { let c = C; c.n = "no"; }', /type mismatch/],
     ['T32', 'fn use(j: Job) {} fn main() {}', /Job/],
+    ['T33', 'fn main() { Unknown.call(missing()); }', /^unknown function `missing`$/],
+    ['T34', 'fn main() { Tool.register("x", 1); }', /^type mismatch: expected `Function`, got `Number`$/],
+    ['T35', 'fn main() { Clock.now(1,2,3,4,5,6,7,8,9,10); }', /^`Clock\.now` expected 0 arguments, got 10$/],
   ],
   ownership: [
     ['B01', 'fn take(s: String) {} fn main() { let x = "x"; take(x); println(x); }', /moved value/],
@@ -120,6 +123,7 @@ const diagnostics = new Set(['S02', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S
 const semantics = new Set([
   'T02', 'T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T14',
   'T15', 'T16', 'T18', 'T19', 'T22', 'T24', 'T25', 'T27', 'T28', 'T29', 'T31', 'T32',
+  'T33', 'T34', 'T35',
   'B01', 'B02', 'B03', 'B05', 'B06', 'B08', 'B09', 'B10', 'B11', 'B12', 'B13', 'B14',
   'B18', 'B21', 'B22',
 ]);
