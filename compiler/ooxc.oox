@@ -690,6 +690,8 @@ class OxCompiler: CompilerBootstrap {
 
     var sourceDiagnostics: Bool;
 
+    var checkRejectedCalls: Bool;
+
     var bytecodeCheckLexicalLocals: Bool;
 
     var bytecodeBodyTail: String;
@@ -863,6 +865,7 @@ class OxCompiler: CompilerBootstrap {
         self.bytecodeFunctionTokens = "";
         self.bytecodeBoundLocals = "";
         self.sourceDiagnostics = false;
+        self.checkRejectedCalls = false;
         self.bytecodeCheckLexicalLocals = false;
         self.bytecodeBodyTail = "";
         self.bytecodePreviousToken = "";
@@ -2144,6 +2147,13 @@ class OxCompiler: CompilerBootstrap {
         return String.concat("function ", String.concat(name, String.concat(" expects ", counts)));
     }
 
+    msg unsupportedStaticCall target: &String -> String {
+        if [self hasDeclaredName: target records: "Compiler.lex\nCompiler.ast\nCompiler.lower\nCompiler.typeCheck\nCompiler.bytecode\nCompiler.symbolIndex\nHttp.post\nModel.dependency\nTool.registerRemote\nService.registry\nService.route\nService.check\n"] {
+            return String.concat("unsupported bootstrap bytecode static call: ", target);
+        }
+        return String.concat("unknown function `", String.concat(target, "`"));
+    }
+
     msg typeDiagnostic expected: &String actual actual: &String -> String {
         let detail = String.concat(expected, String.concat("`, got `", String.concat(actual, "`")));
         return String.concat("type mismatch: expected `", detail);
@@ -2886,6 +2896,7 @@ class OxCompiler: CompilerBootstrap {
             }
         }
         if String.isEmpty(self.unknownType) {
+            self.checkRejectedCalls = self.sourceDiagnostics;
             self.unknownType = "function Tool.register handler expects declared function";
         }
     }
@@ -2996,10 +3007,8 @@ class OxCompiler: CompilerBootstrap {
                                 } else {
                                     if self.sourceDiagnostics {
                                         let target = String.concat(receiver, String.concat(".", [self identifierName: memberToken]));
-                                        if [self hasDeclaredName: target records: "Compiler.lex\nCompiler.ast\nCompiler.lower\nCompiler.typeCheck\nCompiler.bytecode\nCompiler.symbolIndex\nHttp.post\nModel.dependency\nTool.registerRemote\nService.registry\nService.route\nService.check\n"] {
-                                            return String.concat("unsupported bootstrap bytecode static call: ", target);
-                                        }
-                                        return String.concat("unknown function `", String.concat(target, "`"));
+                                        self.checkRejectedCalls = true;
+                                        return [self unsupportedStaticCall: target];
                                     }
                                     return "unsupported bootstrap bytecode static call";
                                 }
@@ -7836,6 +7845,7 @@ class OxCompiler: CompilerBootstrap {
 
                     } else {
                         if self.sourceDiagnostics {
+                            self.checkRejectedCalls = true;
                             return String.concat("unknown binding `", String.concat(name, "`"));
                         } else {
                             return String.concat("unknown linked local ", name);
@@ -9833,6 +9843,9 @@ class OxCompiler: CompilerBootstrap {
         }
         if String.equals(count, "7") {
             return "8";
+        }
+        if self.sourceDiagnostics {
+            return Number.toString(Number.add(Number.parse(count), 1));
         }
         return "9";
     }

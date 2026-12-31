@@ -510,6 +510,63 @@ fn captured_body_matches_call_return_and_condition_diagnostics() {
 }
 
 #[test]
+fn captured_body_checks_arguments_before_reporting_an_unknown_target() {
+    let mut vm = capture_vm();
+    for source in [
+        "fn main() { Unknown.call(missing()); }",
+        "fn main() { outer(inner()); }",
+        "fn main() { Unknown.call(inner(), Other.bad()); }",
+        "fn main() { Unknown.call(Number.add(1, Clock.now(2))); }",
+        r#"fn main() { Unknown.call(String.concat("private", 2)); }"#,
+        "fn main() { Unknown.call(undeclared); }",
+        "fn read(name: String) {} fn main() { Unknown.call(read(2)); }",
+        "fn read(name: String) {} fn main() { Unknown.call(read()); }",
+        "fn main() { Unknown.call(Clock.now()); later(); }",
+        "fn main() { Unknown.call(Other.missing()); }",
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn captured_body_reports_tool_handler_types_and_full_call_arities() {
+    let mut vm = capture_vm();
+    for source in [
+        r#"fn main() { Tool.register("x", 1); }"#,
+        r#"fn main() { Tool.register("x", missing); }"#,
+        r#"fn main() { let value = false; Tool.register("x", value); }"#,
+        r#"fn main() { Tool.register("x", String.concat("a", "b")); }"#,
+        r#"fn handle() -> Number { return 3; } fn main() { Tool.register("x", handle()); }"#,
+        "fn main() { Clock.now(1,2,3,4,5,6,7,8,9,10); }",
+        "fn f(n: Number) {} fn main() { f(1,2,3,4,5,6,7,8,9,10,11); }",
+        "fn main() { Clock.now(1,2,3,4,5,6,7,8,9,Number.add(10,11)); }",
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+    for handler in ["handle", "provide()"] {
+        let source = format!(
+            r#"fn handle(text: String) -> String {{ return text; }}
+               fn provide() -> Function {{ return handle; }}
+               fn main() {{ Tool.register("x", {handler}); }}"#
+        );
+        compiler_typecheck_for_host(&source).unwrap();
+        let output = compile_captured_files(&mut vm, &[("main.oox", &source)]);
+        assert!(output.starts_with("oox-bytecode 1\n"), "{output}");
+        assert!(output.contains("call Tool.register 2"), "{output}");
+    }
+}
+
+#[test]
 fn captured_body_reports_only_the_unknown_target_in_imported_calls() {
     let mut vm = capture_vm();
     let entry = r#"import "lib.oox"; fn main() { run(); }"#;

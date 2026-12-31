@@ -65,7 +65,7 @@ fn compiler_frame_name_index_native_profiles_match_frozen_reference() {
             .replace("String.isEmpty([names tokenAt: 0])", "String.isEmpty([names tokenAt: 3])");
         let reference = include_str!("compiler_frame_names_reference.txt").replace("msg checkLinkedLocalNames body:", "msg referenceNames body:")
             .replace("let flow = CompilerLocalFlow;", "let flow = ReferenceFlow;");
-        let checker = format!("class NameChecker {{\n{}\n{}\n{}\n{}\n{}\n{}\n}}\n", reference,
+        let checker = format!("class NameChecker {{\n    var sourceDiagnostics: Bool;\n    init {{ self.sourceDiagnostics = false; }}\n{}\n{}\n{}\n{}\n{}\n{}\n}}\n", reference,
             method(source,"    msg checkLinkedLocalNames body:"),
             method(source,"    msg packagePlanHasLine cursor:"),
             method(source,"    msg packagePlanWord cursor:"),
