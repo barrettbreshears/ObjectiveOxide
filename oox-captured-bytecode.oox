@@ -1055,6 +1055,7 @@ class CapturedBytecodeCompiler {
             return "compiler-error\ncaptured entry does not match discovery";
         }
         let compiler = OxCompiler target: "oox-ir";
+        compiler.sourceDiagnostics = true;
         compiler.unknownType = "";
         compiler.bytecodeImportedPaths = String.concat(discovery, "");
         compiler.bytecodeImportError = "";

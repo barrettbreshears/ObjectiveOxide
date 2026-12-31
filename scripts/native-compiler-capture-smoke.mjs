@@ -70,7 +70,17 @@ try{
   for(let i=0;i<fixtures.length;i++){
    const test=fixtures[i],entry=test.entry??'main.oox',prepared=admitted(capture(binary,test.directory,entry,env),entry,test.files);checks++;
    writeFileSync(join(test.directory,entry),'not source after capture');
-   try{const result=body(bodyBinary,prepared,entry,env);assert.equal(result.status,0,result.stderr.toString());assert.equal(result.stderr.length,0);assert.ok(result.stdout.equals(expected[i]),'complete prepared body parity');checks++;}finally{writeFileSync(join(test.directory,entry),test.files[entry]);}
+   try{
+    const result=body(bodyBinary,prepared,entry,env);
+    assert.equal(result.status,0,result.stderr.toString());assert.equal(result.stderr.length,0);
+    if(test.name==='semantic-error'){
+     assert.equal(expected[i].toString(),'compiler-error\nif condition expects Bool but got Number\n');
+     assert.equal(result.stdout.toString(),'compiler-error\ntype mismatch: expected `Bool`, got `Number`\n');
+    }else{
+     assert.ok(result.stdout.equals(expected[i]),'complete prepared body parity: '+test.name);
+    }
+    checks++;
+   }finally{writeFileSync(join(test.directory,entry),test.files[entry]);}
    for(const role of ['lexical','discovery','debug']){const result=body(bodyBinary,prepared,entry,env,{[role]:'0'.repeat(64)});assert.equal(result.status,1);assert.equal(result.stdout.length,0);assert.equal(result.stderr.toString(),'native-error: invalid compiler capture receipt\n');checks++;}
    if(test.name==='indented'){
     assert.equal(prepared.artifacts.debug.length,0);
@@ -150,7 +160,8 @@ try{
   for(const roles of [[],['lexical'],['lexical','discovery']]){const denied=capture(binary,fixtures[0].directory,'main.oox',env,roles);assert.equal(denied.status,1);assert.equal(denied.stdout.length,0);assert.equal(denied.stderr.toString(),'native-error: compiler capture publication not acknowledged\n');checks++;}
   const work=project('symlink-'+sequence++,{}),outside=join(work,'outside');writeFileSync(outside,'unchanged');symlinkSync(outside,join(work,'lexical'));
   const refused=invoke(binary,['--resource-profile','compiler','--config','collector.entry','main.oox','--source-directory','project',fixtures[0].directory,'--output','compiler.capture.lexical',join(work,'lexical')],env);assert.equal(refused.status,1);assert.equal(refused.stdout.length,0);assert.equal(readFileSync(outside,'utf8'),'unchanged');checks++;
-  results.push({sanitized,checks,completeLegacyOutputParity:true,immutableCapturedInputs:true,requiredCaptureStageSelfReproduction:true,requiredBodyStageSelfReproduction:true,receiptValidationLanguageOwned:true,largeLexicalBytes:big.artifacts.lexical.length,bodyStageEmbedsSourceAdmission:false,unchangedResourceProfile:true});
+  // Successful artifacts match byte for byte. T29 intentionally uses the reference diagnostic.
+  results.push({sanitized,checks,completeLegacyOutputParity:false,immutableCapturedInputs:true,requiredCaptureStageSelfReproduction:true,requiredBodyStageSelfReproduction:true,receiptValidationLanguageOwned:true,largeLexicalBytes:big.artifacts.lexical.length,bodyStageEmbedsSourceAdmission:false,unchangedResourceProfile:true});
  }
  console.log(JSON.stringify({kind:'native-compiler-capture-smoke',formatVersion:1,results,inputSha256:Object.fromEntries([...inputs].map(([p,b])=>[p,sha(b)])),captureBytecodeSha256:sha(ir),captureCSha256:sha(c),bodyProgramSha256:sha(driver),bodyBytecodeSha256:sha(bodyIR),bodyCSha256:sha(bodyC),bodyDriverIsTestFixture:false,explicitArtifactSnapshots:true,productionBodyEntryExecuted:true,bodyArtifactPublicationVerified:true,fullStagedCompilerSelfReproductionAccepted:false,defaultCommandMigrated:false,productionAccepted:false,installed:false,deployed:false,imageExported:false,liveProviderCalls:false},null,2));
 }finally{rmSync(scratch,{recursive:true,force:true});}
