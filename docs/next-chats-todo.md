@@ -9,9 +9,9 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The [staged compiler](#source-selection-and-diagnostics) admitted and executed all
+open. The [staged compiler](#call-and-binding-diagnostics) admitted and executed all
 146 entries with matching outputs.
-Continue with task 7 for T24, or task 9 for one provider operation.
+Continue with task 7 for nested call error ordering or task 9 for one provider operation.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -47,8 +47,9 @@ for the remaining inference gaps.
   changed compiler sources through task 4 before declaring the compiler gate done.
   The [execution checks](compiler-contracts.md#execution-checks) pass.
   [Thirteen capture refusals](compiler-contracts.md#capture-refusals) match the
-  reference. [Thirty-eight semantic refusals](compiler-contracts.md#semantic-refusals)
-  stop publication. T24 still needs the requested static function name.
+  reference. All [39 semantic refusals](compiler-contracts.md#semantic-refusals)
+  match too, including T24. Check which error wins when an argument and
+  its enclosing static call both fail.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
@@ -82,6 +83,82 @@ for the remaining inference gaps.
 > subtask and record the rest.
 
 ## Handoff — replace this block after each chat
+
+### Call and binding diagnostics
+
+The [compiler comparison](compiler-contracts.md) now matches Rust on all
+52 shared refusals, up from 38. The 39 semantic checks and 13 capture
+checks each require exit 1, empty stdout and the exact diagnostic on
+stderr. Unknown calls name their target and omit argument values. Twelve
+host operations unavailable to bootstrap compilation keep a distinct
+unsupported-call diagnostic. The seed and explicit linked reporter retain
+their previous wording.
+
+The commands still agree on 72 of 75 admission decisions. The
+[source selection checks](compiler-contracts.md#source-selection) passed
+for seven rooted entries, four executions and 16 explicit sets. A separate
+probe found different error ordering for `Unknown.call(missing())`.
+Both compilers rejected it. The next check should cover failures in nested
+arguments alongside the existing first-error and cursor tests.
+
+On macOS arm64 all 243 sources built and typechecked. The run passed 46
+core checks, 28 additional harness checks, 1,004 Node tests, 75 focused
+Rust tests, two opt-in compiler comparisons and 11 field and package
+tests. The compiler test filter passed 199 tests with 20 ignored.
+The four Rust suites in the worklist passed. The formatter reported the
+same 23 files as before.
+
+Both profiles passed 223 collector, 65 capture and 56 pipeline checks.
+The staged compiler reproduced its bytecode and C twice. All eight
+retained program checks, 76 package import checks and 20 execution cases
+passed. Linux arm64 with GCC at `-O0` reproduced all 75 front-end results,
+the seven rooted decisions, four executions and 16 explicit set results.
+The Linux run covered only these cases.
+
+The whole-repository linked check exceeded the instruction limit on
+`e560391` and on the first build of this change. Reusing the graph from
+import admission removed a second manifest parse. The linked check
+passed 76 cases across both profiles. The message return suite passed
+434 checks. A separate run that printed the final instruction count
+measured 72,471,497 for repository admission.
+
+All 146 entries passed the unmodified production instruction limit.
+The separate instrumented run measured 69,896,922 instructions for
+`oox-compiler-body.oox`, compared with 69,637,005 previously. Of the eight measured entries,
+`oox-native.oox` used the most at 77,002,544, leaving
+2,997,456 under the 80 million limit.
+
+Both optimized and sanitized builds reproduced and published 243
+artifacts totaling 31,653,414 bytes per profile. Ten package refusal
+checks passed. All 146 application outputs matched and all 16 provider
+fixtures refused missing grants. The three nested compiler probes reached
+the [same limits](native-applications.md#nested-compiler-limits).
+
+The [reproduction commands](compiler-contracts.md#reproducing-the-comparison)
+produced `build/verified-pipeline-lCfTo0` with receipt
+`e10ed98eccc468bd0145b78371c0f90d95d91e8a66091826e3f05fb180fe4d26`.
+Local reports are under `build/verification/call-diagnostics-final/`.
+
+| Source or report | SHA-256 |
+| --- | --- |
+| `compiler/ooxc.oox` | `443f97a11edf83a4d44b8b62106f173cc76d037645ccb6ef3eed868287475bf0` |
+| `oox-captured-bytecode.oox` | `4a79188dcf9469033aba3959c6f1222d7b9e585f33cc4ef0e612682f815bb4a0` |
+| `oox-package-linked.oox` | `9ecb2d10a95c9b8a02f9a2c215b91e07802d1f16e568ae7549bb08c85be921c4` |
+| `runtime/native-c.oox` | `cd2426d47f8ccb1844e6de143ef1f842996d1a8291c21039e453f421ac5fb23d` |
+| `runtime/native-compiler-pipeline.oox` | `b51252f5093873fee87c52fb8497aa625d791474a7ec762aaacb502a848c72f5` |
+| `oox-source-collector.oox` | `ffa907cabc67dd1557de0ac05392ada7d2eeba0a31f6150090a7c4dfab70bc3b` |
+| `runtime/source-path.oox` | `d2957357fddab8a0ed144ae64572e57940a44915fa17ed1519202567662a3655` |
+| `bootstrap-verified.json` | `3c5d1c74a798ffe95d67c94fda8d1228a74d74967afec829f5b0b691b1eb2798` |
+| `pipeline.json` | `cb9faf2663842f43732b622977df9815b9b13fde2b29b17d439212ac2a8c31d9` |
+| `scopes.json` | `ec6f845c8b895a7cf02a633bbc32bb83478ee3ddbf89ac6e3d25f9a965f8740d` |
+| `imports.json` | `5ab63e97465aef0eee68b97f3a34cfb34ae6b9da8bf247dd4dcf8345264825a8` |
+| `package-linked.json` | `606518008dc47db92e5dd9a5f4f67f76b5485efeac893f07f6b4f1b8f08513d8` |
+| `message-returns.json` | `4e324b0c141c87520afcab5c2ff9b7ff13605d0df7385428acd4671f7ac48f97` |
+| `inventory.json` | `1deac918c25bb72fd13ce0501942d5f828acfd53b4021c0383fffd0ab4db3cba` |
+| `sweep.json` | `438ef9c0b6153847fbf3102d7c7714ccc4a16b8c382246f1b38301fcf14f34fa` |
+| `costs.json` | `35ea7185aa9167dc8d6b1fbb5199090b55bf4c66843e97a97b04a4b6b20a6eb9` |
+| `package.json` | `76e3163b656422b611fc081fd6c5d0e156b6607b9383085d9d5a71a50df431cc` |
+| `applications.json` | `36bca4373e319cb563b75d12ff450b60cd4be9029ea209f36c9eb7b9b6d3827d` |
 
 ### Source selection and diagnostics
 

@@ -162,6 +162,14 @@ protocols against declaration metadata, tracks lexical locals during emission
 and validates named calls against the captured graph before publishing the
 module. A helper outside that graph cannot satisfy a call.
 
+The body opts into source diagnostics before checking declarations.
+An unknown static call reports the qualified target without argument
+values. Recognized host operations that lack a bootstrap implementation
+still produce an unsupported-call error. Bootstrap compilation and the
+explicit linked reporter keep their existing messages. The
+[semantic checks](compiler-contracts.md#semantic-refusals) compare the
+source command's refusal with Rust before any artifact is published.
+
 `CapturedDispatch` indexes the fields, initializers, message signatures
 and named functions in the captured graph. Initializer arguments match by
 position. A message must match the receiver type and the complete selector,
