@@ -1,7 +1,7 @@
 # Compiler conformance worklist
 
 Each row tracks one contract. **Passed** marks an execution check with the
-[pinned compiler and producer](next-chats-todo.md#dispatch-and-fields).
+[pinned compiler and producer](next-chats-todo.md#source-selection-and-diagnostics).
 **Diagnostic matched** requires matching text after removing the command's
 error prefix. **Refusal checked** requires the specific native reason when
 wording differs. **Boundary checked** covers the indicated limit or policy.
@@ -9,10 +9,11 @@ The [comparison script](../scripts/compiler-contracts.mjs) also records
 open differences in the syntax, dispatch and ownership suites.
 
 The two commands agree on 72 of 75 admission decisions. Both admit 20
-programs and reject 52. Of the 52 refusals, 35 have matching reasons,
-seven require a specific native reason and ten still have differing
-diagnostics. S11, S15 and S19 differ because the two commands select
-sources differently.
+programs and reject 52. Of the 52 refusals, 38 have matching reasons.
+The tests require specific native wording for 13 more. T24 still lacks
+the requested static function name. S11, S15 and S19 differ because the
+two commands select sources differently. The [scope checks](#source-selection)
+compare each policy separately.
 
 The phase 1 ABI harness is `harnesses/compiler-bootstrap-package-plan.ooxh`.
 The script reports differences even when all its assertions pass. It checks
@@ -38,36 +39,56 @@ receipt=$(node -p "require('./build/native-compiler-pipeline-verification.json')
 shasum -a 256 compiler/ooxc.oox runtime/source-syntax.oox bootstrap/engine/src/{lexer,parser,imports,runtime}.rs
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" diagnostics
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" semantics
+node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" scopes
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" syntax
 RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/engine/Cargo.toml --lib -- lexer::tests:: parser::tests:: imports::tests:: source_syntax_tests:: compiler_typechecks_import_graph compiler_typechecks_linked_sources compiler_rejects_unlinked_source_symbol
 ```
 
 ## Capture refusals
 
-The `diagnostics` suite requires ten specific refusals. Each command must
+The `diagnostics` suite requires 13 specific refusals. Each command must
 exit 1 with empty stdout. The comparison removes the temporary directory
 from the reference path and checks the native stderr byte for byte against
 the remaining diagnostic with its `native-error: ` prefix and a final LF.
-The larger suites enforce the same assertions for these rows. All ten
+The larger suites enforce the same assertions for these rows. All 13
 refusals matched. The diagnostic report has SHA-256
-`e148806022898065108ecf21b9aeb9e321ee73bd27ff9eb525d06773232a4c31`.
+`4936695996f8019325987d5d2fa866cc96d2f419f468833710a2b34e1bbd6ea7`.
 
 The [capture worker](native-source-imports.md#capture-diagnostics) reports a
 logical path and a one-based line and column for syntax errors. An import
-cycle identifies the active source. A refused capture publishes no artifacts.
+cycle identifies the active source. Missing imports identify the importer
+and the requested path. Invalid UTF-8 identifies the source and byte offset.
 The launcher tests cover `bytecode`, `compile`, `build`, `run` and `serve` with
-a malformed nested import. File open and UTF-8 errors remain open.
+a malformed nested import. They also check that a missing child, a bad
+continuation or a truncated final sequence leaves no build directory.
+
+## Source selection
+
+The [scopes suite](../scripts/compiler-source-scopes.mjs) compares seven
+rooted entries and 16 explicit sets. For each rooted entry it checks
+Rust package type checking and native bytecode. For the four accepted
+entries it also compares interpreter, VM and native output. For each set
+it runs `typecheck-set` and the staged compiler's `oox-package-linked.oox`
+reporter. The reporter checks linked admission, including both member
+orders. Full native linked type checking and execution remain open.
+
+The [package import smoke](../scripts/native-package-imports-smoke.mjs)
+checks S11 by holding the two file grants fixed while changing only the
+manifest. It also checks S22 across package and linked scopes. The manifest
+reserves one of the 256 grants, leaving 255 logical source names. Normalized
+spellings share a slot. Distinct grant names count separately even when they
+refer to one physical file.
 
 ## Semantic refusals
 
-The `semantics` suite requires 32 specific refusals before publication.
+The `semantics` suite requires 38 specific refusals before publication.
 The native command must exit 1, write nothing to stdout and print
 `compiler-error`, LF, the expected reason and a final LF on stderr.
-Twenty-five reasons match Rust exactly. The other seven use the native wording
-for the function, protocol or local that caused the failure. The dispatch
+Twenty-five reasons match Rust exactly. The other 13 use the native wording
+for the function, condition, protocol or local that caused the failure. The dispatch
 and ownership suites enforce the same assertions. The semantic report
 has SHA-256
-`82a9c37af7c73ab67e27354aa6ef3ed90192155fab9a5170744860269cf58822`.
+`6579efbf40f7189eda6cce6a6a7cf9f2c5605d6b3830648c5f095242ab44a969`.
 
 The [captured body tests](../bootstrap/engine/src/compiler_capture_tests.rs)
 also exercise forward declarations, nested types, imported signatures,
@@ -96,7 +117,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`b2175274d7c01bd812a66dbe97d0efbcdc147b7136794bd27ec1eea4ff6b65a5`.
+`89ee44a4c3ca49eec1eee4f11815856b70a3e059c234888a4a52d79b05bc8dee`.
 
 Eight of the cases exercise ownership and control flow. B17 exposed a
 reference VM bug. Its single local map per call let the branch value
@@ -116,10 +137,10 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`d1a2d4ed733e5faa408e3054c7d486a470a12ff7903883a0cff5d18695b84221`.
-**Capture** means the only native diagnostic was
-`native-error: compiler pipeline stage failed: capture`. No path, reason or
-location survived. **Both** means both commands admitted the input.
+`121a59882163546562aeabd49e9a68c5dc91392d081db60b8bdbecc1378aad75`.
+**Both** means both commands admitted the input. The original 19 rows
+still compare the explicit set to the rooted command. The [separate
+checks](#source-selection) compare the two implementations under like policies.
 
 | Test | Reference and native observation | Follow-up for this test |
 | --- | --- | --- |
@@ -130,18 +151,18 @@ location survived. **Both** means both commands admitted the input.
 | S05 | Unterminated string at 1:21 | **Diagnostic matched** at the opening quote. |
 | S06 | Missing semicolon at 1:24 | **Diagnostic matched** with the expected delimiter. |
 | S07 | Truncated block at 1:24 | **Diagnostic matched** for the missing expression at EOF. |
-| S08 | Missing import, capture | Return both logical importer and missing path. |
+| S08 | Missing import | **Diagnostic matched** for `main.oox` requesting `missing.oox`. |
 | S09 | Two-file cycle | **Diagnostic matched** at the active source `main.oox`. |
 | S10 | Direct import, both, one emitted answer function | **Passed**. The linked call prints `42`. |
-| S11 | Undeclared sibling refused by Rust, directory grant admitted it natively | Check the same exclusion under the package manifest before comparing the two policies. |
+| S11 | Undeclared sibling refused by Rust, directory grant admitted it natively | **Boundary checked**. The package gate rejects the granted sibling until the manifest declares it. |
 | S12 | Diamond, both, one shared definition | **Passed**. Both orders reproduce identical bytes on repeat. Definitions follow shared, left, right, main or shared, right, left, main. Each prints `once`. |
 | S13 | Imported lexical error at lib.oox 1:16 | **Diagnostic matched** in the imported file. |
 | S14 | Malformed parent after missing import | **Diagnostic matched** at main.oox 1:35 before any child read. |
-| S15 | Explicit set resolves an unimported helper, rooted command refuses | **Boundary checked**. The native compiler reports `unknown linked function helper`. Explicit linked-set support remains open. |
-| S16 | Invalid UTF-8 refused, capture | Preserve byte offset and validation order. |
-| S17 | Parent escape outside the declared set refused, capture | **Boundary checked** with an existing parent library. The generic native refusal hides the physical parent. Package wording still differs. |
+| S15 | Explicit set resolves an unimported helper, rooted command refuses | **Boundary checked**. Both rooted commands require the import. Both linked orders admit the helper and a one-member set refuses it. |
+| S16 | Invalid UTF-8 | **Diagnostic matched** for one invalid byte at offset zero. The provider checks the byte limit first. |
+| S17 | Parent escape outside the declared set | **Diagnostic matched** for `../outside.oox` without reading the parent. |
 | S18 | Unknown escape admitted by both | **Passed**. `a\q` prints `aq`, `a\\q` prints `a\q` and `\b\f\/\u0041\雪` prints `bf/u0041雪`. |
-| S19 | Duplicate main in a Rust set, native import retains one main | Test separate set and library-entry policies with the same two files. |
+| S19 | Duplicate main in a Rust set, native import retains one main | **Boundary checked**. The rooted program runs only the entry main and retains library helpers. Both explicit orders reject duplicate mains. Both policies reject duplicate helpers. |
 
 The following boundary checks passed in the reference suite. The native
 [collector tests](../scripts/native-source-collector-smoke.mjs) exercise the
@@ -151,7 +172,7 @@ limits below under the standard compiler profile.
 | --- | --- | --- |
 | S20 | `source_syntax_enforces_own_limits_and_recovers` | **Boundary checked** for 128 nested type names and refusal at 129. Block and message nesting can hit the host call limit earlier. |
 | S21 | `depth_and_source_count_limits_accept_exact_boundaries` | **Boundary checked** for a 128-file chain in dependency order and refusal at 129 files. |
-| S22 | `canonical_aliases_do_not_consume_extra_source_slots` | Check alias slot accounting in `native-package-imports-smoke.mjs`. |
+| S22 | `canonical_aliases_do_not_consume_extra_source_slots` | **Boundary checked** for normalized package paths at 255 distinct names and refusal at 256. Rust separately checks filesystem aliases. |
 | S23 | `total_byte_budget_counts_deduplicated_sources_once` | **Boundary checked** for a diamond admitted at 159 bytes and refused at 158. |
 | S24 | `compiler_typechecks_linked_sources` | **Passed**. The two `examples/cross-file-*.oox` sources produce a linked `SharedButton` and `makeTitle`. Rendering prints `Shared`. |
 | S25 | `source_syntax_matches_rust_grammar_and_publishes_imports_atomically` | **Boundary checked** at every prefix of the same program. All incomplete declarations returned an empty source list. |
@@ -161,12 +182,12 @@ limits below under the standard compiler profile.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`ee8cbfb6d7d04fd415c77a592de5f8039ba9be2a07bc39cadf4fcd9ea08d7d47`.
+`b4f0c6e9ced9b96cd5adb9be0d6fd96a8859e63b62855daa7b7793a11dcaff70`.
 All 32 dispatch decisions agree. **Refuse** means both commands rejected
 the input. **Emit** means Rust accepted the input and the native command
 produced bytecode. Seven programs were admitted. Of the 25 refusals,
-13 diagnostics match Rust, five use the expected native wording and seven
-have other differences. Execution is checked separately.
+13 diagnostics match Rust and 11 use the expected native wording. T24
+reports an unsupported operation without its name. Execution is checked separately.
 
 ```sh
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" dispatch
@@ -180,15 +201,15 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | T03 | Parameterized String, refuse | **Diagnostic matched** for the non-generic type. |
 | T04 | Unknown field type, refuse | **Diagnostic matched** for the undeclared type. |
 | T05 | Missing function, refuse | **Refusal checked** for an unresolved named call. |
-| T06 | Missing function argument, refuse | Match expected and actual counts and spelling. |
-| T07 | Wrong function argument kind, refuse | Normalize the expected and actual type diagnostic. |
-| T08 | Wrong second static argument, refuse | Qualify the second String.concat argument location. |
-| T09 | Extra Clock.now argument, refuse | Align zero-arity static diagnostics before capability checks. |
+| T06 | Missing function argument, refuse | **Refusal checked** for `greet` expecting one argument and receiving zero. The wording differs. |
+| T07 | Wrong function argument kind, refuse | **Refusal checked** for `greet` expecting String and receiving Number. |
+| T08 | Wrong second static argument, refuse | **Refusal checked** for the expected and actual types on `String.concat`. The argument location remains open. |
+| T09 | Extra Clock.now argument, refuse | **Refusal checked** for a zero-argument call receiving one argument before any capability check. |
 | T10 | Constructor given a number for a string, refuse | **Diagnostic matched** for the positional initializer parameter. |
 | T11 | Unknown message, refuse | **Diagnostic matched** for a selector missing from the receiver class. |
 | T12 | Incorrect message argument kind, refuse | **Diagnostic matched** for the selected method's parameter. |
 | T13 | Typed message result, emit | **Passed**. Sending `title` to the receiver returns `ok`. |
-| T14 | Wrong function return type, refuse | Match the expected and actual return diagnostic. |
+| T14 | Wrong function return type, refuse | **Refusal checked** for `title` returning Number instead of the declared String. |
 | T15 | Missing protocol requirement, refuse | **Refusal checked** for the missing method. |
 | T16 | Wrong protocol parameter type, refuse | **Refusal checked** for incompatible parameters on `set:`. |
 | T17 | Matching protocol, emit | **Passed**. The conforming class receives `set:` and prints the supplied `received` argument. |
@@ -203,7 +224,7 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | T26 | Borrowed argument returning an owned copy, emit | **Passed**. The result prints `borrowed-value` after the owner returns and 66,000 temporary concatenations force collection. |
 | T27 | Unknown function parameter type, refuse | **Diagnostic matched** even on an uncalled function. |
 | T28 | Extra protocol label, refuse | **Refusal checked** for the missing exact selector `set:`. |
-| T29 | Numeric condition, refuse | Align the condition type diagnostic with Rust. |
+| T29 | Numeric condition, refuse | **Refusal checked** for the numeric `if` condition requiring Bool. |
 | T30 | Empty non-Unit function, emit | Reconcile the unused function with `compiler-missing-return.ooxh` for main. |
 | T31 | Wrong field assignment type, refuse | **Diagnostic matched** for a string assigned to a numeric field. |
 | T32 | Job without a type argument, refuse | **Diagnostic matched** for the missing payload. |
@@ -216,7 +237,7 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `d62e6fdbcd22e0f1ef18e54fc128b485525c580c61c7e1d02ec82210560b6c91`.
+report SHA-256 `1d93e2d3d5e5400639302ed0d0d5bb0ccc4638487dca1d9dc098827966b541eb`.
 The commands agree on all 24 decisions. Thirteen ownership diagnostics
 match Rust. The two scope errors retain native wording. Both commands
 rejected the lambda syntax, and all eight admitted programs passed the

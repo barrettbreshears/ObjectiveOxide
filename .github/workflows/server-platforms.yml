@@ -167,6 +167,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/native-package-imports-smoke.mjs build/native-compiler-image \
+            > build/native-package-imports-verification.json
           directory="$(node -p "require('./build/native-compiler-pipeline-verification.json').localBuildArtifacts.directory")"
           receipt="$(node -p "require('./build/native-compiler-pipeline-verification.json').localBuildArtifacts.receiptSha256")"
           node scripts/native-local-entry-sweep.mjs --local-build "$directory" "$receipt" \
@@ -235,6 +237,7 @@ jobs:
             build/native-compiler-semantics-verification.json
             build/native-compiler-scopes-verification.json
             build/native-compiler-execution-verification.json
+            build/native-package-imports-verification.json
             build/native-entry-sweep-verification.json
             build/native-applications-verification.json
             build/native-pipeline-inventory-verification.json
