@@ -488,28 +488,105 @@ fn captured_body_joins_moves_and_borrowed_bindings_at_block_exit() {
 }
 
 #[test]
-fn captured_body_resolves_lexical_names_and_forward_declarations() {
+fn captured_body_matches_call_return_and_condition_diagnostics() {
     let mut vm = capture_vm();
-    for (source, reason) in [
-        ("fn main() { absent(2); }", "unknown linked function absent"),
-        ("fn main() { let v = v; }", "unknown linked local v"),
-        (
-            "fn main() { while false { let n = 1; } println(n); }",
-            "unknown linked local n",
-        ),
-        (
-            "fn main() { if true { let n = 1; } n = 2; }",
-            "assignment to undeclared linked local n",
-        ),
-        (
-            "class A: Show {} protocol Show { msg display; } fn main() {}",
-            "class A does not implement protocol Show message display",
-        ),
+    for source in [
+        "fn main() { missing(); }",
+        "fn greet(name: String) {} fn main() { greet(); }",
+        "fn greet(name: String) {} fn main() { greet(4); }",
+        r#"fn main() { String.concat("a", 1); }"#,
+        "fn main() { Clock.now(1); }",
+        "fn title() -> String { return 1; } fn main() {}",
+        "fn main() { println(Unknown.call()); }",
+        "fn main() { let c = 5; if c { println(c); } }",
     ] {
-        compiler_typecheck_for_host(source).unwrap_err();
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
         assert_eq!(
             compile_captured_files(&mut vm, &[("main.oox", source)]),
-            format!("compiler-error\n{reason}"),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn captured_body_reports_only_the_unknown_target_in_imported_calls() {
+    let mut vm = capture_vm();
+    let entry = r#"import "lib.oox"; fn main() { run(); }"#;
+    for target in ["absent", "Unknown.call"] {
+        let library = format!(r#"fn run() {{ {target}("private-argument", 12345); }}"#);
+        let reference = compiler_typecheck_for_host(&format!("{entry} {library}")).unwrap_err();
+        assert_eq!(reference, format!("unknown function `{target}`"));
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", entry), ("lib.oox", &library)]),
+            format!("compiler-error\n{reference}"),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn captured_body_distinguishes_known_host_calls_from_unknown_targets() {
+    let mut vm = capture_vm();
+    for (target, args) in [
+        ("Compiler.lex", r#""source""#),
+        ("Compiler.ast", r#""source""#),
+        ("Compiler.lower", r#""source""#),
+        ("Compiler.typeCheck", r#""source""#),
+        ("Compiler.bytecode", r#""source""#),
+        ("Compiler.symbolIndex", r#""source""#),
+        ("Http.post", r#""url", "body", "token""#),
+        ("Model.dependency", r#""name""#),
+        ("Tool.registerRemote", r#""name", "url", "token""#),
+        ("Service.registry", ""),
+        ("Service.route", r#""name""#),
+        ("Service.check", r#""name""#),
+    ] {
+        let source = format!("fn main() {{ {target}({args}); }}");
+        compiler_typecheck_for_host(&source).unwrap();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", &source)]),
+            format!("compiler-error\nunsupported bootstrap bytecode static call: {target}"),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn captured_body_matches_protocol_requirement_diagnostics() {
+    let mut vm = capture_vm();
+    for source in [
+        "protocol P { msg run; } class C: P {} fn main() {}",
+        "protocol P { msg set v: String; } class C: P { msg set v: Number {} } fn main() {}",
+        "class C: Missing {} fn main() {}",
+        "protocol P { msg set v: String; }
+         class C: P { msg set v: String extra n: Number {} } fn main() {}",
+        "class A: Show {} protocol Show { msg display; } fn main() {}",
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn captured_body_resolves_lexical_names_and_forward_declarations() {
+    let mut vm = capture_vm();
+    for source in [
+        "fn main() { absent(2); }",
+        "fn main() { let v = v; }",
+        "fn main() { while false { let n = 1; } println(n); }",
+        "fn main() { if true { let n = 1; } n = 2; }",
+        "fn main() { if true { let local = 1; } println(local); }",
+        r#"fn f() { println(x); } fn main() { let x = "x"; f(); }"#,
+    ] {
+        let reference = compiler_typecheck_for_host(source).unwrap_err();
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", source)]),
+            format!("compiler-error\n{reference}"),
             "{source}"
         );
     }
@@ -746,9 +823,18 @@ fn compiler_capture_preserves_complete_output_without_rereading_sources() {
             ],
         )
         .unwrap();
+        // Captured body diagnostics follow Rust even when the original file
+        // adapter above retains the linked checker's wording.
+        let prepared_expected = match files.as_slice() {
+            [(_, source)] if expected.starts_with("compiler-error\n") => {
+                let reason = compiler_typecheck_for_host(source).unwrap_err();
+                format!("compiler-error\n{reason}")
+            }
+            _ => expected,
+        };
         assert_eq!(
             actual,
-            capture_string(&expected),
+            capture_string(&prepared_expected),
             "prepared complete artifact case {index}"
         );
         let wrong = capture_send(

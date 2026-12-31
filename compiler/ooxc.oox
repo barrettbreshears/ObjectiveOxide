@@ -688,6 +688,8 @@ class OxCompiler: CompilerBootstrap {
 
     var bytecodeBoundLocals: String;
 
+    var sourceDiagnostics: Bool;
+
     var bytecodeCheckLexicalLocals: Bool;
 
     var bytecodeBodyTail: String;
@@ -860,6 +862,7 @@ class OxCompiler: CompilerBootstrap {
         self.bytecodeResponseFactorySource = "";
         self.bytecodeFunctionTokens = "";
         self.bytecodeBoundLocals = "";
+        self.sourceDiagnostics = false;
         self.bytecodeCheckLexicalLocals = false;
         self.bytecodeBodyTail = "";
         self.bytecodePreviousToken = "";
@@ -1455,7 +1458,11 @@ class OxCompiler: CompilerBootstrap {
                         if present {
 
                         } else {
-                            return String.concat("unknown linked local ", name);
+                            if self.sourceDiagnostics {
+                                return String.concat("unknown binding `", String.concat(name, "`"));
+                            } else {
+                                return String.concat("unknown linked local ", name);
+                            }
                         }
                     }
                 }
@@ -2129,6 +2136,41 @@ class OxCompiler: CompilerBootstrap {
         println([self bytecodeText: path]);
     }
 
+    msg callArityDiagnostic name: &String expected expected: &String actual actual: &String -> String {
+        let counts = String.concat(expected, String.concat(" arguments, got ", actual));
+        if self.sourceDiagnostics {
+            return String.concat("`", String.concat(name, String.concat("` expected ", counts)));
+        }
+        return String.concat("function ", String.concat(name, String.concat(" expects ", counts)));
+    }
+
+    msg typeDiagnostic expected: &String actual actual: &String -> String {
+        let detail = String.concat(expected, String.concat("`, got `", String.concat(actual, "`")));
+        return String.concat("type mismatch: expected `", detail);
+    }
+
+    msg argumentDiagnostic name: &String expected expected: &String actual actual: &String -> String {
+        if self.sourceDiagnostics {
+            return [self typeDiagnostic: expected actual: actual];
+        }
+        let prefix = String.concat("function ", String.concat(name, " argument expects "));
+        return String.concat(prefix, String.concat(expected, String.concat(" but got ", actual)));
+    }
+
+    msg returnDiagnostic name: &String expected expected: &String actual actual: &String -> String {
+        if self.sourceDiagnostics {
+            return [self typeDiagnostic: expected actual: actual];
+        }
+        let prefix = String.concat("function ", String.concat(name, " returns "));
+        return String.concat(prefix, String.concat(actual, String.concat(" but declares ", expected)));
+    }
+
+    msg protocolDiagnostic className: &String selector selector: &String protocolName protocolName: &String -> String {
+        let subject = String.concat(className, String.concat("` message `", selector));
+        let detail = String.concat("` does not match protocol `", String.concat(protocolName, "` requirement signature"));
+        return String.concat("class `", String.concat(subject, detail));
+    }
+
     msg bytecodeDiagnostic syntax: &String -> String {
         if String.isEmpty(syntax) {
             if String.isEmpty(self.unknownType) {
@@ -2278,7 +2320,7 @@ class OxCompiler: CompilerBootstrap {
                                 } else {
                                     if String.isEmpty(self.unknownType) {
                                         let callee = String.concat(receiver, String.concat(".", name));
-                                        self.unknownType = String.concat("function ", String.concat(callee, String.concat(" expects ", String.concat(expected, String.concat(" arguments, got ", actual)))));
+                                        self.unknownType = [self callArityDiagnostic: callee expected: expected actual: actual];
                                     }
                                 }
                             }
@@ -2361,8 +2403,7 @@ class OxCompiler: CompilerBootstrap {
                                     [self bytecodeValidateFunctionArguments: String.afterFirstLine(tail) expected: expectedTypes callee: name source: sourceTokens];
                                 } else {
                                     if String.isEmpty(self.unknownType) {
-                                        let prefix = String.concat("function ", String.concat(name, " expects "));
-                                        self.unknownType = String.concat(prefix, String.concat(expected, String.concat(" arguments, got ", actual)));
+                                        self.unknownType = [self callArityDiagnostic: name expected: expected actual: actual];
                                     }
                                 }
                                 if staticChecks {
@@ -2453,7 +2494,11 @@ class OxCompiler: CompilerBootstrap {
                         if String.isEmpty(actualType) {} else {
                             if String.equals(actualType, "Bool") {} else {
                                 if String.isEmpty(self.unknownType) {
-                                    self.unknownType = String.concat(token, String.concat(" condition expects Bool but got ", actualType));
+                                    if self.sourceDiagnostics {
+                                        self.unknownType = [self typeDiagnostic: "Bool" actual: actualType];
+                                    } else {
+                                        self.unknownType = String.concat(token, String.concat(" condition expects Bool but got ", actualType));
+                                    }
                                 }
                             }
                         }
@@ -2727,8 +2772,7 @@ class OxCompiler: CompilerBootstrap {
 
             } else {
                 if String.isEmpty(self.unknownType) {
-                    let prefix = String.concat("function ", String.concat(name, " argument expects "));
-                    self.unknownType = String.concat(prefix, String.concat(expectedType, String.concat(" but got ", actualType)));
+                    self.unknownType = [self argumentDiagnostic: name expected: expectedType actual: actualType];
                 }
             }
         }
@@ -2880,7 +2924,11 @@ class OxCompiler: CompilerBootstrap {
                             if known {
 
                             } else {
-                                return String.concat("unknown linked function ", name);
+                                if self.sourceDiagnostics {
+                                    return String.concat("unknown function `", String.concat(name, "`"));
+                                } else {
+                                    return String.concat("unknown linked function ", name);
+                                }
                             }
                         }
                     }
@@ -2946,6 +2994,13 @@ class OxCompiler: CompilerBootstrap {
                                 if [self bytecodeAllowedStaticCall: receiver member: [self identifierName: memberToken]] {
 
                                 } else {
+                                    if self.sourceDiagnostics {
+                                        let target = String.concat(receiver, String.concat(".", [self identifierName: memberToken]));
+                                        if [self hasDeclaredName: target records: "Compiler.lex\nCompiler.ast\nCompiler.lower\nCompiler.typeCheck\nCompiler.bytecode\nCompiler.symbolIndex\nHttp.post\nModel.dependency\nTool.registerRemote\nService.registry\nService.route\nService.check\n"] {
+                                            return String.concat("unsupported bootstrap bytecode static call: ", target);
+                                        }
+                                        return String.concat("unknown function `", String.concat(target, "`"));
+                                    }
                                     return "unsupported bootstrap bytecode static call";
                                 }
                             } else {
@@ -3805,8 +3860,7 @@ class OxCompiler: CompilerBootstrap {
 
                     } else {
                         if String.isEmpty(self.unknownType) {
-                            let prefix = String.concat("function ", String.concat(name, " argument expects "));
-                            self.unknownType = String.concat(prefix, String.concat(expectedType, String.concat(" but got ", actualType)));
+                            self.unknownType = [self argumentDiagnostic: name expected: expectedType actual: actualType];
                         }
                     }
                 }
@@ -5160,8 +5214,12 @@ class OxCompiler: CompilerBootstrap {
                 [self validateProtocolRequirements: protocolName className: containerName protocols: self.requiredProtocols messages: self.requiredMessages returnTypes: self.requiredReturnTypes parameterTypes: self.requiredParameterTypes parameterLabels: self.requiredParameterLabels];
             } else {
                 if String.isEmpty(self.unknownProtocol) {
-                    let prefix = String.concat("unknown protocol ", String.concat(protocolName, " for class "));
-                    self.unknownProtocol = String.concat(prefix, containerName);
+                    if self.sourceDiagnostics {
+                        self.unknownProtocol = String.concat("class `", String.concat(containerName, String.concat("` conforms to unknown protocol `", String.concat(protocolName, "`"))));
+                    } else {
+                        let prefix = String.concat("unknown protocol ", String.concat(protocolName, " for class "));
+                        self.unknownProtocol = String.concat(prefix, containerName);
+                    }
                 }
             }
         }
@@ -5209,30 +5267,46 @@ class OxCompiler: CompilerBootstrap {
 
                             } else {
                                 if String.isEmpty(self.protocolParameterLabelMismatch) {
-                                    let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
-                                    let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter labels")));
-                                    self.protocolParameterLabelMismatch = String.concat(prefix, detail);
+                                    if self.sourceDiagnostics {
+                                        self.protocolParameterLabelMismatch = [self protocolDiagnostic: classNameValue selector: requirementMessage protocolName: protocolName];
+                                    } else {
+                                        let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                                        let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter labels")));
+                                        self.protocolParameterLabelMismatch = String.concat(prefix, detail);
+                                    }
                                 }
                             }
                         } else {
                             if String.isEmpty(self.protocolParameterMismatch) {
-                                let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
-                                let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter types")));
-                                self.protocolParameterMismatch = String.concat(prefix, detail);
+                                if self.sourceDiagnostics {
+                                    self.protocolParameterMismatch = [self protocolDiagnostic: classNameValue selector: requirementMessage protocolName: protocolName];
+                                } else {
+                                    let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                                    let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible parameter types")));
+                                    self.protocolParameterMismatch = String.concat(prefix, detail);
+                                }
                             }
                         }
                     } else {
                         if String.isEmpty(self.protocolReturnTypeMismatch) {
-                            let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
-                            let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible return type")));
-                            self.protocolReturnTypeMismatch = String.concat(prefix, detail);
+                            if self.sourceDiagnostics {
+                                self.protocolReturnTypeMismatch = [self protocolDiagnostic: classNameValue selector: requirementMessage protocolName: protocolName];
+                            } else {
+                                let prefix = String.concat("class ", String.concat(classNameValue, " implements protocol "));
+                                let detail = String.concat(protocolName, String.concat(" message ", String.concat(requirementMessage, " with incompatible return type")));
+                                self.protocolReturnTypeMismatch = String.concat(prefix, detail);
+                            }
                         }
                     }
                 } else {
                     if String.isEmpty(self.missingProtocolRequirement) {
-                        let prefix = String.concat("class ", String.concat(classNameValue, " does not implement protocol "));
-                        let detail = String.concat(protocolName, String.concat(" message ", requirementMessage));
-                        self.missingProtocolRequirement = String.concat(prefix, detail);
+                        if self.sourceDiagnostics {
+                            self.missingProtocolRequirement = String.concat("class `", String.concat(classNameValue, String.concat("` does not implement protocol `", String.concat(protocolName, String.concat("` requirement `", String.concat(requirementMessage, "`"))))));
+                        } else {
+                            let prefix = String.concat("class ", String.concat(classNameValue, " does not implement protocol "));
+                            let detail = String.concat(protocolName, String.concat(" message ", requirementMessage));
+                            self.missingProtocolRequirement = String.concat(prefix, detail);
+                        }
                     }
                 }
             }
@@ -5944,8 +6018,7 @@ class OxCompiler: CompilerBootstrap {
             return;
         }
         if String.isEmpty(self.unknownType) {
-            let prefix = String.concat("function ", String.concat(name, " returns "));
-            self.unknownType = String.concat(prefix, String.concat(actualType, String.concat(" but declares ", expectedType)));
+            self.unknownType = [self returnDiagnostic: name expected: expectedType actual: actualType];
         }
     }
 
@@ -7762,7 +7835,11 @@ class OxCompiler: CompilerBootstrap {
                     if [self hasInstructionName: name records: visible] {
 
                     } else {
-                        return String.concat("unknown linked local ", name);
+                        if self.sourceDiagnostics {
+                            return String.concat("unknown binding `", String.concat(name, "`"));
+                        } else {
+                            return String.concat("unknown linked local ", name);
+                        }
                     }
                 }
                 if write {
@@ -7774,7 +7851,11 @@ class OxCompiler: CompilerBootstrap {
                         if [self hasInstructionName: name records: visible] {
 
                         } else {
-                            return String.concat("assignment to undeclared linked local ", name);
+                            if self.sourceDiagnostics {
+                                return String.concat("unknown binding `", String.concat(name, "`"));
+                            } else {
+                                return String.concat("assignment to undeclared linked local ", name);
+                            }
                         }
                     }
                 }
@@ -9922,7 +10003,11 @@ class OxCompiler: CompilerBootstrap {
 
                         } else {
                             if String.isEmpty(self.unknownType) {
-                                self.unknownType = String.concat(token, String.concat(" condition expects Bool but got ", actualType));
+                                if self.sourceDiagnostics {
+                                    self.unknownType = [self typeDiagnostic: "Bool" actual: actualType];
+                                } else {
+                                    self.unknownType = String.concat(token, String.concat(" condition expects Bool but got ", actualType));
+                                }
                             }
                         }
                     }
@@ -10037,7 +10122,11 @@ class OxCompiler: CompilerBootstrap {
                 let result = [self functionReturnTypeFor: sourceTokens name: name];
                 if String.isEmpty(result) {
                     if String.isEmpty(self.unknownType) {
-                        self.unknownType = String.concat("unknown function ", name);
+                        if self.sourceDiagnostics {
+                            self.unknownType = String.concat("unknown function `", String.concat(name, "`"));
+                        } else {
+                            self.unknownType = String.concat("unknown function ", name);
+                        }
                     }
                 }
                 return result;
@@ -10090,8 +10179,7 @@ class OxCompiler: CompilerBootstrap {
 
             } else {
                 if String.isEmpty(self.unknownType) {
-                    let prefix = String.concat("function ", String.concat(name, " argument expects "));
-                    self.unknownType = String.concat(prefix, String.concat(expectedType, String.concat(" but got ", actualType)));
+                    self.unknownType = [self argumentDiagnostic: name expected: expectedType actual: actualType];
                 }
             }
         }
@@ -11071,13 +11159,16 @@ class OxCompiler: CompilerBootstrap {
 
                 } else {
                     if String.isEmpty(self.unknownType) {
-                        let prefix = String.concat("function ", String.concat(name, " expects "));
-                        self.unknownType = String.concat(prefix, String.concat(expected, String.concat(" arguments, got ", actual)));
+                        self.unknownType = [self callArityDiagnostic: name expected: expected actual: actual];
                     }
                 }
             } else {
                 if String.isEmpty(self.unknownType) {
-                    self.unknownType = String.concat("unknown function ", name);
+                    if self.sourceDiagnostics {
+                        self.unknownType = String.concat("unknown function `", String.concat(name, "`"));
+                    } else {
+                        self.unknownType = String.concat("unknown function ", name);
+                    }
                 }
             }
         }
@@ -11164,8 +11255,7 @@ class OxCompiler: CompilerBootstrap {
 
                     } else {
                         if String.isEmpty(self.unknownType) {
-                            let prefix = String.concat("function ", String.concat(name, " returns "));
-                            self.unknownType = String.concat(prefix, String.concat(actualType, String.concat(" but declares ", expectedType)));
+                            self.unknownType = [self returnDiagnostic: name expected: expectedType actual: actualType];
                         }
                     }
                 }

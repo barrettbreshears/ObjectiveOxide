@@ -1,17 +1,15 @@
 # Compiler conformance worklist
 
 Each row tracks one contract. **Passed** marks an execution check with the
-[pinned compiler and producer](next-chats-todo.md#source-selection-and-diagnostics).
+[pinned compiler and producer](next-chats-todo.md#call-and-binding-diagnostics).
 **Diagnostic matched** requires matching text after removing the command's
-error prefix. **Refusal checked** requires the specific native reason when
-wording differs. **Boundary checked** covers the indicated limit or policy.
+error prefix. **Boundary checked** covers the indicated limit or policy.
 The [comparison script](../scripts/compiler-contracts.mjs) also records
 open differences in the syntax, dispatch and ownership suites.
 
 The two commands agree on 72 of 75 admission decisions. Both admit 20
-programs and reject 52. Of the 52 refusals, 38 have matching reasons.
-The tests require specific native wording for 13 more. T24 still lacks
-the requested static function name. S11, S15 and S19 differ because the
+programs and reject 52. **All 52 shared refusals match** across 13 capture
+errors and 39 semantic errors. S11, S15 and S19 differ because the
 two commands select sources differently. The [scope checks](#source-selection)
 compare each policy separately.
 
@@ -52,7 +50,7 @@ from the reference path and checks the native stderr byte for byte against
 the remaining diagnostic with its `native-error: ` prefix and a final LF.
 The larger suites enforce the same assertions for these rows. All 13
 refusals matched. The diagnostic report has SHA-256
-`4936695996f8019325987d5d2fa866cc96d2f419f468833710a2b34e1bbd6ea7`.
+`5d6144cdb4e1da024406cc319a9d56085ca03b4b9d62db1abb2d9030ec9d8648`.
 
 The [capture worker](native-source-imports.md#capture-diagnostics) reports a
 logical path and a one-based line and column for syntax errors. An import
@@ -72,6 +70,16 @@ it runs `typecheck-set` and the staged compiler's `oox-package-linked.oox`
 reporter. The reporter checks linked admission, including both member
 orders. Full native linked type checking and execution remain open.
 
+The [linked package check](../scripts/native-package-linked-smoke.mjs)
+uses the source graph from successful import admission. Parsing the same
+manifest again pushed the repository over 80 million instructions.
+Reusing that graph preserves the linked set order and checks. The full
+repository now fits the production budget in both profiles.
+
+```sh
+node scripts/native-package-linked-smoke.mjs build/native-compiler-image
+```
+
 The [package import smoke](../scripts/native-package-imports-smoke.mjs)
 checks S11 by holding the two file grants fixed while changing only the
 manifest. It also checks S22 across package and linked scopes. The manifest
@@ -81,14 +89,13 @@ refer to one physical file.
 
 ## Semantic refusals
 
-The `semantics` suite requires 38 specific refusals before publication.
+The `semantics` suite requires 39 specific refusals before publication.
 The native command must exit 1, write nothing to stdout and print
 `compiler-error`, LF, the expected reason and a final LF on stderr.
-Twenty-five reasons match Rust exactly. The other 13 use the native wording
-for the function, condition, protocol or local that caused the failure. The dispatch
+Each expected reason comes directly from the Rust command. The dispatch
 and ownership suites enforce the same assertions. The semantic report
 has SHA-256
-`6579efbf40f7189eda6cce6a6a7cf9f2c5605d6b3830648c5f095242ab44a969`.
+`3d760cfbc11de621073c6997c53cb5c4a968d762ae3ad3222e35ed0e2aacf206`.
 
 The [captured body tests](../bootstrap/engine/src/compiler_capture_tests.rs)
 also exercise forward declarations, nested types, imported signatures,
@@ -117,7 +124,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`89ee44a4c3ca49eec1eee4f11815856b70a3e059c234888a4a52d79b05bc8dee`.
+`7b37d4212c3dc645191f058a14487b4c68fea6fe7b481dafffa7134b3a93cc0a`.
 
 Eight of the cases exercise ownership and control flow. B17 exposed a
 reference VM bug. Its single local map per call let the branch value
@@ -137,7 +144,7 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`121a59882163546562aeabd49e9a68c5dc91392d081db60b8bdbecc1378aad75`.
+`60a214a5c520959231d49fb92785ed307302299c4c2cb21b2b5c37bd88d72fa7`.
 **Both** means both commands admitted the input. The original 19 rows
 still compare the explicit set to the rooted command. The [separate
 checks](#source-selection) compare the two implementations under like policies.
@@ -158,7 +165,7 @@ checks](#source-selection) compare the two implementations under like policies.
 | S12 | Diamond, both, one shared definition | **Passed**. Both orders reproduce identical bytes on repeat. Definitions follow shared, left, right, main or shared, right, left, main. Each prints `once`. |
 | S13 | Imported lexical error at lib.oox 1:16 | **Diagnostic matched** in the imported file. |
 | S14 | Malformed parent after missing import | **Diagnostic matched** at main.oox 1:35 before any child read. |
-| S15 | Explicit set resolves an unimported helper, rooted command refuses | **Boundary checked**. Both rooted commands require the import. Both linked orders admit the helper and a one-member set refuses it. |
+| S15 | Explicit set resolves an unimported helper, rooted command refuses | **Boundary checked**. Both rooted commands report the unknown function `helper` without the import. Both linked orders admit the helper and a one-member set refuses it. |
 | S16 | Invalid UTF-8 | **Diagnostic matched** for one invalid byte at offset zero. The provider checks the byte limit first. |
 | S17 | Parent escape outside the declared set | **Diagnostic matched** for `../outside.oox` without reading the parent. |
 | S18 | Unknown escape admitted by both | **Passed**. `a\q` prints `aq`, `a\\q` prints `a\q` and `\b\f\/\u0041\雪` prints `bf/u0041雪`. |
@@ -182,12 +189,22 @@ limits below under the standard compiler profile.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`b4f0c6e9ced9b96cd5adb9be0d6fd96a8859e63b62855daa7b7793a11dcaff70`.
+`1515e0217857b433dbcae992c1d13b7a3aa0e99f20913030991a7ff3e68f0d68`.
 All 32 dispatch decisions agree. **Refuse** means both commands rejected
 the input. **Emit** means Rust accepted the input and the native command
-produced bytecode. Seven programs were admitted. Of the 25 refusals,
-13 diagnostics match Rust and 11 use the expected native wording. T24
-reports an unsupported operation without its name. Execution is checked separately.
+produced bytecode. Seven programs were admitted. All 25 refusals match
+the reference diagnostic. Execution is checked separately.
+
+Error ordering remains open when several expressions fail. In a separate
+probe with `fn main() { Unknown.call(missing()); }`, Rust reported the
+inner function `missing` first. The staged compiler reported the outer
+target `Unknown.call` first. Both commands refused the program.
+
+Two further probes outside the matrix also failed with different reasons.
+For `Tool.register("x", 1)` Rust expected a function and reported a number.
+The staged compiler requested a declared handler. For `Clock.now` with
+ten arguments the staged compiler reported nine. Both probes failed
+before publication.
 
 ```sh
 node scripts/compiler-contracts.mjs --local-build "$build" "$receipt" dispatch
@@ -200,31 +217,31 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | T02 | Result arity one, refuse | **Diagnostic matched** for the missing error type. |
 | T03 | Parameterized String, refuse | **Diagnostic matched** for the non-generic type. |
 | T04 | Unknown field type, refuse | **Diagnostic matched** for the undeclared type. |
-| T05 | Missing function, refuse | **Refusal checked** for an unresolved named call. |
-| T06 | Missing function argument, refuse | **Refusal checked** for `greet` expecting one argument and receiving zero. The wording differs. |
-| T07 | Wrong function argument kind, refuse | **Refusal checked** for `greet` expecting String and receiving Number. |
-| T08 | Wrong second static argument, refuse | **Refusal checked** for the expected and actual types on `String.concat`. The argument location remains open. |
-| T09 | Extra Clock.now argument, refuse | **Refusal checked** for a zero-argument call receiving one argument before any capability check. |
+| T05 | Missing function, refuse | **Diagnostic matched** for an unresolved named call. |
+| T06 | Missing function argument, refuse | **Diagnostic matched** for `greet` expecting one argument and receiving zero. |
+| T07 | Wrong function argument kind, refuse | **Diagnostic matched** for `greet` expecting String and receiving Number. |
+| T08 | Wrong second static argument, refuse | **Diagnostic matched** for the expected and actual types on `String.concat`. The argument location remains open. |
+| T09 | Extra Clock.now argument, refuse | **Diagnostic matched** for a zero-argument call receiving one argument before any capability check. |
 | T10 | Constructor given a number for a string, refuse | **Diagnostic matched** for the positional initializer parameter. |
 | T11 | Unknown message, refuse | **Diagnostic matched** for a selector missing from the receiver class. |
 | T12 | Incorrect message argument kind, refuse | **Diagnostic matched** for the selected method's parameter. |
 | T13 | Typed message result, emit | **Passed**. Sending `title` to the receiver returns `ok`. |
-| T14 | Wrong function return type, refuse | **Refusal checked** for `title` returning Number instead of the declared String. |
-| T15 | Missing protocol requirement, refuse | **Refusal checked** for the missing method. |
-| T16 | Wrong protocol parameter type, refuse | **Refusal checked** for incompatible parameters on `set:`. |
+| T14 | Wrong function return type, refuse | **Diagnostic matched** for `title` returning Number instead of the declared String. |
+| T15 | Missing protocol requirement, refuse | **Diagnostic matched** for the missing method. |
+| T16 | Wrong protocol parameter type, refuse | **Diagnostic matched** for incompatible parameters on `set:`. |
 | T17 | Matching protocol, emit | **Passed**. The conforming class receives `set:` and prints the supplied `received` argument. |
-| T18 | Unknown protocol, refuse | **Refusal checked** for the missing protocol and claiming class. |
+| T18 | Unknown protocol, refuse | **Diagnostic matched** for the missing protocol and claiming class. |
 | T19 | Zero-argument completion callback, refuse | **Diagnostic matched** for a named callback with no job parameter. |
 | T20 | Unsupported lambda syntax | **Diagnostic matched** for the vertical bar at 1:21. |
 | T21 | Nested static Number calls, emit | **Passed**. The two nested `Number.add` calls print `6`. |
 | T22 | Wrong second message label, refuse | **Diagnostic matched** for `draw:z:` on a class implementing `draw:y:`. |
 | T23 | Local Result literals, emit | **Passed**. The same typed consumer prints `1` on success and `missing` on error. |
-| T24 | Unknown static operation, refuse | Include the requested function in the unsupported-call diagnostic. |
+| T24 | Unknown static operation, refuse | **Diagnostic matched** for `Unknown.call`. The error includes only the target name. |
 | T25 | Field on a Number, refuse | **Diagnostic matched** for the field name and scalar type. |
 | T26 | Borrowed argument returning an owned copy, emit | **Passed**. The result prints `borrowed-value` after the owner returns and 66,000 temporary concatenations force collection. |
 | T27 | Unknown function parameter type, refuse | **Diagnostic matched** even on an uncalled function. |
-| T28 | Extra protocol label, refuse | **Refusal checked** for the missing exact selector `set:`. |
-| T29 | Numeric condition, refuse | **Refusal checked** for the numeric `if` condition requiring Bool. |
+| T28 | Extra protocol label, refuse | **Diagnostic matched** for the missing exact selector `set:`. |
+| T29 | Numeric condition, refuse | **Diagnostic matched** for the numeric `if` condition requiring Bool. |
 | T30 | Empty non-Unit function, emit | Reconcile the unused function with `compiler-missing-return.ooxh` for main. |
 | T31 | Wrong field assignment type, refuse | **Diagnostic matched** for a string assigned to a numeric field. |
 | T32 | Job without a type argument, refuse | **Diagnostic matched** for the missing payload. |
@@ -237,11 +254,10 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `1d93e2d3d5e5400639302ed0d0d5bb0ccc4638487dca1d9dc098827966b541eb`.
-The commands agree on all 24 decisions. Thirteen ownership diagnostics
-match Rust. The two scope errors retain native wording. Both commands
-rejected the lambda syntax, and all eight admitted programs passed the
-execution checks.
+report SHA-256 `6329d632db832a6e283f9ca53864103dfd2d55519d0b3c62bdb9726984b73f1f`.
+The commands agree on all 24 decisions. All 16 refusals match Rust,
+including both scope errors and the unsupported lambda syntax. All eight
+admitted programs passed the execution checks.
 
 The [ownership pass](native-source-imports.md#preparation-handoff) covers
 direct bindings, field roots, branch joins and reassignment. Named calls,
@@ -277,8 +293,8 @@ RUST_MIN_STACK=16777216 cargo test --release --locked --manifest-path bootstrap/
 | B18 | Move in a zero-trip loop, refuse | **Diagnostic matched** on the read after the loop. |
 | B19 | Reinitializing a moved binding, emit | **Passed**. The replacement prints `new` and the moved value prints `x`. |
 | B20 | Sequential mutable borrows, emit | **Passed**. Each call and the owner print `x`. |
-| B21 | Branch local read outside block, refuse | **Refusal checked** for the out-of-scope binding. |
-| B22 | Named function accesses caller local, refuse | **Refusal checked** for an implicit capture. |
+| B21 | Branch local read outside block, refuse | **Diagnostic matched** for the out-of-scope binding. |
+| B22 | Named function accesses caller local, refuse | **Diagnostic matched** for an implicit capture. |
 | B23 | Return from loop body, emit | **Passed**. Output contains `inside` then `returned` with no fallthrough. |
 | B24 | Unsupported closure with free variable | **Diagnostic matched** for the vertical bar at 1:34. This case supplies no closure lifetime evidence. |
 

@@ -65,7 +65,18 @@ try{
  for(const sanitized of [false,true]){
   const binary=sanitized?build('pipeline-sanitized',units.pipeline.c,true):units.pipeline.binary;
   const env=sanitized?{ASAN_OPTIONS:'symbolize=0',UBSAN_OPTIONS:'halt_on_error=1'}:{};let checks=0;
-  for(const f of fixtures)for(const mode of ['bytecode','compile']){const r=call(binary,f.dir,f.entry,mode,{},env);assert.equal(r.status,0,r.stderr.toString());assert.equal(r.stderr.length,0);assert.ok(r.stdout.equals(mode==='bytecode'||f.semantic?f.ir:f.c),'complete pipeline artifact parity: '+f.name+' '+mode);if(f.semantic)assert.ok(!existsSync(join(r.work,'compiler-input.ooxbc')));checks++;}
+  for(const f of fixtures)for(const mode of ['bytecode','compile']){
+   const r=call(binary,f.dir,f.entry,mode,{},env);
+   assert.equal(r.status,0,r.stderr.toString());assert.equal(r.stderr.length,0);
+   if(f.semantic){
+    assert.equal(f.ir.toString(),'compiler-error\nif condition expects Bool but got Number\n');
+    assert.equal(r.stdout.toString(),'compiler-error\ntype mismatch: expected `Bool`, got `Number`\n');
+    assert.ok(!existsSync(join(r.work,'compiler-input.ooxbc')));
+   }else{
+    assert.ok(r.stdout.equals(mode==='bytecode'?f.ir:f.c),'complete pipeline artifact parity: '+f.name+' '+mode);
+   }
+   checks++;
+  }
   for(const f of fixtures){
    const r=call(binary,f.dir,f.entry,'receipt',{},env);
    assert.equal(r.stderr.length===0,!f.semantic);

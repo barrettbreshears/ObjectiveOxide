@@ -116,27 +116,12 @@ const suites = {
 
 const [, , flag, directory, receipt, suite] = process.argv;
 const diagnostics = new Set(['S02', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S13', 'S14', 'S16', 'S17', 'T20', 'B24']);
-// A body refusal must name the offending declaration or binding. Where the
-// existing linked checker has its own wording, pin that specific reason.
-const semantics = new Map([
-  ['T02', null], ['T03', null], ['T04', null], ['T05', 'unknown linked function missing'],
-  ['T06', 'function greet expects 1 arguments, got 0'],
-  ['T07', 'function greet argument expects String but got Number'],
-  ['T08', 'function String.concat argument expects String but got Number'],
-  ['T09', 'function Clock.now expects 0 arguments, got 1'],
-  ['T10', null], ['T11', null], ['T12', null],
-  ['T14', 'function title returns Number but declares String'],
-  ['T15', 'class C does not implement protocol P message run'],
-  ['T16', 'class C implements protocol P message set: with incompatible parameter types'],
-  ['T18', 'unknown protocol Missing for class C'],
-  ['T19', null], ['T22', null], ['T25', null],
-  ['T27', null], ['T28', 'class C does not implement protocol P message set:'],
-  ['T29', 'if condition expects Bool but got Number'],
-  ['T31', null], ['T32', null],
-  ['B01', null], ['B02', null], ['B03', null], ['B05', null], ['B06', null],
-  ['B08', null], ['B09', null], ['B10', null], ['B11', null], ['B12', null],
-  ['B13', null], ['B14', null], ['B18', null],
-  ['B21', 'unknown linked local local'], ['B22', 'unknown linked local x'],
+// The captured body must report the reference reason after its compiler-error header.
+const semantics = new Set([
+  'T02', 'T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T14',
+  'T15', 'T16', 'T18', 'T19', 'T22', 'T24', 'T25', 'T27', 'T28', 'T29', 'T31', 'T32',
+  'B01', 'B02', 'B03', 'B05', 'B06', 'B08', 'B09', 'B10', 'B11', 'B12', 'B13', 'B14',
+  'B18', 'B21', 'B22',
 ]);
 const names = [...Object.keys(suites), 'execution', 'diagnostics', 'semantics', 'scopes'];
 assert.ok(flag === '--local-build' && process.argv.length === 6 && names.includes(suite),
@@ -183,13 +168,12 @@ function compareFrontEnds(launcher) {
     // S15 supplies lib.oox to the explicit set only. The rooted command
     // must fail before it can publish an artifact with a dangling call.
     const expected = diagnostics.has(id) ? 'native-error: ' + rust
-      : id === 'S15' ? 'compiler-error\nunknown linked function helper'
-      : semantics.has(id) ? 'compiler-error\n' + (semantics.get(id) ?? rust) : null;
+      : id === 'S15' ? 'compiler-error\nunknown function `helper`'
+      : semantics.has(id) ? 'compiler-error\n' + rust : null;
     const native = check(cwd, launcher, ['bytecode', 'main.oox'], 'oox-bytecode 1\n', functions, expected);
     if (expected) assert.equal(native, expected, id + ' missing native diagnostic');
     const outcome = !rust && !native ? 'both admitted'
       : !native ? 'native admitted' : !rust ? 'native refused'
-      : semantics.get(id) ? 'same refusal, different wording'
       : expected ? 'same diagnostic'
       : native === rust ? 'same refusal' : 'different refusals';
     rows.push({ id, inputsSha256: sha(JSON.stringify({ inputs, paths })), rust, native, functions, outcome });

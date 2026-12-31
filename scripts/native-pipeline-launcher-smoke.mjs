@@ -43,7 +43,7 @@ try {
  const existing=invoke([...prefix,'build',main,destination]);assert.notEqual(existing.status,0);assert.equal(existing.stdout.length,0);checks++;
  const outside=invoke(['--project-root',join(project,'nested'),'compile',join(project,'library.oox')]);assert.notEqual(outside.status,0);assert.equal(outside.stdout.length,0);checks++;
  const semantic=join(project,'invalid.oox');fs.writeFileSync(semantic,'fn main() { if 1 {} }');
- const rejected=invoke([...prefix,'compile',semantic]);assert.notEqual(rejected.status,0);assert.equal(rejected.stdout.length,0);assert.ok(rejected.stderr.toString().startsWith('compiler-error\n'),rejected.stderr.toString());checks++;
+ const rejected=invoke([...prefix,'compile',semantic]);assert.notEqual(rejected.status,0);assert.equal(rejected.stdout.length,0);assert.equal(rejected.stderr.toString(),'compiler-error\ntype mismatch: expected `Bool`, got `Number`\n');checks++;
  const invalid = join(project, 'nested', 'broken.oox');
  const badBuild = join(scratch, 'unpublished');
  fs.writeFileSync(invalid, 'import "bad.oox"; fn main() {}');

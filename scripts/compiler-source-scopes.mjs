@@ -13,17 +13,20 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const members = ['main.oox', 'lib.oox'];
 const caller = 'fn main() { println(helper()); }';
 const helper = 'fn helper() -> Number { return 1; }';
-const missing = { rust: 'unknown function `helper`', native: 'unknown linked function helper' };
+// The rooted compiler matches Rust. The explicit set reporter keeps its linked diagnostic.
+const missingHelper = 'unknown function `helper`';
+const rootedMissing = { rust: missingHelper, native: missingHelper };
+const linkedMissing = { rust: missingHelper, native: 'unknown linked function helper' };
 const duplicate = { rust: 'duplicate top-level symbol `main`', native: 'duplicate declaration main' };
 const shared = { rust: 'duplicate top-level symbol `shared`', native: 'duplicate declaration shared' };
 const fixtures = [
   { id: 'S11', main: 'import "lib.oox"; fn main() {}', lib: 'fn hidden() {}',
     functions: ['hidden', 'main'], output: '' },
-  { id: 'S15', main: caller, lib: helper, rootedError: missing },
+  { id: 'S15', main: caller, lib: helper, rootedError: rootedMissing },
   { id: 'S15-imported', main: 'import "lib.oox"; ' + caller, lib: helper,
     functions: ['helper', 'main'], output: '1\n' },
   { id: 'S15-unrelated', main: caller, lib: 'fn other() -> Number { return 1; }',
-    rootedError: missing, linkedError: missing },
+    rootedError: rootedMissing, linkedError: linkedMissing },
   { id: 'S19', main: 'import "lib.oox"; fn main() {}', lib: 'fn main() {}',
     functions: ['main'], output: '', linkedError: duplicate },
   // An empty output cannot tell us which main ran or whether the entire library was discarded.
@@ -120,7 +123,7 @@ export function runSourceScopeContracts({ scratch, launcher, reference }) {
     const reversed = [...members].reverse();
     const explicit = [members, reversed].map(paths =>
       linked(context, paths, id === 'S11' || id === 'S15-imported' ? reversed : paths, linkedError));
-    if (id === 'S15') explicit.push(linked(context, ['main.oox'], ['main.oox'], missing));
+    if (id === 'S15') explicit.push(linked(context, ['main.oox'], ['main.oox'], linkedMissing));
     if (id === 'S11') {
       explicit.push(linked(context, ['main.oox'], ['main.oox'], {
         importer: 'main.oox', rust: 'import `lib.oox` is not declared in this package boundary',
