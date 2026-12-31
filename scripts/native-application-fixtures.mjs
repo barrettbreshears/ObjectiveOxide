@@ -8,6 +8,7 @@ import { readCheckedFile } from './checked-file-read.mjs';
 import { imageSources, writeCompilerImage } from './native-compiler-image.mjs';
 import { entryInventoryDigest } from './native-package-entry-results.mjs';
 import { hashPackageBytes as hash, packageArtifactFromCli, verifyNativePackageReceipts } from './native-pipeline-package-artifacts.mjs';
+import { compilerToolPrefix, systemCompiler } from './native-system-compiler.mjs';
 import { parseUniqueJson } from './unique-json.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -185,21 +186,59 @@ export function checkCompilerProbe(result, expected, label, limit) {
 }
 
 const fixture = name => read(join(root, 'scripts/fixtures/native-child-' + name));
+// Lower the same pinned bytecode as a value-returning process. Only the
+// harness supplies executable and publication grants, in a private directory.
+function compiledChild(ctx, child, input, expected, label, limit, otherArtifact) {
+  const moduleSha256 = hash(read(ctx.compilerArtifact));
+  const backend = ctx.built.get('runtime/native-staged-backend.oox').executable;
+  function build(budget) {
+    const code = success(ctx.invoke(backend, [...compiler, ...config('native.input', 'child'),
+      ...config('native.expected_sha256', moduleSha256), ...config('native.value_limit', String(budget)),
+      ...source('child', ctx.compilerArtifact)], ctx.cwd));
+    assert.ok(code.toString().startsWith('#define OOX_VALUE_MODULE "' + moduleSha256 + '"\n#define _POSIX_C_SOURCE'));
+    const path = file(ctx.cwd, 'value-' + budget + '.c', code);
+    const binary = join(ctx.cwd, 'value-' + budget);
+    success(ctx.invoke(systemCompiler(), ['-std=c11', '-O0', ...compilerToolPrefix(), path, '-o', binary,
+      ...(process.platform === 'linux' ? ['-lcrypto'] : [])], ctx.cwd));
+    return { binary, cSha256: hash(code) };
+  }
+  const { binary, cSha256 } = build(limit);
+  function execute(name, path, artifact) {
+    const work = join(ctx.cwd, name);
+    mkdirSync(work, { mode: 0o700 });
+    return child(artifact, input, [...config('compiler.child.engine', 'native'),
+      '--execute', 'child.compiler', path, '--process-directory', 'child.work', work,
+      '--output', 'child.input', join(work, 'input.oox')]);
+  }
+  function refused(result, reason) {
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout.length, 0);
+    assert.deepEqual(result.stderr, Buffer.from('native-error: ' + reason + '\n'));
+  }
+  const result = verifyApplicationOutput(execute('compiled', binary, ctx.compilerArtifact), expected, label);
+  refused(execute('mismatch', binary, otherArtifact), 'child artifact mismatch');
+  refused(execute('limited', build(1).binary, ctx.compilerArtifact), 'child failed');
+  return { ...result, moduleSha256, cSha256, instructionLimit: limit,
+    refusedWrongArtifact: true, refusedExhaustedBudget: true };
+}
+
 const compilerProbes = new Map();
 for (const [name, program, harnessName, limit] of [
-  ['child', 'import', 'runtime-compiler-child', 'instruction'],
-  ['lexer', 'lexer', 'runtime-compiler-lexer', 'instruction'],
-  ['self', 'assembler', 'runtime-compiler-self-probe', 'buffer entry'],
+  ['child', 'import', 'runtime-compiler-child', 0],
+  ['lexer', 'lexer', 'runtime-compiler-lexer', 1000000],
+  ['self', 'assembler', 'runtime-compiler-self-probe', 50000000],
 ]) {
   const entry = 'runtime/compiler-' + name + '-driver.oox';
-  compilerProbes.set(entry, 'native-error: ' + limit + ' budget exceeded');
+  compilerProbes.set(entry, limit);
   const expected = harness(entry, harnessName).join('\n') + '\n';
   register(entry, ctx => {
     const key = name === 'lexer' ? 'compiler.lexer.artifact' : 'compiler.child.artifact';
-    function child(artifact, input) {
+    function child(artifact, input, grants = []) {
       const args = [...compiler, ...config(key, 'compiler'), ...source('compiler', artifact)];
       if (name === 'self') args.push(...config('compiler.child.source', 'src'), ...source('src', input));
-      return ctx.run(args);
+      return ctx.run([...args, ...grants]);
     }
 
     // The self driver fixes the module path. Compile the small program in
@@ -223,9 +262,14 @@ for (const [name, program, harnessName, limit] of [
         'changed assembly');
       result.assemblySha256 = hash(assembly);
     }
-    const full = child(ctx.compilerArtifact, join(ctx.project, 'compiler/ooxc.oox'));
-    return { ...result, sourceSha256: hash(sourceBytes), childArtifactSha256: hash(bytes),
-      fullCompiler: checkCompilerProbe(full, expected, harnessName, limit) };
+    const compilerInput = join(ctx.project, 'compiler/ooxc.oox');
+    const full = child(ctx.compilerArtifact, compilerInput);
+    const fullCompiler = limit ? checkCompilerProbe(full, expected, harnessName, 'instruction')
+      : verifyApplicationOutput(full, expected, harnessName);
+    if (limit) {
+      result.compiledChild = compiledChild(ctx, child, compilerInput, expected, harnessName, limit, artifact);
+    }
+    return { ...result, sourceSha256: hash(sourceBytes), childArtifactSha256: hash(bytes), fullCompiler };
   });
 }
 
@@ -239,12 +283,24 @@ export function checkApplicationEvidence(entry, verification, provider) {
   if (!compilerProbes.has(entry)) return;
   const full = verification.fullCompiler;
   assert.ok(full, 'missing full compiler probe');
+  const limit = compilerProbes.get(entry);
   if (full.kind === 'fixture') {
     assert.equal(full.outputSha256, verification.outputSha256, 'full compiler output differs');
   } else {
     assert.equal(full.kind, 'resource-refusal');
-    assert.equal(full.diagnostic, compilerProbes.get(entry));
+    assert.ok(limit, 'full compiler must execute in the interpreter');
+    assert.equal(full.diagnostic, 'native-error: instruction budget exceeded');
     assert.equal(full.diagnosticSha256, hash(full.diagnostic + '\n'));
+  }
+  if (limit) {
+    const compiled = verification.compiledChild;
+    assert.equal(compiled?.kind, 'fixture', 'missing compiled child output');
+    assert.equal(compiled.outputSha256, verification.outputSha256, 'compiled child output differs');
+    assert.equal(compiled.instructionLimit, limit);
+    assert.match(compiled.moduleSha256, /^[0-9a-f]{64}$/);
+    assert.match(compiled.cSha256, /^[0-9a-f]{64}$/);
+    assert.equal(compiled.refusedWrongArtifact, true);
+    assert.equal(compiled.refusedExhaustedBudget, true);
   }
 }
 

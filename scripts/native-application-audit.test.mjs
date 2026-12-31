@@ -89,12 +89,24 @@ test('refusals cannot replace positive matches and all three full compiler probe
   assert.throws(() => checkApplicationEvidence('examples/server.oox', output, true), /provider denial/);
   for (const name of ['child', 'lexer', 'self']) {
     const entry = 'runtime/compiler-' + name + '-driver.oox';
-    const check = fullCompiler => checkApplicationEvidence(entry, { ...output, fullCompiler }, false);
+    const compiled = { ...output, moduleSha256: hashPackageBytes('compiler'), cSha256: hashPackageBytes('source'),
+      instructionLimit: name === 'lexer' ? 1000000 : 50000000,
+      refusedWrongArtifact: true, refusedExhaustedBudget: true };
+    const check = (fullCompiler, compiledChild = compiled) =>
+      checkApplicationEvidence(entry, { ...output, fullCompiler, compiledChild }, false);
     assert.throws(() => check(undefined), /missing full compiler probe/);
     assert.throws(() => check({ ...output, outputSha256: hashPackageBytes('wrong') }), /output differs/);
     assert.doesNotThrow(() => check(output));
-    if (name === 'self') assert.throws(() => check(refusal));
-    else assert.doesNotThrow(() => check(refusal));
+    if (name === 'child') {
+      assert.throws(() => check(refusal), /must execute/);
+    } else {
+      assert.doesNotThrow(() => check(refusal));
+      assert.throws(() => check(refusal, null), /missing compiled child/);
+      for (const change of [{ outputSha256: hashPackageBytes('wrong') }, { instructionLimit: 80000000 },
+        { refusedWrongArtifact: false }, { refusedExhaustedBudget: false }, { moduleSha256: '' }, { cSha256: '' }]) {
+        assert.throws(() => check(refusal, { ...compiled, ...change }));
+      }
+    }
   }
 });
 

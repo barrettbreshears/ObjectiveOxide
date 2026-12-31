@@ -1,5 +1,84 @@
 import "scalar-vm.oox";
 
+class CompiledStringChild {
+    var buffers: Number;
+
+    msg execute artifact: &String input input: &String source source: &String mode mode: &String limit limit: Number -> String {
+        if String.equals(Config.get("compiler.child.engine"), "native") {
+
+        } else {
+            Runtime.fail("unknown child engine");
+        }
+        let written = File.publishNewBytes("child.input", Bytes.fromUtf8(source));
+        if String.equals(Number.toString(written), "1") {
+
+        } else {
+            Runtime.fail("child input publication failed");
+        }
+        let args = Json.array();
+        [args appendString: "--resource-profile"];
+        [args appendString: "compiler"];
+        [args appendString: "--config"];
+        [args appendString: "compiler.input"];
+        [args appendString: String.concat(input, "")];
+        [args appendString: "--config"];
+        [args appendString: "compiler.mode"];
+        [args appendString: String.concat(mode, "")];
+        [args appendString: "--source"];
+        [args appendString: String.concat(input, "")];
+        [args appendString: "input.oox"];
+        let child = Process.runText("child.compiler", args, "child.work", 170000, 2097152);
+        if [child bool: "timedOut"] {
+            Runtime.fail("child timed out");
+        }
+        if String.equals(Number.toString([child number: "exitCode"]), "0") {
+
+        } else {
+            Runtime.fail("child failed");
+        }
+        if String.equals(Number.toString([child number: "signal"]), "0") {
+
+        } else {
+            Runtime.fail("child signalled");
+        }
+        if String.equals(Number.toString([child number: "cancelledSignal"]), "0") {
+
+        } else {
+            Runtime.fail("child cancelled");
+        }
+        if String.isEmpty([child string: "stderr"]) {
+
+        } else {
+            Runtime.fail("child diagnostics");
+        }
+        let record = [child string: "stdout"];
+        if String.equals(String.firstLine(record), "oox-value 1") {
+
+        } else {
+            Runtime.fail("invalid child result");
+        }
+        record = String.afterFirstLine(record);
+        if String.equals(String.firstLine(record), Bytes.sha256(Bytes.fromUtf8(artifact))) {
+
+        } else {
+            Runtime.fail("child artifact mismatch");
+        }
+        record = String.afterFirstLine(record);
+        let steps = Number.parse(String.firstLine(record));
+        if Number.isPositive(steps) {
+
+        } else {
+            Runtime.fail("invalid child steps");
+        }
+        if Number.isPositive(Number.subtract(steps, limit)) {
+            Runtime.fail("child instruction budget exceeded");
+        }
+        record = String.afterFirstLine(record);
+        self.buffers = Number.parse(String.firstLine(record));
+        return String.afterFirstLine(record);
+    }
+}
+
 fn main() {
     let vm = ScalarVm limit: 1000000;
     [vm stackLimits: 1024 characters: 2097152];
@@ -22,6 +101,14 @@ fn main() {
     [vm setting: "compiler.input" value: "lexer/input.oox"];
     [vm setting: "compiler.mode" value: "lex-value"];
     let artifact = File.read(Config.get("compiler.lexer.artifact"));
+    if Config.has("compiler.child.engine") {
+        let child = CompiledStringChild;
+        let tokens = [child execute: artifact input: "lexer/input.oox" source: source mode: "lex-value" limit: vm.limit];
+        println("");
+        println(String.equals(tokens, expected));
+        println(Number.toString(child.buffers));
+        return;
+    }
     println([vm execute: artifact]);
     let result = Json.parse([vm result]);
     println(String.equals([result string: "value"], expected));

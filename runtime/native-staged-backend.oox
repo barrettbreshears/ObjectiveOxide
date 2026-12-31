@@ -10,7 +10,28 @@ fn main() -> String {
         Runtime.fail("native backend input digest mismatch");
     }
     let backend = NativeC;
+    if Config.has("native.value_limit") {
+        let value = Config.get("native.value_limit");
+        let limit = Number.parseOr(value, 0);
+        if String.equals(Number.toString(limit), value) {
+
+        } else {
+            Runtime.fail("invalid native value budget");
+        }
+        if Number.isPositive(limit) {
+
+        } else {
+            Runtime.fail("invalid native value budget");
+        }
+        backend.valueLimit = limit;
+    }
     let source = [backend lower: bytecode];
+    if Number.isPositive(backend.valueLimit) {
+        if String.startsWith(source, "#define _POSIX_C_SOURCE") {
+            let header = String.concat("#define OOX_VALUE_MODULE \"", String.concat(actual, "\"\n"));
+            source = String.concat(header, source);
+        }
+    }
     println(String.concat(source, ""));
     return source;
 }

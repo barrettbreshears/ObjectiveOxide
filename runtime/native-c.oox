@@ -150,6 +150,8 @@ class NativeC {
 
     var digest: Bool;
 
+    var valueLimit: Number;
+
     init  {
         self.error = "";
         self.names = NativeNameTable;
@@ -176,6 +178,7 @@ class NativeC {
         self.directorySnapshots = false;
         self.sourceDirectories = false;
         self.digest = false;
+        self.valueLimit = 0;
     }
 
     msg not: Bool -> Bool {
@@ -765,7 +768,17 @@ class NativeC {
             [output append: String.concat("K[", String.concat(Number.toString(index), String.concat("]=", String.concat([constantCursor next], ";\n"))))];
             index = Number.add(index, 1);
         }
-        [output append: String.concat("(void)", String.concat(entrySymbol, "(NULL,0); return 0; }\n"))];
+        if Number.isPositive(self.valueLimit) {
+            let ceiling = Number.toString(self.valueLimit);
+            [output append: String.concat("if(instruction_limit>", String.concat(ceiling, String.concat(")instruction_limit=", String.concat(ceiling, ";\n"))))];
+            [output append: String.concat("V result=", String.concat(entrySymbol, "(NULL,0);\n"))];
+            [output append: "if(output_bytes||result.kind!=3)die(\"expected a silent string entry\");\n"];
+            [output append: "char header[160];int n=snprintf(header,sizeof(header),\"oox-value 1\\n%s\\n%llu\\n%lld\\n\",OOX_VALUE_MODULE,(unsigned long long)steps,(long long)buffer_identity);\n"];
+            [output append: "if(n<0||(size_t)n>=sizeof(header)||(size_t)n>output_limit||result.length>output_limit-(size_t)n)die(\"output budget exceeded\");\n"];
+            [output append: "if(fwrite(header,1,n,stdout)!=(size_t)n||(result.length&&fwrite(result.bytes,1,result.length,stdout)!=result.length)||fflush(stdout))die(\"output write failed\");return 0; }\n"];
+        } else {
+            [output append: String.concat("(void)", String.concat(entrySymbol, "(NULL,0); return 0; }\n"))];
+        }
         if String.isEmpty(self.error) {
             let complete = TokenBuffer.new();
             [complete append: [self prelude]];
