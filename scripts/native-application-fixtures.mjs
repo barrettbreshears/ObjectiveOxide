@@ -191,10 +191,13 @@ const fixture = name => read(join(root, 'scripts/fixtures/native-child-' + name)
 function compiledChild(ctx, child, input, expected, label, limit, otherArtifact) {
   const moduleSha256 = hash(read(ctx.compilerArtifact));
   const backend = ctx.built.get('runtime/native-staged-backend.oox').executable;
-  function build(budget) {
-    const code = success(ctx.invoke(backend, [...compiler, ...config('native.input', 'child'),
+  function lower(budget) {
+    return ctx.invoke(backend, [...compiler, ...config('native.input', 'child'),
       ...config('native.expected_sha256', moduleSha256), ...config('native.value_limit', String(budget)),
-      ...source('child', ctx.compilerArtifact)], ctx.cwd));
+      ...source('child', ctx.compilerArtifact)], ctx.cwd);
+  }
+  function build(budget) {
+    const code = success(lower(budget));
     assert.ok(code.toString().startsWith('#define OOX_VALUE_MODULE "' + moduleSha256 + '"\n#define _POSIX_C_SOURCE'));
     const path = file(ctx.cwd, 'value-' + budget + '.c', code);
     const binary = join(ctx.cwd, 'value-' + budget);
@@ -219,7 +222,18 @@ function compiledChild(ctx, child, input, expected, label, limit, otherArtifact)
   }
   const result = verifyApplicationOutput(execute('compiled', binary, ctx.compilerArtifact), expected, label);
   refused(execute('mismatch', binary, otherArtifact), 'child artifact mismatch');
-  refused(execute('limited', build(1).binary, ctx.compilerArtifact), 'child failed');
+  for (const invalid of ['-1', '0', '01', 'invalid', '9223372036854775808']) {
+    refused(lower(invalid), 'invalid native value budget');
+  }
+  const limited = build(1).binary;
+  refused(execute('limited', limited, ctx.compilerArtifact), 'child failed');
+  // The driver reports a generic failure. Replay its exact input to prove
+  // that the child's instruction ceiling caused the refusal.
+  const lexer = ctx.entry === 'runtime/compiler-lexer-driver.oox';
+  const name = lexer ? 'lexer/input.oox' : 'compiler/ooxc.oox';
+  refused(ctx.invoke(limited, [...compiler, ...config('compiler.input', name),
+    ...config('compiler.mode', lexer ? 'lex-value' : 'bytecode-value'), ...source(name, 'input.oox')],
+    join(ctx.cwd, 'limited')), 'instruction budget exceeded');
   return { ...result, moduleSha256, cSha256, instructionLimit: limit,
     refusedWrongArtifact: true, refusedExhaustedBudget: true };
 }
