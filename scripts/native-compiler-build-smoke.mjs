@@ -18,7 +18,7 @@ function invoke(command, args) {
 }
 function run(command, args) {
   const result = invoke(command, args);
-  assert.equal(result.status, 0, result.stderr.toString()); assert.equal(result.stderr.length, 0);
+  assert.equal(result.status, 0, result.stderr.toString()); assert.equal(result.stderr.length, 0, result.stderr.toString());
   return result.stdout;
 }
 let cases = 0;
@@ -39,7 +39,11 @@ int main(int argc,char **argv){
  FILE *f=fopen("cc-ran","w");if(!f)return 2;fclose(f);
  f=fopen("cc-argv","w");if(!f)return 2;
  for(int i=1;i<argc;i++)fprintf(f,"%s\\n",argv[i]);fclose(f);
- char mode[32]={0};f=fopen("cc-mode","r");if(f){fgets(mode,sizeof(mode),f);fclose(f);}
+ char mode[32]={0};f=fopen("cc-mode","r");
+ if(f){
+  if(!fgets(mode,sizeof(mode),f)&&!feof(f)){fclose(f);return 2;}
+  fclose(f);
+ }
  if(!strcmp(mode,"diagnostic")){fputs("warning",stderr);return 0;}
  if(!strcmp(mode,"output")){puts("unexpected");return 0;}
  if(!strcmp(mode,"signal")){raise(SIGTERM);return 1;}

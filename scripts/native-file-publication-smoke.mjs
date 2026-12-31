@@ -175,7 +175,9 @@ try {
     assert.equal(readFileSync(destination, 'utf8'), 'old');
     assert.equal(readFileSync(join(scratch, collisionName), 'utf8'), 'collision sentinel');
     rmSync(join(scratch, collisionName)); cleanTemporary(); faultCases++;
-    let closeFailure = replaceOnce(simple, 'int fd=pub_fd;if(close(fd))die("publication descriptor cleanup failed");pub_fd=-1;if(!output_regular', 'int fd=pub_fd;if(test_close(fd))die("publication descriptor cleanup failed");pub_fd=-1;if(!output_regular');
+    // Inject the close after fsync, leaving the separate pub_abort cleanup path intact.
+    const syncedClose = 'if(fsync(pub_fd)){pub_abort();return val(1,-1);}int fd=pub_fd;if(close(fd))';
+    let closeFailure = replaceOnce(simple, syncedClose, syncedClose.replace('close(fd)', 'test_close(fd)'));
     closeFailure = replaceOnce(closeFailure, 'static V file_publish_bytes(V key,V body,int executable)', 'static int test_close(int fd){(void)close(fd);errno=EIO;return -1;}\nstatic V file_publish_bytes(V key,V body,int executable)');
     binary = build(closeFailure, sanitized); denied(binary, grants, 'publication descriptor cleanup failed');
     assert.equal(readFileSync(destination, 'utf8'), 'old'); cleanTemporary(); faultCases++;
