@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter, once } from 'node:events';
 import { createConnection, createServer } from 'node:net';
-import { checkKernelResources, checkLatencyEvidence, parseSoakOptions, readSoakResponse, requireSilentSoakPeer, summarizeLatencyTail } from './native-service-soak.mjs';
+import { checkKernelResources, checkLatencyEvidence, parseSoakOptions, readSoakResponse, requireSilentSoakPeer, runSoakPhase, summarizeLatencyTail } from './native-service-soak.mjs';
 
 test('silent soak peer guard permits empty data and detaches when the peer closes', () => {
   const socket = responseSocket();
@@ -98,6 +98,20 @@ test('soak response reader refuses errors, missing EOF and stalled peers then pe
   const socket = responseSocket(), response = readSoakResponse(socket, 4);
   socket.emit('data', Buffer.from('ok')); socket.emit('end');
   assert.equal(await response, 'ok');
+});
+test('soak phase identifies the failing batch and preserves the original socket reset', async () => {
+  const socket = responseSocket();
+  const reset = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+  const phase = runSoakPhase('queued slow-client batch 17', () => readSoakResponse(socket, 4));
+  socket.emit('error', reset);
+  await assert.rejects(phase, error => {
+    assert.equal(error.message, 'service soak failed during queued slow-client batch 17');
+    assert.equal(error.cause, reset);
+    return true;
+  });
+  assert.equal(socket.destroyed, true);
+  const report = { responseBytes: 0 };
+  assert.equal(await runSoakPhase('queued shutdown', async () => report), report);
 });
 test('soak response reader rejects invalid budgets before attaching listeners', () => {
   for (const limit of [-1, 65537, 0.5, NaN, Infinity, '4', null]) {

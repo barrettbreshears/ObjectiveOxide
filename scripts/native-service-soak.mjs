@@ -222,6 +222,10 @@ export function checkLatencyEvidence(report) {
     }
   }
 }
+export async function runSoakPhase(phase, operation) {
+  try { return await operation(); }
+  catch (cause) { throw new Error(`service soak failed during ${phase}`, { cause }); }
+}
 export async function runRequestBatch(count, concurrency, exchange) {
   assert.ok(Number.isSafeInteger(count) && count > 0 && count <= 4096);
   assert.ok(Number.isSafeInteger(concurrency) && concurrency > 0 && concurrency <= 32);
@@ -409,6 +413,8 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
         assert.equal(received, expected, 'wire mismatch at request ' + requests);
         latencies[caseIndex].push(latencyMs);
         requests++;
+      } catch (cause) {
+        throw new Error(`request ${i + 1} in batch failed`, { cause });
       } finally { socket.destroy(); sockets.delete(socket); }
     });
     const sample = () => ({ requests, rssKiB: parseRss(run(process.platform === 'darwin' ? '/bin/ps' : '/usr/bin/ps', ['-o', 'rss=', '-p', String(servicePid)]).toString()),
@@ -442,7 +448,10 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
         await delay(200);
         healthy = batch(time => { queuedAtMs ??= time - started; })
           .then(() => { healthyClosedMs = performance.now() - started; return {}; }, error => ({ error }));
-        for (const peer of peers) { const result = await peer.finished; if (result.error) throw result.error; }
+        for (const [index, peer] of peers.entries()) {
+          const result = await peer.finished;
+          if (result.error) throw new Error(`queued slow peer ${index + 1} failed`, { cause: result.error });
+        }
         const result = await healthy;
         if (result.error) throw result.error;
         queuedSlowRounds.push({ batch: batchIndex, queuedAtMs, healthyClosedMs, healthyRequests: requests - before,
@@ -494,13 +503,16 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
       }
     };
     const started = performance.now();
-    await batch();
+    await runSoakPhase('warmup', batch);
     const samples = [sample()];
     for (let i = 0; i < workload.batches; i++) {
       await delay(workload.pauseMs);
-      if (queuedSlowClients && i % queuedSlowWorkload.batchStride === 0) await queuedSlowBatch(i + 1);
-      else if (slowClients && !queuedSlowClients && i % 2 === 0) await slowBatch(i + 1);
-      else await batch();
+      const batchIndex = i + 1;
+      if (queuedSlowClients && i % queuedSlowWorkload.batchStride === 0) {
+        await runSoakPhase(`queued slow-client batch ${batchIndex}`, () => queuedSlowBatch(batchIndex));
+      } else if (slowClients && !queuedSlowClients && i % 2 === 0) {
+        await runSoakPhase(`slow-client batch ${batchIndex}`, () => slowBatch(batchIndex));
+      } else await runSoakPhase(`request batch ${batchIndex}`, batch);
       samples.push(sample());
     }
     checkSamples(samples, descriptorLimit);
@@ -520,7 +532,7 @@ export async function verifyServiceSoak(imageDirectory, { concurrent = false, sl
       .map((name, index) => [name, latencies[index]]));
     let shutdownEvidence;
     const shutdownStarted = performance.now();
-    if (queuedShutdown) shutdownEvidence = await stopWithQueuedClients(port, child);
+    if (queuedShutdown) shutdownEvidence = await runSoakPhase('queued shutdown', () => stopWithQueuedClients(port, child));
     else assert.equal(child.kill('SIGTERM'), true);
     assert.deepEqual(await closed, { status: 0, signal: null });
     const kernelResources = peakResources ? checkKernelResources(stderr) : undefined;
