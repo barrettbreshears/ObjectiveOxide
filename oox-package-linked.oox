@@ -74,9 +74,7 @@ class NativePackageLinked {
         }
         let imported = [admission object: "inventory"];
         let orders = [imported object: "scopeOrder"];
-        let source = NativePackageSources;
-        let declaration = [source declarations: text];
-        let graph = [declaration object: "graph"];
+        let graph = imports.graph;
         let sets = SourceCursor.new([graph array: "typecheckSets"]);
         [sets next];
         let syntax = JsonSyntaxParser characters: 1048576 items: 16384 depth: 8;
