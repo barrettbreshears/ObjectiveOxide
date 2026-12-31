@@ -23507,12 +23507,12 @@ fn main() {
         let mut expected: Vec<String> = Vec::new();
         for metadata in ["import lib.oox\n", "constant string \"\\u00e9\\n\\u0000\"\n", "debug main source.oox 1\n", "class Empty\nend_class\n", ""] {
             let module = format!("oox-bytecode 1\nmodule test\n{metadata}entry main\nfn main\nend");
-            driver.push_str(&format!("println([vm execute: {}]); println(Number.toString(vm.programRecords)); println(Number.toString(vm.programCharacters)); println(String.concat(vm.constants, String.concat(vm.functions, String.concat(vm.classes, String.concat(vm.imports, vm.debugLocations)))));", serde_json::to_string(&module).unwrap()));
-            expected.extend(["runtime-error\nscalar program character budget exceeded".into(), "0".into(), "0".into(), "".into()]);
+            driver.push_str(&format!("println([vm execute: {}]); println(Number.toString(vm.programRecords)); println(Number.toString(vm.programCharacters)); println([vm.constants encode]); println([vm.functions encode]); println(String.concat(vm.classes, String.concat(vm.imports, vm.debugLocations)));", serde_json::to_string(&module).unwrap()));
+            expected.extend(["runtime-error\nscalar program character budget exceeded".into(), "0".into(), "0".into(), "{}".into(), "{}".into(), "".into()]);
         }
         let invalid = "oox-bytecode 1\nmodule test\nentry main\nfn main\njump missing\nend";
-        driver.push_str(&format!("[vm programLimits: 10 input: 4096 characters: 4096]; println([vm execute: {}]); println(vm.functions); println(Number.toString(vm.programRecords)); }}", serde_json::to_string(invalid).unwrap()));
-        expected.extend(["runtime-error\nunknown scalar label: missing".into(), "".into(), "0".into()]);
+        driver.push_str(&format!("[vm programLimits: 10 input: 4096 characters: 4096]; println([vm execute: {}]); println([vm.functions encode]); println(Number.toString(vm.programRecords)); }}", serde_json::to_string(invalid).unwrap()));
+        expected.extend(["runtime-error\nunknown scalar label: missing".into(), "{}".into(), "0".into()]);
         program.items.extend(Parser::new(&driver).unwrap().parse_program().unwrap().items);
         typecheck_program(&program).unwrap();
         let mut source = Runtime::new(&program);
@@ -23522,39 +23522,40 @@ fn main() {
     }
 
     #[test]
-    fn scalar_function_cache_is_bounded_and_cleared_between_modules() {
+    fn scalar_function_index_is_bounded_and_cleared_between_modules() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
         let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
         let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(1000)]).unwrap();
-        let records: Vec<String> = (0..32).map(|index| serde_json::json!({"name": format!("f{index}"), "code": "", "parameters": "", "labels": "", "size": 0}).to_string()).collect();
-        let declarations = records.iter().enumerate().map(|(index, record)| format!("f{index}\n{record}\n")).collect::<String>();
-        vm.set_bytecode_object_field(receiver.clone(), "functions", BytecodeValue::String(declarations)).unwrap();
-        let before = vm.instruction_steps;
-        let expected = BytecodeValue::String(records[31].clone());
-        assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String("f31".into())]).unwrap(), expected);
-        let cold = vm.instruction_steps - before;
-        let before = vm.instruction_steps;
-        assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String("f31".into())]).unwrap(), expected);
-        let hot = vm.instruction_steps - before;
-        assert!(hot * 2 < cold, "cached {hot} steps versus uncached {cold}");
-        for index in 0..20 {
-            assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String(format!("f{index}"))]).unwrap(), BytecodeValue::String(records[index].clone()));
+        let functions = (0..32).map(|index| format!("fn f{index}\nend\n")).collect::<String>();
+        let module = format!("oox-bytecode 1\nmodule index\nentry main\n{functions}fn main\nend");
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module.clone())]).unwrap(), BytecodeValue::String("".into()));
+        let mut lookup_steps = None;
+        for index in (0..32).chain([0, 31]) {
+            let name = format!("f{index}");
+            let expected = serde_json::json!({"name": name, "code": "", "parameters": "", "labels": "", "size": 0});
+            let before = vm.instruction_steps;
+            let record = vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String(name)]).unwrap();
+            assert_eq!(record, BytecodeValue::String(expected.to_string()));
+            let steps = vm.instruction_steps - before;
+            assert_eq!(steps, *lookup_steps.get_or_insert(steps));
         }
-        let cached = vm.bytecode_object_field(receiver.clone(), "functionCache").unwrap();
-        let BytecodeValue::String(text) = &cached else { unreachable!() };
-        assert_eq!(text.lines().count(), 32);
-        assert_eq!(text.lines().next(), Some("f19"));
-        assert!(!text.lines().step_by(2).any(|name| name == "f31" || name == "f0"));
         assert_eq!(vm.send_bytecode_message(receiver.clone(), "functionRecord:", vec![BytecodeValue::String("missing".into())]).unwrap(), BytecodeValue::String("".into()));
-        assert_eq!(vm.bytecode_object_field(receiver.clone(), "functionCache").unwrap(), cached);
+        let BytecodeValue::Json(index) = vm.bytecode_object_field(receiver.clone(), "functions").unwrap() else { unreachable!() };
+        assert_eq!(index.borrow().as_object().unwrap().len(), 33);
+        vm.set_bytecode_object_field(receiver.clone(), "maxProgramRecords", BytecodeValue::Number(16)).unwrap();
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module)]).unwrap(),
+            BytecodeValue::String("runtime-error\nscalar program record budget exceeded".into()));
+        let BytecodeValue::Json(index) = vm.bytecode_object_field(receiver.clone(), "functions").unwrap() else { unreachable!() };
+        assert_eq!(index.borrow().as_object().unwrap().len(), 16);
+        assert!(index.borrow().get("f15").is_some());
+        assert!(index.borrow().get("f16").is_none());
         for value in ["first", "second"] {
-            let module = format!("oox-bytecode 1\nmodule cache\nentry main\nfn main\npush_string \"{value}\"\ncall println 1\npop\nend");
+            let module = format!("oox-bytecode 1\nmodule index\nentry main\nfn main\npush_string \"{value}\"\ncall println 1\npop\nend");
             assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module)]).unwrap(), BytecodeValue::String(format!("{value}\n")));
-            let BytecodeValue::String(text) = vm.bytecode_object_field(receiver.clone(), "functionCache").unwrap() else { unreachable!() };
-            assert_eq!(text.lines().count(), 2);
-            assert!(text.contains(value));
-            assert!(!text.contains("f19"));
+            let BytecodeValue::Json(index) = vm.bytecode_object_field(receiver.clone(), "functions").unwrap() else { unreachable!() };
+            assert_eq!(index.borrow().as_object().unwrap().len(), 1);
+            assert!(index.borrow()["main"].as_str().unwrap().contains(value));
         }
     }
 
@@ -23564,8 +23565,9 @@ fn main() {
         let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
         let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
         let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(1000)]).unwrap();
-        let constants = (0..2048).map(|index| format!("{{\"kind\":\"number\",\"value\":{index}}}\n")).collect::<String>();
-        vm.set_bytecode_object_field(receiver.clone(), "constants", BytecodeValue::String(constants)).unwrap();
+        let constants = (0..2048).map(|index| format!("constant number {index}\n")).collect::<String>();
+        let module = format!("oox-bytecode 1\nmodule constants\n{constants}entry main\nfn main\nend");
+        assert_eq!(vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(module)]).unwrap(), BytecodeValue::String("".into()));
         let before = vm.instruction_steps;
         assert_eq!(vm.send_bytecode_message(receiver.clone(), "constant:", vec![BytecodeValue::Number(0)]).unwrap(), BytecodeValue::String("{\"kind\":\"number\",\"value\":0}".into()));
         let first = vm.instruction_steps - before;
@@ -27578,7 +27580,7 @@ fn main() { let vm = ScalarVm limit: 100; let context = Json.object();
 
     #[test]
     fn string_settings_enforce_exact_framed_budgets_and_clone_independence() {
-        for (key, value, characters) in [("a", "b", 8), ("", "", 6), ("\n", "x", 9), ("\0", "x", 13), ("\"", "\\", 10), ("a", "\u{1f600}", 8)] {
+        for (key, value, characters) in [("a", "b", 8), ("", "", 6), ("\n", "x", 9), ("\0", "x", 13), ("\"", "\\", 10), ("a", "\u{1f600}", 8), ("abc", "é\\def", 15)] {
             let driver = format!("fn main() {{ let settings = StringSettings bindings: 1 characters: {characters}; {} {} println([settings set: key value: value]); println([settings get: key]); println(settings.characters); println([settings set: key value: String.concat(value, \"x\")]); println([settings get: key]); let copy = [settings clone]; println([copy diagnostic]); println([copy set: key value: \"\"]); println([settings get: key]); println([copy get: key]); }}", json_syntax_input_setup(key).replace("input", "key"), json_syntax_input_setup(value).replace("input", "value"));
             let output = run_settings_driver(&driver);
             assert_eq!(output, vec!["".into(), value.into(), characters.to_string(), "settings character budget exceeded".into(), value.into(), "".into(), "".into(), value.into(), "".into()]);
@@ -33823,6 +33825,45 @@ fn main() {
             assert!(!output[1].is_empty(), "{literal:?}");
             assert_eq!(output[2..], ["\"ok\"", ""], "{literal:?}");
         }
+    }
+
+    #[test]
+    fn oox_json_string_codec_batches_plain_runs_without_changing_limits_or_cursor_position() {
+        let output = run_json_string_codec_driver(r#"
+            fn main() {
+                let text = "a";
+                let rounds = 16;
+                while Number.isPositive(rounds) {
+                    text = String.concat(text, text);
+                    rounds = Number.subtract(rounds, 1);
+                }
+                let quoted = String.concat("\"", String.concat(text, "\""));
+                let codec = JsonStringCodec characters: 65538;
+                println(String.equals([codec quote: text], quoted));
+                println(codec.characters);
+                println(String.equals([codec decode: quoted], text));
+                println(codec.characters);
+                let small = JsonStringCodec characters: 3;
+                println([small quote: text]);
+                println([small diagnostic]);
+                println(small.characters);
+                println([small decode: quoted]);
+                println([small diagnostic]);
+                println(small.characters);
+                let cursor = SourceCursor.new("\"abc\"tail");
+                println([small read: cursor]);
+                println([small diagnostic]);
+                println([cursor position]);
+                println([cursor peek]);
+                println([small decode: "\"z\""]);
+                println([small diagnostic]);
+            }
+        "#);
+        let exceeded = "scalar JSON string character budget exceeded";
+        assert_eq!(output, [
+            "true", "65538", "true", "65538", "", exceeded, "4", "", exceeded, "4",
+            "", exceeded, "3", "c", "z", "",
+        ]);
     }
 
     #[test]

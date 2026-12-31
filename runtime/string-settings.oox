@@ -64,6 +64,7 @@ class StringSettings {
             self.error = "settings character budget exceeded";
             return self.error;
         }
+        let keySize = codec.characters;
         let encoded = [codec quote: value];
         if [self not: String.isEmpty([codec diagnostic])] {
             self.error = "settings character budget exceeded";
@@ -88,7 +89,7 @@ class StringSettings {
             self.error = "settings binding budget exceeded";
             return self.error;
         }
-        let size = Number.add(Number.add([self size: key], [self size: encoded]), 2);
+        let size = Number.add(Number.add(keySize, codec.characters), 2);
         let characters = Number.add(Number.subtract(self.characters, oldSize), size);
         if Number.isPositive(Number.subtract(characters, self.maxCharacters)) {
             self.error = "settings character budget exceeded";
