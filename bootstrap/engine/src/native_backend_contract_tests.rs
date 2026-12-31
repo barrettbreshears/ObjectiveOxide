@@ -90,6 +90,120 @@ fn pipeline_source_diagnostics_are_canonical_bounded_and_path_confined() {
         format!("{syntax}\n"),
         Some("src/lib.oox:2:3: unexpected character `@`"),
     ));
+    let missing = serde_json::json!({
+        "message": "missing import", "path": "main.oox", "token": "missing.oox"
+    });
+    let boundary = serde_json::json!({
+        "message": "import outside boundary", "path": "main.oox", "token": "../outside.oox"
+    });
+    let nested_missing = serde_json::json!({
+        "message": "missing import", "path": "src/lib.oox", "token": "sub/missing.oox"
+    });
+    let nested_boundary = serde_json::json!({
+        "message": "import outside boundary", "path": "main.oox", "token": "../lib/extra.oox"
+    });
+    let utf8 = serde_json::json!({
+        "length": 1, "message": "invalid UTF-8", "offset": 0, "path": "main.oox"
+    });
+    for (report, expected) in [
+        (&missing, "main.oox: missing import `missing.oox`"),
+        (
+            &boundary,
+            "main.oox: import `../outside.oox` is not declared in this package boundary",
+        ),
+        (
+            &nested_missing,
+            "src/lib.oox: missing import `sub/missing.oox`",
+        ),
+        (
+            &nested_boundary,
+            "main.oox: import `../lib/extra.oox` is not declared in this package boundary",
+        ),
+        (
+            &utf8,
+            "main.oox: invalid utf-8 sequence of 1 bytes from index 0",
+        ),
+    ] {
+        cases.push((format!("{report}\n"), Some(expected)));
+    }
+    for (base, field) in [
+        (&missing, "token"),
+        (&boundary, "path"),
+        (&utf8, "length"),
+        (&utf8, "offset"),
+    ] {
+        let mut invalid = base.clone();
+        invalid.as_object_mut().unwrap().remove(field);
+        cases.push((format!("{invalid}\n"), None));
+    }
+    for (base, field, value) in [
+        (&missing, "path", serde_json::json!("../private-canary")),
+        (&missing, "token", serde_json::json!("/private-canary")),
+        (&missing, "token", serde_json::json!("../private-canary")),
+        (&missing, "token", serde_json::json!("a/../private-canary")),
+        (&missing, "token", serde_json::json!("a`private-canary")),
+        (&missing, "line", serde_json::json!(1)),
+        (&boundary, "path", serde_json::json!("src/main.oox")),
+        (&boundary, "token", serde_json::json!("private-canary")),
+        (&boundary, "token", serde_json::json!("../")),
+        (
+            &boundary,
+            "token",
+            serde_json::json!("../../private-canary"),
+        ),
+        (&boundary, "token", serde_json::json!("..//private-canary")),
+        (
+            &boundary,
+            "token",
+            serde_json::json!("../a/../private-canary"),
+        ),
+        (&boundary, "token", serde_json::json!("../a`private-canary")),
+        (&boundary, "offset", serde_json::json!(0)),
+        (&utf8, "token", serde_json::json!("private-canary")),
+        (&utf8, "path", serde_json::json!("/private-canary")),
+        (&utf8, "length", serde_json::json!("1")),
+        (&utf8, "offset", serde_json::json!("0")),
+    ] {
+        let mut invalid = base.clone();
+        invalid[field] = value;
+        cases.push((format!("{invalid}\n"), None));
+    }
+    for (length, offset, expected) in [
+        (
+            0,
+            4_194_303,
+            Some("main.oox: incomplete utf-8 byte sequence from index 4194303"),
+        ),
+        (
+            1,
+            4_194_303,
+            Some("main.oox: invalid utf-8 sequence of 1 bytes from index 4194303"),
+        ),
+        (
+            2,
+            4_194_301,
+            Some("main.oox: invalid utf-8 sequence of 2 bytes from index 4194301"),
+        ),
+        (
+            3,
+            4_194_300,
+            Some("main.oox: invalid utf-8 sequence of 3 bytes from index 4194300"),
+        ),
+        (0, 4_194_304, None),
+        (1, 4_194_304, None),
+        (2, 4_194_302, None),
+        (2, 4_194_303, None),
+        (3, 4_194_301, None),
+        (3, 4_194_302, None),
+        (4, 0, None),
+        (-1, 0, None),
+        (1, -1, None),
+    ] {
+        let mut report = utf8.clone();
+        report["length"] = length.into();
+        report["offset"] = offset.into();
+        cases.push((format!("{report}\n"), expected));
+    }
     for (report, expected) in cases {
         let settings = HashMap::from([("report".into(), report)]);
         let mut runtime = Runtime::with_options(

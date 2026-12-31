@@ -2,8 +2,9 @@
 
 `oox-source-collector.oox` supplies a native-only filesystem collector using
 `NativeImportGraph`, `SourcePath`, `SourceSyntax` and descriptor-bound
-`Directory.captureSourceBounded`. It does not use a Rust filesystem or parser
-fallback. `oox-captured-compiler.oox` is an additive compiler entry that consumes
+`Directory.captureSourceBounded`. With capture diagnostics enabled, it calls
+[`Directory.tryCaptureSourceBounded`](native-c-backend.md#descriptor-bound-source-capture)
+under the same grant. `oox-captured-compiler.oox` is an additive compiler entry that consumes
 this collection for tokens and debug input. The default host and existing native
 entry have not been migrated to it.
 
@@ -114,18 +115,32 @@ receipt. It writes `oox-source-diagnostic 1`, LF, one canonical JSON object
 and a final LF. The worker completes with empty stderr and publishes none
 of the lexical, discovery or debug files. A syntax report contains the
 logical `path`, positive `line` and `column`, fixed `message` and `token`.
-Only an unexpected scalar or an overflowing decimal of up to 128 digits
-can supply token text. Longer integers retain the location and reason.
+For syntax errors, only an unexpected scalar or an overflowing decimal of up
+to 128 digits can supply token text. Longer integers retain the location and reason.
 A cycle report contains only `path` and `message`. Its path identifies the
 source already active on the import stack.
+
+For a missing import the report names the logical importer in `path` and
+the decoded import spelling in `token`. The collector saves both at the
+resolution step so a missing child of `dir/lib.oox` reports the spelling
+used in that file. A root-level importer may also report a refused path
+with a single leading `../` and a valid relative suffix. The collector
+never looks up that path. Both import reports disallow backticks in the
+spelling. Missing entry files and other unsafe paths stay generic.
+
+An invalid UTF-8 report names the affected source and contains `offset`
+and `length`. The offset counts bytes from zero. A zero length identifies
+an incomplete sequence at EOF. Other lengths range from one to three.
+The pipeline checks that the affected bytes fit the 4 MiB source limit.
+The provider checks the allowance and file stability before decoding.
 
 The pipeline validates the child status and output before interpreting a
 report. It requires unique keys, the exact canonical encoding, a safe
 relative path and a known message with the corresponding token shape.
 It then exits with status 1 and a single `native-error` diagnostic on
 stderr. It never publishes a capture receipt or starts the body compiler
-for these refusals. Arbitrary worker stderr, process failures and filesystem
-refusals still produce a generic stage error. Successful captures use the
+for these refusals. Arbitrary worker stderr, process failures, symlinks and
+other I/O errors still produce a generic stage error. Successful captures use the
 unchanged receipt protocol below.
 
 ## Preparation Handoff
@@ -139,7 +154,9 @@ independent `CapturedBytecodeCompiler` in `oox-captured-bytecode.oox` performs
 body validation/emission without importing a collector or raw grammar parser,
 and without reopening source files.
 
-The body compiler collects class and protocol names before checking declared
+The body compiler checks top-level function, class and protocol names for
+duplicates after the collector removes imported entry points. Separate
+classes may use the same message name. It collects class and protocol names before checking declared
 types, including nested `Result` and `Job` arguments. It checks claimed
 protocols against declaration metadata, tracks lexical locals during emission
 and validates named calls against the captured graph before publishing the

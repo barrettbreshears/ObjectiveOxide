@@ -1112,6 +1112,21 @@ int main(int argc,char **argv){
 
 const BOUNDED_SOURCE: &str = r#"
 fn main() {
+    if String.equals(Config.get("mode"), "report") {
+        let result = Directory.tryCaptureSourceBounded(Config.get("root"), Config.get("path"), Number.parse(Config.get("allowance")));
+        println([result encode]);
+        return;
+    }
+    if String.equals(Config.get("mode"), "failed-bytes") {
+        let bad = Directory.tryCaptureSourceBounded("project", "invalid", 1);
+    }
+    if String.equals(Config.get("mode"), "failed-reads") {
+        let i = 0;
+        while Number.isPositive(Number.subtract(4096, i)) {
+            let absent = Directory.tryCaptureSourceBounded("project", "absent", 1);
+            i = Number.add(i, 1);
+        }
+    }
     if String.equals(Config.get("mode"), "remaining") {
         let first = Directory.captureSourceBounded("project", "almost", 8388608);
     }
@@ -1126,13 +1141,21 @@ fn main() {
 
 #[test]
 fn native_source_directory_bounded_is_typed_and_refuses_rust_fallback() {
+    for operation in ["captureSourceBounded", "tryCaptureSourceBounded"] {
+        check_bounded_source_operation(operation);
+    }
+}
+
+fn check_bounded_source_operation(operation: &str) {
     let fixture = Fixture::new();
     let compiler = Parser::new(include_str!("../../../compiler/ooxc.oox"))
         .unwrap()
         .parse_program()
         .unwrap();
-    let parsed = Parser::new("fn main() { let source = Directory.captureSourceBounded(\"project\", \"file.oox\", 1); println([source number: \"bytes\"]); }")
-        .unwrap().parse_program().unwrap();
+    let valid = format!(
+        r#"fn main() {{ let source = Directory.{operation}("project", "file.oox", 1); println([source number: "bytes"]); }}"#
+    );
+    let parsed = Parser::new(&valid).unwrap().parse_program().unwrap();
     typecheck_program(&parsed).unwrap();
     assert!(Runtime::new(&parsed)
         .run_main()
@@ -1156,6 +1179,7 @@ fn native_source_directory_bounded_is_typed_and_refuses_rust_fallback() {
         "Directory.captureSourceBounded(\"x\", \"y\", true)",
         "String.concat(Directory.captureSourceBounded(\"x\", \"y\", 1), \"\")",
     ] {
+        let expression = expression.replace("captureSourceBounded", operation);
         let source = format!("fn main() {{ {expression}; }}");
         let program = Parser::new(&source).unwrap().parse_program().unwrap();
         assert!(typecheck_program(&program).is_err(), "{expression}");
@@ -1310,6 +1334,63 @@ fn native_source_directory_bounded_enforces_byte_allowances_and_remaining_budget
                     &args("project", "invalid", 1, "measure"),
                     Err("invalid UTF-8"),
                 );
+                for (path, expected) in [
+                    ("absent", "{\"missing\":true}\n"),
+                    ("absent/child", "{\"missing\":true}\n"),
+                    ("invalid", "{\"invalidUtf8\":0,\"length\":1}\n"),
+                ] {
+                    run(
+                        &binary,
+                        directory,
+                        &args("project", path, 1, "report"),
+                        Ok(expected.as_bytes()),
+                    );
+                }
+                for (key, path, allowance, mode, error) in [
+                    (
+                        "project",
+                        "invalid",
+                        0,
+                        "report",
+                        "source grant byte limit exceeded",
+                    ),
+                    (
+                        "project",
+                        "link",
+                        100,
+                        "report",
+                        "source directory entry open failed",
+                    ),
+                    ("project", "../outside", 100, "report", "unsafe source path"),
+                    (
+                        "missing",
+                        "absent",
+                        1,
+                        "report",
+                        "source directory not granted",
+                    ),
+                    (
+                        "project",
+                        "maximum",
+                        8388608,
+                        "failed-bytes",
+                        "source grant byte limit exceeded",
+                    ),
+                    (
+                        "project",
+                        "empty",
+                        0,
+                        "failed-reads",
+                        "source directory capture limit exceeded",
+                    ),
+                ] {
+                    run(
+                        &binary,
+                        directory,
+                        &args(key, path, allowance, mode),
+                        Err(error),
+                    );
+                }
                 eprintln!("bounded source allowances sanitized={sanitized} passed");
             }
         })

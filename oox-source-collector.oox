@@ -102,6 +102,17 @@ class NativeSourceCollector {
         return Json.object();
     }
 
+    msg importDiagnostic message: &String path path: &String requested requested: &String {
+        if String.contains(requested, "`") {
+            return;
+        }
+        let report = Json.object();
+        [report setString: "path" value: path];
+        [report setString: "message" value: message];
+        [report setString: "token" value: requested];
+        self.sourceDiagnostic = [report encode];
+    }
+
     msg collect root: &String entry entry: &String depth depth: Number sources sources: Number sourceBytes sourceBytes: Number totalBytes totalBytes: Number -> Json {
         self.error = "";
         self.sourceDiagnostic = "";
@@ -154,6 +165,8 @@ class NativeSourceCollector {
         let graph = nativeImportGraphNew(identity, depth, sources, sourceBytes, totalBytes);
         let syntax = SourceSyntax;
         let empty = TokenBuffer.new();
+        let importer = "";
+        let spelling = "";
         while String.isEmpty(self.error) {
             let action = graph.action;
             if String.equals(action, "done") {
@@ -181,7 +194,29 @@ class NativeSourceCollector {
                 if Number.isPositive(Number.subtract(allowance, sourceBytes)) {
                     allowance = sourceBytes;
                 }
-                let snapshot = Directory.captureSourceBounded(String.concat(root, ""), String.concat(path, ""), allowance);
+                let snapshot = Json.object();
+                if self.reportErrors {
+                    snapshot = Directory.tryCaptureSourceBounded(String.concat(root, ""), String.concat(path, ""), allowance);
+                    if [snapshot has: "missing"] {
+                        self.error = "source directory entry open failed";
+                        if [self not: String.isEmpty(importer)] {
+                            [self importDiagnostic: "missing import" path: importer requested: spelling];
+                        }
+                        return Json.array();
+                    }
+                    if [snapshot has: "invalidUtf8"] {
+                        self.error = "invalid UTF-8 grant";
+                        let refusal = Json.object();
+                        [refusal setString: "path" value: path];
+                        [refusal setString: "message" value: "invalid UTF-8"];
+                        [refusal setNumber: "offset" value: [snapshot number: "invalidUtf8"]];
+                        [refusal setNumber: "length" value: [snapshot number: "length"]];
+                        self.sourceDiagnostic = [refusal encode];
+                        return Json.array();
+                    }
+                } else {
+                    snapshot = Directory.captureSourceBounded(String.concat(root, ""), String.concat(path, ""), allowance);
+                }
                 let text = [snapshot string: "text"];
                 self.error = [syntax validateSource: text];
                 if [self not: String.isEmpty(self.error)] {
@@ -201,6 +236,11 @@ class NativeSourceCollector {
                     let requested = graph.requested;
                     self.error = [validator validate: requested];
                     if [self not: String.isEmpty(self.error)] {
+                        if self.reportErrors {
+                            if [validator parentImport: path requested: requested] {
+                                [self importDiagnostic: "import outside boundary" path: path requested: requested];
+                            }
+                        }
                         return Json.array();
                     }
                     let resolved = String.concat([self parent: path], requested);
@@ -209,6 +249,10 @@ class NativeSourceCollector {
                         return Json.array();
                     }
                     let next = [self identify: resolved];
+                    if self.reportErrors {
+                        importer = String.concat(path, "");
+                        spelling = String.concat(requested, "");
+                    }
                     [graph advance: "resolve" identity: next bytes: 0 imports: empty];
                 } else {
                     if String.equals(action, "emit") {

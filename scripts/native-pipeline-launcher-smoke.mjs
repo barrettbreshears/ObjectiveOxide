@@ -63,8 +63,22 @@ try {
  const escape = invoke(['bytecode', invalid]);
  assert.equal(escape.status, 1);
  assert.equal(escape.stdout.length, 0);
- assert.equal(escape.stderr.toString(), 'native-error: compiler pipeline stage failed: capture\n');
+ assert.equal(escape.stderr.toString(), 'native-error: broken.oox: import `../library.oox` is not declared in this package boundary\n');
  checks++;
+ for (const [input, expected] of [
+   ['import "missing/sub.oox"; fn bad() {}', 'missing import `missing/sub.oox`'],
+   [Buffer.from([0x2f, 0x2f, 0xe2, 0x82, 0x41]), 'invalid utf-8 sequence of 2 bytes from index 2'],
+   [Buffer.from([0x2f, 0x2f, 0xf0, 0x90]), 'incomplete utf-8 byte sequence from index 2'],
+ ]) {
+   fs.writeFileSync(invalid, 'import "bad.oox"; fn main() {}');
+   fs.writeFileSync(join(project, 'nested', 'bad.oox'), input);
+   const refusal = invoke([...prefix, 'build', invalid, badBuild]);
+   assert.equal(refusal.status, 1);
+   assert.equal(refusal.stdout.length, 0);
+   assert.equal(refusal.stderr.toString(), 'native-error: nested/bad.oox: ' + expected + '\n');
+   assert.ok(!fs.existsSync(badBuild));
+   checks++;
+ }
  fs.writeFileSync(invalid, `fn main() { println(${'9'.repeat(129)}); }`);
  const longInteger = invoke([...prefix, 'bytecode', invalid]);
  assert.equal(longInteger.status, 1);

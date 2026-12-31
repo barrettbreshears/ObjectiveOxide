@@ -1,5 +1,5 @@
-// Syntax, dispatch and ownership compare front ends. Only execution runs
-// the fixed positive fixtures. A generic stage failure never counts as parity.
+// Syntax, dispatch and ownership compare front ends. Scopes compares
+// rooted and explicit source selection without changing the fixed corpus.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runExecutionContracts } from './compiler-execution.mjs';
+import { runSourceScopeContracts } from './compiler-source-scopes.mjs';
 import { stageLocalLauncher } from './native-local-launcher.mjs';
 
 const suites = {
@@ -114,24 +115,30 @@ const suites = {
 };
 
 const [, , flag, directory, receipt, suite] = process.argv;
-const diagnostics = new Set(['S02', 'S04', 'S05', 'S06', 'S07', 'S09', 'S13', 'S14', 'T20', 'B24']);
+const diagnostics = new Set(['S02', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S13', 'S14', 'S16', 'S17', 'T20', 'B24']);
 // A body refusal must name the offending declaration or binding. Where the
 // existing linked checker has its own wording, pin that specific reason.
 const semantics = new Map([
   ['T02', null], ['T03', null], ['T04', null], ['T05', 'unknown linked function missing'],
+  ['T06', 'function greet expects 1 arguments, got 0'],
+  ['T07', 'function greet argument expects String but got Number'],
+  ['T08', 'function String.concat argument expects String but got Number'],
+  ['T09', 'function Clock.now expects 0 arguments, got 1'],
   ['T10', null], ['T11', null], ['T12', null],
+  ['T14', 'function title returns Number but declares String'],
   ['T15', 'class C does not implement protocol P message run'],
   ['T16', 'class C implements protocol P message set: with incompatible parameter types'],
   ['T18', 'unknown protocol Missing for class C'],
   ['T19', null], ['T22', null], ['T25', null],
   ['T27', null], ['T28', 'class C does not implement protocol P message set:'],
+  ['T29', 'if condition expects Bool but got Number'],
   ['T31', null], ['T32', null],
   ['B01', null], ['B02', null], ['B03', null], ['B05', null], ['B06', null],
   ['B08', null], ['B09', null], ['B10', null], ['B11', null], ['B12', null],
   ['B13', null], ['B14', null], ['B18', null],
   ['B21', 'unknown linked local local'], ['B22', 'unknown linked local x'],
 ]);
-const names = [...Object.keys(suites), 'execution', 'diagnostics', 'semantics'];
+const names = [...Object.keys(suites), 'execution', 'diagnostics', 'semantics', 'scopes'];
 assert.ok(flag === '--local-build' && process.argv.length === 6 && names.includes(suite),
   'usage: compiler-contracts.mjs --local-build directory receipt-sha256 ' + names.join('|'));
 const reference = fileURLToPath(new URL('../bootstrap/engine/target/release/objective-oxide', import.meta.url));
@@ -195,7 +202,8 @@ try {
   const launcher = stageLocalLauncher(scratch, directory, receipt);
   const rows = suite === 'execution'
     ? runExecutionContracts({ scratch, launcher, reference, suites })
-    : compareFrontEnds(launcher);
+    : suite === 'scopes' ? runSourceScopeContracts({ scratch, launcher, reference })
+      : compareFrontEnds(launcher);
   const platform = suite === 'execution' ? { platform: process.platform, arch: process.arch } : {};
   console.log(JSON.stringify({ suite, receipt, referenceSha256: sha(readFileSync(reference)), ...platform, rows }, null, 2));
 } finally {

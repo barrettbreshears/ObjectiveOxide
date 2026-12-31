@@ -44,7 +44,7 @@ class NativeCompilerPipeline {
     msg sourceDiagnostic report: &String -> String {
         let invalid = "invalid compiler pipeline source diagnostic";
         let schema = CompilerStageReceipt;
-        let data = [schema read: report fields: "\npath\nline\ncolumn\nmessage\ntoken\n" strings: "\npath\nmessage\ntoken\n" diagnostic: invalid];
+        let data = [schema read: report fields: "\npath\nline\ncolumn\nmessage\ntoken\noffset\nlength\n" strings: "\npath\nmessage\ntoken\n" diagnostic: invalid];
         let path = [data string: "path"];
         let paths = SourcePath;
         if String.isEmpty([paths validate: path]) {} else { Runtime.fail(invalid); }
@@ -56,9 +56,42 @@ class NativeCompilerPipeline {
             if String.equals(report, String.concat([expected encode], "\n")) {} else { Runtime.fail(invalid); }
             return String.concat(path, ": import cycle");
         }
+        if String.equals(message, "invalid UTF-8") {
+            let offset = [schema count: [data string: "offset"] diagnostic: invalid];
+            let length = [schema count: [data string: "length"] diagnostic: invalid];
+            [expected setNumber: "offset" value: offset];
+            [expected setNumber: "length" value: length];
+            if String.equals(report, String.concat([expected encode], "\n")) {} else { Runtime.fail(invalid); }
+            if Number.isPositive(Number.subtract(length, 3)) { Runtime.fail(invalid); }
+            // A multi-byte invalid prefix needs a following bad continuation.
+            // At EOF the provider would report an incomplete sequence instead.
+            let lastByte = offset;
+            if Number.isPositive(Number.subtract(length, 1)) { lastByte = Number.add(offset, length); }
+            if Number.isPositive(Number.subtract(lastByte, 4194303)) { Runtime.fail(invalid); }
+            let index = Number.toString(offset);
+            if Number.isPositive(length) {
+                let detail = String.concat(Number.toString(length), String.concat(" bytes from index ", index));
+                return String.concat(path, String.concat(": invalid utf-8 sequence of ", detail));
+            }
+            return String.concat(path, String.concat(": incomplete utf-8 byte sequence from index ", index));
+        }
+        let token = [data string: "token"];
+        if String.equals(message, "missing import") {
+            [expected setString: "token" value: token];
+            if String.equals(report, String.concat([expected encode], "\n")) {} else { Runtime.fail(invalid); }
+            if String.isEmpty([paths validate: token]) {} else { Runtime.fail(invalid); }
+            if String.contains(token, "`") { Runtime.fail(invalid); }
+            return String.concat(path, String.concat(": missing import `", String.concat(token, "`")));
+        }
+        if String.equals(message, "import outside boundary") {
+            [expected setString: "token" value: token];
+            if String.equals(report, String.concat([expected encode], "\n")) {} else { Runtime.fail(invalid); }
+            if [paths parentImport: path requested: token] {} else { Runtime.fail(invalid); }
+            let reason = String.concat(token, "` is not declared in this package boundary");
+            return String.concat(path, String.concat(": import `", reason));
+        }
         let line = [schema count: [data string: "line"] diagnostic: invalid];
         let column = [schema count: [data string: "column"] diagnostic: invalid];
-        let token = [data string: "token"];
         [expected setNumber: "line" value: line];
         [expected setNumber: "column" value: column];
         [expected setString: "token" value: token];

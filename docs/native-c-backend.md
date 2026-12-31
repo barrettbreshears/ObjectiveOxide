@@ -174,7 +174,7 @@ components, backslashes, colons or controls. Component traversal is descriptor-
 relative with no-follow on every component; symlinks, directories, FIFOs and
 other nonregular final entries refuse. Hard links retain their shared identity.
 
-Limits are 32 root grants, 4,096 successful captures (including repeats), and
+Limits are 32 root grants, 4,096 capture results (including repeats), and
 16,384 relative-path bytes. Captures share the existing cumulative 8 MiB source
 snapshot budget with ordinary source/asset snapshots. The bounded variant admits
 only allowances from zero through 8,388,608 inclusive, before per-call path
@@ -186,8 +186,20 @@ allowance. The original two-argument call delegates with the existing 8 MiB
 ceiling; its authority, admission errors and cumulative accounting are unchanged.
 The helper checks regular-file size before allocation, probes EOF, rechecks
 device/inode/size/mode/mtime/ctime and validates UTF-8. Captured bytes remain
-immutable and alive through all other exit callbacks. Refusals are fatal native
-diagnostics. These checks are not an atomic project snapshot, filesystem sandbox,
+immutable and alive through all other exit callbacks. Both original calls
+fail with a fatal native diagnostic on refusal.
+
+`Directory.tryCaptureSourceBounded(root, relative, maxBytes)` uses the same
+authority, limits and success object. It returns `{"missing":true}` for an
+absent path component (ENOENT). For malformed bytes in a stable snapshot it
+returns `invalidUtf8` with the zero-based byte offset and `length` with the
+invalid sequence length from one to three, or zero for an incomplete final
+sequence. Neither result includes file contents or identity. Each consumes
+one capture slot. A malformed snapshot consumes its full byte count, even
+when the first byte is invalid. Symlinks, unsafe paths, absent grants, quota
+failures and other I/O failures remain fatal.
+
+These checks are not an atomic project snapshot, filesystem sandbox,
 content authentication or a guarantee against every concurrent writer.
 The probe allocates and reads at most the initial size plus one byte, hence at
 most the effective allowance plus one. A growth/shrink or metadata change still

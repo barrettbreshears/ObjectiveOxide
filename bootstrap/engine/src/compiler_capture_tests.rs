@@ -183,6 +183,30 @@ fn compile_captured_files(vm: &mut BytecodeVm, files: &[(&str, &str)]) -> String
 }
 
 #[test]
+fn captured_body_rejects_duplicate_top_level_names_across_imports() {
+    let mut vm = capture_vm();
+    for (local, imported) in [
+        ("fn Shared() {}", "fn Shared() {}"),
+        ("class Shared {}", "class Shared {}"),
+        ("protocol Shared {}", "protocol Shared {}"),
+        ("class Shared {}", "fn Shared() {}"),
+        ("fn Shared() {}", "protocol Shared {}"),
+    ] {
+        let entry = format!(r#"import "lib.oox"; {local} fn main() {{}}"#);
+        assert_eq!(
+            compile_captured_files(&mut vm, &[("main.oox", &entry), ("lib.oox", imported)]),
+            "compiler-error\nduplicate declaration Shared",
+            "{local} with {imported}"
+        );
+    }
+    let entry = r#"import "lib.oox"; class First { msg shared {} } fn main() {}"#;
+    let library = "class Second { msg shared {} } fn main() {}";
+    let artifact = compile_captured_files(&mut vm, &[("main.oox", entry), ("lib.oox", library)]);
+    assert!(artifact.starts_with("oox-bytecode 1\n"), "{artifact}");
+    assert_eq!(artifact.lines().filter(|line| *line == "fn main").count(), 1);
+}
+
+#[test]
 fn captured_body_checks_declarations_and_shared_borrow_roots() {
     let mut vm = capture_vm();
     for source in [
