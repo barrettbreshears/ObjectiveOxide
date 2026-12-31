@@ -9,9 +9,11 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The [staged compiler](#call-and-binding-diagnostics) admitted and executed all
+open. The [staged compiler](#nested-compiler-execution) admitted and executed all
 146 entries with matching outputs.
-Continue with task 7 for nested call error ordering or task 9 for one provider operation.
+Continue with task 7 for interpreter execution of the full lexer or task 9
+for one provider operation. The [latest measurements](#nested-compiler-execution)
+separate child execution costs from parent interpreter costs.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -47,9 +49,20 @@ for the remaining inference gaps.
   changed compiler sources through task 4 before declaring the compiler gate done.
   The [execution checks](compiler-contracts.md#execution-checks) pass.
   [Thirteen capture refusals](compiler-contracts.md#capture-refusals) match the
-  reference. All [39 semantic refusals](compiler-contracts.md#semantic-refusals)
-  match too, including T24. Check which error wins when an argument and
-  its enclosing static call both fail.
+  reference. All [42 semantic refusals](compiler-contracts.md#semantic-refusals)
+  also match. See [nested execution](native-applications.md#nested-compiler-limits).
+  - [x] T33–T35. Match nested error priority, handler types and ten-argument counts.
+  - [x] A077. Run the full import compiler in ScalarVm and execute its output.
+  - [x] A078 and A079. Verify the full lexer and exact self-reproduction in
+    compiled children with explicit grants and unchanged instruction ceilings.
+  - [ ] A078. Fit the full lexer in the 80 million instruction parent when
+    interpreting it. Profile repeated size checks and instruction dispatch.
+    Preserve all 1,050 tokens and exactly two buffers.
+  - [ ] A079. Complete interpreted self-reproduction within both instruction
+    limits. The source now fits the buffer budget. Check repeated character
+    scans in `ValueSizes.measure:ceiling:` and `ScalarVm.newCursor:` first.
+  - [ ] Complete linked type checking and execution, then recheck nonliteral
+    Result and try inference.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
@@ -82,7 +95,104 @@ for the remaining inference gaps.
 > the exact next task. If the scope is larger than one chat, finish one bounded
 > subtask and record the rest.
 
-## Handoff — replace this block after each chat
+## Latest handoff
+
+### Nested compiler execution
+
+All three [call diagnostic cases](compiler-contracts.md#semantic-refusals)
+match Rust. The comparison covers 78 decisions. Both commands admit 20
+programs and reject 55 with the same reasons. The three source selection
+differences are unchanged. Seven rooted cases, 16 explicit sets and four
+corresponding executions passed separately.
+
+The [application audit](native-applications.md#nested-compiler-limits) now
+requires full compiler output for all three nested workloads. ScalarVm
+executes A077 under the original 80 million instruction ceiling. A078 and
+A079 pass with explicit compiled children. The interpreter probes for
+those two still report the instruction limit. Production limits are unchanged.
+
+An instrumented copy of the generated C counted 66,354,915 parent
+instructions for A077. A separate diagnostic run with a higher limit
+needed 332,528,498 parent instructions for the full lexer. It produced
+the correct tokens and buffer count, but does not qualify for admission.
+The lexer would need to use about 76% fewer instructions. During the
+first 80 million instructions of self-compilation, measuring strings and
+creating cursors accounted for over 23 million instructions together.
+In the lexer run, size measurement accounted for 17.6 million instructions.
+Even removing that entire cost would leave the lexer above budget.
+
+Functions, constants and object fields use indexed lookups. Loading a
+module resets those indexes. Batched ASCII runs keep large compiler
+sources within the JSON string buffer limit. The shared cursor decoder
+still stops at the exact failing position.
+
+On macOS arm64 all 243 sources built and typechecked. The run passed
+46 core checks, 28 additional harness checks and both reference compiler
+harnesses. The 167 focused Rust tests include both repaired fixtures from
+the previous hosted failure. Both opt-in compiler comparisons, 11 field
+and package tests and all four Rust suites in the worklist passed.
+The expanded run passed 277 tests with one child timeout during host
+sleep. That test passed on rerun. All 1,004 Node tests passed on rerun.
+The formatter reported the same 23 files as before.
+
+Each profile passed 223 collector, 65 capture, 56 pipeline and 217
+message return checks.
+The compiler reproduced its bytecode and C across two generations.
+All eight retained program checks, 76 package import checks, 76 linked
+checks and 20 execution cases passed. Linux arm64 with GCC at `-O0`
+reproduced the 78 front-end results, seven rooted decisions, four
+executions and 16 explicit set results. All three nested compiler
+checks also passed on Linux, including the digest and budget checks for both
+compiled children. The Linux run did not cover the full application matrix.
+
+All 146 entries passed the unmodified production instruction limit.
+The separate instrumented run measured 70,627,669 instructions for
+`oox-compiler-body.oox`, compared with 69,896,922 previously. Of the
+eight measured entries, `oox-native.oox` used the most at 77,327,557, leaving
+2,672,443 under the 80 million limit.
+
+Both optimized and sanitized builds reproduced and published 243
+artifacts totaling 31,773,122 bytes per profile. Ten package refusal
+checks passed. All 146 application outputs matched and all 16 provider
+fixtures refused missing grants. The two compiled children also rejected
+a mismatched bytecode artifact and a one-instruction budget. Direct
+backend probes refused negative, zero, noncanonical, nonnumeric and
+overflowing instruction limits.
+
+The [reproduction commands](compiler-contracts.md#reproducing-the-comparison)
+produced `build/verified-pipeline-CY6Unu` with receipt
+`36ec6487c5204f2a3de09fff480c94d5fbf699284b3cd2c8709045d53add7f86`.
+Local reports are under `build/verification/nested-compiler/`.
+
+| Source or report | SHA-256 |
+| --- | --- |
+| `compiler/ooxc.oox` | `d0ba9c3df8596cc50c92da131445f7b3c81cd4f78d6a9bd6fa9a2db08a01564a` |
+| `oox-captured-bytecode.oox` | `5fa1bb387e2b6106c97a8ed2d0014883ab474a75e172242e52e14069a39ae480` |
+| `runtime/scalar-vm.oox` | `40a249b1c889094be996ede4f980f2a24ee01e9581201b102cb3385d66a63b4f` |
+| `runtime/json-string-codec.oox` | `0a83000cd99446478aa04afc53e67238a46b5aaf10de3128bef7225f2d3c23a4` |
+| `runtime/string-settings.oox` | `75e7a7403e0729ddb6c4a23e6982a6c2f9c4089a29ad92bb95a53a28a8b940fd` |
+| `runtime/compiler-lexer-driver.oox` | `597bc249bbee81dfec2cb07ea78bb89b763d0efa6e89210b83a69d48a885810a` |
+| `runtime/compiler-self-driver.oox` | `37958c55e738136255658f8581cd4005f47223402f191be2bd175170fc645c19` |
+| `runtime/native-c.oox` | `8ce003f895a3d22cd8b947edaf345136ce321137e56b09e5622fcfe082ca769c` |
+| `runtime/native-staged-backend.oox` | `b94f5e2fdea155891b83630e55de76c5db5f08e0583ccf8579cbd27e3d2efb92` |
+| `runtime/native-compiler-pipeline.oox` | `b51252f5093873fee87c52fb8497aa625d791474a7ec762aaacb502a848c72f5` |
+| `oox-source-collector.oox` | `ffa907cabc67dd1557de0ac05392ada7d2eeba0a31f6150090a7c4dfab70bc3b` |
+| `runtime/source-path.oox` | `d2957357fddab8a0ed144ae64572e57940a44915fa17ed1519202567662a3655` |
+| `scripts/native-application-fixtures.mjs` | `69e60d77050486e0ba2e2d788cfb90c2b876c5591bfc89f1defd47b7091dd3f4` |
+| `scripts/compiler-contracts.mjs` | `732aa3c1372ef237581e902a2ba04afd5de4ea4f2f4f8667de7fc48ce9e89d43` |
+| `bootstrap-verified.json` | `73121b45440b64f32b343a262e2f58c8b7591b9330c8ba6cf807f96b017f45c2` |
+| `pipeline.json` | `b3d82b1d3a323f38a5ea44168d89add5e92be1143cf03394bf8e759a7ff6dae1` |
+| `scopes.json` | `5a59994dea8375ad0eca98b00e94771d2bf5866ba329d4144bdfc7b156fdb042` |
+| `imports.json` | `5ab63e97465aef0eee68b97f3a34cfb34ae6b9da8bf247dd4dcf8345264825a8` |
+| `package-linked.json` | `606518008dc47db92e5dd9a5f4f67f76b5485efeac893f07f6b4f1b8f08513d8` |
+| `message-returns.json` | `61f1fc8be9100cc727a9e654c22aa06d630d1ada9257946049c90303934cec8c` |
+| `inventory.json` | `e62c42d11c1e004e7e8e7bda12c15701ec7c9a4d9c8ea004ae906fe9fb5c04f8` |
+| `sweep.json` | `240d6545e577fb82d2585e03f6735cfe6c7a79527498f893f01ffa19301c7213` |
+| `costs.json` | `7f7fd30eb838243f17e739f75b00484da4dcfba8bae9ce01557cc412fc5f32b9` |
+| `package.json` | `cee9f363f57364df0ecde8b75e22988998c069d30020ffe5a7d926819d534408` |
+| `applications.json` | `c9fecb7ae411663478d4589e3b484a83e24a04899dc1d872f5f068ef8436c263` |
+
+## Earlier checkpoints
 
 ### Call and binding diagnostics
 
