@@ -3026,7 +3026,7 @@ class OxCompiler: CompilerBootstrap {
             return [self hasDeclaredName: name records: "read\nreadArtifact\nexists\nreadBytes\nexistsBytes\nsnapshotMode\npublishBytes\npublishNewBytes\npublishExecutableBytes\n"];
         }
         if String.equals(receiver, "Directory") {
-            return [self hasDeclaredName: name records: "createNew\ncreateChild\npublishNew\nidentity\nsnapshotMode\nsnapshotIdentity\ncaptureSource\ncaptureSourceBounded\n"];
+            return [self hasDeclaredName: name records: "createNew\ncreateChild\npublishNew\nidentity\nsnapshotMode\nsnapshotIdentity\ncaptureSource\ncaptureSourceBounded\ntryCaptureSourceBounded\n"];
         }
         if String.equals(receiver, "Process") {
             return [self hasDeclaredName: name records: "runText\nrunTextWithSourceDirectory\nadmitExecutable\n"];
@@ -3283,7 +3283,7 @@ class OxCompiler: CompilerBootstrap {
             return "1";
         }
         if String.equals(receiver, "Directory") {
-            if String.equals(name, "captureSourceBounded") {
+            if [self hasDeclaredName: name records: "captureSourceBounded\ntryCaptureSourceBounded\n"] {
                 return "3";
             }
             if [self hasDeclaredName: name records: "createChild\npublishNew\ncaptureSource\n"] {
@@ -3571,7 +3571,7 @@ class OxCompiler: CompilerBootstrap {
             return "String";
         }
         if String.equals(receiver, "Directory") {
-            if String.equals(name, "captureSourceBounded") {
+            if [self hasDeclaredName: name records: "captureSourceBounded\ntryCaptureSourceBounded\n"] {
                 return "String\nString\nNumber";
             }
             if [self hasDeclaredName: name records: "createChild\npublishNew\ncaptureSource\n"] {
@@ -6191,13 +6191,15 @@ class OxCompiler: CompilerBootstrap {
 
     msg bytecodeCollectNames tokens: &String {
         self.validationFunctionSource = String.concat(tokens, "");
+        self.declaredNames = "";
+        self.duplicateDeclaration = "";
         let functions = TokenBuffer.new();
         let classes = TokenBuffer.new();
         let messages = TokenBuffer.new();
         let cursor = TokenCursor.new(tokens);
         let scanning = true;
         while scanning {
-            [cursor advanceUntil: "fn\nclass\nmsg"];
+            [cursor advanceUntil: "fn\nclass\nprotocol\nmsg"];
             if [cursor isEmpty] {
                 self.bytecodeFunctionNames = [functions join];
                 self.bytecodeClassNames = [classes join];
@@ -6205,32 +6207,23 @@ class OxCompiler: CompilerBootstrap {
                 return;
             }
             let token = [cursor next];
-            if String.contains("cfm", String.firstChar(token)) {
-                let declaration = String.equals(token, "fn");
-                if String.equals(token, "class") {
-                    declaration = true;
-                }
+            let candidate = [cursor peek];
+            if String.startsWith(candidate, "ident ") {
+                let name = [self identifierName: [cursor next]];
                 if String.equals(token, "msg") {
-                    declaration = true;
-                }
-                if declaration {
-                    let candidate = [cursor peek];
-                    if String.startsWith(candidate, "ident ") {
-                        let name = [self identifierName: [cursor next]];
-                        if String.equals(token, "fn") {
-                            [functions append: name];
-                        } else {
-                            if String.equals(token, "class") {
-                                [classes append: name];
-                            } else {
-                                [messages append: name];
-                            }
-                        }
-                    } else {
-                        if String.equals(candidate, token) {
-                            [cursor next];
-                        }
+                    [messages append: name];
+                } else {
+                    [self registerDeclaration: name];
+                    if String.equals(token, "fn") {
+                        [functions append: name];
                     }
+                    if String.equals(token, "class") {
+                        [classes append: name];
+                    }
+                }
+            } else {
+                if String.equals(candidate, token) {
+                    [cursor next];
                 }
             }
         }
@@ -8459,7 +8452,7 @@ class OxCompiler: CompilerBootstrap {
         }
         if String.equals(receiver, "Directory") {
             let name = [self identifierName: member];
-            if [self hasDeclaredName: name records: "createNew\ncreateChild\npublishNew\nidentity\nsnapshotMode\nsnapshotIdentity\ncaptureSource\ncaptureSourceBounded\n"] {
+            if [self hasDeclaredName: name records: "createNew\ncreateChild\npublishNew\nidentity\nsnapshotMode\nsnapshotIdentity\ncaptureSource\ncaptureSourceBounded\ntryCaptureSourceBounded\n"] {
                 return [self bytecodeCall: String.concat("Directory.", name) tokens: callTokens];
             }
         }
@@ -10568,7 +10561,7 @@ class OxCompiler: CompilerBootstrap {
             }
         }
         if String.equals(receiver, "Directory") {
-            if [self hasDeclaredName: name records: "captureSource\ncaptureSourceBounded\n"] {
+            if [self hasDeclaredName: name records: "captureSource\ncaptureSourceBounded\ntryCaptureSourceBounded\n"] {
                 return "Json";
             }
             if [self hasDeclaredName: name records: "identity\nsnapshotIdentity\n"] {

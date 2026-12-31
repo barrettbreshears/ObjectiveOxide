@@ -116,6 +116,37 @@ try{
     for (const role of ['lexical', 'discovery', 'debug']) assert.ok(!existsSync(join(result.work, role)));
     checks++;
   }
+  const graph = project('diagnostics-' + sequence++, {
+    'main.oox': 'import "dir/lib.oox"; fn main() {}',
+    'dir/lib.oox': 'import "absent/other.oox"; fn helper() {}',
+  });
+  function refusal(report) {
+    const result = capture(binary, graph, 'main.oox', env, undefined, true);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stderr.length, 0);
+    assert.equal(result.stdout.toString(), 'oox-source-diagnostic 1\n' + JSON.stringify(report) + '\n');
+    for (const role of ['lexical', 'discovery', 'debug']) assert.ok(!existsSync(join(result.work, role)));
+    checks++;
+  }
+  refusal({message: 'missing import', path: 'dir/lib.oox', token: 'absent/other.oox'});
+  const nested = join(graph, 'dir/lib.oox');
+  const prefix = Buffer.from('// 雪🦀\r\n');
+  for (const [bytes, length] of [
+    [[0xff], 1], [[0xc0, 0x80], 1], [[0xe0, 0x9f, 0x80], 1], [[0xed, 0xa0, 0x80], 1],
+    [[0xf0, 0x8f, 0xbf, 0xbf], 1], [[0xf4, 0x90, 0x80, 0x80], 1], [[0xe2, 0x82, 0x20], 2],
+    [[0xf0, 0x90, 0x80, 0x20], 3], [[0xe2, 0x20], 1], [[0xc2], 0], [[0xf0, 0x90, 0x80], 0],
+  ]) {
+    writeFileSync(nested, Buffer.concat([prefix, Buffer.from(bytes)]));
+    refusal({length, message: 'invalid UTF-8', offset: prefix.length, path: 'dir/lib.oox'});
+  }
+  rmSync(nested);
+  symlinkSync(join(graph, 'absent'), nested);
+  const link = capture(binary, graph, 'main.oox', env, undefined, true);
+  assert.equal(link.status, 1);
+  assert.equal(link.stdout.length, 0);
+  assert.equal(link.stderr.toString(), 'native-error: source directory entry open failed\n');
+  for (const role of ['lexical', 'discovery', 'debug']) assert.ok(!existsSync(join(link.work, role)));
+  checks++;
   for(const roles of [[],['lexical'],['lexical','discovery']]){const denied=capture(binary,fixtures[0].directory,'main.oox',env,roles);assert.equal(denied.status,1);assert.equal(denied.stdout.length,0);assert.equal(denied.stderr.toString(),'native-error: compiler capture publication not acknowledged\n');checks++;}
   const work=project('symlink-'+sequence++,{}),outside=join(work,'outside');writeFileSync(outside,'unchanged');symlinkSync(outside,join(work,'lexical'));
   const refused=invoke(binary,['--resource-profile','compiler','--config','collector.entry','main.oox','--source-directory','project',fixtures[0].directory,'--output','compiler.capture.lexical',join(work,'lexical')],env);assert.equal(refused.status,1);assert.equal(refused.stdout.length,0);assert.equal(readFileSync(outside,'utf8'),'unchanged');checks++;

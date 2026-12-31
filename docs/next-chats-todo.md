@@ -9,9 +9,9 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The [staged compiler](#dispatch-and-fields) admitted and executed all
+open. The [staged compiler](#source-selection-and-diagnostics) admitted and executed all
 146 entries with matching outputs.
-Continue with task 7 for S08 or S11, or task 9 for one provider operation.
+Continue with task 7 for T24, or task 9 for one provider operation.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
 
@@ -46,9 +46,9 @@ for the remaining inference gaps.
   task 6, implement it and run its meaningful reference/native tests. Requalify
   changed compiler sources through task 4 before declaring the compiler gate done.
   The [execution checks](compiler-contracts.md#execution-checks) pass.
-  [Ten capture refusals](compiler-contracts.md#capture-refusals) match the
-  reference. [Thirty-two semantic refusals](compiler-contracts.md#semantic-refusals)
-  now stop publication. S08 and S11 remain open.
+  [Thirteen capture refusals](compiler-contracts.md#capture-refusals) match the
+  reference. [Thirty-eight semantic refusals](compiler-contracts.md#semantic-refusals)
+  stop publication. T24 still needs the requested static function name.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
   `runtime/host-abi-v1.manifest` and existing contract docs. Record public
   operations, implementation owner, Rust dependencies, named tests and missing
@@ -83,6 +83,81 @@ for the remaining inference gaps.
 
 ## Handoff — replace this block after each chat
 
+### Source selection and diagnostics
+
+The [scope checks](compiler-contracts.md#source-selection) passed seven
+rooted cases, four executions and 16 explicit sets. Keeping the same grants
+and changing the manifest explains S11. S15 requires an import for a
+rooted call, while a linked set can supply the helper. In S19 only the
+entry main runs. A linked set rejects two mains. The compiler now also
+rejects duplicate top-level definitions after removing library mains.
+The linked reporter checks admission. Full native linked type checking
+and execution remain open.
+
+The original comparison still has **72 matching decisions out of 75**.
+Of 52 shared refusals, 38 have matching reasons, up from 35 in the
+[previous build](#dispatch-and-fields). S08 reports the logical importer
+and missing path. S16 preserves the UTF-8 byte offset and S17 reports the
+refused relative path without opening it. Thirteen other refusals have
+specific native wording. For T24 the compiler still needs to name the
+unknown static operation. Keep the existing checks for unsupported calls
+and error precedence when changing this diagnostic.
+
+On macOS arm64 the run passed 46 core checks, 28 other harness checks,
+1,004 Node tests, 64 focused Rust tests, two opt-in compiler comparisons
+and 11 field and package tests. The four Rust suites in the worklist
+passed. The formatter reported the same 23 files as before. Both profiles
+passed 223 collector, 65 capture and 56 pipeline checks. The package import
+smoke passed all 76 checks across both profiles, including the 255-source
+limit. The compiler stages reproduced their bytecode and C twice and the
+retained programs passed eight execution checks.
+
+All 20 execution contracts passed. A local Linux arm64 run with GCC at
+`-O0` reproduced all 75 native front-end results, the seven rooted
+decisions, four program outputs and 16 explicit set results. The Linux
+run did not cover the full application matrix.
+
+The regenerated image passed 52 asset checks, 72 compiler build checks
+and 30 injected file publication faults. The queued shutdown soak ran
+8,320 requests. All 12 queued clients closed without receiving response
+bytes and the listener rebound. The earlier hosted reset did not recur
+locally. Its cause remains unknown.
+
+All 146 entries passed the unmodified production instruction limit.
+The separate instrumented run measured 69,637,005 instructions for
+`oox-compiler-body.oox`, down from 69,838,249. Of the eight measured entries,
+`oox-native.oox` used the most at 76,542,837, leaving
+3,457,163 under the 80 million limit.
+
+Both optimized and sanitized builds reproduced and published 243
+artifacts totaling 31,555,657 bytes per profile. Ten package refusal
+checks passed. All 146 application outputs matched and all 16 provider
+fixtures refused missing grants. The three nested compiler probes reached
+the [same limits](native-applications.md#nested-compiler-limits).
+
+The [reproduction commands](compiler-contracts.md#reproducing-the-comparison)
+produced `build/verified-pipeline-R5E2Mu` with receipt
+`44ded55ff91bf65efda7f5b267200e628577617bf5dd8f369a03bd463f0b90fc`.
+Local reports are under `build/verification/bounded-diagnostics/`. All 279
+recorded source inputs matched the working tree.
+
+| Source or report | SHA-256 |
+| --- | --- |
+| `compiler/ooxc.oox` | `35d968e28165ed464db663ee0824dccf89cb08d0243127232c2c571e769b6068` |
+| `runtime/native-c.oox` | `cd2426d47f8ccb1844e6de143ef1f842996d1a8291c21039e453f421ac5fb23d` |
+| `runtime/native-compiler-pipeline.oox` | `b51252f5093873fee87c52fb8497aa625d791474a7ec762aaacb502a848c72f5` |
+| `oox-source-collector.oox` | `ffa907cabc67dd1557de0ac05392ada7d2eeba0a31f6150090a7c4dfab70bc3b` |
+| `runtime/source-path.oox` | `d2957357fddab8a0ed144ae64572e57940a44915fa17ed1519202567662a3655` |
+| `bootstrap-verified.json` | `f05fd807f90d3f1a88f4832ed2d237bcb8988f37176146851b043485cf9b72c2` |
+| `pipeline.json` | `22eed15d428c0bc588babb68facf5562db55f53b9af31378af319389bab616a7` |
+| `scopes.json` | `d3fc589d224ea28cb66748df2e0e1c8c995d1ddd908438d575499d202b65cbd2` |
+| `imports.json` | `5ab63e97465aef0eee68b97f3a34cfb34ae6b9da8bf247dd4dcf8345264825a8` |
+| `inventory.json` | `907ee8f7db0743a4a6cffc0912fa65f429b82e592fa0cce89ead978dd69ccd3e` |
+| `sweep.json` | `bd672b9331e2f9ce9d4edee3ab75c1a9544d7e7f4c110c127064d4bb638b9da1` |
+| `costs.json` | `12cf656b2576efe6cf4f2d5051eaea2d193e6b4d80c59f14fb5f959d09253a9b` |
+| `package.json` | `d247468083bc718d19c0fd3cb625b9ba814258e9ae859257ca8dd9b0e990a25d` |
+| `applications.json` | `28c9ecc58a64b97d5926e1b5909f2e3ad601997301ac5eb8abcadc5807bb3ab4` |
+
 ### Dispatch and fields
 
 [All 32 dispatch decisions](compiler-contracts.md#types-signatures-and-dispatch-oox-68)
@@ -97,9 +172,8 @@ messages by receiver and full selector. It checks field access, assigned
 types and named job completion callbacks. Ownership checks use the
 resolved parameter type and retain the result of a typed message when
 it is assigned to a local. Nonliteral inference and indirect calls
-remain incomplete. Continue with S08 to preserve the logical importer
-and missing path on capture failure. Keep S11 and S15 as source selection
-tests when changing import diagnostics.
+remain incomplete. The [next build](#source-selection-and-diagnostics)
+adds missing-import diagnostics and source selection checks.
 
 The macOS arm64 run passed 46 core checks, 28 other harness checks, 1,000
 Node tests, 45 focused Rust tests and 11 field and package tests. Both
@@ -382,8 +456,8 @@ these changes.
 | `package.json` | `3d0e47a1858d2e6b9b38daf920243ada856dae5469876824f7146cd2005c08af` |
 | `applications.json` | `92b077f5ed0ab2cb13f42fd38fd565df19f097fd9e124faab80ed4a329bd65c2` |
 
-The next diagnostic contract is S08. Preserve the logical importer and
-missing import without exposing a physical path or broadening the grant.
+The [source selection checks](#source-selection-and-diagnostics) now cover
+S08 and retain the logical importer and missing path.
 
 ### Baseline entry admission and application execution
 

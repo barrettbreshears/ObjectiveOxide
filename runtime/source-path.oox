@@ -20,6 +20,20 @@ class SourcePath {
         return String.equals(value, "..");
     }
 
+    msg parentImport path: &String requested requested: &String -> Bool {
+        if String.contains(path, "/") {
+            return false;
+        }
+        if String.contains(requested, "`") {
+            return false;
+        }
+        if String.startsWith(requested, "../") {
+            let suffix = String.afterFirstChar(String.afterFirstChar(requested));
+            return String.isEmpty([self validate: String.concat("up", suffix)]);
+        }
+        return false;
+    }
+
     msg validate path: &String -> String {
         let input = SourceCursor.new(path);
         let component = "";

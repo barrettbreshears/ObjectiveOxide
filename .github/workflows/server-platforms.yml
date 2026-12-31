@@ -141,6 +141,7 @@ jobs:
           for (const [name, script, ...args] of [
             ['compiler-diagnostics', 'compiler-contracts', 'diagnostics'],
             ['compiler-semantics', 'compiler-contracts', 'semantics'],
+            ['compiler-scopes', 'compiler-contracts', 'scopes'],
             ['compiler-execution', 'compiler-contracts', 'execution'],
             ['pipeline-inventory', 'native-pipeline-inventory-smoke'],
             ['pipeline-launcher', 'native-pipeline-launcher-smoke'],
@@ -166,6 +167,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node scripts/native-package-imports-smoke.mjs build/native-compiler-image \
+            > build/native-package-imports-verification.json
           directory="$(node -p "require('./build/native-compiler-pipeline-verification.json').localBuildArtifacts.directory")"
           receipt="$(node -p "require('./build/native-compiler-pipeline-verification.json').localBuildArtifacts.receiptSha256")"
           node scripts/native-local-entry-sweep.mjs --local-build "$directory" "$receipt" \
@@ -232,7 +235,9 @@ jobs:
             build/native-compiler-pipeline-verification.json
             build/native-compiler-diagnostics-verification.json
             build/native-compiler-semantics-verification.json
+            build/native-compiler-scopes-verification.json
             build/native-compiler-execution-verification.json
+            build/native-package-imports-verification.json
             build/native-entry-sweep-verification.json
             build/native-applications-verification.json
             build/native-pipeline-inventory-verification.json

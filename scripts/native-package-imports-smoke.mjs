@@ -57,19 +57,56 @@ try {
       join(root, 'compiler-import-lexer-driver.oox')], env).toString(),
       'compiler import lexer projection checks passed\n'); cases++;
     function invoke(text, files = {}, next = null, operation = 'admit') {
-      writeFileSync(input, text); if (next !== null) writeFileSync(again, next);
       const grants = Object.entries(files).flatMap(([logical, bytes], index) => {
         const path = join(scratch, `file-${index}`); writeFileSync(path, bytes); return ['--source', logical, path];
       });
+      return invokeGranted(text, grants, next, operation);
+    }
+    function invokeGranted(text, grants, next = null, operation = 'admit') {
+      writeFileSync(input, text); if (next !== null) writeFileSync(again, next);
       return run(binary, ['--resource-profile', 'compiler', '--config', 'package.operation', operation,
         '--config', 'package.input', 'package.input', '--source', 'package.input', input,
         ...(next === null ? [] : ['--source', 'package.again', again]), ...grants], env)
         .toString().trim().split('\n').map(line => JSON.parse(line));
     }
-    function accepted(text, files) {
-      const r = invoke(text, files)[0]; assert.equal(r.valid, true, r.error);
+    function accepted(text, files) { return checkAccepted(invoke(text, files)[0]); }
+    function checkAccepted(r) {
+      assert.equal(r.valid, true, r.error);
       assert.equal(r.inventorySha256, hash(Buffer.from(JSON.stringify(canonical(r.inventory))))); cases++; return r;
     }
+    // S11 keeps both siblings on disk and granted while only the manifest changes.
+    const entry = join(scratch, 'main.oox'), sibling = join(scratch, 'lib.oox');
+    writeFileSync(entry, 'import "lib.oox"; fn main() {}');
+    writeFileSync(sibling, 'fn hidden() {}');
+    const siblings = ['--source', 'main.oox', entry, '--source', 'lib.oox', sibling];
+    const app = 'application "main.oox"';
+    const [excluded, included] = invokeGranted(app, siblings, app + '\nlibrary "lib.oox"');
+    assert.deepEqual(excluded, { kind: 'native-package-import-admission', formatVersion: 1,
+      valid: false, error: 'import outside link scope: lib.oox' }); cases++;
+    const allowed = checkAccepted(included).inventory;
+    assert.deepEqual(allowed.imports, { 'main.oox': 'lib.oox', 'lib.oox': '' });
+    assert.equal(allowed.scopeOrder.package, 'lib.oox\nmain.oox');
+
+    // S22 counts logical source keys across scopes. Normalized spellings share a
+    // key, but two distinct grants of the same physical file occupy two slots.
+    writeFileSync(entry, 'import "./lib.oox"; import "sub/../lib.oox"; import "lib.oox"; import "alias.oox"; fn main() {}');
+    const padding = Array.from({ length: 252 }, (_, i) => `s${i}.oox`);
+    const empty = join(scratch, 'empty.oox');
+    writeFileSync(empty, '');
+    const grants = [...siblings, '--source', 'alias.oox', sibling, ...padding.flatMap(path => ['--source', path, empty])];
+    const libraries = ['lib.oox', 'alias.oox', ...padding];
+    const full = [app, ...libraries.map(path => `library "${path}"`), 'typecheck_set "main.oox" "lib.oox" "alias.oox"'].join('\n');
+    const inventory = checkAccepted(invokeGranted(full, grants)[0]).inventory;
+    assert.equal(inventory.imports['main.oox'], 'lib.oox\nalias.oox');
+    assert.deepEqual(inventory.scopeRoots.package.split('\n'), ['main.oox', ...libraries]);
+    assert.deepEqual(inventory.scopeOrder.package.split('\n'), ['lib.oox', 'alias.oox', 'main.oox', ...padding]);
+    assert.equal(inventory.scopeOrder['linked/0'], 'lib.oox\nalias.oox\nmain.oox');
+    // The 256th logical source must fail before snapshot lookup. The manifest
+    // itself takes the remaining native grant slot.
+    const overflow = invokeGranted(full + '\nlibrary "extra.oox"', grants)[0];
+    assert.deepEqual(overflow, { kind: 'native-package-import-admission', formatVersion: 1,
+      valid: false, error: 'package source count budget exceeded' }); cases++;
+
     const text = 'application "src/main.oox"\nlibrary "lib/core.oox"\n';
     const files = { 'src/main.oox': 'import "../lib/./core.oox";\nimport "../lib/core.oox";\nfn main() {}', 'lib/core.oox': '// import "ignored.oox";\nfn helper() {}' };
     const first = accepted(text, files);

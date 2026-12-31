@@ -16,7 +16,7 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-The [staged compiler](next-chats-todo.md#dispatch-and-fields) admitted
+The [staged compiler](next-chats-todo.md#source-selection-and-diagnostics) admitted
 **146 of 146** entries under the 80,000,000 instruction limit. The staged
 compiler reproduced its bytecode and C across two generations in 112 normal
 and sanitizer checks plus eight executions of the retained programs.
@@ -25,8 +25,9 @@ the 73 previously unexecuted applications and the 16 local provider examples.
 [Compiler conformance](compiler-contracts.md) remains open. The staged
 compiler agrees with Rust on all 32 dispatch decisions and all 24 ownership
 decisions in the matrix. Three decisions differ between explicit source
-sets and rooted imports. Seventeen shared refusals have different wording
-or report a different reason.
+sets and rooted imports. The [scope checks](compiler-contracts.md#source-selection)
+exercise those policies separately. Fourteen shared refusals have different
+wording or report a different reason.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
@@ -37,7 +38,7 @@ or report a different reason.
 
 ### Admission evidence
 
-The [current measurements and build hashes](next-chats-todo.md#dispatch-and-fields)
+The [current measurements and build hashes](next-chats-todo.md#source-selection-and-diagnostics)
 bind entry admission to one staged build. Each package root runs with its
 own import graph under the 80,000,000 instruction profile. The [application
 audit](native-applications.md) uses that same build for artifact comparison,

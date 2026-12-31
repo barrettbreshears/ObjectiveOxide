@@ -2415,9 +2415,10 @@ impl<'a> Runtime<'a> {
                     expect_arity("Directory.captureSource", 2, args.len())?;
                     return Err(RuntimeError::new("Directory.captureSource requires native source-directory grants"));
                 }
-                Expr::Ident(base) if base == "Directory" && field == "captureSourceBounded" => {
-                    expect_arity("Directory.captureSourceBounded", 3, args.len())?;
-                    return Err(RuntimeError::new("Directory.captureSourceBounded requires native source-directory grants"));
+                Expr::Ident(base) if base == "Directory" && matches!(field.as_str(), "captureSourceBounded" | "tryCaptureSourceBounded") => {
+                    let target = format!("Directory.{field}");
+                    expect_arity(&target, 3, args.len())?;
+                    return Err(RuntimeError::new(format!("{target} requires native source-directory grants")));
                 }
                 Expr::Ident(base) if base == "Directory" && matches!(field.as_str(), "createNew" | "createChild" | "publishNew" | "identity") => {
                     let target = format!("Directory.{field}");
@@ -6806,9 +6807,9 @@ impl BytecodeVm {
                 } else if target == "Directory.captureSource" {
                     expect_bytecode_arity(target, 2, args.len())?;
                     return Err("Directory.captureSource requires native source-directory grants".into());
-                } else if target == "Directory.captureSourceBounded" {
+                } else if matches!(target, "Directory.captureSourceBounded" | "Directory.tryCaptureSourceBounded") {
                     expect_bytecode_arity(target, 3, args.len())?;
-                    return Err("Directory.captureSourceBounded requires native source-directory grants".into());
+                    return Err(format!("{target} requires native source-directory grants"));
                 } else if matches!(target, "Directory.createNew" | "Directory.createChild" | "Directory.publishNew" | "Directory.identity") {
                     expect_bytecode_arity(target, if target == "Directory.createChild" || target == "Directory.publishNew" { 2 } else { 1 }, args.len())?;
                     return Err(format!("{target} requires native new-directory grants"));
@@ -9928,7 +9929,7 @@ fn infer_static_call_type(name: &str, arg_types: &[String]) -> Result<String, Ru
         "Directory.snapshotMode" => ("Number", host_borrowed_params(&["String"])),
         "Directory.snapshotIdentity" => ("String", host_borrowed_params(&["String"])),
         "Directory.captureSource" => ("Json", host_borrowed_params(&["String", "String"])),
-        "Directory.captureSourceBounded" => ("Json", host_borrowed_params(&["String", "String", "Number"])),
+        "Directory.captureSourceBounded" | "Directory.tryCaptureSourceBounded" => ("Json", host_borrowed_params(&["String", "String", "Number"])),
         "Directory.createChild" | "Directory.publishNew" => ("Number", host_borrowed_params(&["String", "String"])),
         "Directory.identity" => ("String", host_borrowed_params(&["String"])),
         "Process.runText" => ("Json", host_borrowed_params(&["String", "Json", "String", "Number", "Number"])),
@@ -10833,7 +10834,7 @@ fn static_param_signatures(name: &str) -> Result<Vec<TypeSignature>, RuntimeErro
         "File.publishBytes" | "File.publishNewBytes" | "File.publishExecutableBytes" => host_borrowed_params(&["String", "Bytes"]),
         "Directory.createNew" | "Directory.identity" | "Directory.snapshotMode" | "Directory.snapshotIdentity" => host_borrowed_params(&["String"]),
         "Directory.createChild" | "Directory.publishNew" | "Directory.captureSource" => host_borrowed_params(&["String", "String"]),
-        "Directory.captureSourceBounded" => host_borrowed_params(&["String", "String", "Number"]),
+        "Directory.captureSourceBounded" | "Directory.tryCaptureSourceBounded" => host_borrowed_params(&["String", "String", "Number"]),
         "Process.runText" => host_borrowed_params(&["String", "Json", "String", "Number", "Number"]),
         "Process.runTextWithSourceDirectory" => host_borrowed_params(&["String", "Json", "String", "Number", "Number", "String", "String"]),
         "Process.admitExecutable" => host_borrowed_params(&["String", "String", "String"]),
@@ -11138,7 +11139,7 @@ fn static_call_return_type(name: &str) -> Result<String, RuntimeError> {
         "File.publishBytes" | "File.publishNewBytes" | "File.publishExecutableBytes" => "Number",
         "Directory.createNew" | "Directory.createChild" | "Directory.publishNew" | "Directory.snapshotMode" => "Number",
         "Directory.identity" | "Directory.snapshotIdentity" => "String",
-        "Directory.captureSource" | "Directory.captureSourceBounded" => "Json",
+        "Directory.captureSource" | "Directory.captureSourceBounded" | "Directory.tryCaptureSourceBounded" => "Json",
         "Process.runText" => "Json",
         "Process.runTextWithSourceDirectory" => "Json",
         "Process.admitExecutable" => "Bool",

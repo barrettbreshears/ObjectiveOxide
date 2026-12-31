@@ -24,6 +24,7 @@ requires the filesystem capability and explicit grants. The manifest's
 | `Directory.snapshotIdentity` | Same metadata snapshot. Retain device and inode as decimal strings. | `native-directory-snapshot-smoke.mjs` | OOX-91 |
 | `Directory.captureSource` | Descriptor-relative regular UTF-8 file. Up to 32 roots and 4,096 captures share the source byte budget. | `native_source_directory_authority_confinement_and_resource_boundaries` | OOX-91 |
 | `Directory.captureSourceBounded` | Constrain the capture by both the caller's 0–8 MiB allowance and remaining bytes before reading. | `native_source_directory_bounded_observes_pre_read_refusal_and_growth_probe` | OOX-91 |
+| `Directory.tryCaptureSourceBounded` | Same grant and limits. Report a missing component or invalid UTF-8 without returning file data. Charge one capture slot and all bytes read for either result. | `native_source_directory_bounded_enforces_byte_allowances_and_remaining_budget`, `native-compiler-capture-smoke.mjs` | OOX-91 |
 | `Directory.createNew` | Up to 16 new roots, mode 0700, require absent destination. | `native-directory-smoke.mjs` | OOX-91 |
 | `Directory.createChild` | Parent must be an owned root or acknowledged child. Limit of 64 retained child descriptors. | `native-directory-smoke.mjs` | OOX-91 |
 | `Directory.identity` | Read created root identity before further writes or cleanup. | `directory_creation_is_typed_and_rejects_bootstrap_execution` | OOX-91 |
