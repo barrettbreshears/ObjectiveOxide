@@ -97,14 +97,16 @@ test('refusals cannot replace positive matches and all three full compiler probe
     assert.throws(() => check(undefined), /missing full compiler probe/);
     assert.throws(() => check({ ...output, outputSha256: hashPackageBytes('wrong') }), /output differs/);
     assert.doesNotThrow(() => check(output));
-    if (name === 'child') {
-      assert.throws(() => check(refusal), /must execute/);
-    } else {
+    if (name === 'self') {
       assert.doesNotThrow(() => check(refusal));
-      assert.throws(() => check(refusal, null), /missing compiled child/);
+    } else {
+      assert.throws(() => check(refusal), /must execute/);
+    }
+    if (name !== 'child') {
+      assert.throws(() => check(output, null), /missing compiled child/);
       for (const change of [{ outputSha256: hashPackageBytes('wrong') }, { instructionLimit: 80000000 },
         { refusedWrongArtifact: false }, { refusedExhaustedBudget: false }, { moduleSha256: '' }, { cSha256: '' }]) {
-        assert.throws(() => check(refusal, { ...compiled, ...change }));
+        assert.throws(() => check(output, { ...compiled, ...change }));
       }
     }
   }

@@ -34,11 +34,12 @@ class ValueSizes {
             if [input isEmpty] {
                 scanning = false;
             } else {
-                if Number.isPositive(Number.subtract(1, Number.subtract(ceiling, count))) {
+                [input next];
+                [input takeAsciiWhile: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ .:;,+-=<>[](){}!?%#@&|*/~^'$\\\"\n\r\t"];
+                count = [input position];
+                if Number.isPositive(Number.subtract(count, ceiling)) {
                     return Number.subtract(0, 1);
                 }
-                [input next];
-                count = Number.add(count, 1);
             }
         }
         if Number.isPositive(Number.subtract(count, 4096)) {

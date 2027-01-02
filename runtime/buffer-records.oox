@@ -3,6 +3,16 @@ class ScalarBufferEntry {
 
     var record: String;
 
+    var items: String = "";
+
+    var count: Number = 0;
+
+    var characters: Number = 0;
+
+    var cursor: Number = 0;
+
+    var decoded: Bool = false;
+
     var linked: Bool = false;
 
     init id: Number, record: &String {
