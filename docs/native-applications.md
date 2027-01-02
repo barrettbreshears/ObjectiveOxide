@@ -3,7 +3,7 @@
 The [audit](../scripts/native-application-audit.mjs) covers all **146**
 applications and examples in `oox.pkg`. Every entry has an explicit
 execution fixture. The [entry policy
-sweep](next-chats-todo.md#nested-compiler-execution) separately checks
+sweep](next-chats-todo.md#interpreted-lexer) separately checks
 the compiler's 80,000,000 instruction budget on the import graph of each
 entry. A refused admission or missing positive execution fails the audit.
 The JSON report preserves both sets of results.
@@ -13,10 +13,10 @@ The JSON report preserves both sets of results.
 On macOS arm64 all 146 entries were admitted, reproduced byte for byte,
 lowered, linked and executed with matching fixture outputs. All 16 provider
 denials passed. The three [nested workloads](#nested-compiler-limits)
-passed. Two still reach the instruction limit when run entirely in the
-interpreter. The [build and report hashes](next-chats-todo.md#nested-compiler-execution)
+passed. Only self-compilation still reaches the instruction limit in the
+interpreter. The [build and report hashes](next-chats-todo.md#interpreted-lexer)
 identify the local run. Its entry inventory SHA-256 was
-`518be3145d74203b28c3abf15859af61f46cd032449d7c72f02df12e1f32d8a2`.
+`1837e24904f6d6a331cd7ac461475f19f9a88c259333a8320b445b4192e55c22`.
 
 ## What each row checks
 
@@ -48,14 +48,14 @@ runs in a private directory with an empty environment and explicit grants.
 
 Each driver runs a small fixture inside `ScalarVm`, then interprets the
 full compiler artifact from the verified package. The audit records the
-second result in `verification.fullCompiler`. A077 must now succeed in
-the interpreter. A078 and A079 also require a separate compiled run of
+second result in `verification.fullCompiler`. A077 and A078 must succeed
+in the interpreter. A078 and A079 also require a separate compiled run of
 the same artifact, recorded in `verification.compiledChild`.
 
 | Task | Workload and required result | Full compiler in ScalarVm | Compiled child |
 | --- | --- | --- | --- |
 | A077 | Compile an imported Banner and execute its bytecode to print `owned`. | Passed | Not needed |
-| A078 | Lex 350 records and compare all 1,050 tokens and the two allocated buffers. | Instruction limit | Passed |
+| A078 | Lex 350 records and compare all 1,050 tokens and the two allocated buffers. | Passed | Passed |
 | A079 | Compile `compiler/ooxc.oox` and compare every byte with the original artifact. | Instruction limit | Passed |
 
 The full compiler and the [small import](../scripts/fixtures/native-child-import.oox),
@@ -76,17 +76,21 @@ It checks the child status, diagnostics, artifact identity and instruction
 count before using the result. The audit tests a mismatched artifact and
 a one-instruction budget for each driver.
 
-On macOS arm64, the compiled lexer used 104,093 instructions and two
+On macOS arm64, instrumentation of the generated driver counted
+76,523,614 parent instructions for the full lexer, down from 332,528,498.
+The audit also ran the unmodified driver with the 80 million limit.
+
+The compiled lexer used 104,093 instructions and two
 buffers. The compiled self-check used 32,487,357 instructions and
 reproduced the 764,411-byte compiler artifact. These counts measure
 the child. The interpreter also pays for decoding and executing each
 child instruction inside the parent.
 
 The interpreter still reports `native-error: instruction budget exceeded`
-for A078 and A079. A clean refusal requires status 1, empty stdout and the
+for A079. A clean refusal requires status 1, empty stdout and the
 exact diagnostic with a final LF. The audit rejects other failures, partial
-output and missing compiled evidence. Reducing interpreter work for these
-two cases remains open.
+output and missing compiled evidence. A refusal on the lexer or import case fails
+the audit even if the compiled output matches.
 
 ## Reproduce
 
@@ -205,7 +209,7 @@ The package manifest has SHA-256
 | A075 | `runtime/call-frames-driver.oox` | `runtime-call-frames.ooxh` |
 | A076 | `runtime/compact-source-cursor-driver.oox` | `runtime-compact-source-cursor.ooxh` |
 | A077 | `runtime/compiler-child-driver.oox` | Import fixture and full compiler executed in ScalarVm |
-| A078 | `runtime/compiler-lexer-driver.oox` | Lexer fixture and compiled full lexer, with separate interpreter probe |
+| A078 | `runtime/compiler-lexer-driver.oox` | Full lexer executed in ScalarVm and as a compiled child |
 | A079 | `runtime/compiler-self-driver.oox` | Assembler fixture and compiled self-reproduction, with separate interpreter probe |
 | A080 | `runtime/configuration-driver.oox` | `runtime-configuration.ooxh` |
 | A081 | `runtime/debug-trace-driver.oox` | `runtime-debug-trace.ooxh` |

@@ -246,10 +246,11 @@ their typed reference, not a serialized heap snapshot.
 
 ## Token Buffers
 
-Buffer records use mutable language-owned `ScalarBufferEntry` objects. Each identity
-resolves to one mutable encoded record; updating it no longer serializes or
-copies every unrelated buffer. Aliases retain the same identity and see shared
-updates. A fresh index and sentinel reset storage on execution. Missing identities and
+Each buffer identity resolves to one mutable `ScalarBufferEntry`. Its fields
+hold the item lines, count, cursor and character charge. Appends check the
+prospective charge, including separators, before updating the entry. Aliases
+see the same updates. A fresh index and sentinel reset storage on execution.
+Missing identities and
 empty stored records preserve the unknown-buffer diagnostic. Internal writes
 to missing identities remain no-ops, matching the previous record replacer.
 Lookup uses a skew-binary forest of complete trees. Sequential allocation
@@ -259,8 +260,10 @@ successively older contiguous ranges. Lookup skips whole ranges and descends
 one balanced tree. Appends perform at most one merge; lookup traverses
 logarithmically many forest/tree nodes. The newest entry retains a direct path.
 Only trusted sequential VM allocation appends entries to this internal index.
-Each record still uses JSON encoding/materialization. Native object storage and total temporary-memory
-acceptance are not removed or established by this change.
+`bufferRecord:` serializes a snapshot on demand. `saveBuffer:record:`
+replaces that snapshot and discards the old item lines. The next buffer
+operation decodes the replacement once. Individual items still use JSON.
+Appending still copies the growing string of item lines.
 
 An indexed-lookup regression checks every identity at allocation counts around
 merge boundaries through 1,024 buffers. Its maximum measured lookup cost is
@@ -269,8 +272,8 @@ integer endpoint identities, missing entries, old/middle/new record updates,
 and execution reset. The packaged index driver verifies all 128 identities,
 shared mutation, and invalid identities in source and bootstrap-VM modes.
 
-A compiled-VM regression measures updating the newest of 64 buffers at 54
-instructions, down from 2,083, with a ceiling of 80. It checks oldest-entry
+A compiled-VM regression requires updating the newest of 64 buffers in
+fewer than 80 instructions. It checks oldest-entry
 updates, unrelated records, absent/empty records, reset, and an exact Unicode
 content boundary. The packaged buffer-record driver checks shared aliases,
 independent buffers, cursor reset, exact content/allocation ceilings, failure
@@ -898,13 +901,18 @@ The engine regression seeds a fresh artifact with the `.oox` compiler using
 the existing compiler invocation profile and a 64 MiB compiler worker stack;
 it does not require a previous build artifact.
 
-Runtime dispatch now keeps at most 16 immutable function records in a cache.
-Misses are not cached; declaration additions and every execution clear it.
-Cached records are a subset of the current function table, but their retained
-copies are not a substitute for total-memory accounting. Constant lookup uses
-the cursor provider's indexed read instead of walking and repeatedly formatting
-every preceding index. Regressions cover cache bounds/eviction/reload, warm
-lookup work, and negative, exact, and extreme constant indexes.
+The VM indexes admitted functions and constants. It reuses up to eight
+parsed declarations by exact encoded content. A ninth distinct declaration
+starts a fresh cache. The VM also remembers up to 256 resolved branch
+targets and 256 message splits per execution. Branch keys include the
+function name so two functions may use the same label. After either table
+fills, uncached operations use the ordinary lookup. Every execution clears
+all three caches. These bounds cover entry counts, not total memory.
+
+The [application audit](native-applications.md#nested-compiler-limits)
+requires both the import and lexer workloads to complete inside the
+80 million instruction parent. It also checks the compiled lexer and
+compiled self-reproduction under independent child limits.
 
 This establishes a real imported-program compiler/runtime round trip, not the
 entire compiler migration. Full compiler self-reproduction inside the child,
@@ -973,10 +981,12 @@ scalars) without per-character JSON expansion, across source and compiler-produc
 bytecode execution. Focused engine tests also cover Unicode, embedded NUL,
 aliases, independent cursors, exact limits, failed admission, and reset.
 
-`runtime/value-sizes.oox` caches exact Unicode-scalar lengths for at most two
-large encoded values. Only values of 4,097 through 1,048,576 scalars enter the
-cache. Stack admission and local updates still check their current ceilings;
-failed measurements never enter the cache, and execution resets it. Framing
+`runtime/value-sizes.oox` counts runs of common ASCII characters in batches
+and advances one scalar at a time over other characters. Cursor creation,
+cursor reset, stack admission and local updates check their own ceilings
+against the resulting scalar count. The cache holds up to two strings of
+4,097 through 1,048,576 scalars. Failed measurements never enter the cache,
+and execution resets it. Framing
 characters are charged separately. Retained cache snapshots, native cursor
 storage, transient copies, and total peak-memory acceptance remain open bounds.
 

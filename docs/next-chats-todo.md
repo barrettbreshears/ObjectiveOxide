@@ -9,10 +9,10 @@ Do not attempt the entire list in one conversation.
 
 Start with the [four delivery gates](finish-plan.md#critical-path-and-exit-criteria)
 and [source hashes](finish-plan.md#admission-evidence). All four gates remain
-open. The [staged compiler](#nested-compiler-execution) admitted and executed all
+open. The [staged compiler](#interpreted-lexer) admitted and executed all
 146 entries with matching outputs.
-Continue with task 7 for interpreter execution of the full lexer or task 9
-for one provider operation. The [latest measurements](#nested-compiler-execution)
+Continue with task 7 for interpreted self-compilation or task 9
+for one provider operation. The [latest measurements](#interpreted-lexer)
 separate child execution costs from parent interpreter costs.
 Preserve local changes. See [Result and try coverage](native-result-gap.md)
 for the remaining inference gaps.
@@ -55,12 +55,14 @@ for the remaining inference gaps.
   - [x] A077. Run the full import compiler in ScalarVm and execute its output.
   - [x] A078 and A079. Verify the full lexer and exact self-reproduction in
     compiled children with explicit grants and unchanged instruction ceilings.
-  - [ ] A078. Fit the full lexer in the 80 million instruction parent when
-    interpreting it. Profile repeated size checks and instruction dispatch.
-    Preserve all 1,050 tokens and exactly two buffers.
-  - [ ] A079. Complete interpreted self-reproduction within both instruction
-    limits. The source now fits the buffer budget. Check repeated character
-    scans in `ValueSizes.measure:ceiling:` and `ScalarVm.newCursor:` first.
+  - [x] Restore the JSON parse and native image integrity harnesses under
+    the existing 16-frame bootstrap call limit.
+  - [x] A078. Interpret the full lexer under the parent limit. Require
+    all 1,050 tokens and exactly two buffers in both execution modes.
+  - [ ] A079. Complete interpreted self-reproduction under the 80 million
+    parent and 50 million child limits. The compiler fits the buffer limit.
+    Profile the remaining interpreter work after the buffer and dispatch
+    changes. Keep the byte-for-byte compiled check and the refusal probe.
   - [ ] Complete linked type checking and execution, then recheck nonliteral
     Result and try inference.
 - [x] **8. Create the [runtime operation checklist](providers/README.md).** Start from
@@ -96,6 +98,79 @@ for the remaining inference gaps.
 > subtask and record the rest.
 
 ## Latest handoff
+
+### Interpreted lexer
+
+A078 passes under the original compiler profile. The audit now requires
+the entire lexer output in `ScalarVm` and in the explicitly granted compiled
+child. Both returned all 1,050 expected tokens in exactly two buffers.
+Only A079 may still report an instruction refusal. Its compiled child
+reproduced the original compiler artifact byte for byte.
+
+| Full compiler workload | Previous parent instructions | Current parent instructions | Remaining under 80 million |
+| --- | ---: | ---: | ---: |
+| A077 import and execution | 66,354,915 | 51,616,346 | 28,383,654 |
+| A078 lexer | 332,528,498 | 76,523,614 | 3,476,386 |
+| A079 self-compilation | Over limit | Over limit | None |
+
+These counts come from instrumented copies of the generated C drivers.
+The earlier lexer measurement required a higher diagnostic ceiling.
+The [application audit](native-applications.md#nested-compiler-limits)
+ran the unmodified drivers under production limits. All 146 entries
+passed admission and matched their expected output. All 16 missing
+provider grants were refused.
+
+The largest cost in the lexer was serializing the growing buffer and
+parsing it again on every append. The VM now stores the active fields in
+the buffer entry. It also batches ASCII size checks, reuses up to eight
+decoded declarations and caches up to 256 branch targets and 256 message
+splits per run. Tests cover Unicode boundaries, cache saturation, labels
+shared across functions, rejected appends and reuse after failure.
+
+The [previous platform run](https://github.com/barrettbreshears/ObjectiveOxide/actions/runs/53041905068)
+hit the bootstrap call depth limit in the JSON parser and image integrity
+harnesses. Both parsers now call the shared cursor decoder directly with
+batching disabled. The two harnesses pass in both modes at 16 frames.
+
+On macOS arm64, all 243 sources built and typechecked. All 414 package
+checks, 91 focused Rust tests, four compiler test groups and 1,004 Node
+tests passed. The formatter reported the same 23 files as before.
+Both compiler profiles passed 65 capture and 56 pipeline checks each.
+The compiler reproduced its bytecode and C across two generations.
+All eight retained program checks passed. The highest of eight measured
+entry costs was 77,331,711 instructions for `oox-native.oox`.
+
+The [comparison](compiler-contracts.md) still has 55 exact shared refusals,
+20 shared admissions and three source-selection differences. Linux arm64
+with GCC reproduced all 78 decisions, seven rooted checks, 16 explicit
+linked sets, four execution cases and all three nested compiler outcomes.
+The full application matrix ran on macOS.
+
+The [reproduction commands](compiler-contracts.md#reproducing-the-comparison)
+produced `build/verified-pipeline-HF2TRI` with receipt
+`1d8b78e2e2e01d489cf6874b1365a7432e89134508c458ef3886abd4d3823ad4`. Local reports and measurement scripts are under
+`build/verification/package-gates/`.
+
+| Source or report | SHA-256 |
+| --- | --- |
+| `compiler/ooxc.oox` | `d0ba9c3df8596cc50c92da131445f7b3c81cd4f78d6a9bd6fa9a2db08a01564a` |
+| `runtime/json-syntax-parser.oox` | `8056dc0260bb576c62068e874d5b543eb1a18cf27bc91ca704fd0297faf6f8c0` |
+| `runtime/json-tree-parser.oox` | `91d0b543132acd5c065156cb8d552754f189f5bb35d5e2dea7642e79c27f9d4c` |
+| `runtime/scalar-vm.oox` | `e61efa179ab2afe926c65d9a7497063426a669158ca461fb7d7313e0dbd62a4c` |
+| `runtime/value-sizes.oox` | `014e2eb6d699cb98c9673adf945dc2352f23c6084c6381f52330c4a28e3456d5` |
+| `runtime/buffer-records.oox` | `dc95a627efca7f691a853ad963ce3d51608490a8e5a3fb2369fc61567b812dce` |
+| `runtime/compiler-lexer-driver.oox` | `597bc249bbee81dfec2cb07ea78bb89b763d0efa6e89210b83a69d48a885810a` |
+| `scripts/native-application-fixtures.mjs` | `26d1a1f4c44dd0c29749e92491386bda07bf2a07fc659f81db68f84bc9fc597a` |
+| `scripts/compiler-contracts.mjs` | `732aa3c1372ef237581e902a2ba04afd5de4ea4f2f4f8667de7fc48ce9e89d43` |
+| `bootstrap-verified.json` | `920f6115890ec22ad6be9508d8d1828679e4c7eb4c0a1bf9a3b370cb748f1091` |
+| `pipeline.json` | `6c78703f9a34495452283ce4a853197308f9382af9a7ad468597510b26ffdde4` |
+| `capture.json` | `152c4383ad994e401896aa8581529d17b1c539f7b6bcf2134437270a062bc2f8` |
+| `scopes.json` | `dcb3d50651d5f53346a0b86dbdea783463a337623055ce3d887de88858b64dde` |
+| `sweep.json` | `fb3843f18eca40d7f6d95e42fde348c9066506d451da761b89d5c7aaf940d681` |
+| `costs.json` | `c93011da8f0999688231dd9d845c5de2791699ce7de4591c9d4f23be2bab4871` |
+| `applications.json` | `bb76668549006b1c5145a6d6791ddf3b3964477cf14ab4baa9407e25a584d8c7` |
+
+## Earlier checkpoints
 
 ### Nested compiler execution
 
@@ -191,8 +266,6 @@ Local reports are under `build/verification/nested-compiler/`.
 | `costs.json` | `7f7fd30eb838243f17e739f75b00484da4dcfba8bae9ce01557cc412fc5f32b9` |
 | `package.json` | `cee9f363f57364df0ecde8b75e22988998c069d30020ffe5a7d926819d534408` |
 | `applications.json` | `c9fecb7ae411663478d4589e3b484a83e24a04899dc1d872f5f068ef8436c263` |
-
-## Earlier checkpoints
 
 ### Call and binding diagnostics
 

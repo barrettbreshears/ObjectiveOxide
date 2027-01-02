@@ -1,7 +1,7 @@
 # Compiler conformance worklist
 
 Each row tracks one contract. **Passed** marks an execution check with the
-[pinned compiler and producer](next-chats-todo.md#nested-compiler-execution).
+[pinned compiler and producer](next-chats-todo.md#interpreted-lexer).
 **Diagnostic matched** requires matching text after removing the command's
 error prefix. **Boundary checked** covers the indicated limit or policy.
 The [comparison script](../scripts/compiler-contracts.mjs) also records
@@ -50,7 +50,7 @@ from the reference path and checks the native stderr byte for byte against
 the remaining diagnostic with its `native-error: ` prefix and a final LF.
 The larger suites enforce the same assertions for these rows. All 13
 refusals matched. The diagnostic report has SHA-256
-`b530c98ba534b587415c4f31854b999138398ff9b4918d09c027c3645de948ea`.
+`5a3549cce9b09921b86c5108c0692693336b403a4c295891dd576e61cff8a3a0`.
 
 The [capture worker](native-source-imports.md#capture-diagnostics) reports a
 logical path and a one-based line and column for syntax errors. An import
@@ -95,7 +95,7 @@ The native command must exit 1, write nothing to stdout and print
 Each expected reason comes directly from the Rust command. The dispatch
 and ownership suites enforce the same assertions. The semantic report
 has SHA-256
-`08e795f64ead4b641f3758d4d306b36ae4fa021a0b8e64c61a38c557c55a5bf6`.
+`a9bbcfcde530685248ae8471e7116d7d800398bc8546357051ab81ed99e12fc5`.
 
 The [captured body tests](../bootstrap/engine/src/compiler_capture_tests.rs)
 also exercise forward declarations, nested types, imported signatures,
@@ -124,7 +124,7 @@ same bytecode it inspects and compiles the resulting C at `-O2` and at `-O1`
 with AddressSanitizer and UndefinedBehaviorSanitizer. Both executables run
 without grants. A nonzero exit, signal, stderr or changed output byte fails
 the check. The report includes both S12 orders and has SHA-256
-`f24fb6d53132f0f8f1c1dc910b2e4d43daa0399b0f05dd09e118e32fad1cb364`.
+`259317fec30b2f269dad992ae349f2e3ff9dbf37aac44a6bf5c7a56b498c0147`.
 
 Eight of the cases exercise ownership and control flow. B17 exposed a
 reference VM bug. Its single local map per call let the branch value
@@ -144,7 +144,7 @@ unchanged.
 
 The 36 Rust tests passed, including the language-owned SourceSyntax and import
 graph comparisons. The syntax report for these 19 cases had SHA-256
-`88430dfb36e79a6e7e3ef0e4ada2fbd60615ef4df01098679b09db144e37bd82`.
+`141adcf5abc8248ae38bd5474c3dcb86f419b462f56d31d3f8ebd74cd14b0259`.
 **Both** means both commands admitted the input. The original 19 rows
 still compare the explicit set to the rooted command. The [separate
 checks](#source-selection) compare the two implementations under like policies.
@@ -189,7 +189,7 @@ limits below under the standard compiler profile.
 
 On the [same inputs](#reproducing-the-comparison), all 24 selected Rust tests
 passed. The dispatch report SHA-256 was
-`84dd9c0a5e366b66927fc88ee4014483ef42a502279a74a998d27b94d42402ec`.
+`599776632acefc1bfd324593695567f18057e619bf7ba8ead819aaf475262cda`.
 All 35 dispatch decisions agree. **Refuse** means both commands rejected
 the input. **Emit** means Rust accepted the input and the native command
 produced bytecode. Seven programs were admitted. All 28 refusals match
@@ -252,7 +252,7 @@ inference. None of these probes exercises a live job or provider.
 The [ownership rules](language/types-and-ownership.md) describe moves of
 owned values and aliasing constraints for borrowed ones. On the same source
 snapshot, 15 selected Rust tests passed. The 24 paired probes produced
-report SHA-256 `b25edda4a0b80a780a912ad553cff1bda0f1f94c0e50eb978077261df64cb50a`.
+report SHA-256 `3822ef8d63bf996690530fac6bf5e14fd737c5f141237c49ecd71bc4465d9341`.
 The commands agree on all 24 decisions. All 16 refusals match Rust,
 including both scope errors and the unsupported lambda syntax. All eight
 admitted programs passed the execution checks.
@@ -309,5 +309,6 @@ byte-for-byte reproduction, C lowering, linking and a positive execution
 fixture for all 146 entries. The [16 provider examples](providers/README.md#native-application-fixtures)
 also check refusal without a fixture grant. Three [nested compiler
 drivers](native-applications.md#nested-compiler-limits) run the full compiler.
-The import case passes in `ScalarVm`. Lexing and self-reproduction pass with
-compiled children and hit the instruction limit in the interpreter.
+The import and lexer cases pass in `ScalarVm`. The lexer also passes with
+a compiled child. Self-reproduction passes with a compiled child and
+still hits the instruction limit in the interpreter.
