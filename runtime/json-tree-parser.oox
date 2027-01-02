@@ -101,7 +101,7 @@ class JsonTreeParser {
                 let key = "";
                 if object {
                     let codec = JsonStringCodec characters: self.characters;
-                    key = [codec read: input];
+                    key = [codec read: input batch: false];
                     [input next];
                 }
                 let childText = [self value: input];
@@ -197,7 +197,7 @@ class JsonTreeParser {
             let fragment = "";
             if String.equals(character, "\"") {
                 let codec = JsonStringCodec characters: self.characters;
-                value = [codec read: input];
+                value = [codec read: input batch: false];
                 fragment = [codec quote: value];
                 kind = "string";
             } else {

@@ -138,7 +138,7 @@ class JsonSyntaxParser {
 
     msg string input: &SourceCursor -> String {
         let codec = JsonStringCodec characters: self.maxCharacters;
-        let decoded = [codec read: input];
+        let decoded = [codec read: input batch: false];
         let diagnostic = [codec diagnostic];
         if [self not: String.isEmpty(diagnostic)] {
             [self fail: diagnostic];

@@ -245,7 +245,8 @@ for (const [name, program, harnessName, limit] of [
   ['self', 'assembler', 'runtime-compiler-self-probe', 50000000],
 ]) {
   const entry = 'runtime/compiler-' + name + '-driver.oox';
-  compilerProbes.set(entry, limit);
+  const allowInstructionRefusal = name === 'self';
+  compilerProbes.set(entry, { limit, allowInstructionRefusal });
   const expected = harness(entry, harnessName).join('\n') + '\n';
   register(entry, ctx => {
     const key = name === 'lexer' ? 'compiler.lexer.artifact' : 'compiler.child.artifact';
@@ -278,7 +279,7 @@ for (const [name, program, harnessName, limit] of [
     }
     const compilerInput = join(ctx.project, 'compiler/ooxc.oox');
     const full = child(ctx.compilerArtifact, compilerInput);
-    const fullCompiler = limit ? checkCompilerProbe(full, expected, harnessName, 'instruction')
+    const fullCompiler = allowInstructionRefusal ? checkCompilerProbe(full, expected, harnessName, 'instruction')
       : verifyApplicationOutput(full, expected, harnessName);
     if (limit) {
       result.compiledChild = compiledChild(ctx, child, compilerInput, expected, harnessName, limit, artifact);
@@ -297,12 +298,12 @@ export function checkApplicationEvidence(entry, verification, provider) {
   if (!compilerProbes.has(entry)) return;
   const full = verification.fullCompiler;
   assert.ok(full, 'missing full compiler probe');
-  const limit = compilerProbes.get(entry);
+  const { limit, allowInstructionRefusal } = compilerProbes.get(entry);
   if (full.kind === 'fixture') {
     assert.equal(full.outputSha256, verification.outputSha256, 'full compiler output differs');
   } else {
     assert.equal(full.kind, 'resource-refusal');
-    assert.ok(limit, 'full compiler must execute in the interpreter');
+    assert.ok(allowInstructionRefusal, 'full compiler must execute in the interpreter');
     assert.equal(full.diagnostic, 'native-error: instruction budget exceeded');
     assert.equal(full.diagnosticSha256, hash(full.diagnostic + '\n'));
   }

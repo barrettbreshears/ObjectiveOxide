@@ -16,7 +16,7 @@ pass. A compiler-only executable or opt-in image is not this deliverable.
 
 ## Critical path and exit criteria
 
-The [staged compiler](next-chats-todo.md#nested-compiler-execution) admitted
+The [staged compiler](next-chats-todo.md#interpreted-lexer) admitted
 **146 of 146** entries under the 80,000,000 instruction limit. The staged
 compiler reproduced its bytecode and C across two generations in 112 normal
 and sanitizer checks plus eight executions of the retained programs.
@@ -27,20 +27,20 @@ compiler agrees with Rust on all 35 dispatch decisions and all 24 ownership
 decisions in the matrix. Three decisions differ between explicit source
 sets and rooted imports. The [scope checks](compiler-contracts.md#source-selection)
 exercise those policies separately. All 55 shared refusals match the reference
-diagnostic. The full compiler now passes the import case in ScalarVm.
-The lexer and self-reproduction workloads pass with explicitly granted
-compiled children. Their interpreter runs still exceed the parent budget.
+diagnostic. The full compiler passes both import and lexer checks in
+`ScalarVm`. Self-reproduction passes with an explicitly granted compiled
+child and still exceeds the parent budget in the interpreter.
 
 | Gate | Required evidence | Outstanding work |
 | --- | --- | --- |
-| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Complete [linked type checking and execution](compiler-contracts.md#source-selection), extend [nonliteral type inference](native-result-gap.md) and address the [two remaining interpreter limits](native-applications.md#nested-compiler-limits). |
+| Compiler | Executable self-bootstrap, 146/146 entries within budget, semantic, ownership and diagnostic conformance, application lowering and execution | Complete [linked type checking and execution](compiler-contracts.md#source-selection), extend [nonliteral type inference](native-result-gap.md) and address the [remaining interpreter limit](native-applications.md#nested-compiler-limits). |
 | Runtime and providers | Per-operation source, VM and native parity with refusal, recovery, cancellation and resource tests on Linux and macOS | Use the [provider inventories](providers/README.md) to qualify adapters and integrate grants and profiles into ordinary commands. |
 | Default product | Isolated build, run, test, serve and package lifecycles with assets, grants and tamper checks | The default `bin/oox` still selects Rust. Native images require explicit selection. |
 | Release | Reproducible bundles, complete audit, inventories, provenance and SBOM, clean installs, service/load/soak, fault recovery and upgrade/rollback on all targets | No matching release refresh or platform qualification accompanies this checkpoint. Earlier audit scores apply only to those local bundles. |
 
 ### Admission evidence
 
-The [current measurements and build hashes](next-chats-todo.md#nested-compiler-execution)
+The [current measurements and build hashes](next-chats-todo.md#interpreted-lexer)
 bind entry admission to one staged build. Each package root runs with its
 own import graph under the 80,000,000 instruction profile. The [application
 audit](native-applications.md) uses that same build for artifact comparison,

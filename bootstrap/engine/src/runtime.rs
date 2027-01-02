@@ -22998,7 +22998,10 @@ fn main() {
         assert!((vm.instruction_steps - before) * 100 < cold);
         assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String(text.clone()), BytecodeValue::Number(5999)]).unwrap(), BytecodeValue::Number(-1));
         assert_eq!(vm.bytecode_object_field(receiver.clone(), "first").unwrap(), BytecodeValue::String(text));
-        for (text, limit, expected) in [("", 0, 0), ("", -1, -1), ("abc", 2, -1), ("abc", 3, 3)] {
+        for (text, limit, expected) in [
+            ("", 0, 0), ("", -1, -1), ("abc", 2, -1), ("abc", 3, 3),
+            ("abé\t🚀\ncd", 8, 8), ("abé\t🚀\ncd", 7, -1), ("abc\0def", 7, 7),
+        ] {
             assert_eq!(vm.send_bytecode_message(receiver.clone(), "measure:ceiling:", vec![BytecodeValue::String(text.into()), BytecodeValue::Number(limit)]).unwrap(), BytecodeValue::Number(expected));
         }
         for text in ["b".repeat(5000), "c".repeat(5000)] {
@@ -23349,6 +23352,38 @@ fn main() {
     }
 
     #[test]
+    fn scalar_buffer_snapshots_round_trip_and_failed_appends_are_atomic() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(100)]).unwrap();
+        let mut send = |name, args| vm.send_bytecode_message(receiver.clone(), name, args).unwrap();
+        send("bufferLimits:characters:", vec![BytecodeValue::Number(1), BytecodeValue::Number(3)]);
+        send("newBuffer", vec![]);
+        let reference = send("pop", vec![]);
+        let message = |selector: &str, text: &str| vec![
+            BytecodeValue::String(selector.into()),
+            BytecodeValue::String(if selector == "append:" { "1" } else { "0" }.into()),
+            reference.clone(),
+            BytecodeValue::String(serde_json::json!({"kind": "string", "value": text}).to_string()),
+        ];
+        let operation = "bufferMessage:arity:receiver:arguments:";
+        send(operation, message("append:", "é"));
+        let first = send("bufferRecord:", vec![reference.clone()]);
+        send(operation, message("append:", "🚀"));
+        let both = send("bufferRecord:", vec![reference.clone()]);
+        assert_ne!(first, both);
+        send("saveBuffer:record:", vec![reference.clone(), first.clone()]);
+        send(operation, message("next", ""));
+        assert_eq!(send("pop", vec![]), BytecodeValue::String(r#"{"kind":"string","value":"é"}"#.into()));
+        send("saveBuffer:record:", vec![reference.clone(), both.clone()]);
+        send(operation, message("append:", ""));
+        assert_eq!(send("bufferRecord:", vec![reference.clone()]), both);
+        assert_eq!(vm.bytecode_object_field(receiver, "error").unwrap(),
+            BytecodeValue::String("scalar buffer character budget exceeded".into()));
+    }
+
+    #[test]
     fn scalar_buffer_entries_preserve_aliases_limits_and_recovery() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let program = crate::imports::load_import_program(&root.join("runtime/buffer-records-driver.oox")).unwrap();
@@ -23519,6 +23554,49 @@ fn main() {
         source.run_main().unwrap();
         assert_eq!(source.output, expected);
         assert_eq!(execute_bytecode_for_host(&compiler_bytecode_summary(&program)).unwrap(), expected);
+    }
+
+    #[test]
+    fn scalar_dispatch_caches_preserve_scopes_limits_and_module_reset() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let program = crate::imports::load_import_program(&root.join("runtime/scalar-vm.oox")).unwrap();
+        let mut vm = BytecodeVm::parse(&compiler_bytecode_summary(&program), HashMap::new()).unwrap();
+        let receiver = vm.construct_bytecode_object("ScalarVm", vec![BytecodeValue::Number(2000)]).unwrap();
+        let execute = |vm: &mut BytecodeVm, code: String| {
+            vm.send_bytecode_message(receiver.clone(), "execute:", vec![BytecodeValue::String(
+                format!("oox-bytecode 1\nmodule scoped\nentry main\n{code}\nend")
+            )]).unwrap()
+        };
+        let mut module = String::new();
+        for i in 0..10 {
+            let skipped = "push_number 0\n".repeat(i + 1);
+            module.push_str(&format!("fn f{i}\njump done\n{skipped}label done\npush_number {i}\nreturn_value\nend\n"));
+        }
+        module.push_str("fn main\n");
+        let mut expected = String::new();
+        for i in (0..10).chain([0, 9]) {
+            module.push_str(&format!("call f{i} 0\ncall println 1\npop\n"));
+            expected.push_str(&format!("{i}\n"));
+        }
+        for i in 0..260 {
+            module.push_str(&format!("jump l{i}\nlabel l{i}\n"));
+        }
+        module.push_str("jump l259end\npush_number 0\nlabel l259end");
+        assert_eq!(execute(&mut vm, module), BytecodeValue::String(expected));
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "branchTargetCount").unwrap(), BytecodeValue::Number(256));
+        for i in 0..260 {
+            let target = format!("selector{i}: 1");
+            let parts = vm.send_bytecode_message(receiver.clone(), "splitMessage:", vec![BytecodeValue::String(target)]).unwrap();
+            assert_eq!(parts, BytecodeValue::String(format!("selector{i}:\n1")));
+        }
+        assert_eq!(vm.bytecode_object_field(receiver.clone(), "messagePartCount").unwrap(), BytecodeValue::Number(256));
+        assert_eq!(execute(&mut vm, "fn main\njump done".into()),
+            BytecodeValue::String("runtime-error\nunknown scalar label: done".into()));
+        for field in ["branchTargetCount", "messagePartCount", "declarationCount"] {
+            assert_eq!(vm.bytecode_object_field(receiver.clone(), field).unwrap(), BytecodeValue::Number(0));
+        }
+        assert_eq!(execute(&mut vm, "fn main\njump done\nlabel done\npush_number 42\ncall println 1\npop".into()),
+            BytecodeValue::String("42\n".into()));
     }
 
     #[test]
